@@ -27,6 +27,7 @@ pub mod figures;
 mod ingest;
 pub mod layouts;
 mod lex;
+pub mod library;
 mod lift;
 pub mod limits;
 pub mod mir;
