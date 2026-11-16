@@ -7121,6 +7121,7 @@ mod tests {
             advisories: None,
             mir: None,
             limits: None,
+            embedding: None,
         };
         let out = crate::project_workspace(dir, &options).expect("projects");
         let text = |path: &str| {
