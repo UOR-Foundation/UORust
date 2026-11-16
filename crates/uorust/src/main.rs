@@ -466,8 +466,10 @@ struct EmbedArgs {
     #[arg(long, requires = "workspace")]
     links: Option<PathBuf>,
     /// With `--workspace`: one project per module of the crate,
-    /// `<out>/<module>`, smallest module first, each linked against every
-    /// module, as one `--only <module>` run each; with `--only`, one per
+    /// `<out>/<module>/project` (its configuration and record in
+    /// `<out>/<module>`, outside the project), smallest module first, each
+    /// linked against every module, as one `--only <module>` run each;
+    /// with `--only`, one per
     /// module or part it names. The libraries are linked once for all.
     #[arg(long, requires = "workspace")]
     each_module: bool,
@@ -843,7 +845,7 @@ fn run(cli: Cli) -> Result<(), UorustError> {
                         c.bound,
                         c.linked.values().sum::<usize>(),
                         c.unlinked.values().sum::<usize>(),
-                        args.out.join(&m.name).display()
+                        args.out.join(&m.name).join(uorust::shard::PROJECT).display()
                     ),
                     None => println!(
                         "embed: {} bodies embedded, {} of them evaluable, {} bound; calls {} linked, {} unlinked; project in {}",
@@ -852,7 +854,7 @@ fn run(cli: Cli) -> Result<(), UorustError> {
                         c.bound,
                         c.linked.values().sum::<usize>(),
                         c.unlinked.values().sum::<usize>(),
-                        args.out.display()
+                        args.out.join(uorust::shard::PROJECT).display()
                     ),
                 }
             }
