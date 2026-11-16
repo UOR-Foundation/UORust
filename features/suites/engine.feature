@@ -213,3 +213,9 @@ Feature: engine
     When the suite exercises UE-37
     Then each defined offset, one past the end included, reads what the native build reads, an offset outside the array or a read one past the end is undefined behavior, and a wrapping offset outside the array is a model limit, never undefined behavior
     And a cast back to the array pointer reads the whole array, a cast back from an interior element is a model limit, and an offset of a zero-sized element keeps its address
+
+  @UE-21 @build
+  Scenario: Every numeric literal of a workspace gets a home by extraction and rewrite
+    Given small synthetic workspaces and figure registers written for them
+    When the suite exercises UE-21
+    Then every numeric literal is a site at its place with a key an unrelated edit keeps, the writer expands each figure to its own token, a rewrite names the figure and a second changes nothing, what cannot be placed is refused with its reason, and the gate holds the workspace to its register
