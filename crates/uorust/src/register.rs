@@ -704,6 +704,236 @@ fn quoted(text: &str) -> String {
     toml::Value::String(text.to_string()).to_string()
 }
 
+/// Where a function's body is embedded with its reach closed, in one
+/// configuration whose dump compiles it: the configuration, the digest of
+/// the module project that holds the body (what a verification of the
+/// project is a receipt of), and the digest of the body's term.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct EmbeddedAt {
+    /// The configuration, as its record names it.
+    pub configuration: String,
+    /// The module project's digest.
+    pub project: String,
+    /// The body's term's digest.
+    pub body: String,
+}
+
+/// The table of the functions whose bodies are embedded-closed, one
+/// `[[embedded]]` row each.
+pub const EMBEDDED: &str = "embedded";
+
+/// The table of the closure measure's counts.
+pub const CLOSURE: &str = "closure";
+
+/// The closure measure: the functions of product code whose body is
+/// embedded-closed in every configuration whose dump compiles it (embedded,
+/// every construct defined by the evaluator, every call reaching a linked
+/// body, [`crate::embed::BodyFact`]), each with the module projects that
+/// hold it. It is a measure apart from the lift register and never a part
+/// of it: a row's table (lifted, residue, foreign or effect), the totals
+/// those tables sum to, the work queue and every count the ratchet holds
+/// read the [`Register`] alone, which this neither changes nor is read
+/// into. Closure is neither a lift nor a proof: the tool verifies no
+/// project, and a reader that counts a function closed joins each
+/// project's digest to a receipt of its verification.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Closure {
+    /// The closed functions' configurations, by κ: every κ a row of the
+    /// register the measure is of.
+    pub closed: BTreeMap<String, Vec<EmbeddedAt>>,
+}
+
+impl Closure {
+    /// Read the measure a `frontier.toml` states of `register`, the
+    /// register read from the same text: its `[[embedded]]` rows and, where
+    /// it states one, its `[closure]` table. Each row names the κ and the
+    /// function of a row of `register` (identity: a κ the register does not
+    /// hold, or holds for another function, is refused), once, with its
+    /// configurations, projects and bodies as [`EMBEDDED_SHAPE`] says; the
+    /// counts the table states are those of the rows, a count of zero
+    /// included. A text with neither states no measure and reads as empty.
+    pub fn read(path: &Path, text: &str, register: &Register) -> Result<Closure, UorustError> {
+        let bad = |reason: String| UorustError::Malformed {
+            path: path.to_path_buf(),
+            reason,
+        };
+        let doc: toml::Value = toml::from_str(text).map_err(|e| bad(format!("{e}")))?;
+        let mut closure = Closure::default();
+        let rows = doc.get(EMBEDDED).and_then(toml::Value::as_array);
+        for row in rows.into_iter().flatten() {
+            let field = |name: &str| {
+                row.get(name)
+                    .and_then(toml::Value::as_str)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_string)
+                    .ok_or_else(|| bad(format!("an {EMBEDDED} row without {name}: {row}")))
+            };
+            let (kappa, function) = (field("kappa")?, field("function")?);
+            match register.rows.get(&kappa) {
+                None => {
+                    return Err(bad(format!(
+                        "an {EMBEDDED} row names κ {kappa}, which no function row holds"
+                    )));
+                }
+                Some(held) if held.function != function => {
+                    return Err(bad(format!(
+                        "an {EMBEDDED} row names {function} by κ {kappa}, which is {}'s",
+                        held.function
+                    )));
+                }
+                Some(_) => {}
+            }
+            let at = embedded_at(row)
+                .ok_or_else(|| bad(format!("an {EMBEDDED} row {EMBEDDED_SHAPE}: {row}")))?;
+            if closure.closed.insert(kappa.clone(), at).is_some() {
+                return Err(bad(format!(
+                    "{function} (κ {kappa}) has more than one {EMBEDDED} row"
+                )));
+            }
+        }
+        if let Some(stated) = doc.get(CLOSURE) {
+            for (key, counted) in closure.counts(register) {
+                let found = stated.get(key).and_then(toml::Value::as_integer);
+                if found != i64::try_from(counted).ok() {
+                    return Err(bad(format!(
+                        "[{CLOSURE}] states {key} = {} and the rows hold {counted}",
+                        found.map_or_else(|| "nothing".to_string(), |n| n.to_string())
+                    )));
+                }
+            }
+        } else if !closure.closed.is_empty() {
+            return Err(bad(format!(
+                "{} {EMBEDDED} rows and no [{CLOSURE}] table",
+                closure.closed.len()
+            )));
+        }
+        Ok(closure)
+    }
+
+    /// The measure's counts by the key each is written under: the
+    /// functions it is over (the register's, the same denominator the lift
+    /// counts), the closed ones, and the closed ones by the table their row
+    /// keeps in `register`, so a reader sees closure beside each
+    /// classification and never in place of one.
+    pub fn counts(&self, register: &Register) -> Vec<(&'static str, usize)> {
+        let mut by = [0usize; 4];
+        for kappa in self.closed.keys() {
+            let i = match register.rows.get(kappa).map(|r| &r.status) {
+                Some(Status::Lifted(_)) => 0,
+                Some(Status::Residue(..)) => 1,
+                Some(Status::Foreign(_)) => 2,
+                Some(Status::Effect(_)) => 3,
+                None => continue,
+            };
+            by[i] += 1;
+        }
+        vec![
+            ("functions", register.rows.len()),
+            ("closed", self.closed.len()),
+            ("lifted", by[0]),
+            ("residue", by[1]),
+            ("foreign", by[2]),
+            ("effect", by[3]),
+        ]
+    }
+
+    /// The measure as a `frontier.toml` states it after its function rows:
+    /// the `[closure]` counts, then one `[[embedded]]` row per closed
+    /// function, by function, with its span where `spans` holds it. Nothing
+    /// where no embedding was read, so a projection without one reads as it
+    /// always did.
+    pub fn text(
+        &self,
+        register: &Register,
+        spans: &BTreeMap<String, String>,
+        measured: bool,
+    ) -> String {
+        if !measured {
+            return String::new();
+        }
+        let mut out = format!(
+            "\n# Closure, a measure apart from the lift: the functions whose body is\n\
+             # embedded-closed in every configuration whose dump compiles it. It is\n\
+             # not a lift and not a proof, and no [{LIFT}] count reads it.\n\
+             [{CLOSURE}]\n"
+        );
+        for (key, count) in self.counts(register) {
+            out.push_str(&format!("{key} = {count}\n"));
+        }
+        let mut rows: Vec<(&String, &String, &Vec<EmbeddedAt>)> = self
+            .closed
+            .iter()
+            .filter_map(|(k, at)| Some((&register.rows.get(k)?.function, k, at)))
+            .collect();
+        rows.sort();
+        for (function, kappa, at) in rows {
+            out.push_str(&format!(
+                "\n[[{EMBEDDED}]]\nkappa = \"{kappa}\"\nfunction = {}\n",
+                quoted(function)
+            ));
+            if let Some(span) = spans.get(function) {
+                out.push_str(&format!("span = {}\n", quoted(span)));
+            }
+            out.push_str(&embedded_fields(at));
+        }
+        out
+    }
+}
+
+/// An embedded-closed row's own keys, as a frontier writes them: the
+/// configurations, and in the same order each one's module project and
+/// body digest.
+pub fn embedded_fields(at: &[EmbeddedAt]) -> String {
+    let list = |f: &dyn Fn(&EmbeddedAt) -> &str| {
+        at.iter()
+            .map(|a| quoted(f(a)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    format!(
+        "configurations = [{}]\nprojects = [{}]\nbodies = [{}]\n",
+        list(&|a| &a.configuration),
+        list(&|a| &a.project),
+        list(&|a| &a.body)
+    )
+}
+
+/// What an embedded-closed row holds, as a refusal of one that does not
+/// states it.
+const EMBEDDED_SHAPE: &str = "needs configurations, projects and bodies, three lists of \
+     strings of one nonempty length, each project and body a SHA-256";
+
+/// An embedded-closed row's configurations, projects and bodies, read
+/// back, where the row holds them as [`EMBEDDED_SHAPE`] says.
+fn embedded_at(row: &toml::Value) -> Option<Vec<EmbeddedAt>> {
+    let list = |key: &str| -> Option<Vec<String>> {
+        row.get(key)?
+            .as_array()?
+            .iter()
+            .map(|v| v.as_str().map(str::to_string))
+            .collect()
+    };
+    let (configurations, projects, bodies) =
+        (list("configurations")?, list("projects")?, list("bodies")?);
+    let sha = |d: &String| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit());
+    let shaped = !configurations.is_empty()
+        && projects.len() == configurations.len()
+        && bodies.len() == configurations.len()
+        && projects.iter().chain(&bodies).all(sha);
+    shaped.then(|| {
+        configurations
+            .into_iter()
+            .zip(projects)
+            .zip(bodies)
+            .map(|((configuration, project), body)| EmbeddedAt {
+                configuration,
+                project,
+                body,
+            })
+            .collect()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1280,5 +1510,171 @@ mod tests {
             ),
             "[[construct]]\nconstruct = 'a \"loop\"'\ncause = \"form\"\nfunctions = 2\n"
         );
+    }
+
+    // D45-6: closure, a measure apart from the lift.
+
+    fn closed_at(configuration: &str) -> EmbeddedAt {
+        EmbeddedAt {
+            configuration: configuration.into(),
+            project: "a".repeat(64),
+            body: "b".repeat(64),
+        }
+    }
+
+    /// A register of a lifted, a residue and an effect row, and its text as
+    /// a frontier states it with the residue and the lifted row closed.
+    fn closure_fixture() -> (Register, Closure, String) {
+        let lifted = row("c::g", Status::Lifted("Behavior::g".into()));
+        let open = row("c::h", Status::Residue("form".into(), "a loop".into()));
+        let effect = row("c::e", Status::Effect("filesystem".into()));
+        let register = Register {
+            rows: [lifted.clone(), open.clone(), effect].into_iter().collect(),
+        };
+        let closure = Closure {
+            closed: [
+                (
+                    open.0.clone(),
+                    vec![closed_at("default features"), closed_at("all features")],
+                ),
+                (lifted.0.clone(), vec![closed_at("default features")]),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let text = format!(
+            "{}{}",
+            register.to_text(),
+            closure.text(&register, &BTreeMap::new(), true)
+        );
+        (register, closure, text)
+    }
+
+    #[test]
+    fn closure_is_a_measure_apart_and_leaves_every_lift_count_as_it_was() {
+        let (register, closure, text) = closure_fixture();
+        let path = Path::new("frontier.toml");
+        // The register read from the text with the measure is the register
+        // without it: the same rows, totals, queue and [lift] text.
+        let read = Register::read(path, &text).expect("the register reads");
+        assert_eq!(read, register);
+        assert_eq!(read.totals(), register.totals());
+        assert_eq!(
+            (read.totals().lifted, read.totals().residue, read.unlifted()),
+            (1, 1, 2)
+        );
+        assert_eq!(read.queue(), register.queue());
+        assert!(text.contains(&register.queue_text()), "{text}");
+        // The four tables still part the functions.
+        let t = read.totals();
+        assert_eq!(t.lifted + t.residue + t.foreign + t.effect, t.functions);
+        // A closed residue row is still residue, and a closed lifted row
+        // still lifted: closure turns no row into another table.
+        let doc: toml::Value = toml::from_str(&text).expect("TOML");
+        let table = |t: &str| {
+            doc.get(t)
+                .and_then(toml::Value::as_array)
+                .map_or(0, Vec::len)
+        };
+        assert_eq!(
+            (table("lifted"), table("residue"), table("effect")),
+            (1, 1, 1)
+        );
+        assert_eq!(table(EMBEDDED), 2);
+        // No [lift] key names the measure.
+        let lift = doc
+            .get(LIFT)
+            .and_then(toml::Value::as_table)
+            .expect("[lift]");
+        assert!(!lift.contains_key(EMBEDDED) && !lift.contains_key("closed"));
+        // The measure reads back as written, its counts beside each table.
+        assert_eq!(Closure::read(path, &text, &read), Ok(closure.clone()));
+        assert_eq!(
+            closure.counts(&register),
+            vec![
+                ("functions", 3),
+                ("closed", 2),
+                ("lifted", 1),
+                ("residue", 1),
+                ("foreign", 0),
+                ("effect", 0)
+            ]
+        );
+        // A projection that read no embedding states no measure at all,
+        // and a text without one reads as an empty measure.
+        assert_eq!(
+            Closure::default().text(&register, &BTreeMap::new(), false),
+            ""
+        );
+        assert_eq!(
+            Closure::read(path, &register.to_text(), &register),
+            Ok(Closure::default())
+        );
+    }
+
+    #[test]
+    fn closure_negative_controls_are_refused() {
+        let (register, _, text) = closure_fixture();
+        let path = Path::new("frontier.toml");
+        let refused = |t: &str| Closure::read(path, t, &register).is_err();
+        let open = kappa("c::h", "fn f () {}");
+        // Identity: a κ no function row holds.
+        assert!(refused(&text.replacen(
+            &format!("kappa = \"{open}\"\nfunction = \"c::h\"\nconfigurations"),
+            &format!(
+                "kappa = \"{}\"\nfunction = \"c::h\"\nconfigurations",
+                "f".repeat(64)
+            ),
+            1
+        )));
+        // Consistency: a κ named for another function.
+        assert!(refused(&text.replacen(
+            &format!("kappa = \"{open}\"\nfunction = \"c::h\"\nconfigurations"),
+            &format!("kappa = \"{open}\"\nfunction = \"c::x\"\nconfigurations"),
+            1
+        )));
+        // One row per κ.
+        let dup = text.clone()
+            + &format!(
+                "\n[[{EMBEDDED}]]\nkappa = \"{open}\"\nfunction = \"c::h\"\n{}",
+                embedded_fields(&[closed_at("no features")])
+            );
+        assert!(refused(&dup));
+        // The counts are the rows', a stated zero included.
+        assert!(refused(&text.replacen("closed = 2\n", "closed = 3\n", 1)));
+        assert!(refused(&text.replacen(
+            "\nresidue = 1\nforeign = 0\neffect = 0\n\n[[embedded]]",
+            "\nresidue = 0\nforeign = 0\neffect = 0\n\n[[embedded]]",
+            1
+        )));
+        let none = format!(
+            "{}\n[{CLOSURE}]\nfunctions = 3\nclosed = 1\nlifted = 0\nresidue = 1\nforeign = 0\neffect = 0\n",
+            register.to_text()
+        );
+        assert!(refused(&none));
+        let zero = none.replace(
+            "closed = 1\nlifted = 0\nresidue = 1",
+            "closed = 0\nlifted = 0\nresidue = 0",
+        );
+        assert_eq!(
+            Closure::read(path, &zero, &register),
+            Ok(Closure::default())
+        );
+        // Rows without the counts.
+        let start = text.find(&format!("[{CLOSURE}]")).expect("[closure]");
+        let end = text[start..].find("\n\n").expect("end") + start;
+        assert!(refused(&format!("{}{}", &text[..start], &text[end..])));
+        // Uneven lists and a digest that is not a SHA-256.
+        assert!(refused(&text.replacen(
+            "configurations = [\"default features\", \"all features\"]",
+            "configurations = [\"default features\"]",
+            1
+        )));
+        assert!(refused(&text.replacen(&"b".repeat(64), "not a digest", 1)));
+        assert!(refused(&text.replacen(
+            "configurations = [\"default features\"]\n",
+            "configurations = []\n",
+            1
+        )));
     }
 }
