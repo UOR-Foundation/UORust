@@ -1713,10 +1713,26 @@ fn function(
 
 /// The names one module scope binds for its trait methods: what its `use`
 /// items name, whether one of them is a glob, and the traits it declares.
-fn scope_fact(list: &[syn::Item]) -> ScopeFact {
+fn scope_fact(list: &[syn::Item], rel: &str) -> ScopeFact {
     let mut fact = ScopeFact::default();
     for item in list {
         match item {
+            // An invocation, not a `macro_rules!` definition (which names
+            // the macro it defines).
+            syn::Item::Macro(m) if m.ident.is_none() => {
+                let mut idents = Vec::new();
+                macro_idents(m.mac.tokens.clone(), &mut idents);
+                let span = Span {
+                    file: rel.to_string(),
+                    line: m
+                        .mac
+                        .path
+                        .segments
+                        .first()
+                        .map_or(0, |s| s.ident.span().start().line),
+                };
+                fact.invoked.push((idents, span));
+            }
             syn::Item::Use(u) => scope_uses(&u.tree, &[], u.leading_colon.is_some(), &mut fact),
             syn::Item::Trait(t) => fact.traits.push(t.ident.unraw().to_string()),
             syn::Item::Mod(m) if m.content.is_none() => {
@@ -1726,6 +1742,17 @@ fn scope_fact(list: &[syn::Item]) -> ScopeFact {
         }
     }
     fact
+}
+
+/// Every identifier a macro's arguments write, groups included.
+fn macro_idents(tokens: proc_macro2::TokenStream, out: &mut Vec<String>) {
+    for tree in tokens {
+        match tree {
+            proc_macro2::TokenTree::Ident(i) => out.push(i.unraw().to_string()),
+            proc_macro2::TokenTree::Group(g) => macro_idents(g.stream(), out),
+            _ => {}
+        }
+    }
 }
 
 /// The bindings of one `use` tree, each with the path it names; a path
@@ -1779,8 +1806,15 @@ fn items(
     syntax: &mut FileSyntax,
 ) {
     let scope = file.scopes.len();
-    file.scopes.push(scope_fact(list));
+    file.scopes.push(scope_fact(list, rel));
     for item in list {
+        if let Some(ident) = declared(item) {
+            let span = Span {
+                file: rel.to_string(),
+                line: ident.span().start().line,
+            };
+            file.declared.push((scope, ident.unraw().to_string(), span));
+        }
         match item {
             syn::Item::Fn(f) => {
                 let public = matches!(f.vis, syn::Visibility::Public(_));
@@ -2053,6 +2087,20 @@ fn items(
             scan.visit_item(item);
             file.capabilities.extend(scan.found);
         }
+    }
+}
+
+/// The name an item declares a type under: a struct, enum, union, trait,
+/// trait alias or type alias.
+fn declared(item: &syn::Item) -> Option<&syn::Ident> {
+    match item {
+        syn::Item::Struct(s) => Some(&s.ident),
+        syn::Item::Enum(e) => Some(&e.ident),
+        syn::Item::Union(u) => Some(&u.ident),
+        syn::Item::Trait(t) => Some(&t.ident),
+        syn::Item::TraitAlias(t) => Some(&t.ident),
+        syn::Item::Type(t) => Some(&t.ident),
+        _ => None,
     }
 }
 
