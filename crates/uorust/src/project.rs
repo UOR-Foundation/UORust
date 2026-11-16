@@ -29,11 +29,25 @@ pub struct Options {
     /// and PrismPM projects (`--limits`); without one, the SDK scaffold's,
     /// and the frontier says which: see [`crate::limits`].
     pub limits: Option<std::path::PathBuf>,
-    /// The records of `uorust embed --workspace` (any depth under it): a
-    /// function row that did not lift is joined to its body's in every
-    /// configuration, and is embedded-closed where they say so
-    /// ([`crate::embedding`]).
-    pub embedding: Option<std::path::PathBuf>,
+    /// The records of `uorust embed --workspace` and the configurations
+    /// the workspace declares: a function row that did not lift is joined
+    /// to its body in each declared configuration, and is embedded-closed
+    /// where they say so ([`crate::embedding`]).
+    pub embedding: Option<Embedding>,
+}
+
+/// What `project --embedding` joins ([`crate::embedding`]).
+#[derive(Clone, Debug)]
+pub struct Embedding {
+    /// The directory of the records `uorust embed --workspace` wrote (any
+    /// depth under it).
+    pub records: std::path::PathBuf,
+    /// The configurations the workspace declares, each by its label
+    /// ([`crate::shard::Configuration::label`]: `default features`, `all
+    /// features`, ...). A row is embedded-closed only where the records of
+    /// every one of them cover its crate; records of another configuration
+    /// are not read.
+    pub configurations: Vec<String>,
 }
 
 /// The largest source file of the projects the tool writes that take no
@@ -396,6 +410,7 @@ pub(crate) fn project(
     dumps: Option<&crate::mir::Dumps>,
     limits: &crate::limits::Limits,
     part: usize,
+    source: Option<&str>,
 ) -> Result<BTreeMap<String, Vec<u8>>, UorustError> {
     let mut notes = Notes::default();
     // Items under `cfg` predicates no build holds together are one fact:
@@ -522,9 +537,13 @@ pub(crate) fn project(
     // records under `--embedding` show embedded-closed, after the function
     // rows and never among them, so the register read above, its totals
     // and its queue are what they are without it.
+    // The records are read against the workspace's source digest: a record
+    // of another tree is refused.
     let rows = match &options.embedding {
-        Some(dir) => {
-            let closed = crate::embedding::closed(dir, &embedding_keys(&ctx))?;
+        Some(e) => {
+            let records = crate::embedding::read(&e.records, source.unwrap_or_default())?;
+            let closed =
+                crate::embedding::closed(&records, &e.configurations, &embedding_keys(&ctx));
             rows + &closure_rows(&notes, &kappas, &lift, &closed)
         }
         None => rows,
@@ -9411,7 +9430,7 @@ pub fn calls_root(x: u8) -> u8 {
                 .spawn_scoped(scope, || {
                     let (ws, syntax) = crate::ingest::workspace(root, None).expect("ingests");
                     let syntax = crate::names::read(root, &ws, syntax).expect("names");
-                    super::project(&ws, &syntax, &options, None, &sdk_limits(), part)
+                    super::project(&ws, &syntax, &options, None, &sdk_limits(), part, None)
                 })
                 .expect("a thread")
                 .join()
