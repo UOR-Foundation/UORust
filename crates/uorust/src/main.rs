@@ -685,18 +685,21 @@ struct Args {
     #[arg(long, requires = "mir")]
     verdicts: Option<PathBuf>,
     /// The records `uorust embed --workspace` wrote (any depth under the
-    /// directory), of this workspace's sources as they are now: a function
-    /// row that did not lift is joined to its body in every declared
-    /// `--configuration`, by the item the dump names, and is embedded-closed
+    /// directory), of this workspace's sources as they are now: each
+    /// function row is joined to its body in every declared
+    /// `--configuration`, by the item the dump names, and the frontier's
+    /// [closure] measure, apart from the lift, counts it embedded-closed
     /// where every one is embedded, evaluable and reaches only linked
-    /// bodies. A record of another source tree is refused.
+    /// bodies; no row changes table and no [lift] count reads it. A record
+    /// of another source tree is refused.
     #[arg(long, requires = "configuration")]
     embedding: Option<PathBuf>,
     /// A configuration the workspace declares, by the label its records
-    /// state (`default features`, `all features`, `default features and
-    /// a,b`, `features a on <target>`; repeatable): a row is embedded-closed
+    /// state, target included as `uorust mir` records it (`default features
+    /// on x86_64-unknown-linux-gnu`, `all features on <target>`, `default
+    /// features and a,b on <target>`; repeatable): a row is embedded-closed
     /// only where the records of every declared configuration cover its
-    /// crate.
+    /// crate, so a label no record states leaves every row unmeasured.
     #[arg(long, requires = "embedding")]
     configuration: Vec<String>,
 }
