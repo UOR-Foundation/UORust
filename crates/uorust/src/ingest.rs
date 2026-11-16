@@ -412,11 +412,6 @@ pub(crate) fn workspace(
         packages.push(package);
     }
     packages.sort_by(|a, b| a.name.cmp(&b.name));
-    let name = root
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("workspace")
-        .to_string();
     let deny = root.join("deny.toml");
     let deny_ignores = if deny.is_file() {
         ignores(&read_toml(&deny)?)
@@ -435,7 +430,6 @@ pub(crate) fn workspace(
     };
     Ok((
         Workspace {
-            name,
             lock,
             has_deny: deny.is_file(),
             deny_ignores,
