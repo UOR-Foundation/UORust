@@ -710,3 +710,51 @@ fn the_cli_extracts_and_rewrites_the_figures_of_a_workspace() {
     let _ = std::fs::remove_dir_all(&tmp);
     assert_eq!(after, source);
 }
+
+/// `admit` holds a candidate register against its parent's: the fixture's
+/// register against itself is admitted, and a candidate in which one of its
+/// lifted functions, unchanged, is residue is refused naming it.
+#[test]
+fn the_cli_admits_a_register_against_its_parent() {
+    use uorust::register::{Register, Status};
+    let register = "tests/fixtures/thermostat-prism/frontier.toml";
+    let admitted = uorust(&["admit", "--parent", register, register]);
+    assert!(admitted.status.success(), "{admitted:?}");
+    assert!(
+        String::from_utf8_lossy(&admitted.stdout).contains(" admitted against "),
+        "{admitted:?}"
+    );
+    let path = manifest_dir().join(register);
+    let text = std::fs::read_to_string(&path).expect("the register");
+    let mut candidate = Register::parse(&path, &text).expect("a register");
+    let row = candidate
+        .rows
+        .values_mut()
+        .find(|r| matches!(r.status, Status::Lifted(_)))
+        .expect("a lifted row");
+    row.status = Status::Residue("form".into(), "a loop".into());
+    let function = row.function.clone();
+    let tmp = std::env::temp_dir().join(format!("uorust-admit-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).expect("scratch");
+    let file = tmp.join("register.toml");
+    std::fs::write(&file, candidate.to_text()).expect("the candidate");
+    let refused = uorust(&["admit", "--parent", register, &file.to_string_lossy()]);
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains(&function),
+        "{refused:?}"
+    );
+}
+
+/// `library-mir` dumps core, alloc or std only: any other crate is refused
+/// before anything is built.
+#[test]
+fn the_cli_refuses_a_library_dump_of_a_crate_that_is_no_standard_library() {
+    let refused = uorust(&["library-mir", "other", "--key"]);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("is none of core, alloc, std"),
+        "{refused:?}"
+    );
+}
