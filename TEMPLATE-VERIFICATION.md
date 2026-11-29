@@ -765,3 +765,53 @@ Not pinned: the success path of `bridge::verify`, which runs `lexlean` and
 Lean and so needs the SDK's tools on PATH; it stays open in GAP-TEST-04. The
 core fixture's bridge project has no theorem part, since both its bodies are
 pending, so `render_parts` of a part with blocks is not in the golden.
+
+## Rejected pushes fail visibly (C3, #66)
+
+Hosted generate jobs [140963108244](https://github.com/UOR-Foundation/UORust/actions/runs/46136567545/job/140963108244)
+and [140944449319](https://github.com/UOR-Foundation/UORust/actions/runs/46131838326/job/140944449319)
+each repeated the writers four or five times on one source while every push
+was refused with GH013, and ended green; crates job
+[140914770188](https://github.com/UOR-Foundation/UORust/actions/runs/46117428696/job/140914770188)
+reported five GH013 refusals under `REBASE=any` as `main kept moving`. Core and
+std stopped at `land-register.sh: Permission denied` (exit 126): the script was
+tracked 100644.
+
+`scripts/ci/push.sh` now reads main again after any push that fails. If main
+still holds the commit the push was made on, the remote refused it rather
+than lost a race; that exits 4 with an `::error::` annotation in every mode
+(no rebase, `REBASE=1`, `REBASE=any`, and `MOVED_EXIT=3`, which a refusal never
+returns). A main that cannot be read or is absent exits 4 as well. A main that
+really moved keeps its recovery: superseded with exit 0, or rebased and pushed
+again. `scripts/ci/generate-loop.sh` returns push.sh's failure, with its
+output, and refuses to run the writers again on a main that is still the head
+the last push did not land on. `land-register.sh` is tracked 100755.
+`land-register.sh` and `land-certified.sh` already return any status but 3.
+No workflow, branch rule or locked file changes, and no automated-write route
+is added; that stays with #47.
+
+`scripts/ci/test-push.sh` (12 scenarios) runs push.sh and generate-loop.sh
+against a bare remote whose pre-receive hook refuses as GH013 does, or lets
+another writer land first and then refuses the push in flight.
+`scripts/ci/test_executable_modes.py` (10 tests) reads every workflow, the
+Justfile and every script under `scripts/` for the scripts they start by a
+literal path, not through `bash`/`sh`, and requires each to be tracked 100755
+and executable in the tree. It refuses a tree with no workflow or no
+reference, so a closure without them cannot pass. The factory `test`
+obligation declares `.github/workflows/` and `scripts/mir/` for it, and the
+factory's text, table and certified bundle were regenerated in the SDK image
+(`just factory-model` passes).
+
+| Plant | Check | Result with the plant | Restored |
+| --- | --- | --- | --- |
+| `push.sh` and `generate-loop.sh` as on `f128235` | `test-push.sh` | `FAIL: refused (REBASE=): exit 0, expected 4` | 12 passed |
+| Refusal check removed after a failed push (no rebase) | `test-push.sh` | `FAIL: refused (REBASE=): exit 0, expected 4` | 12 passed |
+| Refusal check removed in the rebase loop | `test-push.sh` | `FAIL: refused (REBASE=1): exit 0, expected 4` | 12 passed |
+| An absent remote main read as moved | `test-push.sh` | `FAIL: 10: exit 0 without a remote main` | 12 passed |
+| push.sh reports a refusal as moved and generate-loop's same-head refusal removed (its budget 5 s) | `test-push.sh` | `FAIL: 11: generate-loop exit 0 after a refusal` | 12 passed |
+| Every failed push treated as refused | `test-push.sh` | `FAIL: 8: a raced push exited non-zero` | 12 passed |
+| `scripts/ci/land-register.sh` tracked 100644, as on `f128235` | `test_executable_modes.py` | `scripts/ci/land-register.sh: tracked as 100644, not 100755 (in .github/workflows/core.yml, .github/workflows/std.yml)` | `OK` |
+
+Not covered: a script path assembled at run time, and the semantics of a
+reusable workflow. The hosted proof of a refused delivery is the next
+generate run on main, which must end red at its first refusal.

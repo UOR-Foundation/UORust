@@ -11,7 +11,10 @@
 # keyed by its translation's κ and digest, so it holds on any tree), and only
 # the translations the newer commits added are verified. It loops until a
 # push lands, nothing changed, or the time budget ($GENERATE_BUDGET seconds)
-# is spent; then the newest push's own run takes over.
+# is spent; then the newest push's own run takes over. A push the remote
+# refused (push.sh's exit 4) ends the job with that status: the writers never
+# run again on a head that refused their commit, and a main that did not move
+# after a push that did not land is refused the same way (#66).
 set -euo pipefail
 subject=$1
 paths=$2
@@ -48,8 +51,13 @@ while true; do
     mkdir -p "$keep/$(dirname "$v")"
     cp "$v" "$keep/$v"
   done
-  out=$(scripts/ci/push.sh "$subject" "$paths" "$@")
+  status=0
+  out=$(scripts/ci/push.sh "$subject" "$paths" "$@") || status=$?
   printf '%s\n' "$out"
+  if ((status != 0)); then
+    echo "::error::generate: the push on $base failed with exit $status; the writers do not run again on it" >&2
+    exit "$status"
+  fi
   if grep -q '^push: nothing changed' <<<"$out" || [[ $(remote_main) == "$(git rev-parse HEAD)" ]]; then
     exit 0
   fi
@@ -58,6 +66,10 @@ while true; do
     exit 0
   fi
   git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch -q "$remote" "+refs/heads/main:refs/remotes/upstream/main"
+  if [[ $(git rev-parse upstream/main) == "$base" ]]; then
+    echo "::error::generate: main is still $base, where the commit did not land; the writers do not run again on it" >&2
+    exit 4
+  fi
   git reset -q --hard upstream/main
   git clean -qfd -- $paths
 done
