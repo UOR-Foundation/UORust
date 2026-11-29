@@ -4,8 +4,12 @@ path is tracked executable, so a runner never stops at `Permission denied`
 
 A literal `scripts/**.sh` path that starts a command needs the executable bit
 in the index (what a checkout writes) and on the file in this tree; one run
-through `bash`/`sh` does not. Comment lines are not commands. The oracle reads
-only literal paths: a path assembled at run time is outside what it can see.
+through `bash`/`sh` (but not `bash -c PATH`, which executes it) or sourced
+with `source`/`.` does not. Comment lines are not commands. The sources are
+the workflows, the Justfile, every script under scripts/ and the git hooks in
+scripts/hooks/ (core.hooksPath). The oracle reads only literal paths in those
+sources: a path assembled at run time, or one a Python script runs, is
+outside what it can see.
 """
 
 import os
@@ -17,10 +21,16 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-SOURCES = [".github/workflows/*.yml", "Justfile", ":(glob)scripts/**/*.sh"]
-# A path not preceded by a word, path or variable character, optionally after
-# an interpreter, so `$WORK/scripts/x.sh` and `foo/scripts/x.sh` are not it.
-REFERENCE = re.compile(r"(?<![\w./$-])((?:bash|sh)\s+(?:-[A-Za-z]+\s+)*)?(?:\./)?(scripts/[A-Za-z0-9_./-]+\.sh)\b")
+SOURCES = [".github/workflows/*.yml", "Justfile", ":(glob)scripts/**/*.sh", "scripts/hooks/*"]
+# A path not preceded by a word, path or variable character, so
+# `$WORK/scripts/x.sh` and `foo/scripts/x.sh` are not it, optionally after an
+# interpreter and its options other than -c, or after `source` or `.`.
+REFERENCE = re.compile(
+    r"(?<![\w./$-])("
+    r"(?:bash|sh)\s+(?:-(?![A-Za-z]*c)[A-Za-z]+\s+|-o\s+\w+\s+|--[a-z][a-z-]*\s+)*"
+    r"|(?<![\w./-])(?:source|\.)\s+"
+    r")?(?:\./)?(scripts/[A-Za-z0-9_./-]+\.sh)\b"
+)
 SAFE = re.compile(r"scripts/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.sh")
 
 
@@ -117,6 +127,23 @@ class Fixtures(unittest.TestCase):
             {"scripts/ci/b.sh": 0o644},
         )
         self.assertEqual(refusals(root), ([], 3))
+
+    def test_interpreter_options(self):
+        root = self.repo(
+            {
+                "w": "run: bash -c scripts/ci/a.sh\nrun: sh -ec scripts/ci/b.sh\nrun: bash -o pipefail scripts/ci/c.sh\nrun: . scripts/ci/d.sh && source scripts/ci/e.sh\n",
+                **{f"scripts/ci/{n}.sh": "" for n in "abcde"},
+            },
+            {f"scripts/ci/{n}.sh": 0o644 for n in "abcde"},
+        )
+        out, judged = refusals(root)
+        self.assertEqual(judged, 2)
+        self.assertEqual([line.split(":")[0] for line in out], ["scripts/ci/a.sh", "scripts/ci/a.sh", "scripts/ci/b.sh", "scripts/ci/b.sh"])
+
+    def test_git_hook_is_a_source(self):
+        root = self.repo({"scripts/hooks/pre-push": "scripts/mir/gate.sh\n", "scripts/mir/gate.sh": ""}, {"scripts/mir/gate.sh": 0o644})
+        out, _ = refusals(root)
+        self.assertEqual(out[0], "scripts/mir/gate.sh: tracked as 100644, not 100755 (in scripts/hooks/pre-push)")
 
     def test_comment_is_not_a_command(self):
         root = self.repo({"w": "# (scripts/ci/a.sh)\nrun: scripts/ci/b.sh\n", "scripts/ci/a.sh": "", "scripts/ci/b.sh": ""}, {"scripts/ci/a.sh": 0o644})
