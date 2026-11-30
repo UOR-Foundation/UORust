@@ -597,7 +597,9 @@ jobs:
         run: |
           printf '%s' "$CRATES" >"$RUNNER_TEMP/plan.json"
           mkdir -p target/artifacts
-          for name in $(python3 -I -c 'import json, sys; print(" ".join(c["name"] for c in json.load(open(sys.argv[1]))))' "$RUNNER_TEMP/plan.json"); do
+          names=$(python3 -I scripts/ci/admit_crates.py names "$RUNNER_TEMP/plan.json")
+          set -f
+          for name in $names; do
             dir="target/artifacts/crate-register-$name"
             if ! gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "crate-register-$name" --dir "$dir" 2>"$RUNNER_TEMP/download.err"; then
               rm -rf "$dir"

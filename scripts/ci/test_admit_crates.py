@@ -214,6 +214,14 @@ class Admission(unittest.TestCase):
         self.assertEqual(rows["serde"]["status"], "admitted", rows["serde"])
         self.assertIn("serde/core#1.toml", self.landed())
 
+    def test_file_names_follow_the_producer(self):
+        """A module file is a module's name as `dump_module` takes it: a
+        lowercase or `_` start, then identifier characters or `#`."""
+        for name in ("crate.toml", "frontier.toml", "core#1.toml", "_#1.toml", "fooBar.toml", "m\u00e9tier.toml"):
+            self.assertTrue(admit_crates.FILE.fullmatch(name), name)
+        for name in ("Foo.toml", "1x.toml", "#1.toml", "{impl#3}.toml", "a.b.toml", "a-b.toml", "a b.toml", "x.txt", ".toml"):
+            self.assertFalse(admit_crates.FILE.fullmatch(name), name)
+
     def test_one_crates_failure_is_its_own(self):
         """Data that makes the parser raise more than a TOML error (here a
         recursion) refuses that artifact alone; the next crate still lands."""
@@ -272,6 +280,43 @@ class Admission(unittest.TestCase):
         self.assertFalse([line for line in out.splitlines() if not line.startswith("admit: ")], out)
         self.assertNotIn("::error::", out)
 
+    def test_names_for_the_shell_loop(self):
+        plan = self.tmp / "plan.json"
+        plan.write_text(json.dumps(self.crates))
+        run = lambda: subprocess.run([sys.executable, "-I", str(SOURCE), "names", str(plan)], capture_output=True, text=True)
+        self.assertEqual(run().stdout.split(), ["serde", "rand"])
+        for bad in ([{"name": "*", "version": "1"}], [{"name": "a b", "version": "1"}], [{"name": "../x", "version": "1"}]):
+            plan.write_text(json.dumps(bad))
+            result = run()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+
+    def test_partial_output_is_removed(self):
+        self.shard("serde", "1.0.0")
+        (self.out / "serde").mkdir(parents=True)
+        (self.out / "serde" / "lib.toml").write_text("stale = 1\n")
+        rows, _ = self.run_admit(self.crates[:1])
+        self.assertEqual(rows["serde"]["status"], "refused")
+        self.assertEqual(self.landed(), [], "a refused crate's partial output stayed")
+
+    def test_total_bytes_are_bounded(self):
+        self.shard("serde", "1.0.0", register={"frontier.toml": frontier("serde", "1.0.0"), "a.toml": "#" * 600, "b.toml": "#" * 600})
+        limit = admit_crates.MAX_ARTIFACT
+        admit_crates.MAX_ARTIFACT = 1000
+        try:
+            rows, _ = self.run_admit(self.crates[:1])
+        finally:
+            admit_crates.MAX_ARTIFACT = limit
+        self.assert_refused(rows, "serde", "bytes")
+
+    def test_invalid_receipts_are_refusals(self):
+        for text in ("{not json", json.dumps({"schema": "other/1", "crates": []})):
+            with self.subTest(text):
+                self.receipt.write_text(text)
+                status, out = self.verdict()
+                self.assertEqual(status, 1)
+                self.assertEqual(json.loads(out)["code"], "CI_ARTIFACT_REFUSED")
+
     def test_malformed_plan(self):
         for crates in ([{"name": "../x", "version": "1"}], [{"name": "a", "version": "1"}, {"name": "a", "version": "2"}], {"name": "a"}):
             with self.subTest(crates):
@@ -300,7 +345,8 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("merge-multiple", merge)
         fetch = merge.index('gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "crate-register-$name" --dir "$dir"')
         self.assertIn('dir="target/artifacts/crate-register-$name"', merge)
-        self.assertIn("no artifact matches any of the names or patterns provided", merge)
+        self.assertIn("no artifact matches any of the names or patterns provided|no valid artifacts found to download' \"$RUNNER_TEMP/download.err\"; then\n                cat \"$RUNNER_TEMP/download.err\" >&2\n                exit 1\n              fi", merge)
+        self.assertIn('names=$(python3 -I scripts/ci/admit_crates.py names "$RUNNER_TEMP/plan.json")\n          set -f\n          for name in $names; do', merge)
         admit = merge.index("scripts/ci/admit_crates.py admit \"$RUNNER_TEMP/plan.json\" target/artifacts target/registers target/admission.json")
         replace = merge.index("- name: Replace each lifted crate's register")
         push = merge.index("scripts/ci/push.sh \"Regenerate the crates' registers\"")

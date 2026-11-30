@@ -21,3 +21,9 @@ Feature: ci
     Given the fixture CI-03 needs
     When the suite exercises CI-03
     Then Crate shard artifacts enter the crates merge only for the planned crate each artifact's name designates, as that crate's flat register files written by uorust crate at the planned version and its own attempt; an unplanned, traversing, linked, nonregular, oversize or mislabeled artifact is refused with modeled CI_ARTIFACT_REFUSED after the admitted crates land, and every admitted byte is recorded with its SHA-256 in a receipt
+
+  @CI-04 @build
+  Scenario: Automated producer outputs are delivered only as one bot pull request per producer, never merged by the adapter: a credential-free manifest binds one deterministic commit to its base, producer and run, the trusted delivery job refuses with modeled DELIVERY_REFUSED any path outside the producer's model/delivery.toml writes or under its forbidden paths, any link, executable, tampered or non-canonical manifest, bundle or source mismatch, supersedes a stale base, suppresses a duplicate, refuses a second open pull request, fails a race on its delivery branch with DELIVERY_RACED, and stops at a fixed point of its own merged delivery
+    Given the fixture CI-04 needs
+    When the suite exercises CI-04
+    Then Automated producer outputs are delivered only as one bot pull request per producer, never merged by the adapter: a credential-free manifest binds one deterministic commit to its base, producer and run, the trusted delivery job refuses with modeled DELIVERY_REFUSED any path outside the producer's model/delivery.toml writes or under its forbidden paths, any link, executable, tampered or non-canonical manifest, bundle or source mismatch, supersedes a stale base, suppresses a duplicate, refuses a second open pull request, fails a race on its delivery branch with DELIVERY_RACED, and stops at a fixed point of its own merged delivery

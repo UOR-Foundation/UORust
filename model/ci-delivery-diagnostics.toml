@@ -1,0 +1,11 @@
+schema = "uor/ci-delivery-diagnostics/1"
+
+[[refusal]]
+code = "DELIVERY_REFUSED"
+kind = "unverified-evidence"
+message = "A producer's delivery was refused: its manifest, bundle, source binding or changed paths are not what its producer may deliver from this base"
+
+[[refusal]]
+code = "DELIVERY_RACED"
+kind = "failed-acceptance"
+message = "Another delivery moved the producer's delivery branch first; nothing of this one landed, and the next run delivers on the current state"

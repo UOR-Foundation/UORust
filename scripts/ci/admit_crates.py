@@ -44,10 +44,11 @@ import tomllib
 SCHEMA = "uor/crate-admission-receipt/1"
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 VERSION = re.compile(r"[0-9A-Za-z.+-]{1,64}")
-# The module files `uorust crate` writes: lowercase, digits, `_`, `.` and the
-# `#` that numbers a module path's repeats (`core#1.toml`), as every register
-# on main holds.
-FILE = re.compile(r"[a-z0-9_#][a-z0-9_#.]{0,127}\.toml")
+# The module files `uorust crate` writes: a module's name, which starts as
+# `dump_module` (crates/uorust/src/registry.rs) requires, lowercase or `_`,
+# then identifier characters and the `#` that numbers a repeated path
+# (`core#1.toml`), as every register on main holds.
+FILE = re.compile(r"[a-z_][\w#]{0,127}\.toml")
 SECONDS = re.compile(rb"[0-9]{1,5}\n?")
 # An attempt is the shard's own runner time, which its job's timeout bounds
 # (crates.yml `shard`, 90 minutes); none takes no time, as its checkout counts.
@@ -245,7 +246,11 @@ def verdict(receipt_path):
 
 if __name__ == "__main__":
     command = sys.argv[1] if len(sys.argv) > 1 else ""
-    if command == "admit" and len(sys.argv) == 6:
+    # The planned names, one per line, only once the whole plan is well formed:
+    # the merge's shell loop reads them, so a malformed name never reaches it.
+    if command == "names" and len(sys.argv) == 3:
+        print("\n".join(name for name, _ in plan(sys.argv[2])))
+    elif command == "admit" and len(sys.argv) == 6:
         admit(*sys.argv[2:])
     elif command == "verdict" and len(sys.argv) == 3:
         sys.exit(verdict(sys.argv[2]))

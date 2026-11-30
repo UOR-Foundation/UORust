@@ -1,12 +1,28 @@
 # C4: protected PR delivery for automated writers (plan)
 
-Status: **plan only.**
+Status: **candidate adapter implemented; delivery not activated.**
 
-- Nothing here is implemented or authorized.
-- #47 (the route for automated writes to `main`) has no owner decision. This
-  plan is one candidate for it, not a decision.
-- No repository setting, App, secret, environment or workflow is created or
-  changed by writing it down.
+- Planning and candidate development are recorded as authorized by the
+  administrator on #47 (issuecomment-7267474236). That record grants no
+  credentials, bypass, ruleset change, release authority or lock exception.
+  #47's route decision stays with the owner.
+- Implemented and qualified offline:
+  - `scripts/ci/deliver.py`, with commands manifest, verify, plan, deliver
+    and fixed-point;
+  - its canonical policy, `model/delivery.toml`;
+  - the modeled `DELIVERY_REFUSED` and `DELIVERY_RACED`
+    (`model/ci-delivery-diagnostics.toml`);
+  - hermetic suite `scripts/ci/test_deliver.py`, run by `ci_ci_04`.
+- **The adapter never merges.** It opens or updates one pull request per
+  producer, which then needs exact-head acceptance and the repository's human
+  review. The auto-merge path in step 4 below is therefore not part of the
+  candidate. It would need a separately approved admission policy.
+- **Not yet done:** the workflows are not changed to call the adapter. Each
+  producer's delivery job needs the App credential, which does not exist.
+  Adding it now would make every run of those workflows fail. The rollout
+  steps below add it producer by producer, once the administrative
+  configuration listed at the end exists.
+- The producer inventory is in `c4-producer-inventory.md`.
 
 Baseline: `main` at `8ac55497d2523861ad159c8bdbb2c07b7cb211c0`, after C3. The
 writer inventory and recursion graph cited below were taken there.
@@ -201,6 +217,25 @@ Each step is its own pull request, qualified the way C3 was:
   stopped, and the explicit dispatches.
 - Net cost depends on delivery frequency and must be measured on the pilot
   writer before the next writer joins.
+
+## Minimum administrative configuration to activate delivery
+
+1. **Create the GitHub App.** Install it on `UOR-Foundation/UORust` only.
+   Repository permissions are `contents: write`, `pull_requests: write` and
+   `metadata: read`; no `workflows`, administration or organization
+   permissions.
+2. **Create the `delivery` environment.**
+   - Its deployment branch policy is `main` only.
+   - It holds the App ID (a variable) and the private key (a secret).
+   - Nothing else holds the key.
+3. **Leave the ruleset as it is.** Add no bypass actor; the App merges
+   nothing.
+4. **Optional:** add `acceptance / ubuntu-24.04` and
+   `acceptance / ubuntu-24.04-arm` as required checks. That changes nothing
+   for delivery, which waits for human review either way, but it makes the
+   ruleset enforce exact-head acceptance that today is only convention.
+5. **Approve each producer's workflow change** as its own pull request, in
+   the rollout order above.
 
 ## Owner decisions this plan needs
 

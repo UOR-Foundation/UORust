@@ -1,0 +1,77 @@
+# The paths each automated producer may deliver through a bot pull request
+# (C4, #47; scripts/ci/deliver.py, CI-04). A path ending in `/` admits the
+# files under it; any other path admits exactly that file. `forbidden` wins
+# over every producer: a delivery touching one of those paths is refused
+# whatever its producer declares. A producer with no `writes` delivers
+# nothing: its outputs are not yet narrow enough to admit, or the authority
+# for its kind of write (#48: releases) is not established; `reason` says
+# which. The paths come from each writer's own pathspec (the second argument
+# of scripts/ci/push.sh, or what upstream.py and release.yml commit); where
+# the factory graph declares an obligation's `writes`
+# (prism-factory/graph.toml), the two are the same.
+schema = "uor/delivery-policy/1"
+
+forbidden = [
+  ".github/",
+  ".devcontainer/",
+  ".qortara/",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "GOVERNANCE.md",
+  "MAINTAINERS.md",
+  "SECURITY.md",
+  "VERIFICATION.md",
+  "prismpm.lock",
+  "template-contract.json",
+  "template.lock",
+  "model/delivery.toml",
+  "scripts/ci/",
+]
+
+[[producer]]
+id = "generate"
+workflow = ".github/workflows/generate.yml"
+writes = []
+reason = "generate commits whole directories (app, model, brand, crates, xtask; generate.yml WRITTEN) after `just generate`, whose cargo fmt can touch hand-written source; it is admitted once each of its writers declares the exact files it writes"
+
+[[producer]]
+id = "core"
+workflow = ".github/workflows/core.yml"
+writes = ["crates/uorust/core/", "crates/uorust/ledger/"]
+
+[[producer]]
+id = "std"
+workflow = ".github/workflows/std.yml"
+writes = ["crates/uorust/std/", "crates/uorust/ledger/"]
+
+[[producer]]
+id = "crates"
+workflow = ".github/workflows/crates.yml"
+writes = ["crates/uorust/crates/", "crates/uorust/ledger/"]
+
+[[producer]]
+id = "certified"
+workflow = ".github/workflows/certified.yml"
+writes = ["crates/certified/", "crates/uorust/src/certified.rs"]
+
+[[producer]]
+id = "release-bump"
+workflow = ".github/workflows/release-bump.yml"
+writes = []
+reason = "a version bump is a release action, whose authority is #48's open decision"
+
+[[producer]]
+id = "translator-pin"
+workflow = ".github/workflows/translator-pin.yml"
+writes = ["TRANSLATOR_REV"]
+
+[[producer]]
+id = "upstream-frame"
+workflow = ".github/workflows/upstream.yml"
+writes = ["frame.lock", "upstream.toml", "lighthouserc.json", "bootstrap/", "site/"]
+
+[[producer]]
+id = "release-formula"
+workflow = ".github/workflows/release.yml"
+writes = []
+reason = "the Homebrew formula follows a published release, whose authority is #48's open decision"

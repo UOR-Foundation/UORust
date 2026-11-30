@@ -189,7 +189,8 @@ impl Kind {
 /// `test_pr_stage.py`'s nested check, and `test_pages_identity.py` through
 /// its own `complete_result`, which PG-01 runs, as `test_obligation_plan.py`
 /// does under CI-02.
-const ELSEWHERE: [(&str, &str); 5] = [
+const ELSEWHERE: [(&str, &str); 6] = [
+    ("scripts/ci/test_deliver.py", "run by CI-04 (ci_ci_04)"),
     ("scripts/ci/test_admit_crates.py", "run by CI-03 (ci_ci_03)"),
     ("scripts/ci/test_pr_stage.py", "run by CI-01 above"),
     (
@@ -459,6 +460,25 @@ fn ci_ci_03() {
         .current_dir(root())
         .output()
         .expect("CI-03 fixture suite is executable");
+    let (out, err) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    if let Err(why) = verdict(Kind::Python, output.status.success(), &out, &err) {
+        panic!("{suite}: {why}\nstdout:\n{out}\nstderr:\n{err}");
+    }
+}
+
+/// `CI-04`: the delivery adapter (scripts/ci/deliver.py) against a bare
+/// remote and a stateful fake `gh`, judged by `verdict` as CI-03's is.
+#[test]
+fn ci_ci_04() {
+    let suite = "scripts/ci/test_deliver.py";
+    let output = Command::new("python3")
+        .args(["-I", suite])
+        .current_dir(root())
+        .output()
+        .expect("CI-04 fixture suite is executable");
     let (out, err) = (
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),

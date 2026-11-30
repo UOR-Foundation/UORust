@@ -937,6 +937,21 @@ Each is fixed and has a plant below.
 | Unplanned artifacts ignored | `test_admit_crates.py` | `ERROR: test_unplanned_artifact` | `OK` |
 | Verdict always passes | `test_admit_crates.py` | 10 failures | `OK` |
 | Another crate's entries admitted, run through the Rust binding | `ci_ci_03` | `scripts/ci/test_admit_crates.py: the suite exited non-zero` | passes |
+| Re-review: partial output of a refused crate kept | `test_admit_crates.py` | `FAIL: test_partial_output_is_removed` | `OK` |
+| Re-review: total byte cap dropped | `test_admit_crates.py` | `FAIL: test_total_bytes_are_bounded` | `OK` |
+| Re-review: verdict catches only `OSError` | `test_admit_crates.py` | `ERROR: test_invalid_receipts_are_refusals` | `OK` |
+| Re-review: fetch step swallows a download error (`exit 1` → `true`) | `test_admit_crates.py` | `FAIL: test_merge_job` | `OK` |
+| Re-review: shell loop reads unvalidated plan names | `test_admit_crates.py` | `FAIL: test_merge_job` | `OK` |
+| Re-review: file names may start uppercase or with a digit | `test_admit_crates.py` | `FAIL: test_file_names_follow_the_producer` | `OK` |
+
+The re-review of `5d29c6c` found every earlier finding resolved. It found
+these follow-ups, all fixed:
+
+- the fetch loop now reads its names from `admit_crates.py names`, which
+  validates the whole plan, with globbing off;
+- the file-name rule now mirrors `dump_module`, accepting `fooBar.toml` and
+  Unicode identifiers but refusing `Foo.toml`, `1x.toml`, `{impl#3}.toml`;
+- the error branches it found untested are now tested.
 
 **What this is not.** Admission is containment, not cryptographic producer
 attestation.
@@ -949,6 +964,9 @@ attestation.
   before `x`'s own shard does, which admission cannot tell apart. Telling a
   job's output apart from a compromised neighbour's needs the untrusted build
   isolated from the runner's credentials, which is a separate change.
+- A crafted archive (a duplicate entry, a corrupt zip) that only a stolen
+  runtime token could upload makes gh fail without "no artifact", which stops
+  the merge for every crate: fail-closed, visibly, rather than admitting.
 - The download has no size cap of its own. An oversized artifact can exhaust
   the merge runner's disk, failing that run visibly, before admission reads
   anything.
@@ -958,3 +976,92 @@ attestation.
 - Not yet verified on GitHub: that `gh run download` lists a running run's
   artifacts. The first crates run on `main` after merge must admit every
   shard that built, or a red fetch step shows it does not.
+
+## Automated producers delivered only as bot pull requests (CI-04, C4, #47)
+
+**Status.** This is a candidate adapter; delivery is not activated. The
+administrator's planning record on #47 (issuecomment-7267474236) authorizes
+design and candidate development only. No App, credential, environment,
+ruleset or workflow is created or changed. The plan, with its minimum
+activation configuration, is `docs/plans/c4-protected-delivery.md`, and the
+nine producers are in `docs/plans/c4-producer-inventory.md`.
+
+**`scripts/ci/deliver.py`** splits each producer in two.
+
+- **`manifest`** runs in the producer's credential-free job. It commits the
+  checkout's changes as one deterministic commit on the base: the bot's
+  identity, the base's date, and `Delivered-by` and `Delivered-from` trailers.
+  It writes a bundle of that commit and a canonical manifest: producer, base,
+  commit, tree, key = SHA-256 of producer, base and tree, the source run, and
+  every changed path with its status, mode and blob.
+- **`verify`** runs in the delivery job, on the trusted checkout of the base.
+  It refuses, with the modeled `DELIVERY_REFUSED`
+  (`model/ci-delivery-diagnostics.toml`):
+  - a manifest that is not exactly the schema, or not in canonical form;
+  - a producer, base, repository or run that is not the job's own;
+  - a checkout that is not the base;
+  - a key that is not its producer, base and tree;
+  - a bundle that is not exactly the manifest's one commit, child of the base,
+    with its tree and every changed path, status, mode and blob;
+  - an empty claim that changes something;
+  - a path outside the producer's `writes` in `model/delivery.toml`;
+  - a path under `forbidden`: `.github/`, every `template.lock` policy file,
+    governance, `.qortara/`, the policy itself and `scripts/ci/`;
+  - an unsafe path, a link, a submodule or an executable;
+  - a producer whose `writes` are empty: generate (not yet narrowed),
+    release-bump and the release formula (#48).
+- **`plan`** decides from the remote alone:
+  - unchanged;
+  - superseded, when main is no longer the base;
+  - duplicate, when the open pull request already holds this commit and key;
+  - update or open;
+  - refused, when the branch has more than one open pull request.
+- **`deliver`** pushes to `delivery/<producer>` with a lease on the tip it
+  observed, so a racing delivery fails with `DELIVERY_RACED` and nothing of it
+  lands. It then opens or edits the one pull request. **It never merges.**
+- **`fixed-point`** exits 0 when main's head merged the producer's own
+  delivery, so that merge does not start its writers again.
+
+**Tests.** `scripts/ci/test_deliver.py` (18 tests, run by `ci_ci_04` and
+judged by `verdict`) drives the real command line between separate compute
+and trusted clones. It uses a bare remote, its GitHub URL rewritten, and a
+stateful fake `gh`; nothing reaches the network. Its policy tests hold
+`model/delivery.toml` to:
+
+- the nine producers;
+- the factory graph's `certified` writes;
+- the crates, core, std and translator-pin pathspecs in their workflows and
+  scripts;
+- every `template.lock` policy path being forbidden.
+
+| Plant in `deliver.py` | Result with the plant | Restored |
+| --- | --- | --- |
+| Forbidden paths unchecked | `FAIL: test_forbidden_path_wins_over_writes` | `OK` |
+| Producer `writes` unchecked | `FAIL: test_links_executables_and_deletions_outside_writes [deletion]` | `OK` |
+| File mode unchecked | `FAIL: test_links_executables_and_deletions_outside_writes [link]` | `OK` |
+| Base not bound | `FAIL: test_source_binding` | `OK` |
+| Run not bound | `FAIL: test_source_binding` | `OK` |
+| Trusted checkout not required to be the base | `FAIL: test_trusted_checkout_must_be_the_base` | `OK` |
+| Parent chain unchecked | `FAIL: test_tampered_manifest_and_bundle [two commits]` | `OK` |
+| Changes not compared with the commit | `FAIL: test_tampered_manifest_and_bundle [blob]` | `OK` |
+| Canonical form unchecked | `FAIL: test_tampered_manifest_and_bundle [not canonical]` | `OK` |
+| Key unchecked | `FAIL: test_tampered_manifest_and_bundle [tree]` | `OK` |
+| Empty claim unchecked | `FAIL: test_tampered_manifest_and_bundle [claims nothing changed]` | `OK` |
+| Stale base not superseded | `FAIL: test_stale_source_is_superseded` | `OK` |
+| Duplicate not suppressed | `FAIL: test_duplicate_is_suppressed_and_new_outputs_update` | `OK` |
+| Several open pull requests allowed | `FAIL: test_two_open_pull_requests_are_refused` | `OK` |
+| `--force` instead of the observed lease | `FAIL: test_race_on_the_delivery_branch` | `OK` |
+| Fixed point taken from any delivery | `FAIL: test_fixed_point` | `OK` |
+| A producer without `writes` admitted | `FAIL: test_producer_without_writes_delivers_nothing` | `OK` |
+| Adapter calls `gh pr merge --auto` | `FAIL: test_opens_one_pull_request_and_never_merges` | `OK` |
+| Forbidden paths unchecked, run through the Rust binding | `ci_ci_04`: `scripts/ci/test_deliver.py: the suite exited non-zero` | passes |
+
+**Not established.**
+
+- The App, its token and its permissions, and GitHub's refusal of a
+  `.github/workflows/` change from a token without `workflows`, which is the
+  platform floor beneath the policy.
+- The producers' workflow wiring.
+- Anything on GitHub: all of it waits on the activation configuration in the
+  plan.
+- The fake `gh` models only `pr list`, `pr create` and `pr edit`.
