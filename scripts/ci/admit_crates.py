@@ -31,10 +31,12 @@ one run's artifacts tells two of its jobs apart. What it removes is the reach
 of one shard into the registers and plan of any other crate.
 """
 
+import contextlib
 import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import sys
 import tomllib
@@ -42,8 +44,14 @@ import tomllib
 SCHEMA = "uor/crate-admission-receipt/1"
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 VERSION = re.compile(r"[0-9A-Za-z.+-]{1,64}")
-FILE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}\.toml")
-SECONDS = re.compile(rb"[0-9]{1,7}\n?")
+# The module files `uorust crate` writes: lowercase, digits, `_`, `.` and the
+# `#` that numbers a module path's repeats (`core#1.toml`), as every register
+# on main holds.
+FILE = re.compile(r"[a-z0-9_#][a-z0-9_#.]{0,127}\.toml")
+SECONDS = re.compile(rb"[0-9]{1,5}\n?")
+# An attempt is the shard's own runner time, which its job's timeout bounds
+# (crates.yml `shard`, 90 minutes); none takes no time, as its checkout counts.
+MAX_SECONDS = 90 * 60
 MAX_FILE = 16 * 1024 * 1024
 MAX_ARTIFACT = 64 * 1024 * 1024
 MAX_FILES = 4096
@@ -111,8 +119,8 @@ def inspect(root, name, version):
             if not stat.S_ISREG(info.st_mode):
                 raise Refused(f"{spec}: the attempt is not a regular file")
             data = read(path, 16)
-            if not SECONDS.fullmatch(data):
-                raise Refused(f"{spec}: the attempt does not hold whole seconds")
+            if not SECONDS.fullmatch(data) or not 0 < int(data) <= MAX_SECONDS:
+                raise Refused(f"{spec}: the attempt does not hold whole seconds in 1..{MAX_SECONDS}")
             files.append((spec, data))
         elif entry == name:
             if not stat.S_ISDIR(info.st_mode):
@@ -122,13 +130,13 @@ def inspect(root, name, version):
                     raise Refused(f"{name}/{leaf}: not a regular file")
                 if not FILE.fullmatch(leaf):
                     raise Refused(f"{name}/{leaf}: not a register file name")
-                data = read(os.path.join(path, leaf), MAX_FILE)
+                if len(files) >= MAX_FILES:
+                    raise Refused(f"{name}: over {MAX_FILES} files")
+                data = read(os.path.join(path, leaf), min(MAX_FILE, MAX_ARTIFACT - total))
                 total += len(data)
                 files.append((f"{name}/{leaf}", data))
         else:
             raise Refused(f"{entry}: not {spec}'s register or attempt")
-        if len(files) > MAX_FILES or total > MAX_ARTIFACT:
-            raise Refused(f"over {MAX_FILES} files or {MAX_ARTIFACT} bytes")
     held = {path for path, _ in files}
     if spec not in held:
         raise Refused(f"{spec}: no attempt")
@@ -143,7 +151,7 @@ def inspect(root, name, version):
             if path.endswith(".toml"):
                 try:
                     tomllib.loads(data.decode("utf-8"))
-                except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+                except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError) as error:
                     raise Refused(f"{path}: not TOML ({error.__class__.__name__})") from None
     return files
 
@@ -166,14 +174,21 @@ def admit(plan_path, artifacts, out, receipt_path):
         else:
             try:
                 files = inspect(os.path.join(artifacts, artifact), name, version)
-            except Refused as why:
-                row.update(status="refused", reason=str(why))
-            else:
                 for path, data in files:
                     target = os.path.join(out, path)
                     os.makedirs(os.path.dirname(target), exist_ok=True)
                     with open(target, "xb") as handle:
                         handle.write(data)
+            # Anything one artifact makes go wrong refuses that artifact
+            # alone: its own data can raise more than Refused (a recursion,
+            # an exhausted memory, a vanished file), and no crate's admission
+            # may depend on another's.
+            except Exception as why:
+                row.update(status="refused", reason=str(why) if isinstance(why, Refused) else f"{why.__class__.__name__}: {why}")
+                shutil.rmtree(os.path.join(out, name), ignore_errors=True)
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(os.path.join(out, f"{name}@{version}"))
+            else:
                 listed = [{"path": path, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()} for path, data in files]
                 manifest = "".join(f"{f['sha256']} {f['bytes']} {f['path']}\n" for f in listed)
                 row.update(status="admitted", files=listed, manifest=hashlib.sha256(manifest.encode()).hexdigest())
@@ -192,9 +207,15 @@ def admit(plan_path, artifacts, out, receipt_path):
     print(f"admit: {counts['admitted']} admitted, {counts['refused']} refused, {counts['absent']} absent")
     for row in rows:
         if row["status"] == "refused":
-            print(f"admit: refused {row['artifact']}: {row['reason']}")
+            print(f"admit: refused {quote(row['artifact'])}: {quote(row['reason'])}")
         elif row["status"] == "admitted":
             print(f"admit: admitted {row['name']}@{row['version']}: {len(row['files'])} files, manifest {row['manifest']}")
+
+
+def quote(text):
+    """TEXT on one printable ASCII line: a name from an artifact can hold a
+    newline, and a line it started with `::` would be a workflow command."""
+    return text.encode("unicode_escape").decode("ascii").replace("::", ":\\:")
 
 
 def refusal():
@@ -204,11 +225,16 @@ def refusal():
 
 
 def verdict(receipt_path):
-    with open(receipt_path, encoding="utf-8") as handle:
-        receipt = json.load(handle)
-    if receipt.get("schema") != SCHEMA:
-        raise SystemExit(f"admit: {receipt_path} is not a {SCHEMA}")
-    refused = [row for row in receipt["crates"] if row["status"] == "refused"]
+    try:
+        with open(receipt_path, encoding="utf-8") as handle:
+            receipt = json.load(handle)
+        if receipt.get("schema") != SCHEMA:
+            raise ValueError(f"not a {SCHEMA}")
+        refused = [row for row in receipt["crates"] if row["status"] == "refused"]
+    # No receipt, or not this one: admission did not finish, so nothing it
+    # would have refused can be said admitted.
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        refused = [{"artifact": receipt_path, "reason": f"no admission receipt ({error.__class__.__name__})"}]
     if refused:
         row = refusal()
         print(json.dumps({"code": row["code"], "kind": row["kind"], "message": row["message"],

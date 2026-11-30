@@ -206,6 +206,72 @@ class Admission(unittest.TestCase):
         finally:
             signal.signal(signal.SIGALRM, previous)
 
+    def test_real_module_file_names(self):
+        """`uorust crate` numbers a repeated module path with `#` (sha2's
+        `core#1.toml`, js-sys's `_#1.toml`)."""
+        self.shard("serde", "1.0.0", register={"frontier.toml": frontier("serde", "1.0.0"), "core#1.toml": "a = 1\n", "_#1.toml": "b = 2\n"})
+        rows, _ = self.run_admit(self.crates[:1])
+        self.assertEqual(rows["serde"]["status"], "admitted", rows["serde"])
+        self.assertIn("serde/core#1.toml", self.landed())
+
+    def test_one_crates_failure_is_its_own(self):
+        """Data that makes the parser raise more than a TOML error (here a
+        recursion) refuses that artifact alone; the next crate still lands."""
+        self.shard("serde", "1.0.0", register={"frontier.toml": frontier("serde", "1.0.0"), "deep.toml": "a = " + "[" * 200000})
+        self.shard("rand", "0.9.1")
+        rows, _ = self.run_admit()
+        self.assert_refused(rows, "serde", "deep.toml")
+        self.assertEqual(rows["rand"]["status"], "admitted")
+        self.assertIn("rand/frontier.toml", self.landed())
+
+    def test_attempt_seconds_are_bounded_by_the_shard_timeout(self):
+        text = (ROOT / ".github/workflows/crates.yml").read_text()
+        shard = text[text.index("\n  shard:\n"):text.index("\n  merge:\n")]
+        self.assertEqual(admit_crates.MAX_SECONDS, int(re.search(r"timeout-minutes: (\d+)", shard).group(1)) * 60)
+        for seconds, admitted in ((b"0", False), (b"1", True), (str(admit_crates.MAX_SECONDS).encode(), True),
+                                  (str(admit_crates.MAX_SECONDS + 1).encode(), False), (b"9999999", False)):
+            with self.subTest(seconds):
+                self.setUp()
+                self.shard("serde", "1.0.0", seconds=seconds)
+                rows, _ = self.run_admit(self.crates[:1])
+                self.assertEqual(rows["serde"]["status"] == "admitted", admitted, rows["serde"])
+
+    def test_file_count_is_bounded_while_reading(self):
+        self.shard("serde", "1.0.0", register={"frontier.toml": frontier("serde", "1.0.0"), **{f"m{i}.toml": "" for i in range(5)}})
+        limit = admit_crates.MAX_FILES
+        admit_crates.MAX_FILES = 3
+        try:
+            rows, _ = self.run_admit(self.crates[:1])
+        finally:
+            admit_crates.MAX_FILES = limit
+        self.assert_refused(rows, "serde", "over 3 files")
+
+    def test_output_is_never_overwritten(self):
+        self.shard("serde", "1.0.0")
+        self.run_admit(self.crates[:1])
+        rows, _ = self.run_admit(self.crates[:1])
+        self.assertEqual(rows["serde"]["status"], "refused")
+        self.assertIn("FileExistsError", rows["serde"]["reason"])
+
+    def test_artifact_that_is_not_a_directory(self):
+        (self.artifacts / "crate-register-serde").write_text("x")
+        rows, _ = self.run_admit(self.crates[:1])
+        self.assert_refused(rows, "serde", "the artifact is not a directory")
+
+    def test_no_receipt_is_a_refusal(self):
+        with redirect_stdout(io.StringIO()) as printed:
+            status = admit_crates.verdict(str(self.tmp / "missing.json"))
+        self.assertEqual(status, 1)
+        self.assertEqual(json.loads(printed.getvalue())["code"], "CI_ARTIFACT_REFUSED")
+
+    def test_printed_reasons_cannot_start_a_workflow_command(self):
+        root = self.shard("serde", "1.0.0")
+        (root / "serde" / "x\n::error::forged.toml").write_text("")
+        rows, out = self.run_admit(self.crates[:1])
+        self.assertEqual(rows["serde"]["status"], "refused")
+        self.assertFalse([line for line in out.splitlines() if not line.startswith("admit: ")], out)
+        self.assertNotIn("::error::", out)
+
     def test_malformed_plan(self):
         for crates in ([{"name": "../x", "version": "1"}], [{"name": "a", "version": "1"}, {"name": "a", "version": "2"}], {"name": "a"}):
             with self.subTest(crates):
@@ -223,22 +289,28 @@ class Admission(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
-    """The rendered crates workflow runs this gate on separate downloads."""
+    """The rendered crates workflow runs this gate on each planned crate's
+    artifact, fetched by its exact name into its own directory."""
 
     def test_merge_job(self):
         text = (ROOT / ".github/workflows/crates.yml").read_text()
         merge = text[text.index("\n  merge:\n"):]
-        fetch = re.search(r"- name: Fetch every crate's artifact, each into its own directory\n(?:        .*\n)+", merge).group(0)
-        self.assertIn("pattern: crate-register-*", fetch)
-        self.assertIn("path: target/artifacts", fetch)
+        # No pattern download: a lone match would land at the top of the path.
+        self.assertNotIn("crate-register-*", merge)
         self.assertNotIn("merge-multiple", merge)
+        fetch = merge.index('gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "crate-register-$name" --dir "$dir"')
+        self.assertIn('dir="target/artifacts/crate-register-$name"', merge)
+        self.assertIn("no artifact matches any of the names or patterns provided", merge)
         admit = merge.index("scripts/ci/admit_crates.py admit \"$RUNNER_TEMP/plan.json\" target/artifacts target/registers target/admission.json")
         replace = merge.index("- name: Replace each lifted crate's register")
         push = merge.index("scripts/ci/push.sh \"Regenerate the crates' registers\"")
+        keep = merge.index("- name: Keep the admission receipt\n        if: always()\n        continue-on-error: true")
         verdict = merge.index("- name: Refuse the run when an artifact was refused\n        if: always()\n        shell: bash\n        run: python3 -I scripts/ci/admit_crates.py verdict target/admission.json")
+        self.assertLess(fetch, admit)
         self.assertLess(admit, replace)
         self.assertLess(replace, push)
-        self.assertLess(push, verdict)
+        self.assertLess(push, keep)
+        self.assertLess(keep, verdict)
 
 
 if __name__ == "__main__":

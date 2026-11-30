@@ -851,59 +851,110 @@ downloaded every `crate-register-*` artifact with `merge-multiple: true` into
 register directory or `<name>@<version>` attempt, and silently replace that
 crate's register or the seconds that plan its next attempt.
 
-**The change.** The merge (rendered by `scripts/self-model/engine.py`, so
-`crates.yml` is regenerated, not edited) now does three things:
+**Download.** The merge (rendered by `scripts/self-model/engine.py`, so
+`crates.yml` is regenerated, not edited) fetches each planned crate's artifact
+by its exact name, with `gh run download --name crate-register-<name>`, into
+its own directory.
 
-- It downloads each artifact into its own directory.
-- `scripts/ci/admit_crates.py` admits from `crate-register-<name>` only the
-  inventory a planned crate should have, and copies only admitted bytes into
-  the directory the merge reads. That inventory is:
-  - its `<name>@<version>` attempt, holding whole seconds;
-  - flat `<name>/*.toml` files that parse as TOML;
-  - a `frontier.toml` whose first line names `uorust crate <name>@<version>`.
-- Every file is opened without following links and without blocking, and read
-  under a byte cap.
+- It does not use a pattern download. The pinned `actions/download-artifact`
+  (v8, `9000827`, `src/download-artifact.ts`) extracts a lone match straight
+  into its path. There the artifact's contents, not its name, would say which
+  crate it is. The first candidate of this change had exactly that gap,
+  reached on every one-crate run and through a sibling that uploaded nothing.
+- An artifact for no planned crate is never fetched.
+- Only gh's own "no artifact" answers mean absent. Any other download failure
+  stops the merge.
 
-It refuses an artifact for an unplanned crate, any other entry, a link, a
-nested directory, a FIFO or other non-regular file, a mislabeled or malformed
-register, a missing attempt, or anything over the caps.
+**Admission.** `scripts/ci/admit_crates.py` admits from each artifact only the
+inventory a planned crate should have, and copies only admitted bytes into the
+directory the merge reads. That inventory is:
+
+- its `<name>@<version>` attempt: whole seconds in `1..5400`, the shard job's
+  timeout, which the suite reads from the rendered workflow;
+- flat `<name>/*.toml` files with the names `uorust crate` writes
+  (`[a-z0-9_#.]`, as in `core#1.toml`), each parsing as TOML;
+- a `frontier.toml` whose first line names `uorust crate <name>@<version>`.
+
+Every file is opened without following links and without blocking. Files are
+read under a per-file cap, and the file and byte limits are checked while
+reading. Output files are created exclusively.
+
+Anything one artifact makes go wrong, a recursion in its TOML included,
+refuses that artifact alone, and everything it already wrote is removed. All
+734 registers on `main` (`8ac55497`), staged as artifacts, are admitted (734
+admitted, 0 refused), and the admitted bytes equal the registers.
 
 **The receipt.** `target/admission.json` records, for each planned crate,
 `admitted`, `refused` with the reason, or `absent`, beside the run identity.
 For each admitted crate it gives every file's SHA-256 and the crate's manifest
-digest. The manifest digests also go to the step summary.
+digest. Printed reasons are escaped onto one line, so a name in an artifact
+cannot start a workflow command.
 
-**Failure.** After the admitted crates land, `admit_crates.py verdict` ends
-the run red with the modeled `CI_ARTIFACT_REFUSED`
-(`model/ci-artifact-diagnostics.toml`) if anything was refused. An absent
-artifact is not a refusal: a shard that failed before uploading is recorded
-as before.
+**Failure.** The receipt is uploaded after the push, under
+`continue-on-error`, so a failed upload cannot keep admitted crates from
+landing. `admit_crates.py verdict` then ends the run red with the modeled
+`CI_ARTIFACT_REFUSED` (`model/ci-artifact-diagnostics.toml`) if anything was
+refused, or if there is no receipt.
 
-**Tests.** `scripts/ci/test_admit_crates.py` (14 tests) is run by `ci_ci_03`
-and judged by `verdict`. It also checks that the rendered merge job downloads
-separately, admits before it replaces, pushes after, and runs the verdict
-under `if: always()`.
+**Tests.** `scripts/ci/test_admit_crates.py` (22 tests) is run by `ci_ci_03`
+and judged by `verdict`. It also checks that the rendered merge job fetches by
+exact name, admits before it replaces, pushes before it keeps the receipt, and
+runs the verdict last, under `if: always()`.
+
+**Review.** An independent review of the first candidate (`ff37db0`) found the
+pattern-download flattening and the refusal of 14 real registers whose module
+files use `#`; both were blocking. It also found:
+
+- a crash on deeply nested TOML;
+- unbounded attempt seconds, which could steer other crates' plans;
+- a receipt upload that could block the landing;
+- caps applied only after reading;
+- workflow-command injection through printed names.
+
+Each is fixed and has a plant below.
 
 | Plant | Check | Result with the plant | Restored |
 | --- | --- | --- | --- |
-| `merge-multiple: true` restored in the renderer | `test_admit_crates.py` | `FAIL: test_merge_job` | `OK` |
-| Verdict step `if: success()` instead of `always()` | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
-| Another crate's entries admitted (`continue`) | `test_admit_crates.py` | `FAIL: test_one_shard_cannot_write_another_crates_attempt` (2 failures) | `OK` |
+| `merge-multiple: true` (first candidate) | `test_admit_crates.py` | `FAIL: test_merge_job` | `OK` |
+| Pattern download restored beside the exact fetch | `test_admit_crates.py` | `FAIL: test_merge_job` | `OK` |
+| Any download error read as absent | `test_admit_crates.py` | `FAIL: test_merge_job` | `OK` |
+| Receipt upload without `continue-on-error` | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
+| Verdict step `if: success()` | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
+| Another crate's entries admitted (`continue`) | `test_admit_crates.py` | `FAIL: test_one_shard_cannot_write_another_crates_attempt` | `OK` |
 | Producer line unchecked | `test_admit_crates.py` | `FAIL: test_mislabeled_and_malformed [other version]` | `OK` |
-| Non-regular register files admitted | `test_admit_crates.py` | `ERROR: test_links_nested_and_nonregular [link file]` | `OK` |
+| Module names without `#` (first candidate) | `test_admit_crates.py` | `FAIL: test_real_module_file_names` | `OK` |
+| Only `Refused` caught per crate | `test_admit_crates.py` | `ERROR: test_output_is_never_overwritten` (`FileExistsError` escapes) | `OK` |
+| `RecursionError` not refused | `test_admit_crates.py` | `FAIL: test_one_crates_failure_is_its_own` | `OK` |
+| Attempt seconds unbounded | `test_admit_crates.py` | `FAIL: test_attempt_seconds_are_bounded_by_the_shard_timeout` | `OK` |
+| File count unchecked while reading | `test_admit_crates.py` | `FAIL: test_file_count_is_bounded_while_reading` | `OK` |
+| Output overwritten (`wb`) | `test_admit_crates.py` | `FAIL: test_output_is_never_overwritten` | `OK` |
+| Reasons printed raw | `test_admit_crates.py` | `FAIL: test_printed_reasons_cannot_start_a_workflow_command` | `OK` |
+| A missing receipt passes the verdict | `test_admit_crates.py` | `FAIL: test_no_receipt_is_a_refusal` | `OK` |
 | Links followed at open (`O_NOFOLLOW` removed) | `test_admit_crates.py` | `FAIL: test_read_refuses_at_open [link.toml]` | `OK` |
 | Blocking open (`O_NONBLOCK` removed) | `test_admit_crates.py` | `FAIL: test_read_refuses_at_open [pipe.toml]`: `read blocked on a FIFO` | `OK` |
 | `fstat` regular-file check removed | `test_admit_crates.py` | `FAIL: test_read_refuses_at_open [pipe.toml]` | `OK` |
 | Byte cap removed | `test_admit_crates.py` | `FAIL: test_oversize` | `OK` |
 | Unplanned artifacts ignored | `test_admit_crates.py` | `ERROR: test_unplanned_artifact` | `OK` |
-| Verdict always passes | `test_admit_crates.py` | 10 failures, first `test_mislabeled_and_malformed` | `OK` |
+| Verdict always passes | `test_admit_crates.py` | 10 failures | `OK` |
 | Another crate's entries admitted, run through the Rust binding | `ci_ci_03` | `scripts/ci/test_admit_crates.py: the suite exited non-zero` | passes |
 
 **What this is not.** Admission is containment, not cryptographic producer
-attestation. A hostile build can still write any register for its own crate.
-Nothing in one run's artifacts distinguishes two of its jobs: an artifact
-attestation's OIDC identity names the workflow and run, not the matrix job,
-and a shard's runner can reach the Docker socket. Telling a job's output
-apart from a compromised neighbour's would need the untrusted build isolated
-from the runner's credentials, which is a separate change. The live proof is
-the next crates run on `main`, which must admit every shard that built.
+attestation.
+
+- A hostile build can still write any register for its own crate.
+- Nothing in one run's artifacts distinguishes two of its jobs. An artifact
+  attestation's OIDC identity names the workflow and run, not the matrix job.
+- A shard's runner can reach the Docker socket. A shard that took the
+  runner's `ACTIONS_RUNTIME_TOKEN` that way could upload `crate-register-<x>`
+  before `x`'s own shard does, which admission cannot tell apart. Telling a
+  job's output apart from a compromised neighbour's needs the untrusted build
+  isolated from the runner's credentials, which is a separate change.
+- The download has no size cap of its own. An oversized artifact can exhaust
+  the merge runner's disk, failing that run visibly, before admission reads
+  anything.
+- Batching two crates into one shard (#28 lane D) would put two untrusted
+  builds on one runner. That undoes this containment between them, so it
+  needs that owner decision first.
+- Not yet verified on GitHub: that `gh run download` lists a running run's
+  artifacts. The first crates run on `main` after merge must admit every
+  shard that built, or a red fetch step shows it does not.
