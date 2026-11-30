@@ -203,12 +203,41 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Fetch every crate's register
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          pattern: crate-register-*
-          merge-multiple: true
-          path: target/registers
+      # A shard runs a crate's own build, so its artifact is admitted only
+      # for the crate its name designates, by the exact inventory
+      # (scripts/ci/admit_crates.py, CI-03), and only the admitted bytes
+      # reach the merge. Each planned crate's artifact is fetched by its
+      # exact name into its own directory: download-artifact puts a lone
+      # match at the top of its path, where its contents, not the artifact's
+      # name, would say which crate it is. An artifact for no planned crate
+      # is never fetched.
+      - name: Fetch each planned crate's artifact into its own directory
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CRATES: ${{ needs.list.outputs.crates }}
+        run: |
+          printf '%s' "$CRATES" >"$RUNNER_TEMP/plan.json"
+          mkdir -p target/artifacts
+          names=$(python3 -I scripts/ci/admit_crates.py names "$RUNNER_TEMP/plan.json")
+          set -f
+          for name in $names; do
+            dir="target/artifacts/crate-register-$name"
+            if ! gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "crate-register-$name" --dir "$dir" 2>"$RUNNER_TEMP/download.err"; then
+              rm -rf "$dir"
+              # Only gh's own "no such artifact" is an absent shard; any other
+              # failure (the API, a token, a cut transfer) could make every
+              # crate read as absent, so it stops the merge instead.
+              if ! grep -qE 'no artifact matches any of the names or patterns provided|no valid artifacts found to download' "$RUNNER_TEMP/download.err"; then
+                cat "$RUNNER_TEMP/download.err" >&2
+                exit 1
+              fi
+              echo "crate-register-$name: no artifact; admitted as absent"
+            fi
+          done
+      - name: Admit each planned crate's register and attempt
+        shell: bash
+        run: python3 -I scripts/ci/admit_crates.py admit "$RUNNER_TEMP/plan.json" target/artifacts target/registers target/admission.json | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Replace each lifted crate's register and record its attempt
         shell: bash
         env:
@@ -241,3 +270,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REBASE: any
         run: scripts/ci/push.sh "Regenerate the crates' registers" "crates/uorust/crates crates/uorust/ledger" generate.yml
+      # After the push, so a failed upload cannot keep admitted crates from
+      # landing.
+      - name: Keep the admission receipt
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: crate-admission
+          path: target/admission.json
+          retention-days: 1
+      # The admitted crates have landed; a refused artifact still ends the
+      # run red, with the modeled refusal, rather than reading as absent.
+      - name: Refuse the run when an artifact was refused
+        if: always()
+        shell: bash
+        run: python3 -I scripts/ci/admit_crates.py verdict target/admission.json

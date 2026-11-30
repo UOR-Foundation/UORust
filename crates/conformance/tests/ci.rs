@@ -189,7 +189,8 @@ impl Kind {
 /// `test_pr_stage.py`'s nested check, and `test_pages_identity.py` through
 /// its own `complete_result`, which PG-01 runs, as `test_obligation_plan.py`
 /// does under CI-02.
-const ELSEWHERE: [(&str, &str); 4] = [
+const ELSEWHERE: [(&str, &str); 5] = [
+    ("scripts/ci/test_admit_crates.py", "run by CI-03 (ci_ci_03)"),
     ("scripts/ci/test_pr_stage.py", "run by CI-01 above"),
     (
         "scripts/ci/test_change_impact.py",
@@ -444,4 +445,25 @@ fn trusted_factory_obligation_plan_ci_02() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
+}
+
+/// `CI-03`: the crates merge admits each shard's artifact only for its own
+/// planned crate (scripts/ci/admit_crates.py), and the rendered workflow runs
+/// that gate on separate downloads. The suite's run is judged by `verdict`, so
+/// a skipped or empty run is refused as one that failed.
+#[test]
+fn ci_ci_03() {
+    let suite = "scripts/ci/test_admit_crates.py";
+    let output = Command::new("python3")
+        .args(["-I", suite])
+        .current_dir(root())
+        .output()
+        .expect("CI-03 fixture suite is executable");
+    let (out, err) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    if let Err(why) = verdict(Kind::Python, output.status.success(), &out, &err) {
+        panic!("{suite}: {why}\nstdout:\n{out}\nstderr:\n{err}");
+    }
 }
