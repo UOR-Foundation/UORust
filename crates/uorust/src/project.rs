@@ -137,36 +137,37 @@ impl Row {
             Row::Residue(..) => 3,
         }
     }
+
+    /// Whether the row yields to the one a path has, of rank `held`: a row
+    /// that claims more than it yields, and one that claims as little or
+    /// less takes its place. Only the MIR lift (`lift`) replaces a residue
+    /// row, and nothing replaces the `Collision` row of a path of cfg
+    /// variants (`multi`).
+    fn yields(&self, held: Option<u8>, multi: bool, lift: bool) -> bool {
+        match held {
+            None => false,
+            Some(3) if multi => true,
+            Some(held) => held > self.rank() && !(lift && held == 3),
+        }
+    }
 }
 
 impl Notes {
-    /// The rank of the row a path has, if it has one.
-    fn held(&self, path: &str) -> Option<u8> {
-        if self.residue.contains_key(path) {
+    /// Writes a path's one row, unless it yields to the row the path has
+    /// (`Row::yields`): residue over foreign over effect over lifted.
+    fn put(&mut self, path: String, row: Row, lift: bool) {
+        let held = if self.residue.contains_key(&path) {
             Some(3)
-        } else if self.foreign.contains_key(path) {
+        } else if self.foreign.contains_key(&path) {
             Some(2)
-        } else if self.effects.contains_key(path) {
+        } else if self.effects.contains_key(&path) {
             Some(1)
-        } else if self.lifted.contains_key(path) {
+        } else if self.lifted.contains_key(&path) {
             Some(0)
         } else {
             None
-        }
-    }
-
-    /// Writes a path's one row. A row that claims more than the one the
-    /// path has yields to it, and one that claims as little or less takes
-    /// its place: residue over foreign over effect over lifted. Only the MIR
-    /// lift (`lift`) replaces a residue row, and nothing replaces the
-    /// `Collision` row of a path in `multi`.
-    fn put(&mut self, path: String, row: Row, lift: bool) {
-        let yields = match self.held(&path) {
-            None => false,
-            Some(3) if self.multi.contains(&path) => true,
-            Some(held) => held > row.rank() && !(lift && held == 3),
         };
-        if yields {
+        if row.yields(held, self.multi.contains(&path), lift) {
             return;
         }
         self.lifted.remove(&path);
@@ -425,8 +426,34 @@ pub(crate) fn project(
     let (behavior, candidates) = behavior(&ctx, syntax, &mut notes, mir);
     let supply = supply(&ctx);
     let library = library(ws, &prefix, &behavior, &mut notes);
-    // The κ of every function of product code: the question its row answers.
-    let kappas = kappas(&ctx, &notes.multi);
+    // The κ of every function path of product code: the question its row
+    // answers. A path one definition names has `kappa(path, tokens)`. A path
+    // in `multi` frames its definitions' token texts, sorted by bytes, each
+    // as its byte length, a colon, the text and a newline, so its κ does not
+    // depend on source order.
+    let mut texts: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for r in ctx.all_fns().into_iter().filter(|&r| ctx.product(r)) {
+        texts
+            .entry(ctx.path(r))
+            .or_default()
+            .push(&ctx.func(r).tokens);
+    }
+    let kappas: BTreeMap<String, String> = texts
+        .into_iter()
+        .map(|(path, mut tokens)| {
+            let kappa = if notes.multi.contains(&path) {
+                tokens.sort_unstable_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+                let framed: String = tokens
+                    .iter()
+                    .map(|t| format!("{}:{t}\n", t.len()))
+                    .collect();
+                crate::register::kappa(&path, &framed)
+            } else {
+                crate::register::kappa(&path, tokens.last().copied().unwrap_or_default())
+            };
+            (path, kappa)
+        })
+        .collect();
     // The lift register of this run, read from the function rows the
     // frontier is about to carry: what the queue ranks and the Quality facet
     // measures is what a reader of the frontier finds.
@@ -3854,8 +3881,18 @@ fn behavior(
         // A path Rust's own naming leaves to two definitions (a function,
         // an impl or a trait declared once per configuration) is one row,
         // and names neither of them: neither becomes a candidate.
-        if notes.multi.contains(&ctx.path(r)) {
-            collide(ctx, notes, r);
+        // The path's one residue `Collision` row, and one
+        // `Refusal::Collision`, at the first definition by source order.
+        let path = ctx.path(r);
+        if notes.multi.contains(&path) {
+            let span = f.span.clone();
+            if !notes.residue.contains_key(&path) {
+                notes.refusals.insert(Refusal::Collision {
+                    span: span.clone(),
+                    name: path.clone(),
+                });
+            }
+            ctx.record_residue(notes, r, span, Residue::Collision(path));
             continue;
         }
         let fn_syntax = syntax.function(&ctx.file(r).rel, r.idx);
@@ -5628,70 +5665,28 @@ fn unlifted_type(
     out.join(", ")
 }
 
+/// The function paths two or more definitions of product code name: cfg
+/// variants the dump's configuration does not decide.
+fn multi_definition_paths(ctx: &Model) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    let mut multi = BTreeSet::new();
+    for r in ctx.all_fns() {
+        let path = ctx.path(r);
+        if ctx.product(r) && seen.contains(&path) {
+            multi.insert(path);
+        } else if ctx.product(r) {
+            seen.insert(path);
+        }
+    }
+    multi
+}
+
 /// The free functions of product code whose name two modules (or two
 /// targets) of one crate share, `toml_string` in `project` and in
 /// `certify`, each -> its `rust` key and the LexLean name it lifts under:
 /// qualified by its module, and by its target where that is not the
 /// library, so that no two of them can meet. A name only one module
 /// declares keeps its own, and so its definition and every κ's verdict.
-/// The function paths two or more definitions of product code name.
-fn multi_definition_paths(ctx: &Model) -> BTreeSet<String> {
-    let mut pathed: BTreeMap<String, usize> = BTreeMap::new();
-    for r in ctx.all_fns().into_iter().filter(|&r| ctx.product(r)) {
-        *pathed.entry(ctx.path(r)).or_default() += 1;
-    }
-    pathed
-        .into_iter()
-        .filter(|&(_, n)| n > 1)
-        .map(|(path, _)| path)
-        .collect()
-}
-
-/// A definition of a path in `multi`: the path's one residue `Collision`
-/// row, and one `Refusal::Collision`, at the first definition by source
-/// order.
-fn collide(ctx: &Model, notes: &mut Notes, r: FnRef) {
-    let path = ctx.path(r);
-    let span = ctx.func(r).span.clone();
-    if !notes.residue.contains_key(&path) {
-        notes.refusals.insert(Refusal::Collision {
-            span: span.clone(),
-            name: path.clone(),
-        });
-    }
-    ctx.record_residue(notes, r, span, Residue::Collision(path));
-}
-
-/// The κ of every function path of product code. A path one definition
-/// names has `kappa(path, tokens)`. A path in `multi` frames its
-/// definitions' token texts, sorted by bytes, each as its byte length, a
-/// colon, the text and a newline, so its κ does not depend on source order.
-fn kappas(ctx: &Model, multi: &BTreeSet<String>) -> BTreeMap<String, String> {
-    let mut texts: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-    for r in ctx.all_fns().into_iter().filter(|&r| ctx.product(r)) {
-        texts
-            .entry(ctx.path(r))
-            .or_default()
-            .push(&ctx.func(r).tokens);
-    }
-    texts
-        .into_iter()
-        .map(|(path, mut tokens)| {
-            let kappa = if multi.contains(&path) {
-                tokens.sort_unstable_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
-                let framed: String = tokens
-                    .iter()
-                    .map(|t| format!("{}:{t}\n", t.len()))
-                    .collect();
-                crate::register::kappa(&path, &framed)
-            } else {
-                crate::register::kappa(&path, tokens.last().copied().unwrap_or_default())
-            };
-            (path, kappa)
-        })
-        .collect()
-}
-
 fn homonym_fns(ctx: &Model) -> BTreeMap<FnSite, (String, String)> {
     let mut sites: BTreeMap<(usize, String), BTreeSet<FnSite>> = BTreeMap::new();
     for r in ctx.all_fns() {

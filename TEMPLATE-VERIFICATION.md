@@ -776,15 +776,16 @@ beside a residue variant gave the path two rows, in `effects` and `residue`,
 and the projection failed with "has more than one row". lexlean's
 `acquire_lock` is that case.
 
-- `multi_definition_paths` counts product definitions per path once, into
-  `Notes::multi`. The `pathed` rule stops every definition of such a path
-  before candidacy (`collide`, through `record_residue`), so neither variant
-  lifts or declares a definition.
+- `multi_definition_paths` collects the paths of product code named more
+  than once into `Notes::multi`. The `pathed` rule in `behavior` stops every
+  definition of such a path before candidacy (through `record_residue`), so
+  neither variant lifts or declares a definition.
 - The MIR residue loop skips paths in `multi` before `callees.insert`, so the
   one body the dump holds is never translated.
-- Every `Notes` insert goes through `Notes::put`: residue over foreign over
-  effect over lifted; only the MIR lift replaces a residue row; nothing
-  replaces the `Collision` row of a path in `multi`.
+- Every `Notes` insert goes through `Notes::put`, which decides by
+  `Row::yields`: residue over foreign over effect over lifted; only the MIR
+  lift replaces a residue row; nothing replaces the `Collision` row of a
+  path in `multi`.
 - The κ of a path in `multi` is `kappa(path, framed)`, the definitions'
   token texts sorted by bytes, each framed as `len:tokens\n`. A path of one
   definition keeps `kappa(path, tokens)`.
