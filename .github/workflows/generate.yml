@@ -84,11 +84,23 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Shadow only (CI-05, #28): what the writers read, and what the CI
+      # Guard regeneration kernel would have decided from the last run's
+      # receipt. Every writer still runs, and nothing reads the prediction;
+      # the shadow cannot change what the writers or this job do.
+      - name: Observe the regeneration inputs (shadow; every writer still runs)
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci/regeneration_shadow.py observe "$RUNNER_TEMP/shadow" $WRITTEN | tee -a "$GITHUB_STEP_SUMMARY"
       # The brand authority, every writer through the locked SDK, and the
       # push: when main moved meanwhile, the writers run again on the new
       # main in this job (decided verdicts carry over), so what lands is
       # always the output of the tree it lands on and no push is lost.
       - name: Run every writer on main as it is, and push what changed
+        id: writers
         if: github.ref == 'refs/heads/main'
         shell: bash
         env:
@@ -98,6 +110,25 @@ jobs:
           scripts/ci/generate-loop.sh "Regenerate the generated files" \
             "$WRITTEN" \
             bootstrap.yml pages.yml certified.yml
+      # What the writers actually did beside the prediction, and this run's
+      # receipt, which the next run's observation verifies against this
+      # run's own provider metadata.
+      - name: Record the regeneration shadow receipt
+        if: always() && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        shell: bash
+        env:
+          BASE: ${{ github.sha }}
+          WRITERS: ${{ steps.writers.outcome }}
+        run: python3 -I scripts/ci/regeneration_shadow.py record "$RUNNER_TEMP/shadow/observation.json" "$RUNNER_TEMP/shadow-receipt" "$BASE" "$WRITERS" $WRITTEN | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the regeneration shadow receipt
+        if: always() && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: regeneration-shadow
+          path: ${{ runner.temp }}/shadow-receipt
+          retention-days: 7
       # Never main: the scripts refuse BRANCH main, and push only to it. A
       # dispatch on a tag runs neither step.
       - name: Run every writer on the branch merged onto main, and push the merge to the branch
