@@ -89,3 +89,18 @@ prints after it deletes `/usr/local/lib/android`, `/usr/share/dotnet`,
 - **Blocked:** the step lives in `bootstrap.yml`, a template-locked file
   (`template.lock`). Changing it needs the #69 authorization, so this is
   recorded, not done.
+
+## 6. Crates-merge artifact retrieval (for CI-03, #78 review)
+
+- **Download.** The old merge's "Fetch every crate's register" step ran the
+  same pinned pattern download that CI-03 now uses. Over 13 runs from
+  2026-11-17 to 11-28, each with 256 shards, it took 2–5 s, in merge jobs of
+  25–43 s. Runs with 29 shards took 1–3 s.
+- **Jobs read.** The run attempt's jobs listing for a 258-job run
+  (46117428696) is 3 API pages. It took 10.0–10.7 s over 3 reads from a
+  cloud container through its proxy; it is unmeasured on a runner.
+- **What reconciliation must handle.** That inventory held 255 successful
+  shards and 1 failure, the HTTP 429 shard.
+- **The design #78's review held.** A per-crate `gh run download` loop,
+  estimated at about 7 s per crate at 256 crates by the review, is replaced
+  by this one download and one jobs read.

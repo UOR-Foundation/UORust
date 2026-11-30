@@ -851,19 +851,37 @@ downloaded every `crate-register-*` artifact with `merge-multiple: true` into
 register directory or `<name>@<version>` attempt, and silently replace that
 crate's register or the seconds that plan its next attempt.
 
-**Download.** The merge (rendered by `scripts/self-model/engine.py`, so
-`crates.yml` is regenerated, not edited) fetches each planned crate's artifact
-by its exact name, with `gh run download --name crate-register-<name>`, into
-its own directory.
+**Download.** The merge is rendered by `scripts/self-model/engine.py`, so
+`crates.yml` is regenerated, not edited.
 
-- It does not use a pattern download. The pinned `actions/download-artifact`
-  (v8, `9000827`, `src/download-artifact.ts`) extracts a lone match straight
-  into its path. There the artifact's contents, not its name, would say which
-  crate it is. The first candidate of this change had exactly that gap,
-  reached on every one-crate run and through a sibling that uploaded nothing.
-- An artifact for no planned crate is never fetched.
-- Only gh's own "no artifact" answers mean absent. Any other download failure
-  stops the merge.
+- **One pattern download.** The merge downloads every `crate-register-*`
+  artifact at once with the pinned `actions/download-artifact` (v8,
+  `9000827`), without `merge-multiple`.
+- **The sentinel.** The list job also uploads the plan as the sentinel
+  artifact `crate-register--plan`, which no crate can be named, since a
+  crates.io name starts with a letter. The pattern therefore always matches
+  it, so the layout is deterministic: each artifact in its own directory
+  beside the sentinel's, or, when no shard uploaded, the sentinel's file
+  alone. download-artifact puts a lone match at the top of its path, so
+  without the sentinel a one-crate run would have been refused, or a
+  sibling's register forged. Any other layout refuses every crate.
+- **Reconciliation.** The merge reads the run attempt's jobs once, paginated
+  (`gh api --paginate …/attempts/<n>/jobs`). Admission then reconciles each
+  planned crate with its shard job `lift <name>@<version>`:
+  - a shard that succeeded uploaded its attempt (`if: always()`), so a
+    missing artifact is refused, not taken for a crate that did not build;
+  - a planned crate with no completed shard job is refused;
+  - an unreadable, malformed or duplicated jobs inventory refuses every
+    crate;
+  - only a shard that did not succeed and left nothing is absent.
+
+**Measured retrieval overhead.** The same pattern download of 256 artifacts
+took 2–5 s in the old merge's "Fetch every crate's register" step. That is
+13 crates runs from 2026-11-17 to 11-28, 256 shards each, with merge jobs of
+25–43 s. The jobs read is 3 API pages for 258 jobs: about 10 s from a cloud
+container, unmeasured on a runner. A first candidate's 256 serial
+`gh run download` calls are gone. Knapp-Kevin's review on #78 held it for
+that latency, and for reading "no artifact" as benign.
 
 **Admission.** `scripts/ci/admit_crates.py` admits from each artifact only the
 inventory a planned crate should have, and copies only admitted bytes into the
@@ -896,7 +914,7 @@ landing. `admit_crates.py verdict` then ends the run red with the modeled
 `CI_ARTIFACT_REFUSED` (`model/ci-artifact-diagnostics.toml`) if anything was
 refused, or if there is no receipt.
 
-**Tests.** `scripts/ci/test_admit_crates.py` (22 tests) is run by `ci_ci_03`
+**Tests.** `scripts/ci/test_admit_crates.py` (33 tests, including a 256-crate plan) is run by `ci_ci_03`
 and judged by `verdict`. It also checks that the rendered merge job fetches by
 exact name, admits before it replaces, pushes before it keeps the receipt, and
 runs the verdict last, under `if: always()`.
@@ -916,8 +934,6 @@ Each is fixed and has a plant below.
 | Plant | Check | Result with the plant | Restored |
 | --- | --- | --- | --- |
 | `merge-multiple: true` (first candidate) | `test_admit_crates.py` | `FAIL: test_merge_job` | `OK` |
-| Pattern download restored beside the exact fetch | `test_admit_crates.py` | `FAIL: test_merge_job` | `OK` |
-| Any download error read as absent | `test_admit_crates.py` | `FAIL: test_merge_job` | `OK` |
 | Receipt upload without `continue-on-error` | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
 | Verdict step `if: success()` | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
 | Another crate's entries admitted (`continue`) | `test_admit_crates.py` | `FAIL: test_one_shard_cannot_write_another_crates_attempt` | `OK` |
@@ -940,15 +956,24 @@ Each is fixed and has a plant below.
 | Re-review: partial output of a refused crate kept | `test_admit_crates.py` | `FAIL: test_partial_output_is_removed` | `OK` |
 | Re-review: total byte cap dropped | `test_admit_crates.py` | `FAIL: test_total_bytes_are_bounded` | `OK` |
 | Re-review: verdict catches only `OSError` | `test_admit_crates.py` | `ERROR: test_invalid_receipts_are_refusals` | `OK` |
-| Re-review: fetch step swallows a download error (`exit 1` → `true`) | `test_admit_crates.py` | `FAIL: test_merge_job` | `OK` |
-| Re-review: shell loop reads unvalidated plan names | `test_admit_crates.py` | `FAIL: test_merge_job` | `OK` |
 | Re-review: file names may start uppercase or with a digit | `test_admit_crates.py` | `FAIL: test_file_names_follow_the_producer` | `OK` |
+| #78 review: a successful shard without its artifact read as absent | `test_admit_crates.py` | `FAIL: test_a_successful_shard_without_its_artifact_is_refused` | `OK` |
+| #78 review: a planned crate without a shard job admitted | `test_admit_crates.py` | `ERROR: test_inventory_gaps_and_failures_refuse [no job for a crate]` | `OK` |
+| #78 review: an incomplete shard job accepted | `test_admit_crates.py` | `FAIL: test_inventory_gaps_and_failures_refuse [job not completed]` | `OK` |
+| #78 review: an unreadable jobs inventory tolerated | `test_admit_crates.py` | `FAIL: test_inventory_gaps_and_failures_refuse [the API read failed]` | `OK` |
+| #78 review: duplicate jobs accepted | `test_admit_crates.py` | `FAIL: test_inventory_gaps_and_failures_refuse [duplicate]` | `OK` |
+| #78 review: any download layout accepted | `test_admit_crates.py` | `FAIL: test_sentinel_layouts [no sentinel]` | `OK` |
+| #78 review: the sentinel's name allowed as a crate | `test_admit_crates.py` | `FAIL: test_sentinel_cannot_name_a_crate` | `OK` |
+| #78 review: the sentinel upload renamed | `test_admit_crates.py` | `FAIL: test_list_job_uploads_the_sentinel` | `OK` |
+| #78 review: the jobs inventory not passed to admission | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
+| #78 review: the jobs read unpaginated | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
 
 The re-review of `5d29c6c` found every earlier finding resolved. It found
 these follow-ups, all fixed:
 
-- the fetch loop now reads its names from `admit_crates.py names`, which
-  validates the whole plan, with globbing off;
+- the per-crate fetch loop's names were validated before the shell read
+  them. That loop has since been replaced by the single download and jobs
+  read above;
 - the file-name rule now mirrors `dump_module`, accepting `fooBar.toml` and
   Unicode identifiers but refusing `Foo.toml`, `1x.toml`, `{impl#3}.toml`;
 - the error branches it found untested are now tested.
@@ -973,6 +998,7 @@ attestation.
 - Batching two crates into one shard (#28 lane D) would put two untrusted
   builds on one runner. That undoes this containment between them, so it
   needs that owner decision first.
-- Not yet verified on GitHub: that `gh run download` lists a running run's
-  artifacts. The first crates run on `main` after merge must admit every
-  shard that built, or a red fetch step shows it does not.
+- Not yet verified on GitHub: the jobs read and the sentinel layout on a
+  hosted runner. The first crates run on `main` after merge must admit
+  every shard that built. A refusal of a successful shard's missing artifact
+  shows it does not.

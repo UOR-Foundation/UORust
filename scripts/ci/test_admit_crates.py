@@ -9,6 +9,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -36,6 +37,11 @@ class Admission(unittest.TestCase):
         self.receipt = self.tmp / "admission.json"
         self.artifacts.mkdir()
         self.crates = [{"name": "serde", "version": "1.0.0"}, {"name": "rand", "version": "0.9.1"}]
+        # The plan's sentinel beside the shards' artifacts, as one download
+        # of `crate-register-*` lays it out, and every shard job a success.
+        (self.artifacts / admit_crates.SENTINEL).mkdir()
+        (self.artifacts / admit_crates.SENTINEL / admit_crates.SENTINEL_FILE).write_text("[]")
+        self.conclusions = {}
 
     def shard(self, name, version, seconds=b"41\n", register=None):
         """The artifact a well-behaved shard uploads for NAME@VERSION."""
@@ -47,11 +53,23 @@ class Admission(unittest.TestCase):
             (root / name / leaf).write_text(text)
         return root
 
-    def run_admit(self, crates=None):
+    def write_jobs(self, crates):
+        jobs = self.tmp / "jobs.jsonl"
+        lines = [{"name": "build uorust and plan the crates", "status": "completed", "conclusion": "success"}]
+        for c in crates if isinstance(crates, list) else []:
+            status, conclusion = self.conclusions.get(c["name"], ("completed", "success"))
+            if status is not None:
+                lines.append({"name": f"lift {c['name']}@{c['version']}", "status": status, "conclusion": conclusion})
+        jobs.write_text("".join(json.dumps(line) + "\n" for line in lines))
+        return jobs
+
+    def run_admit(self, crates=None, jobs=None):
+        crates = self.crates if crates is None else crates
         plan = self.tmp / "plan.json"
-        plan.write_text(json.dumps(self.crates if crates is None else crates))
+        plan.write_text(json.dumps(crates))
+        jobs = self.write_jobs(crates) if jobs is None else jobs
         with redirect_stdout(io.StringIO()) as out:
-            admit_crates.admit(str(plan), str(self.artifacts), str(self.out), str(self.receipt))
+            admit_crates.admit(str(plan), str(self.artifacts), str(self.out), str(self.receipt), str(jobs))
         receipt = json.loads(self.receipt.read_text())
         return {row.get("name", row["artifact"]): row for row in receipt["crates"]}, out.getvalue()
 
@@ -81,18 +99,90 @@ class Admission(unittest.TestCase):
         self.assertEqual(self.verdict()[0], 0)
 
     def test_a_failed_build_is_an_attempt(self):
+        self.conclusions["serde"] = ("completed", "failure")
         root = self.artifacts / "crate-register-serde"
         root.mkdir()
         (root / "serde@1.0.0").write_bytes(b"12")
         rows, _ = self.run_admit(self.crates[:1])
-        self.assertEqual(rows["serde"]["status"], "admitted")
+        self.assertEqual((rows["serde"]["status"], rows["serde"]["shard"]), ("admitted", "failure"))
         self.assertEqual(self.landed(), ["serde@1.0.0"])
 
-    def test_absent_is_not_refused(self):
+    def test_absent_only_when_its_shard_did_not_succeed(self):
+        self.shard("serde", "1.0.0")
+        for conclusion in ("failure", "cancelled", "skipped", "timed_out"):
+            with self.subTest(conclusion):
+                self.conclusions["rand"] = ("completed", conclusion)
+                shutil.rmtree(self.out, ignore_errors=True)
+                rows, _ = self.run_admit()
+                self.assertEqual((rows["rand"]["status"], rows["rand"]["shard"]), ("absent", conclusion))
+                self.assertEqual(self.verdict()[0], 0)
+
+    def test_a_successful_shard_without_its_artifact_is_refused(self):
+        """The reconciliation the review asked for: a shard that succeeded
+        uploaded its attempt, so its missing artifact is lost evidence, not
+        a crate that did not build."""
         self.shard("serde", "1.0.0")
         rows, _ = self.run_admit()
-        self.assertEqual(rows["rand"]["status"], "absent")
-        self.assertEqual(self.verdict()[0], 0)
+        self.assert_refused(rows, "rand", "its shard succeeded but no artifact reached the merge")
+        self.assertEqual(rows["serde"]["status"], "admitted")
+
+    def test_inventory_gaps_and_failures_refuse(self):
+        self.shard("serde", "1.0.0")
+        self.shard("rand", "0.9.1")
+        with self.subTest("no job for a crate"):
+            self.conclusions["rand"] = (None, None)
+            rows, _ = self.run_admit()
+            self.assert_refused(rows, "rand", "no shard job lift rand@0.9.1 in this run attempt")
+            self.assertEqual(rows["serde"]["status"], "admitted")
+        with self.subTest("job not completed"):
+            shutil.rmtree(self.out)
+            self.conclusions["rand"] = ("in_progress", None)
+            rows, _ = self.run_admit()
+            self.assert_refused(rows, "rand", "its shard job is in_progress, not completed")
+        for label, text in (("empty inventory", ""), ("malformed", "{not json\n"), ("duplicate", "".join(json.dumps({"name": n, "status": "completed", "conclusion": "success"}) + "\n" for n in ("lift serde@1.0.0", "lift rand@0.9.1", "lift serde@1.0.0")))):
+            with self.subTest(label):
+                shutil.rmtree(self.out, ignore_errors=True)
+                jobs = self.tmp / "jobs-bad.jsonl"
+                jobs.write_text(text)
+                rows, _ = self.run_admit(jobs=jobs)
+                self.assertEqual({r["status"] for r in rows.values()}, {"refused"}, rows)
+                self.assertEqual(self.landed(), [])
+        with self.subTest("the API read failed"):
+            shutil.rmtree(self.out, ignore_errors=True)
+            rows, _ = self.run_admit(jobs=self.tmp / "never-written.jsonl")
+            self.assertEqual({r["status"] for r in rows.values()}, {"refused"})
+            self.assertIn("FileNotFoundError", rows["serde"]["reason"])
+
+    def test_sentinel_layouts(self):
+        """No shard uploaded: the lone sentinel's file is the whole download.
+        Without the sentinel no layout can say which artifact is whose."""
+        shutil.rmtree(self.artifacts)
+        self.artifacts.mkdir()
+        (self.artifacts / admit_crates.SENTINEL_FILE).write_text("[]")
+        self.conclusions = {"serde": ("completed", "failure"), "rand": ("completed", "failure")}
+        rows, _ = self.run_admit()
+        self.assertEqual({r["status"] for r in rows.values()}, {"absent"})
+        self.conclusions = {}
+        rows, _ = self.run_admit()
+        self.assertEqual({r["status"] for r in rows.values()}, {"refused"})
+        for label, plant in (("no sentinel", lambda: (self.artifacts / admit_crates.SENTINEL_FILE).unlink()),
+                             ("flattened shard", lambda: (self.artifacts / "serde@1.0.0").write_text("4"))):
+            with self.subTest(label):
+                plant()
+                rows, _ = self.run_admit()
+                self.assertEqual({r["status"] for r in rows.values()}, {"refused"})
+                self.assertIn("neither the sentinel beside the artifacts nor the sentinel alone", rows["serde"]["reason"])
+
+    def test_largest_plan(self):
+        """256 crates, the run's job cap, in bounded time."""
+        import time
+        crates = [{"name": f"c{i:03}", "version": "1.0.0"} for i in range(256)]
+        for c in crates:
+            self.shard(c["name"], c["version"])
+        started = time.monotonic()
+        rows, _ = self.run_admit(crates)
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual(sum(r["status"] == "admitted" for r in rows.values()), 256)
 
     def assert_refused(self, rows, name, reason):
         self.assertEqual(rows[name]["status"], "refused", rows[name])
@@ -280,16 +370,10 @@ class Admission(unittest.TestCase):
         self.assertFalse([line for line in out.splitlines() if not line.startswith("admit: ")], out)
         self.assertNotIn("::error::", out)
 
-    def test_names_for_the_shell_loop(self):
-        plan = self.tmp / "plan.json"
-        plan.write_text(json.dumps(self.crates))
-        run = lambda: subprocess.run([sys.executable, "-I", str(SOURCE), "names", str(plan)], capture_output=True, text=True)
-        self.assertEqual(run().stdout.split(), ["serde", "rand"])
-        for bad in ([{"name": "*", "version": "1"}], [{"name": "a b", "version": "1"}], [{"name": "../x", "version": "1"}]):
-            plan.write_text(json.dumps(bad))
-            result = run()
-            self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(result.stdout, "")
+    def test_sentinel_cannot_name_a_crate(self):
+        self.assertFalse(admit_crates.NAME.fullmatch(admit_crates.SENTINEL[len("crate-register-"):]))
+        for name in ("serde", "aho-corasick", "tokio_util"):
+            self.assertTrue(admit_crates.NAME.fullmatch(name), name)
 
     def test_partial_output_is_removed(self):
         self.shard("serde", "1.0.0")
@@ -328,35 +412,41 @@ class Admission(unittest.TestCase):
         plan = self.tmp / "plan.json"
         plan.write_text(json.dumps(self.crates[:1]))
         run = lambda *a: subprocess.run([sys.executable, "-I", str(SOURCE), *a], capture_output=True, text=True)
-        self.assertEqual(run("admit", str(plan), str(self.artifacts), str(self.out), str(self.receipt)).returncode, 0)
+        self.assertEqual(run("admit", str(plan), str(self.artifacts), str(self.out), str(self.receipt), str(self.write_jobs(self.crates[:1]))).returncode, 0)
         self.assertEqual(run("verdict", str(self.receipt)).returncode, 0)
         self.assertNotEqual(run("verdict").returncode, 0)
 
 
 class Workflow(unittest.TestCase):
-    """The rendered crates workflow runs this gate on each planned crate's
-    artifact, fetched by its exact name into its own directory."""
+    """The rendered crates workflow: the list job uploads the sentinel, the
+    merge downloads every artifact once, reads the attempt's jobs once, and
+    admits against both."""
+
+    def test_list_job_uploads_the_sentinel(self):
+        text = (ROOT / ".github/workflows/crates.yml").read_text()
+        plan = text[text.index("\n  list:\n"):text.index("\n  shard:\n")]
+        self.assertIn('printf \'%s\' "$CRATES" >target/sentinel/plan-sentinel.json', plan)
+        self.assertIn("name: crate-register--plan\n          path: target/sentinel", plan)
 
     def test_merge_job(self):
         text = (ROOT / ".github/workflows/crates.yml").read_text()
         merge = text[text.index("\n  merge:\n"):]
-        # No pattern download: a lone match would land at the top of the path.
-        self.assertNotIn("crate-register-*", merge)
         self.assertNotIn("merge-multiple", merge)
-        fetch = merge.index('gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "crate-register-$name" --dir "$dir"')
-        self.assertIn('dir="target/artifacts/crate-register-$name"', merge)
-        self.assertIn("no artifact matches any of the names or patterns provided|no valid artifacts found to download' \"$RUNNER_TEMP/download.err\"; then\n                cat \"$RUNNER_TEMP/download.err\" >&2\n                exit 1\n              fi", merge)
-        self.assertIn('names=$(python3 -I scripts/ci/admit_crates.py names "$RUNNER_TEMP/plan.json")\n          set -f\n          for name in $names; do', merge)
-        admit = merge.index("scripts/ci/admit_crates.py admit \"$RUNNER_TEMP/plan.json\" target/artifacts target/registers target/admission.json")
+        self.assertNotIn("gh run download", merge)
+        fetch = merge.index("- name: Fetch every crate's artifact beside the plan's sentinel\n        uses: actions/download-artifact@")
+        self.assertIn("          pattern: crate-register-*\n          path: target/artifacts", merge)
+        jobs = merge.index('jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"\n          gh api --paginate "$jobs"')
+        admit = merge.index('scripts/ci/admit_crates.py admit "$RUNNER_TEMP/plan.json" target/artifacts target/registers target/admission.json "$RUNNER_TEMP/jobs.jsonl"')
         replace = merge.index("- name: Replace each lifted crate's register")
         push = merge.index("scripts/ci/push.sh \"Regenerate the crates' registers\"")
         keep = merge.index("- name: Keep the admission receipt\n        if: always()\n        continue-on-error: true")
         verdict = merge.index("- name: Refuse the run when an artifact was refused\n        if: always()\n        shell: bash\n        run: python3 -I scripts/ci/admit_crates.py verdict target/admission.json")
-        self.assertLess(fetch, admit)
-        self.assertLess(admit, replace)
-        self.assertLess(replace, push)
-        self.assertLess(push, keep)
-        self.assertLess(keep, verdict)
+        self.assertEqual(sorted([fetch, jobs, admit, replace, push, keep, verdict]), [fetch, jobs, admit, replace, push, keep, verdict])
+
+    def test_shard_job_name_is_what_admission_reconciles(self):
+        text = (ROOT / ".github/workflows/crates.yml").read_text()
+        self.assertIn("    name: lift ${{ matrix.crate.name }}@${{ matrix.crate.version }}\n", text)
+        self.assertIn('jobs.get(f"lift {name}@{version}")', SOURCE.read_text())
 
 
 if __name__ == "__main__":

@@ -9,21 +9,33 @@ this admits from the artifact named for a planned crate only that crate's
 register files and its own attempt, by an exact inventory, and copies only
 those bytes into the merge's directory:
 
-    python3 -I scripts/ci/admit_crates.py admit PLAN ARTIFACTS OUT RECEIPT
+    python3 -I scripts/ci/admit_crates.py admit PLAN ARTIFACTS OUT RECEIPT JOBS
     python3 -I scripts/ci/admit_crates.py verdict RECEIPT
 
 PLAN is the run's planned crates (the list job's JSON, each with `name` and
-`version`). ARTIFACTS holds one directory per downloaded artifact, named as
-it was uploaded. OUT receives `<name>/<file>.toml` and `<name>@<version>` for
-each admitted crate, the layout `ledger.py record-crates` and the merge read.
-RECEIPT records, for every planned crate, whether its artifact was admitted,
-refused (and why) or absent, the SHA-256 of every admitted file and of the
-crate's whole manifest, beside the run that made it; each manifest digest is
-also printed for the run's summary, which outlives the receipt artifact, and
-the admitted bytes themselves land in git. `verdict` exits 1 with the modeled refusal
-CI_ARTIFACT_REFUSED when any artifact was refused, so the job ends red after
-the admitted crates land; an absent artifact (a shard that failed before it
-uploaded) is not a refusal, as a crate that did not build never was.
+`version`). ARTIFACTS is one `download-artifact` of every `crate-register-*`
+artifact: each in its own directory beside the plan's sentinel
+`crate-register--plan`, or, when no shard uploaded, the sentinel's own file
+alone (download-artifact puts a lone match at the top of its path); any
+other layout refuses every crate. JOBS is the run attempt's jobs, one JSON
+object per line (`name`, `status`, `conclusion`), from the jobs API.
+
+Each planned crate is reconciled with its shard job `lift <name>@<version>`:
+
+- **admitted:** its artifact holds exactly its inventory;
+- **refused:** its artifact does not; or its shard succeeded but no artifact
+  arrived; or it has no completed shard job in the attempt;
+- **absent:** its shard did not succeed and left no artifact, a crate that
+  did not build.
+
+OUT receives `<name>/<file>.toml` and `<name>@<version>` for each admitted
+crate, the layout `ledger.py record-crates` and the merge read. RECEIPT
+records each crate's status, reason and shard conclusion, the SHA-256 of
+every admitted file and of the crate's whole manifest, beside the run that
+made it; each manifest digest is also printed for the run's summary, which
+outlives the receipt artifact, and the admitted bytes themselves land in
+git. `verdict` exits 1 with the modeled refusal CI_ARTIFACT_REFUSED when any
+crate was refused, so the job ends red after the admitted crates land.
 
 This is containment, not cryptographic attestation: a shard that runs a
 hostile build can still write any register for its own crate, and nothing in
@@ -42,7 +54,11 @@ import sys
 import tomllib
 
 SCHEMA = "uor/crate-admission-receipt/1"
-NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
+# A crates.io name starts with a letter, which keeps `crate-register--plan`,
+# the plan's sentinel, from ever naming a crate.
+NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
+SENTINEL, SENTINEL_FILE = "crate-register--plan", "plan-sentinel.json"
+MAX_JOBS = 4096
 VERSION = re.compile(r"[0-9A-Za-z.+-]{1,64}")
 # The module files `uorust crate` writes: a module's name, which starts as
 # `dump_module` (crates/uorust/src/registry.rs) requires, lowercase or `_`,
@@ -157,19 +173,71 @@ def inspect(root, name, version):
     return files
 
 
-def admit(plan_path, artifacts, out, receipt_path):
+def layout(artifacts):
+    """The downloaded artifacts by name. The plan's sentinel always matches
+    the merge's download, so either it is a directory beside every shard's
+    artifact, or, when no shard uploaded, its own file is all there is; any
+    other layout cannot say which artifact is which crate's."""
+    present = dict(entries(artifacts)) if os.path.isdir(artifacts) else {}
+    if SENTINEL in present and stat.S_ISDIR(present[SENTINEL].st_mode):
+        del present[SENTINEL]
+        return present
+    if set(present) == {SENTINEL_FILE} and stat.S_ISREG(present[SENTINEL_FILE].st_mode):
+        return {}
+    raise Refused("the download is neither the sentinel beside the artifacts nor the sentinel alone")
+
+
+def shard_jobs(path):
+    """Each shard job's conclusion in this run attempt, by its name
+    (`lift <name>@<version>`), from the jobs API's paginated listing."""
+    jobs = {}
+    with open(path, encoding="utf-8") as handle:
+        for count, line in enumerate(handle):
+            if count >= MAX_JOBS:
+                raise Refused(f"over {MAX_JOBS} jobs")
+            job = json.loads(line)
+            if not isinstance(job, dict) or not isinstance(job.get("name"), str):
+                raise Refused("a job record is malformed")
+            if job["name"] in jobs:
+                raise Refused(f"two jobs named {job['name']!r}")
+            jobs[job["name"]] = (job.get("status"), job.get("conclusion"))
+    return jobs
+
+
+def admit(plan_path, artifacts, out, receipt_path, jobs_path):
     crates = plan(plan_path)
     planned = {f"crate-register-{name}" for name, _ in crates}
-    present = {entry: info for entry, info in entries(artifacts)} if os.path.isdir(artifacts) else {}
     rows = []
-    for entry in sorted(set(present) - planned):
+    # Without a layout or the jobs' conclusions nothing can be said of any
+    # crate: each is refused, none admitted, none taken for one that did not
+    # build.
+    try:
+        present = layout(artifacts)
+        jobs = shard_jobs(jobs_path)
+    except (Refused, OSError, ValueError) as why:
+        present, jobs = None, None
+        everything = f"{why.__class__.__name__}: {why}" if not isinstance(why, Refused) else str(why)
+    for entry in sorted(set(present or {}) - planned):
         rows.append({"artifact": entry, "status": "refused", "reason": "an artifact for no planned crate"})
     os.makedirs(out, exist_ok=True)
     for name, version in crates:
         artifact = f"crate-register-{name}"
         row = {"name": name, "version": version, "artifact": artifact}
-        if artifact not in present:
-            row["status"] = "absent"
+        job = None if jobs is None else jobs.get(f"lift {name}@{version}")
+        if present is None:
+            row.update(status="refused", reason=everything)
+        elif job is None:
+            row.update(status="refused", reason=f"no shard job lift {name}@{version} in this run attempt")
+        elif job[0] != "completed":
+            row.update(status="refused", reason=f"its shard job is {job[0]}, not completed")
+        elif artifact not in present:
+            # A shard uploads its attempt whatever its build did (`if:
+            # always()`), so one that succeeded and left nothing is a lost
+            # artifact, not a crate that did not build.
+            if job[1] == "success":
+                row.update(status="refused", reason="its shard succeeded but no artifact reached the merge")
+            else:
+                row.update(status="absent", shard=job[1])
         elif not stat.S_ISDIR(present[artifact].st_mode):
             row.update(status="refused", reason="the artifact is not a directory")
         else:
@@ -192,7 +260,7 @@ def admit(plan_path, artifacts, out, receipt_path):
             else:
                 listed = [{"path": path, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()} for path, data in files]
                 manifest = "".join(f"{f['sha256']} {f['bytes']} {f['path']}\n" for f in listed)
-                row.update(status="admitted", files=listed, manifest=hashlib.sha256(manifest.encode()).hexdigest())
+                row.update(status="admitted", files=listed, manifest=hashlib.sha256(manifest.encode()).hexdigest(), shard=job[1])
         rows.append(row)
     receipt = {
         "schema": SCHEMA,
@@ -246,11 +314,7 @@ def verdict(receipt_path):
 
 if __name__ == "__main__":
     command = sys.argv[1] if len(sys.argv) > 1 else ""
-    # The planned names, one per line, only once the whole plan is well formed:
-    # the merge's shell loop reads them, so a malformed name never reaches it.
-    if command == "names" and len(sys.argv) == 3:
-        print("\n".join(name for name, _ in plan(sys.argv[2])))
-    elif command == "admit" and len(sys.argv) == 6:
+    if command == "admit" and len(sys.argv) == 7:
         admit(*sys.argv[2:])
     elif command == "verdict" and len(sys.argv) == 3:
         sys.exit(verdict(sys.argv[2]))

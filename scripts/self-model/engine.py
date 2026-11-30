@@ -512,6 +512,24 @@ jobs:
           name: library-mir-crates
           path: target/library-mir
           retention-days: {KEEP['uorust']}
+      # The merge's pattern download always matches this artifact too, so
+      # its layout never depends on how many shards uploaded: download-
+      # artifact puts a lone match at the top of its path, where contents
+      # rather than names would say which crate an artifact is (CI-03). No
+      # crate is named `-plan`: a crates.io name starts with a letter.
+      - name: Write the plan as the merge's sentinel
+        if: ${{{{ steps.crates.outputs.crates != '[]' }}}}
+        shell: bash
+        env:
+          CRATES: ${{{{ steps.crates.outputs.crates }}}}
+        run: mkdir -p target/sentinel && printf '%s' "$CRATES" >target/sentinel/plan-sentinel.json
+      - name: Keep the plan's sentinel for the merge
+        if: ${{{{ steps.crates.outputs.crates != '[]' }}}}
+        uses: {USES['actions/upload-artifact']}
+        with:
+          name: crate-register--plan
+          path: target/sentinel
+          retention-days: {KEEP['register']}
 
   {shard}:
     name: lift ${{{{ matrix.crate.name }}}}@${{{{ matrix.crate.version }}}}
@@ -584,38 +602,28 @@ jobs:
 {checkout()}      # A shard runs a crate's own build, so its artifact is admitted only
       # for the crate its name designates, by the exact inventory
       # (scripts/ci/admit_crates.py, CI-03), and only the admitted bytes
-      # reach the merge. Each planned crate's artifact is fetched by its
-      # exact name into its own directory: download-artifact puts a lone
-      # match at the top of its path, where its contents, not the artifact's
-      # name, would say which crate it is. An artifact for no planned crate
-      # is never fetched.
-      - name: Fetch each planned crate's artifact into its own directory
+      # reach the merge. One download fetches every artifact, each into its
+      # own directory beside the plan's sentinel.
+      - name: Fetch every crate's artifact beside the plan's sentinel
+        uses: {USES['actions/download-artifact']}
+        with:
+          pattern: crate-register-*
+          path: target/artifacts
+      # What each shard job of this attempt concluded, in one paginated
+      # read: a shard that succeeded must have uploaded, so its missing
+      # artifact is refused rather than read as a crate that did not build.
+      - name: Read every shard job's conclusion in this run attempt
         shell: bash
         env:
           GH_TOKEN: ${{{{ github.token }}}}
           CRATES: ${{{{ needs.{first}.outputs.crates }}}}
         run: |
           printf '%s' "$CRATES" >"$RUNNER_TEMP/plan.json"
-          mkdir -p target/artifacts
-          names=$(python3 -I scripts/ci/admit_crates.py names "$RUNNER_TEMP/plan.json")
-          set -f
-          for name in $names; do
-            dir="target/artifacts/crate-register-$name"
-            if ! gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "crate-register-$name" --dir "$dir" 2>"$RUNNER_TEMP/download.err"; then
-              rm -rf "$dir"
-              # Only gh's own "no such artifact" is an absent shard; any other
-              # failure (the API, a token, a cut transfer) could make every
-              # crate read as absent, so it stops the merge instead.
-              if ! grep -qE 'no artifact matches any of the names or patterns provided|no valid artifacts found to download' "$RUNNER_TEMP/download.err"; then
-                cat "$RUNNER_TEMP/download.err" >&2
-                exit 1
-              fi
-              echo "crate-register-$name: no artifact; admitted as absent"
-            fi
-          done
+          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"
+          gh api --paginate "$jobs" --jq '.jobs[] | {{name, status, conclusion}}' >"$RUNNER_TEMP/jobs.jsonl"
       - name: Admit each planned crate's register and attempt
         shell: bash
-        run: python3 -I scripts/ci/admit_crates.py admit "$RUNNER_TEMP/plan.json" target/artifacts target/registers target/admission.json | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python3 -I scripts/ci/admit_crates.py admit "$RUNNER_TEMP/plan.json" target/artifacts target/registers target/admission.json "$RUNNER_TEMP/jobs.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Replace each lifted crate's register and record its attempt
         shell: bash
         env:
