@@ -28,7 +28,7 @@ cat >"$WORK/scripts/ci/push.sh" <<'SH'
 #!/usr/bin/env bash
 counter=0; [[ ! -e .push-counter ]] || read -r counter < .push-counter
 counter=$((counter+1)); echo "$counter" >.push-counter
-if [[ $counter == 1 ]]; then exit 3; else exit 0; fi
+if [[ $counter == 1 ]]; then exit 3; else exit "${PUSH_EXIT:-0}"; fi
 SH
 cat >"$WORK/scripts/ci/sdk.sh" <<'SH'
 #!/usr/bin/env bash
@@ -40,7 +40,7 @@ printf 'channel = "1.97.1"\n' >"$WORK/rust-toolchain.toml"
 printf 'sample = 1\n' >"$WORK/crates/uorust/demo/a.toml"
 pass=0
 case_test(){
-  local name=$1 script=$2 sdk_exit=$3 key_moved=$4 expected=$5 deadline=$6
+  local name=$1 script=$2 sdk_exit=$3 key_moved=$4 expected=$5 deadline=$6 push_exit=${7:-0}
   rm -rf "$WORK/target"; rm -f "$WORK/.key-counter" "$WORK/.push-counter" "$WORK/.recorded" "$WORK/.sdk-log"
   cp "$SOURCE" "$WORK/scripts/ci/land-register.sh"
   if [[ $script == original ]]; then
@@ -48,7 +48,7 @@ case_test(){
   fi
   chmod +x "$WORK/scripts/ci/land-register.sh"
   local status=0 output=""
-  output=$(cd "$WORK" && PATH="$WORK/bin:$PATH" SDK_EXIT="$sdk_exit" KEY_MOVED="$key_moved" \
+  output=$(cd "$WORK" && PATH="$WORK/bin:$PATH" SDK_EXIT="$sdk_exit" KEY_MOVED="$key_moved" PUSH_EXIT="$push_exit" \
     bash scripts/ci/land-register.sh demo "$deadline" 2>&1) || status=$?
   if [[ $status != "$expected" ]]; then
     printf 'FAIL %-34s expected exit %s; got %s; output=%s\n' "$name" "$expected" "$status" "$output"
@@ -70,4 +70,6 @@ case_test 'new failure propagates exact status' repaired 42 0 42 9999999999
 case_test 'new positive census records' repaired 0 0 0 9999999999
 case_test 'new moved key remains benign deferral' repaired 0 1 0 9999999999
 case_test 'new deadline remains benign deferral' repaired 0 0 0 0
+# #66: a push refused after the census (push.sh's 4) fails the job.
+case_test 'refused push after census fails' repaired 0 0 4 9999999999 4
 printf '%s isolated shell scenarios passed\n' "$pass"

@@ -155,6 +155,9 @@ sets = ["sdk", "manifests", "workspace"]
 # derives the `cargo deny` control from deny.toml (ingest.rs `has_deny`), and UE-18
 # (ratchet.rs) compares the register and the manifest with the parent's: the
 # `@base:` entries, so a test of one tree under two parents is two identities.
+# scripts/ci/test_executable_modes.py (#66) reads every workflow, the Justfile
+# and every script under scripts/ for the scripts they run by path, and the
+# modes of those scripts, scripts/mir/ among them.
 inputs = [
   "model/",
   "features/",
@@ -171,8 +174,10 @@ inputs = [
   "ANALYSIS.md",
   "scripts/ci/",
   "scripts/hooks/",
+  "scripts/mir/",
   "scripts/release/",
   "scripts/self-model/",
+  ".github/workflows/",
   "bootstrap/acceptance-result.test.mjs",
   "bootstrap/standards-lock.mjs",
   "bootstrap/standards-lock.test.mjs",
@@ -184,7 +189,7 @@ inputs = [
   "@base:frontier.toml",
   "@base:crates/certified/manifest.toml",
 ]
-untouched = "the site other than the three modules SM-07 loads, the brand other than its foundation stylesheet, scripts other than scripts/ci/, scripts/release/, scripts/self-model/ and scripts/hooks/, the documents other than CONFORMANCE.md, README.md, VERIFICATION.md and ANALYSIS.md, the parent's files other than its register and manifest"
+untouched = "the site other than the three modules SM-07 loads, the brand other than its foundation stylesheet, scripts other than scripts/ci/, scripts/release/, scripts/self-model/, scripts/hooks/ and scripts/mir/, the documents other than CONFORMANCE.md, README.md, VERIFICATION.md and ANALYSIS.md, the parent's files other than its register and manifest"
 
 [[obligation]]
 name = "deny"

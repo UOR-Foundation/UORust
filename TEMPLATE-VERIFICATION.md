@@ -811,3 +811,79 @@ so no path in `multi` reaches the effect insert in `stopped`, and a path of
 one definition never has a second row there to meet. The guarded insert in
 `stopped` is the second line behind the `pathed` rule: with the rule limited
 to trait methods (plant (c)), bypassing it gives the path two rows again.
+
+## Rejected pushes fail visibly (C3, #66)
+
+Hosted generate jobs [140963108244](https://github.com/UOR-Foundation/UORust/actions/runs/46136567545/job/140963108244)
+and [140944449319](https://github.com/UOR-Foundation/UORust/actions/runs/46131838326/job/140944449319)
+each repeated the writers four or five times on one source while every push
+was refused with GH013, and ended green; crates job
+[140914770188](https://github.com/UOR-Foundation/UORust/actions/runs/46117428696/job/140914770188)
+reported five GH013 refusals under `REBASE=any` as `main kept moving`. Core and
+std stopped at `land-register.sh: Permission denied` (exit 126): the script was
+tracked 100644.
+
+`scripts/ci/push.sh` pushes with `--porcelain` and reads why a push failed.
+It is superseded only when it lost a race and main really moved: git
+rejected it as behind (`[rejected] (fetch first)` or `(non-fast-forward)`), or
+another push updated main first on the server (`[remote rejected] (failed to
+update ref)` or `(cannot lock ref ...)`); then the existing
+recovery runs (superseded with exit 0, rebased and pushed again, or
+`MOVED_EXIT`). Any other failure, `[remote rejected]` from a hook or branch
+rule (`push declined ...`), a missing permission or a dropped connection, exits 4 with an
+`::error::` annotation in every mode, even when main moved at the same moment;
+so does a main that cannot be read or is absent. A push that reports failure
+while main already holds its commit landed, and is dispatched.
+`scripts/ci/generate-loop.sh` shows push.sh's report when it fails (it already
+returned the status) and, as defence in depth, refuses to run the writers
+again on a main that is still the head its last push did not land on.
+`land-register.sh` is tracked 100755. `land-register.sh` and
+`land-certified.sh` return any push status but 3. No workflow, branch rule or
+locked file changes, and no automated-write route is added; that stays with
+#47.
+
+`scripts/ci/test-push.sh` (24 scenarios) runs push.sh and generate-loop.sh
+against a bare remote whose pre-receive hook refuses as GH013 does, alone or
+while another writer lands, and through a `git` wrapper that lets another
+writer land just before a push (a genuine non-fast-forward race) or makes a
+landed push report failure; a hook that lands another writer and accepts makes
+the server's ref update fail (a race lost on the server). It covers every mode under refusal and
+refusal-while-moving, a move before and during the push, rebases over
+workflow-only and any commits, `MOVED_EXIT` under `INPUTS`, a rebase conflict,
+a refusal after a rebase, a race lost on the server with and without a
+rebase, an absent and an unreadable main, and generate-loop's
+refusal, refusal-while-moving and real-move cases. `test-land-register.sh`
+gains a refused push after a census (exit 4). `scripts/ci/test_executable_modes.py`
+(12 tests) reads every workflow, the Justfile, every script under `scripts/`
+and the git hooks for the scripts they start by a literal path (not through
+`bash`/`sh` other than `-c`, not sourced) and requires each to be tracked
+100755 and executable in the tree; it refuses a tree with no workflow or no
+reference, so a closure without them cannot pass. The factory `test`
+obligation declares `.github/workflows/` and `scripts/mir/` for it, and the
+factory's text, table and certified bundle were regenerated in the SDK image
+(`just factory-model` passes). An independent review of the first candidate
+found that it classified a failed push only by whether main moved, so a
+refusal that coincided with a merge still ended green; the plant
+`head-only classifier` below is that candidate. Its re-review found that a
+race lost on the server would then have failed red; that is now superseded.
+
+| Plant | Check | Result with the plant | Restored |
+| --- | --- | --- | --- |
+| `push.sh` and `generate-loop.sh` as on `f128235` | `test-push.sh` | `FAIL: refused (): exit 0, expected 4` | 24 passed |
+| Head-only classifier (`push.sh` as on `589f70a`) | `test-push.sh` | `FAIL: refused while moving (): exit 0, expected 4` (with this message check disabled; otherwise first `FAIL: refused (): no error annotation`) | 24 passed |
+| Any move after a failed push read as superseded | `test-push.sh` | `FAIL: refused while moving (): exit 0, expected 4` | 24 passed |
+| Every failed push read as refused | `test-push.sh` | `FAIL: 12: exit 4, expected 0` | 24 passed |
+| A race lost on the server read as refused | `test-push.sh` | `FAIL: 23: exit 4, expected 0` | 24 passed |
+| A landed push that reported failure not recognised | `test-push.sh` | `FAIL: 18: exit 4, expected 0` | 24 passed |
+| An absent remote main read as moved | `test-push.sh` | `FAIL: 19 (no main): exit 0, expected 4` | 24 passed |
+| An unreadable remote main ignored | `test-push.sh` | `FAIL: 19: no unreadable-main message` | 24 passed |
+| `generate-loop.sh` as on `f128235` | `test-push.sh` | `FAIL: 20: push.sh's report is not shown` | 24 passed |
+| A refusal read as superseded, generate-loop's same-head refusal removed (scenarios 20-22 alone) | `test-push.sh` | `FAIL: 20: exit 0, expected 4`; with the refusal kept, 20 holds | 24 passed |
+| A refused push after a census | `test-land-register.sh` | (new scenario) exit 4 | 6 passed |
+| `scripts/ci/land-register.sh` tracked 100644, as on `f128235` | `test_executable_modes.py` | `scripts/ci/land-register.sh: tracked as 100644, not 100755 (in .github/workflows/core.yml, .github/workflows/std.yml)` | `OK` |
+
+Not covered: a script path assembled at run time or run from Python
+(`scripts/ci/upstream.py` runs push.sh, and discards its stderr, so its
+refusal fails the step without the annotation), and the semantics of a
+reusable workflow. The hosted proof of a refused delivery is the next
+generate run on main, which must end red at its first refusal.
