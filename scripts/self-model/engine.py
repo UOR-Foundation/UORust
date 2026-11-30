@@ -581,12 +581,29 @@ jobs:
     timeout-minutes: {stage(wid, merge)['budget']}
     permissions:
 {writer_permissions()}    steps:
-{checkout()}      - name: Fetch every crate's register
+{checkout()}      # Each artifact into its own directory: a shard runs a crate's own
+      # build, so its artifact is admitted only for the crate its name
+      # designates, by the exact inventory (scripts/ci/admit_crates.py,
+      # CI-03), and only the admitted bytes reach the merge.
+      - name: Fetch every crate's artifact, each into its own directory
         uses: {USES['actions/download-artifact']}
         with:
           pattern: crate-register-*
-          merge-multiple: true
-          path: target/registers
+          path: target/artifacts
+      - name: Admit each planned crate's register and attempt
+        shell: bash
+        env:
+          CRATES: ${{{{ needs.{first}.outputs.crates }}}}
+        run: |
+          printf '%s' "$CRATES" >"$RUNNER_TEMP/plan.json"
+          python3 -I scripts/ci/admit_crates.py admit "$RUNNER_TEMP/plan.json" target/artifacts target/registers target/admission.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the admission receipt
+        if: always()
+        uses: {USES['actions/upload-artifact']}
+        with:
+          name: crate-admission
+          path: target/admission.json
+          retention-days: {KEEP['register']}
       - name: Replace each lifted crate's register and record its attempt
         shell: bash
         env:
@@ -619,6 +636,12 @@ jobs:
           GH_TOKEN: ${{{{ github.token }}}}
           REBASE: any
         run: scripts/ci/push.sh "Regenerate the crates' registers" "crates/uorust/crates crates/uorust/ledger" generate.yml
+      # The admitted crates have landed; a refused artifact still ends the
+      # run red, with the modeled refusal, rather than reading as absent.
+      - name: Refuse the run when an artifact was refused
+        if: always()
+        shell: bash
+        run: python3 -I scripts/ci/admit_crates.py verdict target/admission.json
 """
 
 

@@ -1,0 +1,245 @@
+"""CI-03: the crates merge admits each shard's artifact only for its own
+planned crate, by exact inventory, and refuses everything else with the
+modeled CI_ARTIFACT_REFUSED; the rendered workflow runs exactly this gate."""
+
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import pathlib
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from contextlib import redirect_stdout
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SOURCE = ROOT / "scripts/ci/admit_crates.py"
+spec = importlib.util.spec_from_file_location("admit_crates", SOURCE)
+admit_crates = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(admit_crates)
+
+
+def frontier(name, version):
+    return f"# The {name} register (written by `uorust crate {name}@{version}`; do not edit): every body\n\nbodies = 3\ntranslated = 1\n"
+
+
+class Admission(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.artifacts = self.tmp / "artifacts"
+        self.out = self.tmp / "registers"
+        self.receipt = self.tmp / "admission.json"
+        self.artifacts.mkdir()
+        self.crates = [{"name": "serde", "version": "1.0.0"}, {"name": "rand", "version": "0.9.1"}]
+
+    def shard(self, name, version, seconds=b"41\n", register=None):
+        """The artifact a well-behaved shard uploads for NAME@VERSION."""
+        root = self.artifacts / f"crate-register-{name}"
+        (root / name).mkdir(parents=True)
+        (root / f"{name}@{version}").write_bytes(seconds)
+        files = {"frontier.toml": frontier(name, version), "lib.toml": "rows = 1\n"} if register is None else register
+        for leaf, text in files.items():
+            (root / name / leaf).write_text(text)
+        return root
+
+    def run_admit(self, crates=None):
+        plan = self.tmp / "plan.json"
+        plan.write_text(json.dumps(self.crates if crates is None else crates))
+        with redirect_stdout(io.StringIO()) as out:
+            admit_crates.admit(str(plan), str(self.artifacts), str(self.out), str(self.receipt))
+        receipt = json.loads(self.receipt.read_text())
+        return {row.get("name", row["artifact"]): row for row in receipt["crates"]}, out.getvalue()
+
+    def verdict(self):
+        with redirect_stdout(io.StringIO()) as out:
+            status = admit_crates.verdict(str(self.receipt))
+        return status, out.getvalue()
+
+    def landed(self):
+        return sorted(str(p.relative_to(self.out)) for p in self.out.rglob("*") if p.is_file())
+
+    def test_admits_exact_inventory_with_digests(self):
+        self.shard("serde", "1.0.0")
+        self.shard("rand", "0.9.1")
+        rows, out = self.run_admit()
+        self.assertEqual({k: r["status"] for k, r in rows.items()}, {"serde": "admitted", "rand": "admitted"})
+        self.assertEqual(self.landed(), ["rand/frontier.toml", "rand/lib.toml", "rand@0.9.1",
+                                         "serde/frontier.toml", "serde/lib.toml", "serde@1.0.0"])
+        for row in rows.values():
+            for f in row["files"]:
+                data = (self.out / f["path"]).read_bytes()
+                self.assertEqual(f["sha256"], hashlib.sha256(data).hexdigest())
+                self.assertEqual(f["bytes"], len(data))
+            manifest = "".join(f"{f['sha256']} {f['bytes']} {f['path']}\n" for f in row["files"])
+            self.assertEqual(row["manifest"], hashlib.sha256(manifest.encode()).hexdigest())
+            self.assertIn(row["manifest"], out)
+        self.assertEqual(self.verdict()[0], 0)
+
+    def test_a_failed_build_is_an_attempt(self):
+        root = self.artifacts / "crate-register-serde"
+        root.mkdir()
+        (root / "serde@1.0.0").write_bytes(b"12")
+        rows, _ = self.run_admit(self.crates[:1])
+        self.assertEqual(rows["serde"]["status"], "admitted")
+        self.assertEqual(self.landed(), ["serde@1.0.0"])
+
+    def test_absent_is_not_refused(self):
+        self.shard("serde", "1.0.0")
+        rows, _ = self.run_admit()
+        self.assertEqual(rows["rand"]["status"], "absent")
+        self.assertEqual(self.verdict()[0], 0)
+
+    def assert_refused(self, rows, name, reason):
+        self.assertEqual(rows[name]["status"], "refused", rows[name])
+        self.assertIn(reason, rows[name]["reason"])
+        self.assertFalse(any(p.startswith(f"{name}/") or p.startswith(f"{name}@") for p in self.landed()))
+        status, out = self.verdict()
+        self.assertEqual(status, 1)
+        diagnostic = json.loads(out)
+        model = tomllib.loads((ROOT / "model/ci-artifact-diagnostics.toml").read_text())
+        self.assertEqual(model["schema"], "uor/ci-artifact-diagnostics/1")
+        row = next(r for r in model["refusal"] if r["code"] == "CI_ARTIFACT_REFUSED")
+        self.assertEqual({k: diagnostic[k] for k in ("code", "kind", "message")}, {k: row[k] for k in ("code", "kind", "message")})
+
+    def test_one_shard_cannot_write_another_crates_register(self):
+        root = self.shard("serde", "1.0.0")
+        (root / "rand").mkdir()
+        (root / "rand" / "frontier.toml").write_text(frontier("rand", "0.9.1") + "forged = true\n")
+        self.shard("rand", "0.9.1")
+        rows, _ = self.run_admit()
+        self.assert_refused(rows, "serde", "rand: not serde@1.0.0's register or attempt")
+        self.assertEqual(rows["rand"]["status"], "admitted")
+        self.assertNotIn("forged", (self.out / "rand/frontier.toml").read_text())
+
+    def test_one_shard_cannot_write_another_crates_attempt(self):
+        root = self.shard("serde", "1.0.0")
+        (root / "rand@0.9.1").write_bytes(b"999999")
+        rows, _ = self.run_admit(self.crates[:1])
+        self.assert_refused(rows, "serde", "rand@0.9.1: not serde@1.0.0's register or attempt")
+
+    def test_unplanned_artifact(self):
+        self.shard("serde", "1.0.0")
+        self.shard("evil", "6.6.6")
+        rows, _ = self.run_admit(self.crates[:1])
+        self.assertEqual(rows["serde"]["status"], "admitted")
+        self.assert_refused(rows, "crate-register-evil", "an artifact for no planned crate")
+
+    def test_links_nested_and_nonregular(self):
+        cases = {
+            "link file": lambda r: os.symlink("/etc/passwd", r / "serde" / "x.toml"),
+            "link dir": lambda r: (os.rename(r / "serde", r / "real"), os.symlink("real", r / "serde")),
+            "link attempt": lambda r: (os.remove(r / "serde@1.0.0"), os.symlink("/dev/zero", r / "serde@1.0.0")),
+            "nested": lambda r: ((r / "serde" / "sub").mkdir(), (r / "serde" / "sub" / "a.toml").write_text("")),
+            "fifo": lambda r: os.mkfifo(r / "serde" / "p.toml"),
+            "not toml": lambda r: (r / "serde" / "run.sh").write_text("echo"),
+            "dot name": lambda r: (r / "serde" / ".hidden.toml").write_text(""),
+        }
+        for label, plant in cases.items():
+            with self.subTest(label):
+                self.setUp()
+                plant(self.shard("serde", "1.0.0"))
+                rows, _ = self.run_admit(self.crates[:1])
+                self.assertEqual(rows["serde"]["status"], "refused", (label, rows["serde"]))
+                self.assertEqual(self.landed(), [])
+
+    def test_mislabeled_and_malformed(self):
+        cases = {
+            "other version": ({"frontier.toml": frontier("serde", "2.0.0")}, b"1", "not written by `uorust crate serde@1.0.0`"),
+            "no frontier": ({"lib.toml": "a = 1\n"}, b"1", "a register without frontier.toml"),
+            "not toml": ({"frontier.toml": frontier("serde", "1.0.0"), "lib.toml": "a = = 1"}, b"1", "serde/lib.toml: not TOML"),
+            "seconds": (None, b"1e9", "does not hold whole seconds"),
+            "negative": (None, b"-5", "does not hold whole seconds"),
+        }
+        for label, (register, seconds, reason) in cases.items():
+            with self.subTest(label):
+                self.setUp()
+                self.shard("serde", "1.0.0", seconds=seconds, register=register)
+                rows, _ = self.run_admit(self.crates[:1])
+                self.assert_refused(rows, "serde", reason)
+
+    def test_missing_attempt(self):
+        root = self.shard("serde", "1.0.0")
+        os.remove(root / "serde@1.0.0")
+        rows, _ = self.run_admit(self.crates[:1])
+        self.assert_refused(rows, "serde", "serde@1.0.0: no attempt")
+
+    def test_oversize(self):
+        root = self.shard("serde", "1.0.0")
+        (root / "serde" / "big.toml").write_bytes(b"#" * 4096)
+        limit = admit_crates.MAX_FILE
+        admit_crates.MAX_FILE = 1024
+        try:
+            rows, _ = self.run_admit(self.crates[:1])
+        finally:
+            admit_crates.MAX_FILE = limit
+        self.assert_refused(rows, "serde", "over 1024")
+
+    def test_read_refuses_at_open(self):
+        """The open itself refuses, whatever the listing saw: a link swapped
+        in after it, a FIFO (without blocking), or more than the limit."""
+        real = self.tmp / "real.toml"
+        real.write_bytes(b"a = 1\n")
+        link = self.tmp / "link.toml"
+        os.symlink(real, link)
+        fifo = self.tmp / "pipe.toml"
+        os.mkfifo(fifo)
+        self.assertEqual(admit_crates.read(str(real), 6), b"a = 1\n")
+        def blocked(signum, frame):
+            raise AssertionError("read blocked on a FIFO")
+
+        previous = signal.signal(signal.SIGALRM, blocked)
+        try:
+            for path, limit, reason in ((link, 64, "cannot be opened as a file"), (fifo, 64, "not a regular file"), (real, 5, "over 5 bytes")):
+                with self.subTest(path.name):
+                    signal.alarm(5)
+                    try:
+                        with self.assertRaises(admit_crates.Refused) as caught:
+                            admit_crates.read(str(path), limit)
+                    finally:
+                        signal.alarm(0)
+                    self.assertIn(reason, str(caught.exception))
+        finally:
+            signal.signal(signal.SIGALRM, previous)
+
+    def test_malformed_plan(self):
+        for crates in ([{"name": "../x", "version": "1"}], [{"name": "a", "version": "1"}, {"name": "a", "version": "2"}], {"name": "a"}):
+            with self.subTest(crates):
+                with self.assertRaises(SystemExit):
+                    self.run_admit(crates)
+
+    def test_cli(self):
+        self.shard("serde", "1.0.0")
+        plan = self.tmp / "plan.json"
+        plan.write_text(json.dumps(self.crates[:1]))
+        run = lambda *a: subprocess.run([sys.executable, "-I", str(SOURCE), *a], capture_output=True, text=True)
+        self.assertEqual(run("admit", str(plan), str(self.artifacts), str(self.out), str(self.receipt)).returncode, 0)
+        self.assertEqual(run("verdict", str(self.receipt)).returncode, 0)
+        self.assertNotEqual(run("verdict").returncode, 0)
+
+
+class Workflow(unittest.TestCase):
+    """The rendered crates workflow runs this gate on separate downloads."""
+
+    def test_merge_job(self):
+        text = (ROOT / ".github/workflows/crates.yml").read_text()
+        merge = text[text.index("\n  merge:\n"):]
+        fetch = re.search(r"- name: Fetch every crate's artifact, each into its own directory\n(?:        .*\n)+", merge).group(0)
+        self.assertIn("pattern: crate-register-*", fetch)
+        self.assertIn("path: target/artifacts", fetch)
+        self.assertNotIn("merge-multiple", merge)
+        admit = merge.index("scripts/ci/admit_crates.py admit \"$RUNNER_TEMP/plan.json\" target/artifacts target/registers target/admission.json")
+        replace = merge.index("- name: Replace each lifted crate's register")
+        push = merge.index("scripts/ci/push.sh \"Regenerate the crates' registers\"")
+        verdict = merge.index("- name: Refuse the run when an artifact was refused\n        if: always()\n        shell: bash\n        run: python3 -I scripts/ci/admit_crates.py verdict target/admission.json")
+        self.assertLess(admit, replace)
+        self.assertLess(replace, push)
+        self.assertLess(push, verdict)
+
+
+if __name__ == "__main__":
+    unittest.main()

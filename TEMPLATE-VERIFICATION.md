@@ -841,3 +841,69 @@ Not covered: a script path assembled at run time or run from Python
 refusal fails the step without the annotation), and the semantics of a
 reusable workflow. The hosted proof of a refused delivery is the next
 generate run on main, which must end red at its first refusal.
+
+## Crate shard artifacts admitted only for their own crate (CI-03, #28)
+
+**The gap.** A crates shard runs `uorust crate`, which builds a crate from
+crates.io, so the shard's runner executes code nobody here wrote. The merge
+downloaded every `crate-register-*` artifact with `merge-multiple: true` into
+`target/registers`. One shard's artifact could therefore carry another crate's
+register directory or `<name>@<version>` attempt, and silently replace that
+crate's register or the seconds that plan its next attempt.
+
+**The change.** The merge (rendered by `scripts/self-model/engine.py`, so
+`crates.yml` is regenerated, not edited) now does three things:
+
+- It downloads each artifact into its own directory.
+- `scripts/ci/admit_crates.py` admits from `crate-register-<name>` only the
+  inventory a planned crate should have, and copies only admitted bytes into
+  the directory the merge reads. That inventory is:
+  - its `<name>@<version>` attempt, holding whole seconds;
+  - flat `<name>/*.toml` files that parse as TOML;
+  - a `frontier.toml` whose first line names `uorust crate <name>@<version>`.
+- Every file is opened without following links and without blocking, and read
+  under a byte cap.
+
+It refuses an artifact for an unplanned crate, any other entry, a link, a
+nested directory, a FIFO or other non-regular file, a mislabeled or malformed
+register, a missing attempt, or anything over the caps.
+
+**The receipt.** `target/admission.json` records, for each planned crate,
+`admitted`, `refused` with the reason, or `absent`, beside the run identity.
+For each admitted crate it gives every file's SHA-256 and the crate's manifest
+digest. The manifest digests also go to the step summary.
+
+**Failure.** After the admitted crates land, `admit_crates.py verdict` ends
+the run red with the modeled `CI_ARTIFACT_REFUSED`
+(`model/ci-artifact-diagnostics.toml`) if anything was refused. An absent
+artifact is not a refusal: a shard that failed before uploading is recorded
+as before.
+
+**Tests.** `scripts/ci/test_admit_crates.py` (14 tests) is run by `ci_ci_03`
+and judged by `verdict`. It also checks that the rendered merge job downloads
+separately, admits before it replaces, pushes after, and runs the verdict
+under `if: always()`.
+
+| Plant | Check | Result with the plant | Restored |
+| --- | --- | --- | --- |
+| `merge-multiple: true` restored in the renderer | `test_admit_crates.py` | `FAIL: test_merge_job` | `OK` |
+| Verdict step `if: success()` instead of `always()` | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
+| Another crate's entries admitted (`continue`) | `test_admit_crates.py` | `FAIL: test_one_shard_cannot_write_another_crates_attempt` (2 failures) | `OK` |
+| Producer line unchecked | `test_admit_crates.py` | `FAIL: test_mislabeled_and_malformed [other version]` | `OK` |
+| Non-regular register files admitted | `test_admit_crates.py` | `ERROR: test_links_nested_and_nonregular [link file]` | `OK` |
+| Links followed at open (`O_NOFOLLOW` removed) | `test_admit_crates.py` | `FAIL: test_read_refuses_at_open [link.toml]` | `OK` |
+| Blocking open (`O_NONBLOCK` removed) | `test_admit_crates.py` | `FAIL: test_read_refuses_at_open [pipe.toml]`: `read blocked on a FIFO` | `OK` |
+| `fstat` regular-file check removed | `test_admit_crates.py` | `FAIL: test_read_refuses_at_open [pipe.toml]` | `OK` |
+| Byte cap removed | `test_admit_crates.py` | `FAIL: test_oversize` | `OK` |
+| Unplanned artifacts ignored | `test_admit_crates.py` | `ERROR: test_unplanned_artifact` | `OK` |
+| Verdict always passes | `test_admit_crates.py` | 10 failures, first `test_mislabeled_and_malformed` | `OK` |
+| Another crate's entries admitted, run through the Rust binding | `ci_ci_03` | `scripts/ci/test_admit_crates.py: the suite exited non-zero` | passes |
+
+**What this is not.** Admission is containment, not cryptographic producer
+attestation. A hostile build can still write any register for its own crate.
+Nothing in one run's artifacts distinguishes two of its jobs: an artifact
+attestation's OIDC identity names the workflow and run, not the matrix job,
+and a shard's runner can reach the Docker socket. Telling a job's output
+apart from a compromised neighbour's would need the untrusted build isolated
+from the runner's credentials, which is a separate change. The live proof is
+the next crates run on `main`, which must admit every shard that built.

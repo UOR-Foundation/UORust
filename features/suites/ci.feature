@@ -15,3 +15,9 @@ Feature: ci
     And the advisory selection never claims merge qualification
     And an empty, skipped, failed or missing CI-02 control suite refuses with CI_COMPONENT_CONTROLS_INCOMPLETE
     And stale head, dirty checkout, missing Git evidence and failed components emit modeled CLI refusals
+
+  @CI-03 @build
+  Scenario: Crate shard artifacts enter the crates merge only for the planned crate each artifact's name designates, as that crate's flat register files written by uorust crate at the planned version and its own attempt; an unplanned, traversing, linked, nonregular, oversize or mislabeled artifact is refused with modeled CI_ARTIFACT_REFUSED after the admitted crates land, and every admitted byte is recorded with its SHA-256 in a receipt
+    Given the fixture CI-03 needs
+    When the suite exercises CI-03
+    Then Crate shard artifacts enter the crates merge only for the planned crate each artifact's name designates, as that crate's flat register files written by uorust crate at the planned version and its own attempt; an unplanned, traversing, linked, nonregular, oversize or mislabeled artifact is refused with modeled CI_ARTIFACT_REFUSED after the admitted crates land, and every admitted byte is recorded with its SHA-256 in a receipt
