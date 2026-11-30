@@ -1,0 +1,20 @@
+# HL-01: frozen historical workload identity and native-host preflight
+
+Research handoff only. Do not merge this branch or run hosted CI for it. Parent UORust ebfb8d94ffa3aff4d3ec25e93ca99a9d7570020c. Wayfinder #82 / experiment #74. LexLean archive commit 1a193fc508d11dd9e4ec0d48805a3d84634cecc4, path .github/metrics/closure-603/profile/experiments. Inventory blob 7cdb4b55d1469cacebca243a845a1caeb701be29; summary bded9fc909e6e2722879aa2d28dd04fae2eddfe9; all 15 output receipt files blob 664a8b92dc5d3d6258c3452526925c0cbcd4b14f. Historical origin c9e05139, tree 95f216a2, toolchain 1.97.1.
+
+Independent connector analysis of actual archived inventory and all fifteen receipts: 208 chunks, 193 unique source hashes, 208 unique source+manifest pairs, 10 duplicate-source groups, 15 repeated source instances; every duplicate group has identical output digest and distinct manifest hashes. All 3,120 historical result records agree and report exit 0. They are repeated archived observations, not 3,120 freshly executed runs. Historical grouping experiments 4/16/64 show no reliable build improvement versus baseline 253 s; largest group peaks at 3568.5 MiB versus 620.1 MiB. No new native or MIR execution occurred. Do not infer compilation cache eligibility from source hash or output agreement.
+
+## Reproduce archive analysis
+From an authorized isolated host with Python 3.11+, use a LexLean checkout of 1a193fc508d11dd9e4ec0d48805a3d84634cecc4 in a separate directory and run:
+```sh
+python -m unittest -v
+python audit_inventory.py /path/to/lexlean/.github/metrics/closure-603/profile/experiments
+# Only if the original retained BS-36 snapshot is available and authorized:
+python audit_inventory.py /path/to/lexlean/.github/metrics/closure-603/profile/experiments --snapshot /path/to/snapshot
+```
+Run from this handoff directory. The Python verifier passes ten synthetic fixture tests twice; the actual archive was independently analyzed using connector data, not the Python entry point. The verifier checks pinned Git blob identities and SHA256 receipt hashes, explicit chunk inventory, duplicate JSON keys, exit/output equality, and optionally the 424 listed snapshot files. It does NOT establish complete compiler input closure or TOCTOU resistance against a mutable or hostile filesystem. Use only a trusted, read-only custody copy. The original snapshot bytes and stdout bytes are not established in this session; archive contains hashes, not the generated h/ workspace. Request the original retained snapshot from the native operator or regenerate from c9e05139, then require every listed digest to match. If exact reconstruction differs, label a new cohort and preserve the old comparison separately. Do not copy external raw fixtures or personal path logs into UORust.
+
+## Next native-host gate
+Use a host with pinned cargo/rustc 1.97.1, sufficient memory/disk (historical 16 GiB/no swap, jobs 2; this session only 4 GiB and no Rust), independent verified dependency closure, cfg/target/flags/linker/SDK identity and isolated cache directories. Freeze snapshot plus toolchain and complete transitive inputs. Fresh target per cold repetition; warm build same target; sccache independently pinned and measured on cacheable library vs harness binary units; three matched repeats, changed source/feature/cfg/toolchain/missing-dependency and poisoned-cache negatives. Include resource envelope, CPU, RSS, disk, wall, transport and all exit/output receipts, rerun every harness in fresh process even on cache hit. No changed native compiler semantics, no skip of native obligations. Compare against original jobs=2 and existing optimized native execution control (#644); do not repeat already inconclusive grouping as a new proposal. Hold distributed compilation until resource and trust budgets are known.
+
+No product code or workflow edits, no native build, no authority to consume cached binaries. Tests are preflight fixture evidence only.
