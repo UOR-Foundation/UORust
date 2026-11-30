@@ -250,7 +250,13 @@ def observe(out, written):
     with open(os.path.join(out, "observation.json"), "w", encoding="utf-8") as handle:
         json.dump({"schema": SCHEMA, "observation": asdict(observation), "prior_receipt": asdict(receipt) if receipt else None,
                    "prediction": prediction, "reason": reason}, handle, indent=1, sort_keys=True)
-    print(f"shadow: {prediction}: {reason} (every writer still runs)")
+    # What the prior receipt established, whatever the prediction: a push
+    # is FULL by event before the receipt is weighed, so the receipt's own
+    # evidence is printed to be observable on every run.
+    evidence = (f"prior run {int(prior['id'])} attempt {int(prior.get('run_attempt') or 0)}: receipt "
+                f"{'verified' if receipt is not None else 'not verified'}, producer "
+                f"{'authenticated' if authenticated else 'not authenticated'}") if prior else "no prior run"
+    print(f"shadow: {prediction}: {reason}; {evidence} (every writer still runs)")
 
 
 def record(observation_path, out, base, writer_outcome, written):
