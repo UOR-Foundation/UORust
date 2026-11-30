@@ -76,14 +76,47 @@ minute alongside it.
 
 | # | Evidence | Exact edit | Benefit / confidence | Risk | Negative test | Rollback | Owner | Acceptance | State |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Ruleset has no required checks; `assess_ci` reports not assured | Add `acceptance / ubuntu-24.04` as a required status check on `main` | Merge enforcement of full `just vv`; high confidence | A red gate blocks its own repair, so the self-blocked path below applies | A PR with a planted failing suite cannot merge | Remove the requirement | afflom (settings) | A PR with a red acceptance shows "required" and cannot merge | PROPOSED |
+| 1 | Ruleset has no required checks; `assess_ci` reports not assured | Add `acceptance / ubuntu-24.04` as a required status check on `main` | Merge enforcement of full `just vv`; high confidence | A red gate blocks its own repair, so the self-blocked path below applies | A PR with a planted failing suite cannot merge | Remove the requirement | afflom (settings) | A PR with a red acceptance shows "required" and cannot merge | PREPARED: the exact ruleset payload is ready; applying it is an administrator action (this environment's GitHub proxy refuses ruleset writes) |
 | 2 | C3 measured: 1 attempt and 24.88 min against 4–5 attempts and 73–77 min | — (merged, #77) | About 42 min avoided per refused run, projected | — | `test-push.sh` plants; hosted refusal observed | Revert #77 | — | Observed red at the first refusal | MERGED, OUTCOME_OBSERVED |
-| 3 | Cross-crate artifact forgery reachable through `merge-multiple` | #78 CI-03 | Containment, a correctness gain; cost about +10 s per merge | The hosted path is unexercised | 41 tests and every plant | Revert #78 | afflom (merge) | The first crates merge admits every built shard and refuses none wrongly | TESTED (exact head); merge pending |
-| 4 | Directive: shadow before any suppression | #78 CI-05 shadow steps in `generate.yml` | Evidence only: no saving until #47 lets outputs land, and every prediction is FULL now | It adds about 2 API calls and one artifact per run | 40 tests and plants; nothing reads the prediction | Revert the steps | afflom (merge) | Hosted receipts appear; false eligibles counted | TESTED; merge pending |
+| 3 | Cross-crate artifact forgery reachable through `merge-multiple` | #78 CI-03 | Containment, a correctness gain; cost about +10 s per merge | The hosted path is unexercised | 41 tests and every plant | Revert #78 | administrative authorization (merge) | The first crates merge admits every built shard and refuses none wrongly | MERGED (`41525ff0`), OUTCOME_OBSERVED: 256/256 admitted, 0 refused, 0 absent |
+| 4 | Directive: shadow before any suppression | #78 CI-05 shadow steps in `generate.yml` | Evidence only: no saving until #47 lets outputs land, and every prediction is FULL now | It adds about 2 API calls and one artifact per run | 40 tests and plants; nothing reads the prediction | Revert the steps | administrative authorization (merge) | Hosted receipts appear; false eligibles counted | MERGED (`41525ff0`), DEPLOYED: receipts written on two runs; prior-receipt evidence printed from the closeout change |
 | 5 | Chromium: 75% of the install is required apt dependencies | None | No net benefit | — | — | — | — | — | **Not adopted** (evidence-supported) |
 | 6 | The reclaim costs a median 91 s per amd64 job; shards run the SDK without it | Drop the `rm -rf` in `bootstrap.yml` | About 92 s per amd64 job, projected | Disk headroom before the reclaim is unmeasured | A planted large-disk fixture | Restore the step | afflom, through #69 (locked) | Acceptance passes with no `No space left` failures over a sample | **BLOCKED** by #69 |
 | 7 | The draft-PR full gate | Draft suppression in `bootstrap.yml` | Avoids a full gate on drafts | Must keep a truthful status | Template PR #102's controls | Restore | afflom, through #69 (locked) | — | **BLOCKED** by #69 |
 | 8 | 258 crates jobs; setup is 38% of their seconds | Two-crate shards | 248 runner-minutes per run, projected and not measured | Two untrusted builds share a runner, undoing CI-03's containment between them | Protocol controls 1–5 | Singleton shards | afflom | Protocol thresholds | PROPOSED; experiment unauthorized |
+
+## Post-merge outcomes
+
+These are the hosted runs the merges triggered by themselves. Nothing was
+dispatched.
+
+| Obligation | Run | Result |
+| --- | --- | --- |
+| amd64 and arm64 acceptance on `main` `41525ff0` | bootstrap 46453294287 | Both succeeded (15:41–16:20 UTC) |
+| CI-03 crate admission | crates 46453294273, merge job 142130204335 | 256 shard jobs, all with lift and upload successful. Admission: **256 admitted, 0 refused, 0 absent**; the sentinel layout was as designed; the verdict passed; the receipt was kept (110,393 bytes). Rollback was not needed. |
+| CI-03 overhead | the same merge job | Download 4 s, jobs read 11 s, admission 3 s: about +14 s against the old merge. The merge job took 45 s in all (before: 25–43 s). |
+| CI-05 regeneration shadow | generate 46453294368 and 46474127093 | Both predicted `FULL`, since a push is `FULL` by event, and recorded `CHANGED`. Receipts were kept (764 and 766 bytes). The observe line did not show the prior receipt's evidence, so the closeout change prints it on every run. |
+| Writers' delivery | the same generate and crates runs | Refused at GH013, exit 4, nothing landed, no writer repeated. This is the #47 limitation, not a regression. |
+| Dependency updates (#79, `276c09fd`) | install 46474126774 | `Nix flake` (on `install-nix-action` v32.0.0), `cargo install`, `cargo binstall` and both Homebrew jobs succeeded. The packaging and release-archive jobs were red as before, which is the existing state (#58, #49, #50, #32). |
+| `pages` | 46453294280 | Red with the same five CS-03 faults as before #78: environment drift, not a regression. |
+
+**Economics.** Two outcomes are measured:
+- C3: a refused generate run takes 1 writer attempt in 24.88 min, against 4–5 attempts in 73–77 min.
+- CI-03: about 14 s per crates merge.
+
+The shadow saves nothing yet, by design: nothing is skipped, and until #47
+every run changes outputs. No before-and-after cohort of comparable
+scheduled runs exists, because scheduled runs have not fired since
+2026-11-28 13:44 UTC and the cause is not visible to the API.
+
+## Rollback
+
+| Change | Rollback | Trigger |
+| --- | --- | --- |
+| C3 (#77) | Revert `8ac55497` | A refused push reads as landed, or a landed push reads as refused |
+| CI-03 (#78) | Revert the CI-03 commits of `41525ff0` (`admit_crates.py`, the rendered merge job) | A successful shard's artifact refused, or a refused artifact landed |
+| CI-05 (#78 and the closeout) | Revert the three shadow steps in `generate.yml` | Any shadow step changes what the writers do, or fails the job |
+| Required status (proposal 1) | Remove the `required_status_checks` rule from ruleset 27757277 | A repair PR is self-blocked and the bypass path is not acceptable |
 
 ## Findings recorded and deferred
 
@@ -102,9 +135,9 @@ a recorded restoration, never a bypass of the ruleset.
 
 ## Residual risk
 
-- Acceptance is not merge-enforced by the ruleset (proposal 1).
+- Acceptance is not merge-enforced by the ruleset until an administrator applies proposal 1.
 - arm64 is verified only after merge.
-- CI-03 and CI-05 are unexercised on a host.
+- CI-05's prior-receipt read is observable only from the closeout change on, and no scheduled run has yet exercised an eligible prediction.
 - Producer authentication of crate artifacts is containment only.
 - Generated outputs cannot land until #47 is decided.
 - `pages` and `install` are red for reasons outside this increment.
