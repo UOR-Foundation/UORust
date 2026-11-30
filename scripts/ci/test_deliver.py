@@ -67,7 +67,9 @@ def run(*args, cwd, env=None, check=True):
 
 class Delivery(unittest.TestCase):
     REPO = "example/repo"
-    TOKEN = "ghs_fixtureTOKEN0123456789abcdefghijklmn"
+    # Synthetic and low-entropy on purpose: it only has to be recognizable
+    # in any output it leaks into.
+    TOKEN = "ghs_" + "fixture" * 5
     AUTHOR = "uorust-delivery[bot]"
 
     def setUp(self):
