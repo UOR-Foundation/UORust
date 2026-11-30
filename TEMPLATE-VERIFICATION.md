@@ -952,10 +952,15 @@ landing. `admit_crates.py verdict` then ends the run red with the modeled
 `CI_ARTIFACT_REFUSED` (`model/ci-artifact-diagnostics.toml`) if anything was
 refused, or if there is no receipt.
 
-**Tests.** `scripts/ci/test_admit_crates.py` (40 tests, including a 256-crate plan and a three-page, 258-job inventory) is run by `ci_ci_03`
+**Tests.** `scripts/ci/test_admit_crates.py` (41 tests, including a 256-crate plan and a three-page, 258-job inventory) is run by `ci_ci_03`
 and judged by `verdict`. It also checks that the rendered merge job fetches by
 exact name, admits before it replaces, pushes before it keeps the receipt, and
 runs the verdict last, under `if: always()`.
+
+Both suites, CI-03's and CI-05's, run exactly the controls their `REQUIRED_NAMES`
+list, as CI-02's does: a control renamed out of discovery, skipped, or
+added without being listed exits 1 with `controls incomplete`, so `verdict`
+never counts a smaller suite as passing.
 
 **Review.** An independent review of the first candidate (`ff37db0`) found the
 pattern-download flattening and the refusal of 14 real registers whose module
@@ -1031,6 +1036,10 @@ Each is fixed and has a plant below.
 | #78 contract review: the jobs inventory projected with `--jq` | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
 | #78 checkpoint review: a successful lift without its register admitted | `test_admit_crates.py` | `FAIL: test_contradictory_job_and_artifact_evidence [a successful lift without its register]` | `OK` |
 | #78 checkpoint review: verdict passes a successful lift without its register | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [a successful lift without its register]` | `OK` |
+| #78 Codex review: a control renamed out of discovery (`nottest_merge_job`) | `test_admit_crates.py` | exit 1: `CI-03: controls incomplete: missing ['Workflow.test_merge_job']` | `OK` |
+| #78 Codex review: a control conditionally skipped | `test_admit_crates.py` | exit 1: `CI-03: controls incomplete: … skipped 1` | `OK` |
+| #78 Codex review: an unlisted extra control | `test_admit_crates.py` | exit 1: `CI-03: controls incomplete: … unexpected ['Extra.test_x']` | `OK` |
+| #78 Codex review: the inventory gate always passes | `test_admit_crates.py` | `FAIL: test_incomplete_results_are_refused` (5 failures); `verdict` refuses `FAILED` | `OK` |
 
 The checkpoint review of `77c34c5` also found two fixtures that built an
 attempt-only artifact for a successful lift: the parity oracle's attempt-only
@@ -1131,7 +1140,7 @@ same command, and its only change is `id: writers`, so `record` can read its
 outcome. Until #47 lets outputs land, every run changes something and every
 prediction is `FULL`, so the shadow can only show a saving after that.
 
-**Tests.** `scripts/ci/test_regeneration_shadow.py` (39 tests) is run by
+**Tests.** `scripts/ci/test_regeneration_shadow.py` (40 tests) is run by
 `ci_ci_05` and judged by `verdict`:
 
 - the handoff's 28 kernel tests, ported;
@@ -1160,6 +1169,10 @@ prediction is `FULL`, so the shadow can only show a saving after that.
 | #78 review: a `CHANGED` run with a failed writer step lists all writers | `test_regeneration_shadow.py` | `FAIL: test_record_classifies_and_flags_false_eligible` | `OK` |
 | #78 review: a moved or unreadable `main` recorded as `VERIFIED_NOOP` | `test_regeneration_shadow.py` | `FAIL: test_moved_or_unresolved_main_is_never_a_noop` | `OK` |
 | #78 review: one `main` read fills before and after | `test_regeneration_shadow.py` | `FAIL: test_main_is_read_twice_by_observe` | `OK` |
+| #78 Codex review: a control renamed out of discovery (`nottest_generate_steps`) | `test_regeneration_shadow.py` | exit 1: `CI-05: controls incomplete: missing ['Workflow.test_generate_steps']` | `OK` |
+| #78 Codex review: a control conditionally skipped | `test_regeneration_shadow.py` | exit 1: `CI-05: controls incomplete: … skipped 1` | `OK` |
+| #78 Codex review: an unlisted extra control | `test_regeneration_shadow.py` | exit 1: `CI-05: controls incomplete: … unexpected ['Extra.test_x']` | `OK` |
+| #78 Codex review: the inventory gate always passes | `test_regeneration_shadow.py` | `FAIL: test_incomplete_results_are_refused` (5 failures); `verdict` refuses `FAILED` | `OK` |
 
 The plant that drops the producer's run check survives, as an equivalent
 mutant: the kernel compares the receipt's run and attempt with the

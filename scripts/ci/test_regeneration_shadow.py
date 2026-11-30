@@ -396,5 +396,96 @@ class Workflow(unittest.TestCase):
         self.assertFalse(re.search(r"if:.*(shadow|prediction|ELIGIBLE)", text), "a step is conditioned on the shadow")
 
 
+# CI-05's controls, by name. A control renamed out of discovery, filtered or
+# conditionally omitted is a refusal, never a smaller passing suite (AGENTS.md,
+# gate quality).
+REQUIRED_NAMES = (
+    "Adapter.test_a_recorded_noop_makes_the_next_run_eligible",
+    "Adapter.test_authority_must_be_the_websites_main",
+    "Adapter.test_identity_binds_every_input",
+    "Adapter.test_main_is_read_by_exact_ref",
+    "Adapter.test_main_is_read_twice_by_observe",
+    "Adapter.test_moved_or_unresolved_main_is_never_a_noop",
+    "Adapter.test_no_or_bad_prior_is_full",
+    "Adapter.test_positive_fixed_point_is_eligible",
+    "Adapter.test_producer_is_the_providers_word",
+    "Adapter.test_record_classifies_and_flags_false_eligible",
+    "Inventory.test_incomplete_results_are_refused",
+    "Policy.test_authority_unknown",
+    "Policy.test_bad_receipt_type",
+    "Policy.test_boolean_receipt_strict",
+    "Policy.test_boolean_strict",
+    "Policy.test_branch",
+    "Policy.test_contrast_failure",
+    "Policy.test_dirty",
+    "Policy.test_false_green",
+    "Policy.test_forged_producer",
+    "Policy.test_identity_mutations",
+    "Policy.test_invalid_provider_id",
+    "Policy.test_latest_conclusion",
+    "Policy.test_main_after",
+    "Policy.test_main_before",
+    "Policy.test_malformed_digest",
+    "Policy.test_manual",
+    "Policy.test_no_receipt",
+    "Policy.test_old_attempt",
+    "Policy.test_old_run",
+    "Policy.test_pending_live",
+    "Policy.test_pending_receipt",
+    "Policy.test_positive",
+    "Policy.test_push",
+    "Policy.test_repo",
+    "Policy.test_unverified_output",
+    "Policy.test_unverified_receipt",
+    "Policy.test_writer_missing",
+    "Policy.test_writer_reordered",
+    "Workflow.test_generate_steps",
+)
+
+
+def discovered():
+    suite = unittest.TestSuite()
+    for case in (value for value in list(globals().values())
+                 if isinstance(value, type) and issubclass(value, unittest.TestCase) and value is not unittest.TestCase):
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(case))
+    return suite, sorted(f"{type(t).__name__}.{t._testMethodName}" for t in suite)
+
+
+def complete_result(result, names):
+    """Only exactly the required controls, all run and all passed."""
+    return (tuple(names) == REQUIRED_NAMES and result.testsRun == len(REQUIRED_NAMES) and result.wasSuccessful()
+            and not result.skipped and not result.expectedFailures and not result.unexpectedSuccesses)
+
+
+class Inventory(unittest.TestCase):
+    def test_incomplete_results_are_refused(self):
+        clean = unittest.TestResult()
+        clean.testsRun = len(REQUIRED_NAMES)
+        self.assertTrue(complete_result(clean, REQUIRED_NAMES))
+        for label, names in (("omitted", REQUIRED_NAMES[1:]), ("renamed", ("Admission.x",) + REQUIRED_NAMES[1:]),
+                             ("extra", REQUIRED_NAMES + ("Extra.test_x",)), ("none", ())):
+            with self.subTest(label):
+                self.assertFalse(complete_result(clean, names))
+        clean.testsRun -= 1
+        self.assertFalse(complete_result(clean, REQUIRED_NAMES))
+        clean.testsRun += 1
+        for field in ("skipped", "expectedFailures", "unexpectedSuccesses", "failures", "errors"):
+            with self.subTest(field):
+                getattr(clean, field).append(("CI-05 planted control", "refused"))
+                self.assertFalse(complete_result(clean, REQUIRED_NAMES))
+                getattr(clean, field).clear()
+
+
+def main():
+    suite, names = discovered()
+    result = unittest.TextTestRunner(verbosity=1).run(suite)
+    if complete_result(result, names):
+        return 0
+    missing, unexpected = sorted(set(REQUIRED_NAMES) - set(names)), sorted(set(names) - set(REQUIRED_NAMES))
+    print(f"CI-05: controls incomplete: missing {missing}, unexpected {unexpected}, ran {result.testsRun} of "
+          f"{len(REQUIRED_NAMES)}, skipped {len(result.skipped)}", file=sys.stderr)
+    return 1
+
+
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(main())

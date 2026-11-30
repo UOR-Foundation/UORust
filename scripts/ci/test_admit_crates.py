@@ -670,5 +670,97 @@ class Workflow(unittest.TestCase):
         self.assertIn(f"      - name: {admit_crates.UPLOAD_STEP}\n        if: always()\n", shard)
 
 
+# CI-03's controls, by name. A control renamed out of discovery, filtered or
+# conditionally omitted is a refusal, never a smaller passing suite (AGENTS.md,
+# gate quality).
+REQUIRED_NAMES = (
+    "Admission.test_a_failed_build_is_an_attempt",
+    "Admission.test_a_failed_shard_whose_upload_succeeded_must_have_its_artifact",
+    "Admission.test_a_successful_shard_without_its_artifact_is_refused",
+    "Admission.test_absent_only_when_its_shard_did_not_succeed",
+    "Admission.test_admits_exact_inventory_with_digests",
+    "Admission.test_artifact_that_is_not_a_directory",
+    "Admission.test_attempt_seconds_are_bounded_by_the_shard_timeout",
+    "Admission.test_cli",
+    "Admission.test_contradictory_job_and_artifact_evidence",
+    "Admission.test_file_count_is_bounded_while_reading",
+    "Admission.test_file_names_follow_the_producer",
+    "Admission.test_invalid_receipts_are_refusals",
+    "Admission.test_inventory_gaps_and_failures_refuse",
+    "Admission.test_largest_plan",
+    "Admission.test_links_nested_and_nonregular",
+    "Admission.test_malformed_plan",
+    "Admission.test_mislabeled_and_malformed",
+    "Admission.test_missing_attempt",
+    "Admission.test_no_receipt_is_a_refusal",
+    "Admission.test_one_crates_failure_is_its_own",
+    "Admission.test_one_shard_cannot_write_another_crates_attempt",
+    "Admission.test_one_shard_cannot_write_another_crates_register",
+    "Admission.test_output_is_never_overwritten",
+    "Admission.test_oversize",
+    "Admission.test_paginated_inventory",
+    "Admission.test_partial_output_is_removed",
+    "Admission.test_printed_reasons_cannot_start_a_workflow_command",
+    "Admission.test_read_refuses_at_open",
+    "Admission.test_real_module_file_names",
+    "Admission.test_register_digest_is_the_parity_oracle",
+    "Admission.test_run_identity_and_carried_attempts",
+    "Admission.test_sentinel_cannot_name_a_crate",
+    "Admission.test_sentinel_layouts",
+    "Admission.test_sentinel_must_be_this_plan",
+    "Admission.test_total_bytes_are_bounded",
+    "Admission.test_unplanned_artifact",
+    "Admission.test_verdict_rederives_the_receipt",
+    "Inventory.test_incomplete_results_are_refused",
+    "Workflow.test_list_job_uploads_the_sentinel",
+    "Workflow.test_merge_job",
+    "Workflow.test_shard_job_name_is_what_admission_reconciles",
+)
+
+
+def discovered():
+    suite = unittest.TestSuite()
+    for case in (value for value in list(globals().values())
+                 if isinstance(value, type) and issubclass(value, unittest.TestCase) and value is not unittest.TestCase):
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(case))
+    return suite, sorted(f"{type(t).__name__}.{t._testMethodName}" for t in suite)
+
+
+def complete_result(result, names):
+    """Only exactly the required controls, all run and all passed."""
+    return (tuple(names) == REQUIRED_NAMES and result.testsRun == len(REQUIRED_NAMES) and result.wasSuccessful()
+            and not result.skipped and not result.expectedFailures and not result.unexpectedSuccesses)
+
+
+class Inventory(unittest.TestCase):
+    def test_incomplete_results_are_refused(self):
+        clean = unittest.TestResult()
+        clean.testsRun = len(REQUIRED_NAMES)
+        self.assertTrue(complete_result(clean, REQUIRED_NAMES))
+        for label, names in (("omitted", REQUIRED_NAMES[1:]), ("renamed", ("Admission.x",) + REQUIRED_NAMES[1:]),
+                             ("extra", REQUIRED_NAMES + ("Extra.test_x",)), ("none", ())):
+            with self.subTest(label):
+                self.assertFalse(complete_result(clean, names))
+        clean.testsRun -= 1
+        self.assertFalse(complete_result(clean, REQUIRED_NAMES))
+        clean.testsRun += 1
+        for field in ("skipped", "expectedFailures", "unexpectedSuccesses", "failures", "errors"):
+            with self.subTest(field):
+                getattr(clean, field).append(("CI-03 planted control", "refused"))
+                self.assertFalse(complete_result(clean, REQUIRED_NAMES))
+                getattr(clean, field).clear()
+
+
+def main():
+    suite, names = discovered()
+    result = unittest.TextTestRunner(verbosity=1).run(suite)
+    if complete_result(result, names):
+        return 0
+    missing, unexpected = sorted(set(REQUIRED_NAMES) - set(names)), sorted(set(names) - set(REQUIRED_NAMES))
+    print(f"CI-03: controls incomplete: missing {missing}, unexpected {unexpected}, ran {result.testsRun} of "
+          f"{len(REQUIRED_NAMES)}, skipped {len(result.skipped)}", file=sys.stderr)
+    return 1
+
+
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(main())
