@@ -211,10 +211,11 @@ def read_manifest(path):
 
 
 def admissible(path, writes, forbidden, producer):
-    if len(path) > MAX_PATH or not PATH.fullmatch(path):
-        raise Refused(f"{path.encode('unicode_escape').decode('ascii')!r}: not a plain repository path")
+    shown = path.encode("unicode_escape").decode("ascii")
     if any(part.startswith(".") for part in path.split("/")):
-        raise Refused(f"{path}: a component starting with `.`")
+        raise Refused(f"{shown!r}: a component starting with `.`")
+    if len(path) > MAX_PATH or not PATH.fullmatch(path):
+        raise Refused(f"{shown!r}: not a plain repository path")
     if covered(path, forbidden):
         raise Refused(f"{path}: a forbidden path")
     if not covered(path, writes):
@@ -242,6 +243,8 @@ def verify(policy_path, manifest_path, bundle_path, base, producer, repository, 
         return document
     if not writes:
         raise Refused(f"{producer} delivers nothing yet: {producers[producer].get('reason', 'no writes')}")
+    if not document["changes"]:
+        raise Refused("a delivery commit that changes nothing")
     for change in document["changes"]:
         admissible(change["path"], writes, forbidden, producer)
     heads = [h for h in git("bundle", "list-heads", bundle_path).split("\n") if h]
@@ -316,6 +319,9 @@ def remote_state(remote, env, producer, repository, base, author):
     moved, tip_is_delivery = None, False
     refs = ["+refs/heads/main:refs/delivery/main"] + ([f"+{branch}:refs/delivery/tip"] if tip else [])
     git("fetch", "-q", remote, *refs, env=env)
+    # The main whose changes decide supersession is the main that was read.
+    if git("rev-parse", "refs/delivery/main").strip() != main:
+        raise Refused("main changed while it was read; the next run delivers on it")
     # What main changed since the base, when it still descends from it; a
     # main that no longer does is a superseded base whatever it changed.
     if subprocess.run(["git", "merge-base", "--is-ancestor", base, "refs/delivery/main"], capture_output=True).returncode == 0:

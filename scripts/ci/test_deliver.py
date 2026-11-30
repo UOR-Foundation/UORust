@@ -208,7 +208,12 @@ class Delivery(unittest.TestCase):
         text = POLICY.read_text().replace('writes = ["TRANSLATOR_REV"]', 'writes = ["TRANSLATOR_REV", ".github/"]')
         policy.write_text(text)
         out = self.compute("translator-pin", {"TRANSLATOR_REV": "new\n", ".github/workflows/w.yml": "on: [push, pull_request]\n"})
-        self.refused(self.cli("deliver", out, "translator-pin", policy=policy), ".github/workflows/w.yml: a forbidden path")
+        self.refused(self.cli("deliver", out, "translator-pin", policy=policy), "'.github/workflows/w.yml': a component starting with `.`")
+        # Without the dot rule the forbidden list still holds it.
+        forbidden, _ = deliver.load_policy(POLICY)
+        with self.assertRaises(deliver.Refused) as caught:
+            deliver.admissible("model/delivery.toml", ["model/"], forbidden, "translator-pin")
+        self.assertIn("model/delivery.toml: a forbidden path", str(caught.exception))
 
     def test_every_template_locked_path_is_forbidden(self):
         locked = [row["path"] for row in json.loads((ROOT / "template.lock").read_text())["policy_files"]]
@@ -275,6 +280,7 @@ class Delivery(unittest.TestCase):
             "extra key": (lambda d: d.update(admitted=True), "not exactly a uor/delivery-manifest/1"),
             "commit": (lambda d: d.update(commit="1" * 40), "the bundle does not hold exactly the manifest's commit"),
             "claims nothing changed": (lambda d: d.update(commit=None), "an empty delivery that changes something"),
+            "a commit with no changes": (lambda d: d.update(changes=[]), "a delivery commit that changes nothing"),
         }
         for label, (change, detail) in cases.items():
             with self.subTest(label):
@@ -308,7 +314,7 @@ class Delivery(unittest.TestCase):
             (out / "manifest.json").write_text(deliver.canonical(document) + "\n")
             run("git", "bundle", "create", str(out / "delivery.bundle"), "refs/delivery/translator-pin", f"^{self.base}", cwd=work, env=self.env)
             self.assertNotEqual(mid, self.base)
-            self.refused(self.cli("deliver", out, "translator-pin"), "the delivery is not exactly one commit on the base")
+            self.refused(self.cli("deliver", out, "translator-pin"), "not the one the delivery job builds")
 
     # ---------------------------------------------------------- stale, duplicate, races
     def test_stale_source_is_superseded(self):
@@ -386,6 +392,29 @@ class Delivery(unittest.TestCase):
         self.assertIn("holds a commit the adapter did not make", result.stdout)
         self.assertEqual(self.branch("translator-pin"), fixup)
 
+    def test_main_that_changes_while_read_is_refused(self):
+        document = deliver.read_manifest(self.compute("translator-pin", {"TRANSLATOR_REV": "new\n"}) / "manifest.json")
+        trusted = self.trusted()
+        real_git = deliver.git
+
+        def moving(*args, **kwargs):
+            out = real_git(*args, **kwargs)
+            if args[:1] == ("ls-remote",) and "refs/heads/main" in args:
+                self.move_main("README.md", "moved during the read\n")
+            return out
+
+        old = os.getcwd()
+        os.chdir(trusted)
+        deliver.git = moving
+        try:
+            with self.assertRaises(deliver.Refused) as caught:
+                deliver.remote_state(f"https://github.com/{self.REPO}.git", self.env, "translator-pin", self.REPO, self.base, self.AUTHOR)
+        finally:
+            deliver.git = real_git
+            os.chdir(old)
+        self.assertIn("main changed while it was read", str(caught.exception))
+        self.assertTrue(document["commit"])
+
     def test_main_is_read_by_exact_name(self):
         """`ls-remote` matches by tail: a ref `a/refs/heads/main` must not
         stand in for main."""
@@ -446,16 +475,31 @@ class Delivery(unittest.TestCase):
                     listing = run("git", "ls-tree", ledger, cwd=work).stdout + f"040000 tree {inner}\t.git\n"
                     ledger2 = subprocess.run(["git", "mktree"], cwd=work, input=listing, capture_output=True, text=True, env=self.env).stdout.strip()
                     uorust = run("git", "rev-parse", f"{self.base}:crates/uorust", cwd=work).stdout.strip()
-                    listing = "".join(l if not l.endswith("\tledger") else l.replace(ledger, ledger2) for l in run("git", "ls-tree", uorust, cwd=work).stdout.splitlines(True))
+                    listing = run("git", "ls-tree", uorust, cwd=work).stdout.replace(f"{ledger}\tledger", f"{ledger2}\tledger")
                     uorust2 = subprocess.run(["git", "mktree"], cwd=work, input=listing, capture_output=True, text=True, env=self.env).stdout.strip()
                     crates = run("git", "rev-parse", f"{self.base}:crates", cwd=work).stdout.strip()
                     listing = run("git", "ls-tree", crates, cwd=work).stdout.replace(uorust, uorust2)
                     crates2 = subprocess.run(["git", "mktree"], cwd=work, input=listing, capture_output=True, text=True, env=self.env).stdout.strip()
                     root = run("git", "ls-tree", self.base, cwd=work).stdout.replace(crates, crates2)
                     tree = subprocess.run(["git", "mktree"], cwd=work, input=root, capture_output=True, text=True, env=self.env).stdout.strip()
-                    run("git", "read-tree", tree, cwd=work, env=self.env)
+                    self.assertNotEqual(tree, run("git", "rev-parse", f"{self.base}^{{tree}}", cwd=work).stdout.strip(), "the raw tree changed nothing")
+                    # `manifest` restages the worktree, so a hostile writer
+                    # builds this manifest itself, as `manifest` would.
                     out = self.tmp / "rawout"
-                    run(sys.executable, "-I", str(SOURCE), "manifest", "translator-pin", str(out), cwd=work, env=self.env)
+                    out.mkdir()
+                    key = deliver.delivery_key("translator-pin", self.base, tree)
+                    old = os.getcwd()
+                    os.chdir(work)
+                    try:
+                        commit = deliver.build_commit("translator-pin", self.base, tree, key)
+                        rows = deliver.changes(self.base, commit)
+                    finally:
+                        os.chdir(old)
+                    run("git", "update-ref", "refs/delivery/translator-pin", commit, cwd=work, env=self.env)
+                    run("git", "bundle", "create", str(out / "delivery.bundle"), "refs/delivery/translator-pin", f"^{self.base}", cwd=work, env=self.env)
+                    document = {"schema": deliver.SCHEMA, "producer": "translator-pin", "base": self.base, "tree": tree, "key": key, "commit": commit,
+                                "source": {"repository": self.REPO, "workflow": "", "run_id": "77", "run_attempt": "1"}, "changes": rows}
+                    (out / "manifest.json").write_text(deliver.canonical(document) + "\n")
                 else:
                     out = self.compute("translator-pin", {"TRANSLATOR_REV": "new\n", path: "x\n"})
                 self.refused(self.cli("deliver", out, "translator-pin", policy=policy), detail)

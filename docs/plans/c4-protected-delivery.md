@@ -172,7 +172,7 @@ keyed by `<writer, base sha, output tree hash>`:
 | `computed` | Outputs differ and the manifest is admitted | The delivery job proposes it |
 | `proposed` | A pull request is open at the exact head | It waits for the required checks |
 | `landed` | Merged at that head | Done; the trailers stop recursion |
-| `superseded` | `main` moved under the writer's inputs | The pull request is closed; the newer run regenerates |
+| `superseded` | `main` moved under the producer's `inputs` (its trigger paths) or a delivered path, or no longer descends from the base | Nothing is pushed. An open delivery pull request stays as it is, and the next run on `main` updates it |
 | `refused` | Allowlist or check failure | The pull request stays open, labelled, and the job ends red; no retry loop (C3's rule) |
 | `unknown` | API or transport failure | The next run reconciles by looking up `delivery/<writer>` and its open pull request; the idempotency key makes a repeat a no-op |
 

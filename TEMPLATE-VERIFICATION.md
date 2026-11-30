@@ -989,79 +989,133 @@ nine producers are in `docs/plans/c4-producer-inventory.md`.
 **`scripts/ci/deliver.py`** splits each producer in two.
 
 - **`manifest`** runs in the producer's credential-free job. It commits the
-  checkout's changes as one deterministic commit on the base: the bot's
-  identity, the base's date, and `Delivered-by` and `Delivered-from` trailers.
-  It writes a bundle of that commit and a canonical manifest: producer, base,
-  commit, tree, key = SHA-256 of producer, base and tree, the source run, and
-  every changed path with its status, mode and blob.
+  checkout's changes as the one deterministic commit on the base: the bot's
+  identity, the base's date, and `Delivered-by` and `Delivered-from`
+  trailers. It writes a bundle of that commit and a canonical manifest.
+
 - **`verify`** runs in the delivery job, on the trusted checkout of the base.
   It refuses, with the modeled `DELIVERY_REFUSED`
-  (`model/ci-delivery-diagnostics.toml`):
+  (`model/ci-delivery-diagnostics.toml`), anything the job cannot rebuild
+  from what it trusts:
   - a manifest that is not exactly the schema, or not in canonical form;
-  - a producer, base, repository or run that is not the job's own;
-  - a checkout that is not the base;
-  - a key that is not its producer, base and tree;
-  - a bundle that is not exactly the manifest's one commit, child of the base,
-    with its tree and every changed path, status, mode and blob;
-  - an empty claim that changes something;
-  - a path outside the producer's `writes` in `model/delivery.toml`;
-  - a path under `forbidden`: `.github/`, every `template.lock` policy file,
-    governance, `.qortara/`, the policy itself and `scripts/ci/`;
-  - an unsafe path, a link, a submodule or an executable;
-  - a producer whose `writes` are empty: generate (not yet narrowed),
-    release-bump and the release formula (#48).
-- **`plan`** decides from the remote alone:
-  - unchanged;
-  - superseded, when main is no longer the base;
-  - duplicate, when the open pull request already holds this commit and key;
-  - update or open;
-  - refused, when the branch has more than one open pull request.
-- **`deliver`** pushes to `delivery/<producer>` with a lease on the tip it
-  observed, so a racing delivery fails with `DELIVERY_RACED` and nothing of it
-  lands. It then opens or edits the one pull request. **It never merges.**
-- **`fixed-point`** exits 0 when main's head merged the producer's own
-  delivery, so that merge does not start its writers again.
+  - a producer or base that is not the job's own, or a checkout that is not
+    the base;
+  - a key that is not the producer, base and tree;
+  - a bundle that is not exactly one commit equal to the commit the job
+    itself builds from the manifest's tree, so the writers choose neither
+    message, author nor date;
+  - changes that differ from the manifest;
+  - a commit that changes nothing, or an empty claim that changes something;
+  - any path outside a plain ASCII alphabet, longer than 512 characters, or
+    with a component starting with `.`;
+  - any path outside the producer's `writes`, or under `forbidden`;
+  - a link, submodule or executable.
 
-**Tests.** `scripts/ci/test_deliver.py` (18 tests, run by `ci_ci_04` and
+  The run and repository in the manifest are checked, but they are its own
+  claim. The binding is the job's base, its producer, and its same-run
+  artifact download.
+
+- **`plan`** decides from the remote's state:
+  - **unchanged.**
+  - **superseded**, when main moved under the producer's `inputs` (its
+    workflow's trigger paths) or a delivered path, or no longer descends
+    from the base, or the producer has no `inputs`. A move elsewhere leaves
+    the delivery standing, as C3's `INPUTS` rule does.
+  - **duplicate** of the open pull request's commit and key.
+  - **update** or **open**.
+  - **refused**, when the branch tip is a commit the adapter did not make
+    (a reviewer's fixup is never overwritten), when a same-repository pull
+    request on the branch was not opened by the delivery App, or when it has
+    several. Fork pull requests sharing the branch name are ignored.
+
+- **`deliver`** reads the branch tip before the pull requests, reads main by
+  its exact ref name, and requires the fetched main to be the one read. It
+  pushes with a lease on that tip (`DELIVERY_RACED` on a race) and passes the
+  body through `--body-file`, in a fenced block. **It never merges.** The
+  credential travels only in the git and gh processes' environment, never in
+  an argument or a message.
+
+- **`fixed-point`** exits 0 only when main's head is the merge of the
+  producer's own delivery directly onto the base it was computed from.
+
+The allowlists are narrow. Each register producer owns its own
+`crates/uorust/ledger/<producer>.toml`. upstream-frame owns exactly
+`bootstrap/frame-sync.mjs`'s 17 frame files plus `frame.lock` and
+`upstream.toml`. generate, release-bump and the release formula admit
+nothing yet.
+
+**Tests.** `scripts/ci/test_deliver.py` (30 tests, run by `ci_ci_04` and
 judged by `verdict`) drives the real command line between separate compute
-and trusted clones. It uses a bare remote, its GitHub URL rewritten, and a
-stateful fake `gh`; nothing reaches the network. Its policy tests hold
-`model/delivery.toml` to:
+and trusted clones. It uses a bare remote and a stateful fake `gh` that
+models forks and authors; a `git` shim logs every argv.
+
+Its policy tests hold `model/delivery.toml` to:
 
 - the nine producers;
 - the factory graph's `certified` writes;
-- the crates, core, std and translator-pin pathspecs in their workflows and
-  scripts;
+- the producers' pathspecs and `ledger.py`'s per-register ledger file;
+- `frame-sync.mjs`'s frame list;
+- each workflow's trigger paths;
 - every `template.lock` policy path being forbidden.
+
+**Review.** An independent review of the first candidate (`2e2cce4`) found
+two blocking issues:
+
+- a failing `ls-remote` printed the base64 credential, which it carried in
+  argv;
+- a fork's pull request with the same branch name was edited as the
+  delivery's, and two such pull requests blocked delivery.
+
+It also found should-fix issues: unchecked commit metadata, supersession on
+any main movement, a fixed point that ignored the base, markdown and mention
+injection through paths, dot files under allowed prefixes, a crash on a large
+body after the push, broad ledger and frame allowlists, a race between the
+pull-request list and the tip, and main read by tail match.
+
+Each is fixed with a plant below. Fixing them also found a hole the first
+candidate shared: a commit that changes nothing was admitted.
 
 | Plant in `deliver.py` | Result with the plant | Restored |
 | --- | --- | --- |
+| Credential passed in argv (`git -c http.extraheader=…`) | `FAIL: test_the_credential_never_reaches_argv_or_output` | `OK` |
+| Fork pull requests counted | `FAIL: test_fork_pull_requests_are_not_this_delivery` | `OK` |
+| A stranger's same-repository pull request accepted | `FAIL: test_strangers_pull_request_on_the_branch_is_refused` | `OK` |
+| Commit not rebuilt by the delivery job | `FAIL: test_forged_commit_metadata` | `OK` |
+| Any main movement supersedes | `FAIL: test_unrelated_move_does_not_supersede` | `OK` |
+| No movement supersedes | `FAIL: test_stale_source_is_superseded` | `OK` |
+| Fixed point ignores the base | `FAIL: test_fixed_point` | `OK` |
+| Dot components admitted | `FAIL: test_forbidden_path_wins_over_writes` | `OK` |
+| Path alphabet unchecked | ``FAIL: test_path_alphabet_and_dot_components [crates/uorust/ledger/` @org/owners <!--]`` | `OK` |
+| Body passed in argv | `FAIL: test_a_large_delivery_has_a_bounded_body` | `OK` |
+| A foreign branch tip overwritten | `FAIL: test_foreign_commit_on_the_branch_is_refused` | `OK` |
+| Main read by tail match | `FAIL: test_main_is_read_by_exact_name` | `OK` |
+| A commit with no changes admitted | `FAIL: test_tampered_manifest_and_bundle [a commit with no changes]` | `OK` |
 | Forbidden paths unchecked | `FAIL: test_forbidden_path_wins_over_writes` | `OK` |
 | Producer `writes` unchecked | `FAIL: test_links_executables_and_deletions_outside_writes [deletion]` | `OK` |
 | File mode unchecked | `FAIL: test_links_executables_and_deletions_outside_writes [link]` | `OK` |
 | Base not bound | `FAIL: test_source_binding` | `OK` |
-| Run not bound | `FAIL: test_source_binding` | `OK` |
 | Trusted checkout not required to be the base | `FAIL: test_trusted_checkout_must_be_the_base` | `OK` |
-| Parent chain unchecked | `FAIL: test_tampered_manifest_and_bundle [two commits]` | `OK` |
-| Changes not compared with the commit | `FAIL: test_tampered_manifest_and_bundle [blob]` | `OK` |
+| Changes not compared | `FAIL: test_tampered_manifest_and_bundle [blob]` | `OK` |
 | Canonical form unchecked | `FAIL: test_tampered_manifest_and_bundle [not canonical]` | `OK` |
-| Key unchecked | `FAIL: test_tampered_manifest_and_bundle [tree]` | `OK` |
-| Empty claim unchecked | `FAIL: test_tampered_manifest_and_bundle [claims nothing changed]` | `OK` |
-| Stale base not superseded | `FAIL: test_stale_source_is_superseded` | `OK` |
+| Stale base never superseded | `FAIL: test_stale_source_is_superseded` | `OK` |
 | Duplicate not suppressed | `FAIL: test_duplicate_is_suppressed_and_new_outputs_update` | `OK` |
 | Several open pull requests allowed | `FAIL: test_two_open_pull_requests_are_refused` | `OK` |
-| `--force` instead of the observed lease | `FAIL: test_race_on_the_delivery_branch` | `OK` |
-| Fixed point taken from any delivery | `FAIL: test_fixed_point` | `OK` |
+| Lease on a wrong tip | `FAIL: test_duplicate_is_suppressed_and_new_outputs_update` | `OK` |
 | A producer without `writes` admitted | `FAIL: test_producer_without_writes_delivers_nothing` | `OK` |
 | Adapter calls `gh pr merge --auto` | `FAIL: test_opens_one_pull_request_and_never_merges` | `OK` |
 | Forbidden paths unchecked, run through the Rust binding | `ci_ci_04`: `scripts/ci/test_deliver.py: the suite exited non-zero` | passes |
 
+One mutant survives, and it is equivalent: naming every argument in git's
+error message leaks nothing once no argument carries the credential.
+
 **Not established.**
 
 - The App, its token and its permissions, and GitHub's refusal of a
-  `.github/workflows/` change from a token without `workflows`, which is the
-  platform floor beneath the policy.
+  `.github/workflows/` change from a token without `workflows`.
 - The producers' workflow wiring.
+- `git fsck --strict` of the bundle's objects: the reviewer found that a
+  bundle fetch ignores `transfer.fsckObjects`. Every delivered path is
+  checked and nothing else is pushed, but the bundle's other objects are
+  fetched unchecked into the delivery job's clone.
 - Anything on GitHub: all of it waits on the activation configuration in the
   plan.
-- The fake `gh` models only `pr list`, `pr create` and `pr edit`.
