@@ -17,8 +17,9 @@ PLAN is the run's planned crates (the list job's JSON, each with `name` and
 artifact: each in its own directory beside the plan's sentinel
 `crate-register--plan`, or, when no shard uploaded, the sentinel's own file
 alone (download-artifact puts a lone match at the top of its path); any
-other layout refuses every crate. JOBS is the run attempt's jobs, one JSON
-object per line (`name`, `status`, `conclusion`), from the jobs API.
+other layout refuses every crate. JOBS is every page of the jobs API's
+listing of the latest execution of each job (`gh api --paginate --slurp`),
+with its totals, job IDs, run, head and attempts.
 
 Each planned crate is reconciled with its shard job `lift <name>@<version>`:
 
@@ -58,7 +59,7 @@ SCHEMA = "uor/crate-admission-receipt/1"
 # the plan's sentinel, from ever naming a crate.
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
 SENTINEL, SENTINEL_FILE = "crate-register--plan", "plan-sentinel.json"
-MAX_JOBS = 4096
+MAX_JOBS, MAX_PAGES = 4096, 64
 # The shard steps whose conclusions are the producer's own evidence: the
 # lift (its typed outcome) and the upload (whether an artifact was made).
 LIFT_STEP = "Fetch, dump, translate and embed the crate through the locked SDK"
@@ -179,39 +180,67 @@ def inspect(root, name, version):
     return files
 
 
-def layout(artifacts):
+def layout(artifacts, crates):
     """The downloaded artifacts by name. The plan's sentinel always matches
     the merge's download, so either it is a directory beside every shard's
     artifact, or, when no shard uploaded, its own file is all there is; any
-    other layout cannot say which artifact is which crate's."""
+    other layout cannot say which artifact is which crate's. Either way the
+    sentinel must hold exactly this plan."""
     present = dict(entries(artifacts)) if os.path.isdir(artifacts) else {}
     if SENTINEL in present and stat.S_ISDIR(present[SENTINEL].st_mode):
         del present[SENTINEL]
-        return present
-    if set(present) == {SENTINEL_FILE} and stat.S_ISREG(present[SENTINEL_FILE].st_mode):
-        return {}
-    raise Refused("the download is neither the sentinel beside the artifacts nor the sentinel alone")
+        sentinel = os.path.join(artifacts, SENTINEL, SENTINEL_FILE)
+    elif set(present) == {SENTINEL_FILE} and stat.S_ISREG(present[SENTINEL_FILE].st_mode):
+        present, sentinel = {}, os.path.join(artifacts, SENTINEL_FILE)
+    else:
+        raise Refused("the download is neither the sentinel beside the artifacts nor the sentinel alone")
+    try:
+        held = json.loads(read(sentinel, 1 << 22))
+    except ValueError:
+        raise Refused("the sentinel is not the plan") from None
+    if [(c.get("name"), c.get("version")) for c in held if isinstance(c, dict)] != crates or len(held) != len(crates):
+        raise Refused("the sentinel is not this plan")
+    return present
 
 
 def shard_jobs(path):
-    """Each shard job's conclusion in this run attempt, by its name
-    (`lift <name>@<version>`), from the jobs API's paginated listing."""
-    jobs = {}
+    """Each job of the run, by name, from the jobs API's paginated listing
+    of the latest execution of each job (`--paginate --slurp`: every page
+    whole). Every page must state the same total and the pages must hold
+    exactly that many distinct jobs, all of this run and this head; a job
+    whose latest execution is an earlier attempt is carried forward, and
+    marked so."""
     with open(path, encoding="utf-8") as handle:
-        for count, line in enumerate(handle):
-            if count >= MAX_JOBS:
-                raise Refused(f"over {MAX_JOBS} jobs")
-            job = json.loads(line)
-            if not isinstance(job, dict) or not isinstance(job.get("name"), str):
-                raise Refused("a job record is malformed")
-            if job["name"] in jobs:
-                raise Refused(f"two jobs named {job['name']!r}")
-            steps = job.get("steps") or []
-            if not isinstance(steps, list) or any(not isinstance(st, dict) for st in steps):
-                raise Refused(f"{job['name']}: its steps are malformed")
-            step = {st.get("name"): st.get("conclusion") for st in steps}
-            jobs[job["name"]] = {"status": job.get("status"), "conclusion": job.get("conclusion"),
-                                 "lift": step.get(LIFT_STEP), "upload": step.get(UPLOAD_STEP)}
+        pages = json.load(handle)
+    if not isinstance(pages, list) or not pages or len(pages) > MAX_PAGES:
+        raise Refused("the jobs inventory is not a list of pages")
+    totals = {page.get("total_count") if isinstance(page, dict) else None for page in pages}
+    if len(totals) != 1 or not isinstance(next(iter(totals)), int):
+        raise Refused(f"the pages disagree on the total: {sorted(map(str, totals))}")
+    listed = [job for page in pages for job in (page.get("jobs") if isinstance(page.get("jobs"), list) else [None])]
+    if len(listed) != next(iter(totals)) or len(listed) > MAX_JOBS:
+        raise Refused(f"{len(listed)} jobs listed, {next(iter(totals))} counted")
+    run, sha, attempt = os.environ.get("GITHUB_RUN_ID"), os.environ.get("GITHUB_SHA"), os.environ.get("GITHUB_RUN_ATTEMPT")
+    jobs, ids = {}, set()
+    for job in listed:
+        if not isinstance(job, dict) or not isinstance(job.get("name"), str) or not isinstance(job.get("id"), int) \
+                or not isinstance(job.get("run_attempt"), int):
+            raise Refused("a job record is malformed")
+        if job["id"] in ids or job["name"] in jobs:
+            raise Refused(f"job {job['id']} ({job['name']!r}) is listed twice")
+        ids.add(job["id"])
+        if (run is not None and str(job.get("run_id")) != run) or (sha is not None and job.get("head_sha") != sha):
+            raise Refused(f"job {job['id']} is not of this run and head")
+        if attempt is not None and job["run_attempt"] > int(attempt):
+            raise Refused(f"job {job['id']} is of a later attempt than this one")
+        steps = job.get("steps") or []
+        if not isinstance(steps, list) or any(not isinstance(st, dict) for st in steps):
+            raise Refused(f"{job['name']}: its steps are malformed")
+        step = {st.get("name"): st.get("conclusion") for st in steps}
+        jobs[job["name"]] = {"status": job.get("status"), "conclusion": job.get("conclusion"),
+                             "lift": step.get(LIFT_STEP), "upload": step.get(UPLOAD_STEP),
+                             "attempt": job["run_attempt"],
+                             "carried": attempt is not None and job["run_attempt"] != int(attempt)}
     return jobs
 
 
@@ -229,7 +258,7 @@ def admit(plan_path, artifacts, out, receipt_path, jobs_path):
     # crate: each is refused, none admitted, none taken for one that did not
     # build.
     try:
-        present = layout(artifacts)
+        present = layout(artifacts, crates)
         jobs = shard_jobs(jobs_path)
     except (Refused, OSError, ValueError) as why:
         present, jobs = None, None
@@ -255,14 +284,21 @@ def admit(plan_path, artifacts, out, receipt_path, jobs_path):
             if job["upload"] == "success":
                 row.update(status="refused", reason="its upload step succeeded but no artifact reached the merge")
             elif job["upload"] in ("failure", "cancelled", "skipped"):
-                row.update(status="absent", shard=job["conclusion"], lift=job["lift"], upload=job["upload"])
+                row.update(status="absent", shard=job["conclusion"], lift=job["lift"], upload=job["upload"],
+                           attempt=job["attempt"], carried=job["carried"])
             else:
                 row.update(status="refused", reason=f"no evidence of its upload step ({job['upload']!r})")
+        elif job["upload"] != "success":
+            # Its latest execution did not upload it: an earlier attempt's
+            # artifact, not this evidence.
+            row.update(status="refused", reason=f"an artifact its shard's latest upload step did not make (upload {job['upload']!r})")
         elif not stat.S_ISDIR(present[artifact].st_mode):
             row.update(status="refused", reason="the artifact is not a directory")
         else:
             try:
                 files = inspect(os.path.join(artifacts, artifact), name, version)
+                if job["lift"] != "success" and any(path.startswith(f"{name}/") for path, _ in files):
+                    raise Refused(f"a register its lift did not produce (lift {job['lift']!r})")
                 for path, data in files:
                     target = os.path.join(out, path)
                     os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -286,7 +322,8 @@ def admit(plan_path, artifacts, out, receipt_path, jobs_path):
                 row.update(status="admitted", files=listed, manifest=digest(listed),
                            kind="register-bearing" if register else "attempt-only",
                            register=digest(register) if register else None,
-                           shard=job["conclusion"], lift=job["lift"], upload=job["upload"])
+                           shard=job["conclusion"], lift=job["lift"], upload=job["upload"],
+                           attempt=job["attempt"], carried=job["carried"])
         rows.append(row)
     receipt = {
         "schema": SCHEMA,
@@ -357,11 +394,14 @@ def validate(receipt, crates):
             if set(row) != base | {"reason"} or not isinstance(row["reason"], str):
                 raise Refused(f"{name}: a refused row is malformed")
         elif row["status"] == "absent":
-            if set(row) != base | {"shard", "lift", "upload"} or row["upload"] not in ("failure", "cancelled", "skipped"):
+            if set(row) != base | {"shard", "lift", "upload", "attempt", "carried"} or row["upload"] not in ("failure", "cancelled", "skipped"):
                 raise Refused(f"{name}: an absent row has no evidence its upload did not succeed")
         else:
-            if set(row) != base | {"files", "manifest", "kind", "register", "shard", "lift", "upload"} or not isinstance(row["files"], list):
+            if set(row) != base | {"files", "manifest", "kind", "register", "shard", "lift", "upload", "attempt", "carried"} \
+                    or not isinstance(row["files"], list):
                 raise Refused(f"{name}: an admitted row is malformed")
+            if row["upload"] != "success":
+                raise Refused(f"{name}: admitted without its upload step's success")
             paths = set()
             for f in row["files"]:
                 if not isinstance(f, dict) or set(f) != {"path", "bytes", "sha256"} or not isinstance(f["path"], str) \
@@ -377,6 +417,8 @@ def validate(receipt, crates):
                 raise Refused(f"{name}: an admitted row without its attempt")
             if register and f"{name}/frontier.toml" not in paths:
                 raise Refused(f"{name}: a register without frontier.toml")
+            if register and row["lift"] != "success":
+                raise Refused(f"{name}: a register without its lift's success")
             if row["manifest"] != digest(row["files"]) or row["register"] != (digest(register) if register else None) \
                     or row["kind"] != ("register-bearing" if register else "attempt-only"):
                 raise Refused(f"{name}: its digests or kind are not its files'")

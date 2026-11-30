@@ -53,22 +53,37 @@ class Admission(unittest.TestCase):
             (root / name / leaf).write_text(text)
         return root
 
-    def write_jobs(self, crates):
-        jobs = self.tmp / "jobs.jsonl"
-        lines = [{"name": "build uorust and plan the crates", "status": "completed", "conclusion": "success"}]
-        for c in crates if isinstance(crates, list) else []:
-            status, conclusion, *upload = self.conclusions.get(c["name"], ("completed", "success"))
-            upload = upload[0] if upload else ("success" if status == "completed" else None)
+    def job_list(self, crates):
+        """The run's jobs as the jobs API lists them: ID, run, head, attempt
+        and steps (the lift's and the upload's conclusions)."""
+        jobs = [{"id": 1, "run_id": 77, "run_attempt": 1, "head_sha": "a" * 40, "name": "build uorust and plan the crates",
+                 "status": "completed", "conclusion": "success", "steps": []}]
+        for i, c in enumerate(crates if isinstance(crates, list) else []):
+            status, conclusion, *rest = self.conclusions.get(c["name"], ("completed", "success"))
+            upload = rest[0] if rest else ("success" if status == "completed" else None)
+            attempt = rest[1] if len(rest) > 1 else 1
             steps = [{"name": admit_crates.LIFT_STEP, "conclusion": conclusion}] + ([{"name": admit_crates.UPLOAD_STEP, "conclusion": upload}] if upload else [])
             if status is not None:
-                lines.append({"name": f"lift {c['name']}@{c['version']}", "status": status, "conclusion": conclusion, "steps": steps})
-        jobs.write_text("".join(json.dumps(line) + "\n" for line in lines))
+                jobs.append({"id": 100 + i, "run_id": 77, "run_attempt": attempt, "head_sha": "a" * 40, "name": f"lift {c['name']}@{c['version']}",
+                             "status": status, "conclusion": conclusion, "steps": steps})
         return jobs
+
+    def write_jobs(self, crates, jobs=None, per_page=100, total=None):
+        """JOBS as `gh api --paginate --slurp` writes them: every page whole."""
+        jobs = self.job_list(crates) if jobs is None else jobs
+        pages = [{"total_count": len(jobs) if total is None else total, "jobs": jobs[i:i + per_page]} for i in range(0, max(len(jobs), 1), per_page)]
+        path = self.tmp / "jobs.json"
+        path.write_text(json.dumps(pages))
+        return path
 
     def run_admit(self, crates=None, jobs=None):
         crates = self.crates if crates is None else crates
         plan = self.tmp / "plan.json"
         plan.write_text(json.dumps(crates))
+        # The sentinel holds the plan's own bytes.
+        for sentinel in (self.artifacts / admit_crates.SENTINEL / admit_crates.SENTINEL_FILE, self.artifacts / admit_crates.SENTINEL_FILE):
+            if sentinel.exists():
+                sentinel.write_text(json.dumps(crates))
         jobs = self.write_jobs(crates) if jobs is None else jobs
         with redirect_stdout(io.StringIO()) as out:
             admit_crates.admit(str(plan), str(self.artifacts), str(self.out), str(self.receipt), str(jobs))
@@ -153,17 +168,30 @@ class Admission(unittest.TestCase):
             self.conclusions["rand"] = ("in_progress", None)
             rows, _ = self.run_admit()
             self.assert_refused(rows, "rand", "its shard job is in_progress, not completed")
-        for label, text in (("empty inventory", ""), ("malformed", "{not json\n"), ("duplicate", "".join(json.dumps({"name": n, "status": "completed", "conclusion": "success"}) + "\n" for n in ("lift serde@1.0.0", "lift rand@0.9.1", "lift serde@1.0.0")))):
+        listed = self.job_list(self.crates)
+        duplicate_id = [dict(j) for j in listed]
+        duplicate_id[2]["id"] = duplicate_id[1]["id"]
+        duplicate_name = listed + [dict(listed[1], id=999)]
+        bad = {
+            "empty inventory": "[]",
+            "malformed": "{not json",
+            "a page that is not a page": json.dumps([[]]),
+            "pages disagree on the total": json.dumps([{"total_count": 3, "jobs": listed[:2]}, {"total_count": 4, "jobs": listed[2:]}]),
+            "fewer jobs than counted": json.dumps([{"total_count": len(listed) + 1, "jobs": listed}]),
+            "duplicate job ID": json.dumps([{"total_count": len(listed), "jobs": duplicate_id}]),
+            "duplicate job name": json.dumps([{"total_count": len(duplicate_name), "jobs": duplicate_name}]),
+        }
+        for label, text in bad.items():
             with self.subTest(label):
                 shutil.rmtree(self.out, ignore_errors=True)
-                jobs = self.tmp / "jobs-bad.jsonl"
+                jobs = self.tmp / "jobs-bad.json"
                 jobs.write_text(text)
                 rows, _ = self.run_admit(jobs=jobs)
                 self.assertEqual({r["status"] for r in rows.values()}, {"refused"}, rows)
                 self.assertEqual(self.landed(), [])
         with self.subTest("the API read failed"):
             shutil.rmtree(self.out, ignore_errors=True)
-            rows, _ = self.run_admit(jobs=self.tmp / "never-written.jsonl")
+            rows, _ = self.run_admit(jobs=self.tmp / "never-written.json")
             self.assertEqual({r["status"] for r in rows.values()}, {"refused"})
             self.assertIn("FileNotFoundError", rows["serde"]["reason"])
 
@@ -172,7 +200,7 @@ class Admission(unittest.TestCase):
         Without the sentinel no layout can say which artifact is whose."""
         shutil.rmtree(self.artifacts)
         self.artifacts.mkdir()
-        (self.artifacts / admit_crates.SENTINEL_FILE).write_text("[]")
+        (self.artifacts / admit_crates.SENTINEL_FILE).write_text(json.dumps(self.crates))
         self.conclusions = {"serde": ("completed", "failure", "skipped"), "rand": ("completed", "cancelled", "cancelled")}
         rows, _ = self.run_admit()
         self.assertEqual({r["status"] for r in rows.values()}, {"absent"})
@@ -240,7 +268,9 @@ class Admission(unittest.TestCase):
             "bad sha256": lambda r: row(r, "serde")["files"][0].update(sha256="xyz"),
             "missing attempt": lambda r: row(r, "serde").update(files=[f for f in row(r, "serde")["files"] if "@" not in f["path"]]),
             "register without frontier": lambda r: row(r, "serde").update(files=[f for f in row(r, "serde")["files"] if not f["path"].endswith("frontier.toml")]),
-            "absent without upload evidence": lambda r: r["crates"].__setitem__(r["crates"].index(row(r, "rand")), {"name": "rand", "version": "0.9.1", "artifact": "crate-register-rand", "status": "absent", "shard": "failure", "lift": "failure", "upload": "success"}),
+            "absent without upload evidence": lambda r: r["crates"].__setitem__(r["crates"].index(row(r, "rand")), {"name": "rand", "version": "0.9.1", "artifact": "crate-register-rand", "status": "absent", "shard": "failure", "lift": "failure", "upload": "success", "attempt": 1, "carried": False}),
+            "admitted without upload success": lambda r: row(r, "serde").update(upload="failure"),
+            "a register without lift success": lambda r: row(r, "serde").update(lift="failure"),
             "unplanned row that admits": lambda r: r["crates"].append({"artifact": "crate-register-evil", "status": "admitted", "reason": ""}),
             "extra top-level key": lambda r: r.update(trusted=True),
         }
@@ -265,6 +295,86 @@ class Admission(unittest.TestCase):
                     del os.environ["GITHUB_RUN_ID"]
                 else:
                     os.environ["GITHUB_RUN_ID"] = old
+
+    def test_contradictory_job_and_artifact_evidence(self):
+        """An artifact is admitted only as its shard's latest execution says
+        it uploaded; a register only as its lift says it succeeded."""
+        with self.subTest("a stale artifact beside a failed upload"):
+            self.shard("serde", "1.0.0")
+            self.conclusions["serde"] = ("completed", "failure", "failure")
+            rows, _ = self.run_admit(self.crates[:1])
+            self.assert_refused(rows, "serde", "an artifact its shard's latest upload step did not make")
+        for label, upload in (("a skipped upload", "skipped"), ("no upload record", None)):
+            with self.subTest(label):
+                self.setUp()
+                self.shard("serde", "1.0.0")
+                self.conclusions["serde"] = ("completed", "success", upload) if upload else ("completed", "success", "")
+                rows, _ = self.run_admit(self.crates[:1])
+                self.assertEqual(rows["serde"]["status"], "refused")
+        with self.subTest("a register from a failed lift"):
+            self.setUp()
+            self.shard("serde", "1.0.0")
+            self.conclusions["serde"] = ("completed", "failure", "success")
+            rows, _ = self.run_admit(self.crates[:1])
+            self.assert_refused(rows, "serde", "a register its lift did not produce")
+        with self.subTest("an attempt from a failed lift"):
+            self.setUp()
+            root = self.artifacts / "crate-register-serde"
+            root.mkdir()
+            (root / "serde@1.0.0").write_bytes(b"12")
+            self.conclusions["serde"] = ("completed", "failure", "success")
+            rows, _ = self.run_admit(self.crates[:1])
+            self.assertEqual((rows["serde"]["status"], rows["serde"]["kind"], rows["serde"]["lift"]), ("admitted", "attempt-only", "failure"))
+
+    def test_run_identity_and_carried_attempts(self):
+        """With the run's identity in the environment every job must be of
+        this run and head; a job whose latest execution is an earlier
+        attempt is carried forward and marked so; a later one is refused."""
+        self.shard("serde", "1.0.0")
+        self.shard("rand", "0.9.1")
+        env = {"GITHUB_RUN_ID": "77", "GITHUB_SHA": "a" * 40, "GITHUB_RUN_ATTEMPT": "2"}
+        old = {k: os.environ.get(k) for k in env}
+        os.environ.update(env)
+        try:
+            self.conclusions["rand"] = ("completed", "success", "success", 1)
+            self.conclusions["serde"] = ("completed", "success", "success", 2)
+            rows, _ = self.run_admit()
+            self.assertEqual((rows["rand"]["carried"], rows["serde"]["carried"]), (True, False))
+            self.assertEqual({r["status"] for r in rows.values()}, {"admitted"})
+            for label, change in (("other run", {"run_id": 78}), ("other head", {"head_sha": "b" * 40}), ("later attempt", {"run_attempt": 3})):
+                with self.subTest(label):
+                    shutil.rmtree(self.out)
+                    jobs = self.job_list(self.crates)
+                    jobs[1].update(change)
+                    rows, _ = self.run_admit(jobs=self.write_jobs(self.crates, jobs=jobs))
+                    self.assertEqual({r["status"] for r in rows.values()}, {"refused"}, rows)
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_paginated_inventory(self):
+        """Three pages of 100, 100 and 58, as run 46117428696 listed."""
+        crates = [{"name": f"c{i:03}", "version": "1.0.0"} for i in range(257)]
+        for c in crates:
+            root = self.artifacts / f"crate-register-{c['name']}"
+            root.mkdir()
+            (root / f"{c['name']}@1.0.0").write_bytes(b"5")
+        rows, _ = self.run_admit(crates, jobs=self.write_jobs(crates, per_page=100))
+        self.assertEqual(json.loads((self.tmp / "jobs.json").read_text())[2]["total_count"], 258)
+        self.assertEqual(sum(r["status"] == "admitted" for r in rows.values()), 257)
+
+    def test_sentinel_must_be_this_plan(self):
+        self.shard("serde", "1.0.0")
+        (self.tmp / "plan.json").write_text(json.dumps(self.crates[:1]))
+        jobs = self.write_jobs(self.crates[:1])
+        (self.artifacts / admit_crates.SENTINEL / admit_crates.SENTINEL_FILE).write_text(json.dumps(self.crates))
+        with redirect_stdout(io.StringIO()):
+            admit_crates.admit(str(self.tmp / "plan.json"), str(self.artifacts), str(self.out), str(self.receipt), str(jobs))
+        [row] = [r for r in json.loads(self.receipt.read_text())["crates"]]
+        self.assertEqual((row["status"], row["reason"]), ("refused", "the sentinel is not this plan"))
 
     def test_largest_plan(self):
         """256 crates, the run's job cap, in bounded time."""
@@ -506,6 +616,7 @@ class Admission(unittest.TestCase):
         plan = self.tmp / "plan.json"
         plan.write_text(json.dumps(self.crates[:1]))
         run = lambda *a: subprocess.run([sys.executable, "-I", str(SOURCE), *a], capture_output=True, text=True)
+        (self.artifacts / admit_crates.SENTINEL / admit_crates.SENTINEL_FILE).write_text(json.dumps(self.crates[:1]))
         self.assertEqual(run("admit", str(plan), str(self.artifacts), str(self.out), str(self.receipt), str(self.write_jobs(self.crates[:1]))).returncode, 0)
         self.assertEqual(run("verdict", str(self.receipt), str(plan)).returncode, 0)
         self.assertNotEqual(run("verdict").returncode, 0)
@@ -529,8 +640,10 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("gh run download", merge)
         fetch = merge.index("- name: Fetch every crate's artifact beside the plan's sentinel\n        uses: actions/download-artifact@")
         self.assertIn("          pattern: crate-register-*\n          path: target/artifacts", merge)
-        jobs = merge.index('jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100"\n          gh api --paginate "$jobs" --jq \'.jobs[] | {name, status, conclusion, steps: [.steps[] | {name, conclusion}]}\'')
-        admit = merge.index('scripts/ci/admit_crates.py admit "$RUNNER_TEMP/plan.json" target/artifacts target/registers target/admission.json "$RUNNER_TEMP/jobs.jsonl"')
+        jobs = merge.index('jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100"\n          gh api --paginate --slurp "$jobs" >"$RUNNER_TEMP/jobs.json"')
+        # Every page whole: a projection would drop the totals, IDs, run, head and attempts.
+        self.assertNotIn("--jq", merge)
+        admit = merge.index('scripts/ci/admit_crates.py admit "$RUNNER_TEMP/plan.json" target/artifacts target/registers target/admission.json "$RUNNER_TEMP/jobs.json"')
         replace = merge.index("- name: Replace each lifted crate's register")
         push = merge.index("scripts/ci/push.sh \"Regenerate the crates' registers\"")
         keep = merge.index("- name: Keep the admission receipt\n        if: always()\n        continue-on-error: true")

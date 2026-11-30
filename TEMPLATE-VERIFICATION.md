@@ -866,8 +866,19 @@ crate's register or the seconds that plan its next attempt.
   without the sentinel a one-crate run would have been refused, or a
   sibling's register forged. Any other layout refuses every crate.
 - **Reconciliation.** The merge reads the run's jobs and their steps once,
-  paginated, taking the latest execution of each job (`filter=latest`, so a
-  re-run of failed jobs still sees the shards it did not re-run). Admission
+  taking the latest execution of each job (`filter=latest`, so a re-run of
+  failed jobs still sees the shards it did not re-run). It keeps every page
+  whole (`--paginate --slurp`, no projection). Admission requires:
+  - every page to state the same `total_count`, and the pages to hold
+    exactly that many jobs;
+  - unique job IDs;
+  - every job to be of this run and head;
+  - no job from a later attempt.
+
+  A job whose latest execution is an earlier attempt is carried forward and
+  marked `carried`. The sentinel must hold exactly the plan's crates, not
+  only bear the sentinel's name. Admission then reconciles each planned crate
+  with its shard job `lift <name>@<version>`. Admission
   reconciles each planned crate with its shard job `lift <name>@<version>`:
   - absence needs the producer's own word, that its upload step did not
     succeed;
@@ -879,8 +890,12 @@ crate's register or the seconds that plan its next attempt.
   - an unreadable, malformed or duplicated jobs inventory refuses every
     crate.
 
-  Each row records the shard's typed outcome: its job conclusion, its lift
-  step's and its upload step's.
+  A present artifact is admitted only when its shard's latest upload step
+  succeeded, so an earlier attempt's stale artifact beside a failed or
+  skipped upload is refused. Register files are admitted only when the lift
+  step succeeded; an attempt-only artifact from a failed lift stays
+  attempt-only. Each row records the shard's typed outcome, attempt and
+  `carried`: its job conclusion, its lift step's and its upload step's.
 - **Register-only digest.** Each admitted row carries both the full
   `manifest`, for custody, and the register-only digest `register` with its
   `kind`, register-bearing or attempt-only. Two runs of the same output can
@@ -891,9 +906,10 @@ crate's register or the seconds that plan its next attempt.
   exactly one row per planned `name@version` and no other. It also requires,
   per status, the fields that status has:
   - an absent row, with upload evidence;
-  - an admitted row, with unique contained file records (non-negative sizes,
-    SHA-256 syntax), its own attempt, a `frontier.toml` whenever it has
-    register files, and digests and kind recomputed from its files.
+  - an admitted row, with its upload step's success, unique contained file
+    records (non-negative sizes, SHA-256 syntax), its own attempt, a
+    `frontier.toml` and the lift's success whenever it has register files,
+    and digests and kind recomputed from its files.
 
   Anything else is refused with `CI_ARTIFACT_REFUSED`.
 
@@ -936,7 +952,7 @@ landing. `admit_crates.py verdict` then ends the run red with the modeled
 `CI_ARTIFACT_REFUSED` (`model/ci-artifact-diagnostics.toml`) if anything was
 refused, or if there is no receipt.
 
-**Tests.** `scripts/ci/test_admit_crates.py` (36 tests, including a 256-crate plan) is run by `ci_ci_03`
+**Tests.** `scripts/ci/test_admit_crates.py` (40 tests, including a 256-crate plan and a three-page, 258-job inventory) is run by `ci_ci_03`
 and judged by `verdict`. It also checks that the rendered merge job fetches by
 exact name, admits before it replaces, pushes before it keeps the receipt, and
 runs the verdict last, under `if: always()`.
@@ -1001,6 +1017,18 @@ Each is fixed and has a plant below.
 | #78 review: jobs read without `filter=latest` | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
 | #78 review: steps not read | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
 | #78 review: verdict run without the plan | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
+| #78 contract review: a stale artifact beside a failed upload admitted | `test_admit_crates.py` | `FAIL: test_contradictory_job_and_artifact_evidence [a stale artifact beside a failed upload]` | `OK` |
+| #78 contract review: a register from a failed lift admitted | `test_admit_crates.py` | `FAIL: test_contradictory_job_and_artifact_evidence [a register from a failed lift]` | `OK` |
+| #78 contract review: page totals unchecked | `test_admit_crates.py` | `FAIL: test_inventory_gaps_and_failures_refuse [fewer jobs than counted]` | `OK` |
+| #78 contract review: pages may disagree on the total | `test_admit_crates.py` | `ERROR: test_inventory_gaps_and_failures_refuse [a page that is not a page]` | `OK` |
+| #78 contract review: job IDs not unique | `test_admit_crates.py` | `FAIL: test_inventory_gaps_and_failures_refuse [duplicate job ID]` | `OK` |
+| #78 contract review: run and head unchecked | `test_admit_crates.py` | `FAIL: test_run_identity_and_carried_attempts [other run]` | `OK` |
+| #78 contract review: a later attempt accepted | `test_admit_crates.py` | `FAIL: test_run_identity_and_carried_attempts [later attempt]` | `OK` |
+| #78 contract review: a carried-forward job not marked | `test_admit_crates.py` | `FAIL: test_run_identity_and_carried_attempts` | `OK` |
+| #78 contract review: the sentinel's bytes unchecked | `test_admit_crates.py` | `ERROR: test_sentinel_must_be_this_plan` | `OK` |
+| #78 contract review: verdict admits without upload success | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [admitted without upload success]` | `OK` |
+| #78 contract review: verdict admits a register without lift success | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [a register without lift success]` | `OK` |
+| #78 contract review: the jobs inventory projected with `--jq` | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
 
 The plant that drops the verdict's empty-receipt check survives: the coverage
 check refuses the same receipt, since every planned crate needs a row.

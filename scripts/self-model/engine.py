@@ -620,12 +620,13 @@ jobs:
         run: |
           printf '%s' "$CRATES" >"$RUNNER_TEMP/plan.json"
           # The latest execution of each job, so a re-run of failed jobs
-          # still sees the shards it did not run again.
+          # still sees the shards it did not run again; every page whole,
+          # its total, job IDs, run, head and attempts kept for admission.
           jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100"
-          gh api --paginate "$jobs" --jq '.jobs[] | {{name, status, conclusion, steps: [.steps[] | {{name, conclusion}}]}}' >"$RUNNER_TEMP/jobs.jsonl"
+          gh api --paginate --slurp "$jobs" >"$RUNNER_TEMP/jobs.json"
       - name: Admit each planned crate's register and attempt
         shell: bash
-        run: python3 -I scripts/ci/admit_crates.py admit "$RUNNER_TEMP/plan.json" target/artifacts target/registers target/admission.json "$RUNNER_TEMP/jobs.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python3 -I scripts/ci/admit_crates.py admit "$RUNNER_TEMP/plan.json" target/artifacts target/registers target/admission.json "$RUNNER_TEMP/jobs.json" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Replace each lifted crate's register and record its attempt
         shell: bash
         env:
