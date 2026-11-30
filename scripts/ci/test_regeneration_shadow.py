@@ -206,6 +206,18 @@ class Adapter(unittest.TestCase):
         document, _ = self.observe()
         self.assertEqual(document["prediction"], "SHADOW_ELIGIBLE", document["reason"])
         self.assertTrue(document["observation"]["producer_authenticated"])
+        # The receipt's evidence is printed even when the event makes the
+        # prediction FULL, as every push to main does.
+        for event, prediction in (("schedule", "SHADOW_ELIGIBLE"), ("push", "FULL")):
+            _, printed = self.inside(shadow.observe, str(self.tmp / f"printed-{event}"), WRITTEN, env={"GITHUB_EVENT_NAME": event})
+            self.assertIn(f"shadow: {prediction}: ", printed)
+            self.assertIn("prior run 100 attempt 2: receipt verified, producer authenticated", printed)
+        self.gh({"runs": [], "artifacts": {}})
+        _, printed = self.inside(shadow.observe, str(self.tmp / "printed-none"), WRITTEN)
+        self.assertIn("; no prior run (every writer still runs)", printed)
+        self.prior(path=".github/workflows/other.yml")
+        _, printed = self.inside(shadow.observe, str(self.tmp / "printed-forged"), WRITTEN)
+        self.assertIn("receipt verified, producer not authenticated", printed)
 
     def test_authority_must_be_the_websites_main(self):
         self.prior()
