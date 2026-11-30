@@ -512,6 +512,24 @@ jobs:
           name: library-mir-crates
           path: target/library-mir
           retention-days: {KEEP['uorust']}
+      # The merge's pattern download always matches this artifact too, so
+      # its layout never depends on how many shards uploaded: download-
+      # artifact puts a lone match at the top of its path, where contents
+      # rather than names would say which crate an artifact is (CI-03). No
+      # crate is named `-plan`: a crates.io name starts with a letter.
+      - name: Write the plan as the merge's sentinel
+        if: ${{{{ steps.crates.outputs.crates != '[]' }}}}
+        shell: bash
+        env:
+          CRATES: ${{{{ steps.crates.outputs.crates }}}}
+        run: mkdir -p target/sentinel && printf '%s' "$CRATES" >target/sentinel/plan-sentinel.json
+      - name: Keep the plan's sentinel for the merge
+        if: ${{{{ steps.crates.outputs.crates != '[]' }}}}
+        uses: {USES['actions/upload-artifact']}
+        with:
+          name: crate-register--plan
+          path: target/sentinel
+          retention-days: {KEEP['register']}
 
   {shard}:
     name: lift ${{{{ matrix.crate.name }}}}@${{{{ matrix.crate.version }}}}
@@ -581,12 +599,34 @@ jobs:
     timeout-minutes: {stage(wid, merge)['budget']}
     permissions:
 {writer_permissions()}    steps:
-{checkout()}      - name: Fetch every crate's register
+{checkout()}      # A shard runs a crate's own build, so its artifact is admitted only
+      # for the crate its name designates, by the exact inventory
+      # (scripts/ci/admit_crates.py, CI-03), and only the admitted bytes
+      # reach the merge. One download fetches every artifact, each into its
+      # own directory beside the plan's sentinel.
+      - name: Fetch every crate's artifact beside the plan's sentinel
         uses: {USES['actions/download-artifact']}
         with:
           pattern: crate-register-*
-          merge-multiple: true
-          path: target/registers
+          path: target/artifacts
+      # What each shard job of this attempt concluded, in one paginated
+      # read: a shard that succeeded must have uploaded, so its missing
+      # artifact is refused rather than read as a crate that did not build.
+      - name: Read every shard job's conclusion and steps
+        shell: bash
+        env:
+          GH_TOKEN: ${{{{ github.token }}}}
+          CRATES: ${{{{ needs.{first}.outputs.crates }}}}
+        run: |
+          printf '%s' "$CRATES" >"$RUNNER_TEMP/plan.json"
+          # The latest execution of each job, so a re-run of failed jobs
+          # still sees the shards it did not run again; every page whole,
+          # its total, job IDs, run, head and attempts kept for admission.
+          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100"
+          gh api --paginate --slurp "$jobs" >"$RUNNER_TEMP/jobs.json"
+      - name: Admit each planned crate's register and attempt
+        shell: bash
+        run: python3 -I scripts/ci/admit_crates.py admit "$RUNNER_TEMP/plan.json" target/artifacts target/registers target/admission.json "$RUNNER_TEMP/jobs.json" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Replace each lifted crate's register and record its attempt
         shell: bash
         env:
@@ -619,6 +659,22 @@ jobs:
           GH_TOKEN: ${{{{ github.token }}}}
           REBASE: any
         run: scripts/ci/push.sh "Regenerate the crates' registers" "crates/uorust/crates crates/uorust/ledger" generate.yml
+      # After the push, so a failed upload cannot keep admitted crates from
+      # landing.
+      - name: Keep the admission receipt
+        if: always()
+        continue-on-error: true
+        uses: {USES['actions/upload-artifact']}
+        with:
+          name: crate-admission
+          path: target/admission.json
+          retention-days: {KEEP['register']}
+      # The admitted crates have landed; a refused artifact still ends the
+      # run red, with the modeled refusal, rather than reading as absent.
+      - name: Refuse the run when an artifact was refused
+        if: always()
+        shell: bash
+        run: python3 -I scripts/ci/admit_crates.py verdict target/admission.json "$RUNNER_TEMP/plan.json"
 """
 
 

@@ -887,3 +887,348 @@ Not covered: a script path assembled at run time or run from Python
 refusal fails the step without the annotation), and the semantics of a
 reusable workflow. The hosted proof of a refused delivery is the next
 generate run on main, which must end red at its first refusal.
+
+## Crate shard artifacts admitted only for their own crate (CI-03, #28)
+
+**The gap.** A crates shard runs `uorust crate`, which builds a crate from
+crates.io, so the shard's runner executes code nobody here wrote. The merge
+downloaded every `crate-register-*` artifact with `merge-multiple: true` into
+`target/registers`. One shard's artifact could therefore carry another crate's
+register directory or `<name>@<version>` attempt, and silently replace that
+crate's register or the seconds that plan its next attempt.
+
+**Download.** The merge is rendered by `scripts/self-model/engine.py`, so
+`crates.yml` is regenerated, not edited.
+
+- **One pattern download.** The merge downloads every `crate-register-*`
+  artifact at once with the pinned `actions/download-artifact` (v8,
+  `9000827`), without `merge-multiple`.
+- **The sentinel.** The list job also uploads the plan as the sentinel
+  artifact `crate-register--plan`, which no crate can be named, since a
+  crates.io name starts with a letter. The pattern therefore always matches
+  it, so the layout is deterministic: each artifact in its own directory
+  beside the sentinel's, or, when no shard uploaded, the sentinel's file
+  alone. download-artifact puts a lone match at the top of its path, so
+  without the sentinel a one-crate run would have been refused, or a
+  sibling's register forged. Any other layout refuses every crate.
+- **Reconciliation.** The merge reads the run's jobs and their steps once,
+  taking the latest execution of each job (`filter=latest`, so a re-run of
+  failed jobs still sees the shards it did not re-run). It keeps every page
+  whole (`--paginate --slurp`, no projection). Admission requires:
+  - every page to state the same `total_count`, and the pages to hold
+    exactly that many jobs;
+  - unique job IDs;
+  - every job to be of this run and head;
+  - no job from a later attempt.
+
+  A job whose latest execution is an earlier attempt is carried forward and
+  marked `carried`. The sentinel must hold exactly the plan's crates, not
+  only bear the sentinel's name. Admission then reconciles each planned crate
+  with its shard job `lift <name>@<version>`:
+  - absence needs the producer's own word, that its upload step did not
+    succeed;
+  - a missing artifact whose upload step succeeded is refused, whatever the
+    shard concluded. Run 46117428696's `lift adler2@2.0.1` failed and still
+    uploaded;
+  - an upload step with no record is refused;
+  - a planned crate with no completed shard job is refused;
+  - an unreadable, malformed or duplicated jobs inventory refuses every
+    crate.
+
+  A present artifact is admitted only when its shard's latest upload step
+  succeeded, so an earlier attempt's stale artifact beside a failed or
+  skipped upload is refused. Register files are admitted only when the lift
+  step succeeded; an attempt-only artifact from a failed lift stays
+  attempt-only. The producer copies the register whenever the lift exits
+  zero, so a successful lift whose artifact has no register is refused. Each row records the shard's typed outcome, attempt and
+  `carried`: its job conclusion, its lift step's and its upload step's.
+- **Register-only digest.** Each admitted row carries both the full
+  `manifest`, for custody, and the register-only digest `register` with its
+  `kind`, register-bearing or attempt-only. Two runs of the same output can
+  differ only in the attempt's seconds, so `register` is what parity
+  compares.
+- **A strict verdict.** `verdict RECEIPT PLAN` re-derives the receipt
+  instead of trusting it. It requires the run identity to be this run's, and
+  exactly one row per planned `name@version` and no other. It also requires,
+  per status, the fields that status has:
+  - an absent row, with upload evidence;
+  - an admitted row, with its upload step's success, unique contained file
+    records (non-negative sizes, SHA-256 syntax), its own attempt, register
+    files exactly when the lift succeeded, a `frontier.toml` with them, and
+    digests and kind recomputed from its files.
+
+  Anything else is refused with `CI_ARTIFACT_REFUSED`.
+
+**Measured retrieval overhead.** The same pattern download of 256 artifacts
+took 2–5 s in the old merge's "Fetch every crate's register" step. That is
+13 crates runs from 2026-11-17 to 11-28, 256 shards each, with merge jobs of
+25–43 s. The jobs read is 3 API pages for 258 jobs: about 10 s from a cloud
+container, unmeasured on a runner. A first candidate's 256 serial
+`gh run download` calls are gone. Knapp-Kevin's review on #78 held it for
+that latency, and for reading "no artifact" as benign.
+
+**Admission.** `scripts/ci/admit_crates.py` admits from each artifact only the
+inventory a planned crate should have, and copies only admitted bytes into the
+directory the merge reads. That inventory is:
+
+- its `<name>@<version>` attempt: whole seconds in `1..5400`, the shard job's
+  timeout, which the suite reads from the rendered workflow;
+- flat `<name>/*.toml` files with the names `uorust crate` writes
+  (`[a-z0-9_#.]`, as in `core#1.toml`), each parsing as TOML;
+- a `frontier.toml` whose first line names `uorust crate <name>@<version>`.
+
+Every file is opened without following links and without blocking. Files are
+read under a per-file cap, and the file and byte limits are checked while
+reading. Output files are created exclusively.
+
+Anything one artifact makes go wrong, a recursion in its TOML included,
+refuses that artifact alone, and everything it already wrote is removed. All
+734 registers on `main` (`8ac55497`), staged as artifacts, are admitted (734
+admitted, 0 refused), and the admitted bytes equal the registers.
+
+**The receipt.** `target/admission.json` records, for each planned crate,
+`admitted`, `refused` with the reason, or `absent`, beside the run identity.
+For each admitted crate it gives every file's SHA-256 and the crate's manifest
+digest. Printed reasons are escaped onto one line, so a name in an artifact
+cannot start a workflow command.
+
+**Failure.** The receipt is uploaded after the push, under
+`continue-on-error`, so a failed upload cannot keep admitted crates from
+landing. `admit_crates.py verdict` then ends the run red with the modeled
+`CI_ARTIFACT_REFUSED` (`model/ci-artifact-diagnostics.toml`) if anything was
+refused, or if there is no receipt.
+
+**Tests.** `scripts/ci/test_admit_crates.py` (41 tests, including a 256-crate plan and a three-page, 258-job inventory) is run by `ci_ci_03`
+and judged by `verdict`. It also checks that the rendered merge job fetches by
+exact name, admits before it replaces, pushes before it keeps the receipt, and
+runs the verdict last, under `if: always()`.
+
+Both suites, CI-03's and CI-05's, run exactly the controls their `REQUIRED_NAMES`
+list, as CI-02's does: a control renamed out of discovery, skipped, or
+added without being listed exits 1 with `controls incomplete`, so `verdict`
+never counts a smaller suite as passing.
+
+**Review.** An independent review of the first candidate (`ff37db0`) found the
+pattern-download flattening and the refusal of 14 real registers whose module
+files use `#`; both were blocking. It also found:
+
+- a crash on deeply nested TOML;
+- unbounded attempt seconds, which could steer other crates' plans;
+- a receipt upload that could block the landing;
+- caps applied only after reading;
+- workflow-command injection through printed names.
+
+Each is fixed and has a plant below.
+
+| Plant | Check | Result with the plant | Restored |
+| --- | --- | --- | --- |
+| `merge-multiple: true` (first candidate) | `test_admit_crates.py` | `FAIL: test_merge_job` | `OK` |
+| Receipt upload without `continue-on-error` | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
+| Verdict step `if: success()` | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
+| Another crate's entries admitted (`continue`) | `test_admit_crates.py` | `FAIL: test_one_shard_cannot_write_another_crates_attempt` | `OK` |
+| Producer line unchecked | `test_admit_crates.py` | `FAIL: test_mislabeled_and_malformed [other version]` | `OK` |
+| Module names without `#` (first candidate) | `test_admit_crates.py` | `FAIL: test_real_module_file_names` | `OK` |
+| Only `Refused` caught per crate | `test_admit_crates.py` | `ERROR: test_output_is_never_overwritten` (`FileExistsError` escapes) | `OK` |
+| `RecursionError` not refused | `test_admit_crates.py` | `FAIL: test_one_crates_failure_is_its_own` | `OK` |
+| Attempt seconds unbounded | `test_admit_crates.py` | `FAIL: test_attempt_seconds_are_bounded_by_the_shard_timeout` | `OK` |
+| File count unchecked while reading | `test_admit_crates.py` | `FAIL: test_file_count_is_bounded_while_reading` | `OK` |
+| Output overwritten (`wb`) | `test_admit_crates.py` | `FAIL: test_output_is_never_overwritten` | `OK` |
+| Reasons printed raw | `test_admit_crates.py` | `FAIL: test_printed_reasons_cannot_start_a_workflow_command` | `OK` |
+| A missing receipt passes the verdict | `test_admit_crates.py` | `FAIL: test_no_receipt_is_a_refusal` | `OK` |
+| Links followed at open (`O_NOFOLLOW` removed) | `test_admit_crates.py` | `FAIL: test_read_refuses_at_open [link.toml]` | `OK` |
+| Blocking open (`O_NONBLOCK` removed) | `test_admit_crates.py` | `FAIL: test_read_refuses_at_open [pipe.toml]`: `read blocked on a FIFO` | `OK` |
+| `fstat` regular-file check removed | `test_admit_crates.py` | `FAIL: test_read_refuses_at_open [pipe.toml]` | `OK` |
+| Byte cap removed | `test_admit_crates.py` | `FAIL: test_oversize` | `OK` |
+| Unplanned artifacts ignored | `test_admit_crates.py` | `ERROR: test_unplanned_artifact` | `OK` |
+| Verdict always passes | `test_admit_crates.py` | 10 failures | `OK` |
+| Another crate's entries admitted, run through the Rust binding | `ci_ci_03` | `scripts/ci/test_admit_crates.py: the suite exited non-zero` | passes |
+| Re-review: partial output of a refused crate kept | `test_admit_crates.py` | `FAIL: test_partial_output_is_removed` | `OK` |
+| Re-review: total byte cap dropped | `test_admit_crates.py` | `FAIL: test_total_bytes_are_bounded` | `OK` |
+| Re-review: verdict catches only `OSError` | `test_admit_crates.py` | `ERROR: test_invalid_receipts_are_refusals` | `OK` |
+| Re-review: file names may start uppercase or with a digit | `test_admit_crates.py` | `FAIL: test_file_names_follow_the_producer` | `OK` |
+| #78 review: a successful shard without its artifact read as absent | `test_admit_crates.py` | `FAIL: test_a_successful_shard_without_its_artifact_is_refused` | `OK` |
+| #78 review: a planned crate without a shard job admitted | `test_admit_crates.py` | `ERROR: test_inventory_gaps_and_failures_refuse [no job for a crate]` | `OK` |
+| #78 review: an incomplete shard job accepted | `test_admit_crates.py` | `FAIL: test_inventory_gaps_and_failures_refuse [job not completed]` | `OK` |
+| #78 review: an unreadable jobs inventory tolerated | `test_admit_crates.py` | `FAIL: test_inventory_gaps_and_failures_refuse [the API read failed]` | `OK` |
+| #78 review: duplicate jobs accepted | `test_admit_crates.py` | `FAIL: test_inventory_gaps_and_failures_refuse [duplicate]` | `OK` |
+| #78 review: any download layout accepted | `test_admit_crates.py` | `FAIL: test_sentinel_layouts [no sentinel]` | `OK` |
+| #78 review: the sentinel's name allowed as a crate | `test_admit_crates.py` | `FAIL: test_sentinel_cannot_name_a_crate` | `OK` |
+| #78 review: the sentinel upload renamed | `test_admit_crates.py` | `FAIL: test_list_job_uploads_the_sentinel` | `OK` |
+| #78 review: the jobs inventory not passed to admission | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
+| #78 review: the jobs read unpaginated | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
+| #78 review: absence taken from the shard's conclusion | `test_admit_crates.py` | `FAIL: test_a_failed_shard_whose_upload_succeeded_must_have_its_artifact` | `OK` |
+| #78 review: no upload record read as absent | `test_admit_crates.py` | `FAIL: test_a_failed_shard_whose_upload_succeeded_must_have_its_artifact` | `OK` |
+| #78 review: register digest includes the attempt | `test_admit_crates.py` | `FAIL: test_absent_only_when_its_shard_did_not_succeed [failure]` (the verdict's recomputation refuses it) | `OK` |
+| #78 review: verdict trusts statuses | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [unknown status]` | `OK` |
+| #78 review: verdict skips plan coverage | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [missing row]` | `OK` |
+| #78 review: verdict trusts digests | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [tampered manifest]` | `OK` |
+| #78 review: verdict ignores run identity | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [another run's receipt]` | `OK` |
+| #78 review: verdict ignores file containment | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [file outside its crate]` | `OK` |
+| #78 review: an absent row without upload evidence passes | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [absent without upload evidence]` | `OK` |
+| #78 review: jobs read without `filter=latest` | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
+| #78 review: steps not read | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
+| #78 review: verdict run without the plan | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
+| #78 contract review: a stale artifact beside a failed upload admitted | `test_admit_crates.py` | `FAIL: test_contradictory_job_and_artifact_evidence [a stale artifact beside a failed upload]` | `OK` |
+| #78 contract review: a register from a failed lift admitted | `test_admit_crates.py` | `FAIL: test_contradictory_job_and_artifact_evidence [a register from a failed lift]` | `OK` |
+| #78 contract review: page totals unchecked | `test_admit_crates.py` | `FAIL: test_inventory_gaps_and_failures_refuse [fewer jobs than counted]` | `OK` |
+| #78 contract review: pages may disagree on the total | `test_admit_crates.py` | `ERROR: test_inventory_gaps_and_failures_refuse [a page that is not a page]` | `OK` |
+| #78 contract review: job IDs not unique | `test_admit_crates.py` | `FAIL: test_inventory_gaps_and_failures_refuse [duplicate job ID]` | `OK` |
+| #78 contract review: run and head unchecked | `test_admit_crates.py` | `FAIL: test_run_identity_and_carried_attempts [other run]` | `OK` |
+| #78 contract review: a later attempt accepted | `test_admit_crates.py` | `FAIL: test_run_identity_and_carried_attempts [later attempt]` | `OK` |
+| #78 contract review: a carried-forward job not marked | `test_admit_crates.py` | `FAIL: test_run_identity_and_carried_attempts` | `OK` |
+| #78 contract review: the sentinel's bytes unchecked | `test_admit_crates.py` | `ERROR: test_sentinel_must_be_this_plan` | `OK` |
+| #78 contract review: verdict admits without upload success | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [admitted without upload success]` | `OK` |
+| #78 contract review: verdict admits a register without lift success | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [a register without lift success]` | `OK` |
+| #78 contract review: the jobs inventory projected with `--jq` | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
+| #78 checkpoint review: a successful lift without its register admitted | `test_admit_crates.py` | `FAIL: test_contradictory_job_and_artifact_evidence [a successful lift without its register]` | `OK` |
+| #78 checkpoint review: verdict passes a successful lift without its register | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [a successful lift without its register]` | `OK` |
+| #78 Codex review: a control renamed out of discovery (`nottest_merge_job`) | `test_admit_crates.py` | exit 1: `CI-03: controls incomplete: missing ['Workflow.test_merge_job']` | `OK` |
+| #78 Codex review: a control conditionally skipped | `test_admit_crates.py` | exit 1: `CI-03: controls incomplete: … skipped 1` | `OK` |
+| #78 Codex review: an unlisted extra control | `test_admit_crates.py` | exit 1: `CI-03: controls incomplete: … unexpected ['Extra.test_x']` | `OK` |
+| #78 Codex review: the inventory gate always passes | `test_admit_crates.py` | `FAIL: test_incomplete_results_are_refused` (5 failures); `verdict` refuses `FAILED` | `OK` |
+
+The checkpoint review of `77c34c5` also found two fixtures that built an
+attempt-only artifact for a successful lift: the parity oracle's attempt-only
+control, now a failed lift's, and the 258-job paginated inventory, now
+register-bearing shards.
+
+The plant that drops the verdict's empty-receipt check survives: the coverage
+check refuses the same receipt, since every planned crate needs a row.
+
+The re-review of `5d29c6c` found every earlier finding resolved. It found
+these follow-ups, all fixed:
+
+- the per-crate fetch loop's names were validated before the shell read
+  them. That loop has since been replaced by the single download and jobs
+  read above;
+- the file-name rule now mirrors `dump_module`, accepting `fooBar.toml` and
+  Unicode identifiers but refusing `Foo.toml`, `1x.toml`, `{impl#3}.toml`;
+- the error branches it found untested are now tested.
+
+**What this is not.** Admission is containment, not cryptographic producer
+attestation.
+
+- A hostile build can still write any register for its own crate.
+- Nothing in one run's artifacts distinguishes two of its jobs. An artifact
+  attestation's OIDC identity names the workflow and run, not the matrix job.
+- A shard's runner can reach the Docker socket. A shard that took the
+  runner's `ACTIONS_RUNTIME_TOKEN` that way could upload `crate-register-<x>`
+  before `x`'s own shard does, which admission cannot tell apart. Telling a
+  job's output apart from a compromised neighbour's needs the untrusted build
+  isolated from the runner's credentials, which is a separate change.
+- A crafted archive (a duplicate entry, a corrupt zip) that only a stolen
+  runtime token could upload makes gh fail without "no artifact", which stops
+  the merge for every crate: fail-closed, visibly, rather than admitting.
+- The download has no size cap of its own. An oversized artifact can exhaust
+  the merge runner's disk, failing that run visibly, before admission reads
+  anything.
+- Batching two crates into one shard (#28 lane D) would put two untrusted
+  builds on one runner. That undoes this containment between them, so it
+  needs that owner decision first.
+- Not yet verified on GitHub: the jobs read and the sentinel layout on a
+  hosted runner. The first crates run on `main` after merge must admit
+  every shard that built. A refusal of a successful shard's missing artifact
+  shows it does not.
+
+## Regeneration shadow: predicted, never suppressing (CI-05, #28)
+
+**The question.** A scheduled `generate` run that starts from an exact,
+verified fixed point could be skipped. The CI Guard handoff's regeneration
+kernel decides when that is so. No skip is safe until it has been observed
+not to lose a change, so this records the kernel's decision beside what the
+writers actually did, and suppresses nothing.
+
+**Observation.** `scripts/ci/regeneration_shadow.py observe` runs on `main`
+before the writer step, under `continue-on-error`. It binds:
+
+- the checkout's commit and tree, and whether it is clean;
+- the brand authority: the lock's bytes, its files' digests checked against
+  the committed files, and the website's `main` read by exact ref
+  (`ls-remote` matches by tail, so `refs/heads/a/refs/heads/main` is a decoy);
+- the outputs as committed, as the index's mode and blob for every path the
+  writers write;
+- the SDK image from `prismpm.lock` and the runner's OS and architecture;
+- the recipe: the Justfile, `generate.yml`, the loop, push and SDK scripts,
+  the authority and experience scripts, and the toolchain and SDK locks.
+
+`main` is read twice: before the inputs are bound, and again after the
+prior receipt is fetched, so a move between them makes the prediction
+`FULL`.
+
+It takes the latest prior completed `generate` run on `main` from the
+provider's own listing and downloads that run's `regeneration-shadow`
+receipt. The producer is authenticated by the provider's word about that run,
+never the receipt's own: its workflow path, branch, repository, run, attempt
+and head must all match. The kernel (`decide`, vendored unchanged from the
+handoff at `d90abac0`) then returns `SHADOW_ELIGIBLE` or `FULL` with a reason.
+
+**Record.** After the writers, `record` runs under `if: always()` and
+`continue-on-error`. It classifies the run:
+
+- `CHANGED`: the head moved or an output is dirty, whatever the writers
+  concluded;
+- `FAILED`: nothing changed and the writer step did not succeed;
+- `UNRESOLVED`: nothing changed and the writers succeeded, but `main` moved
+  from the observed head or could not be read, so no fixed point is
+  established;
+- `VERIFIED_NOOP`: otherwise, the only outcome the kernel accepts.
+
+The receipt lists all seven writers as completed only when the writer step
+succeeded; a change followed by a failure lists none.
+
+It writes this run's receipt for the next run and flags `false_eligible`: an
+eligible prediction on any run that was not a verified noop, an unresolved
+one included, conservatively. That prints a `::warning::` without failing anything. The receipt is
+kept as `regeneration-shadow` for 7 days.
+
+**Not suppression.** No step reads the prediction. The writer step is the
+same command, and its only change is `id: writers`, so `record` can read its
+outcome. Until #47 lets outputs land, every run changes something and every
+prediction is `FULL`, so the shadow can only show a saving after that.
+
+**Tests.** `scripts/ci/test_regeneration_shadow.py` (40 tests) is run by
+`ci_ci_05` and judged by `verdict`:
+
+- the handoff's 28 kernel tests, ported;
+- adapter tests in real git repositories, with a fake `gh` and a file URL
+  standing in for each remote;
+- a workflow test that the shadow surrounds an unchanged, ungated writer
+  step and cannot fail the job.
+
+| Plant | Check | Result with the plant | Restored |
+| --- | --- | --- | --- |
+| Authority file digests unchecked | `test_regeneration_shadow.py` | `FAIL: test_authority_must_be_the_websites_main` | `OK` |
+| Website's `main` not checked | `test_regeneration_shadow.py` | `FAIL: test_authority_must_be_the_websites_main` | `OK` |
+| Producer's workflow path unchecked | `test_regeneration_shadow.py` | `FAIL: test_producer_is_the_providers_word [other workflow]` | `OK` |
+| Producer's repository unchecked | `test_regeneration_shadow.py` | `FAIL: test_producer_is_the_providers_word [other repository]` | `OK` |
+| Producer's head unchecked | `test_regeneration_shadow.py` | `FAIL: test_producer_is_the_providers_word [the provider ran another head]` | `OK` |
+| Output manifest not bound | `test_regeneration_shadow.py` | `FAIL: test_identity_binds_every_input [output_manifest]` | `OK` |
+| Recipe not bound | `test_regeneration_shadow.py` | `FAIL: test_identity_binds_every_input [recipe]` | `OK` |
+| Runner platform not bound | `test_regeneration_shadow.py` | `FAIL: test_identity_binds_every_input [sdk_platform]` | `OK` |
+| Dirty checkout taken as clean | `test_regeneration_shadow.py` | `FAIL: test_no_or_bad_prior_is_full [dirty checkout]` | `OK` |
+| False eligible never flagged | `test_regeneration_shadow.py` | `FAIL: test_record_classifies_and_flags_false_eligible` | `OK` |
+| Successful writers always a noop | `test_regeneration_shadow.py` | `FAIL: test_record_classifies_and_flags_false_eligible` (a survivor until the committed and dirty cases were added) | `OK` |
+| `main` matched by tail | `test_regeneration_shadow.py` | `FAIL: test_main_is_read_by_exact_ref` | `OK` |
+| Kernel ignores the event | `test_regeneration_shadow.py` | `FAIL: test_manual`, `test_push`, `test_no_or_bad_prior_is_full [push event]` | `OK` |
+| Writer step gated on the shadow | `test_regeneration_shadow.py` | `ERROR: test_generate_steps` | `OK` |
+| Observe step can fail the job | `test_regeneration_shadow.py` | `ERROR: test_generate_steps` | `OK` |
+| #78 review: a `CHANGED` run with a failed writer step lists all writers | `test_regeneration_shadow.py` | `FAIL: test_record_classifies_and_flags_false_eligible` | `OK` |
+| #78 review: a moved or unreadable `main` recorded as `VERIFIED_NOOP` | `test_regeneration_shadow.py` | `FAIL: test_moved_or_unresolved_main_is_never_a_noop` | `OK` |
+| #78 review: one `main` read fills before and after | `test_regeneration_shadow.py` | `FAIL: test_main_is_read_twice_by_observe` | `OK` |
+| #78 Codex review: a control renamed out of discovery (`nottest_generate_steps`) | `test_regeneration_shadow.py` | exit 1: `CI-05: controls incomplete: missing ['Workflow.test_generate_steps']` | `OK` |
+| #78 Codex review: a control conditionally skipped | `test_regeneration_shadow.py` | exit 1: `CI-05: controls incomplete: … skipped 1` | `OK` |
+| #78 Codex review: an unlisted extra control | `test_regeneration_shadow.py` | exit 1: `CI-05: controls incomplete: … unexpected ['Extra.test_x']` | `OK` |
+| #78 Codex review: the inventory gate always passes | `test_regeneration_shadow.py` | `FAIL: test_incomplete_results_are_refused` (5 failures); `verdict` refuses `FAILED` | `OK` |
+
+The plant that drops the producer's run check survives, as an equivalent
+mutant: the kernel compares the receipt's run and attempt with the
+provider's latest run, so it refuses the same receipt.
+
+**What this is not.**
+
+- It is not a saving: nothing is skipped.
+- It has not yet run on a host. The first `main` push or scheduled run after
+  merge must upload a receipt, and the second must read it.
+- Scheduled runs have not fired since 2026-11-28 13:44 UTC (cause not
+  visible to the API), and the kernel makes every non-schedule event `FULL`.
+  So until schedules resume, every hosted prediction is `FULL` by event.

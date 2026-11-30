@@ -188,8 +188,14 @@ impl Kind {
 /// CI-01 above through [`verdict`], `test_change_impact.py` through
 /// `test_pr_stage.py`'s nested check, and `test_pages_identity.py` through
 /// its own `complete_result`, which PG-01 runs, as `test_obligation_plan.py`
-/// does under CI-02.
-const ELSEWHERE: [(&str, &str); 4] = [
+/// does under CI-02 and `test_admit_crates.py` and `test_regeneration_shadow.py`
+/// do under CI-03 and CI-05.
+const ELSEWHERE: [(&str, &str); 6] = [
+    (
+        "scripts/ci/test_regeneration_shadow.py",
+        "run by CI-05 (ci_ci_05)",
+    ),
+    ("scripts/ci/test_admit_crates.py", "run by CI-03 (ci_ci_03)"),
     ("scripts/ci/test_pr_stage.py", "run by CI-01 above"),
     (
         "scripts/ci/test_change_impact.py",
@@ -444,4 +450,44 @@ fn trusted_factory_obligation_plan_ci_02() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
+}
+
+/// `CI-03`: the crates merge admits each shard's artifact only for its own
+/// planned crate (scripts/ci/admit_crates.py), and the rendered workflow runs
+/// that gate on separate downloads. The suite's run is judged by `verdict`, so
+/// a skipped or empty run is refused as one that failed.
+#[test]
+fn ci_ci_03() {
+    let suite = "scripts/ci/test_admit_crates.py";
+    let output = Command::new("python3")
+        .args(["-I", suite])
+        .current_dir(root())
+        .output()
+        .expect("CI-03 fixture suite is executable");
+    let (out, err) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    if let Err(why) = verdict(Kind::Python, output.status.success(), &out, &err) {
+        panic!("{suite}: {why}\nstdout:\n{out}\nstderr:\n{err}");
+    }
+}
+
+/// `CI-05`: the regeneration shadow (scripts/ci/regeneration_shadow.py), its
+/// ported kernel and its workflow wiring, judged by `verdict`.
+#[test]
+fn ci_ci_05() {
+    let suite = "scripts/ci/test_regeneration_shadow.py";
+    let output = Command::new("python3")
+        .args(["-I", suite])
+        .current_dir(root())
+        .output()
+        .expect("CI-05 fixture suite is executable");
+    let (out, err) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    if let Err(why) = verdict(Kind::Python, output.status.success(), &out, &err) {
+        panic!("{suite}: {why}\nstdout:\n{out}\nstderr:\n{err}");
+    }
 }
