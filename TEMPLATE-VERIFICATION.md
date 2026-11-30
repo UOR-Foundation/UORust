@@ -878,8 +878,7 @@ crate's register or the seconds that plan its next attempt.
   A job whose latest execution is an earlier attempt is carried forward and
   marked `carried`. The sentinel must hold exactly the plan's crates, not
   only bear the sentinel's name. Admission then reconciles each planned crate
-  with its shard job `lift <name>@<version>`. Admission
-  reconciles each planned crate with its shard job `lift <name>@<version>`:
+  with its shard job `lift <name>@<version>`:
   - absence needs the producer's own word, that its upload step did not
     succeed;
   - a missing artifact whose upload step succeeded is refused, whatever the
@@ -1067,3 +1066,90 @@ attestation.
   hosted runner. The first crates run on `main` after merge must admit
   every shard that built. A refusal of a successful shard's missing artifact
   shows it does not.
+
+## Regeneration shadow: predicted, never suppressing (CI-05, #28)
+
+**The question.** A scheduled `generate` run that starts from an exact,
+verified fixed point could be skipped. The CI Guard handoff's regeneration
+kernel decides when that is so. No skip is safe until it has been observed
+not to lose a change, so this records the kernel's decision beside what the
+writers actually did, and suppresses nothing.
+
+**Observation.** `scripts/ci/regeneration_shadow.py observe` runs on `main`
+before the writer step, under `continue-on-error`. It binds:
+
+- the checkout's commit and tree, and whether it is clean;
+- the brand authority: the lock's bytes, its files' digests checked against
+  the committed files, and the website's `main` read by exact ref
+  (`ls-remote` matches by tail, so `refs/heads/x/main` is a decoy);
+- the outputs as committed, as the index's mode and blob for every path the
+  writers write;
+- the SDK image from `prismpm.lock` and the runner's OS and architecture;
+- the recipe: the Justfile, `generate.yml`, the loop, push and SDK scripts,
+  the authority and experience scripts, and the toolchain and SDK locks.
+
+It takes the latest prior completed `generate` run on `main` from the
+provider's own listing and downloads that run's `regeneration-shadow`
+receipt. The producer is authenticated by the provider's word about that run,
+never the receipt's own: its workflow path, branch, repository, run, attempt
+and head must all match. The kernel (`decide`, vendored unchanged from the
+handoff at `d90abac0`) then returns `SHADOW_ELIGIBLE` or `FULL` with a reason.
+
+**Record.** After the writers, `record` runs under `if: always()` and
+`continue-on-error`. It classifies the run:
+
+- `VERIFIED_NOOP`: the writers succeeded, the head did not move and no
+  output is dirty;
+- `CHANGED`: the head moved or an output is dirty, whatever the writers
+  concluded;
+- `FAILED`: otherwise.
+
+It writes this run's receipt for the next run and flags `false_eligible`: an
+eligible prediction on a run that was not a noop, which a skip would have
+lost. That prints a `::warning::` without failing anything. The receipt is
+kept as `regeneration-shadow` for 7 days.
+
+**Not suppression.** No step reads the prediction. The writer step is the
+same command, and its only change is `id: writers`, so `record` can read its
+outcome. Until #47 lets outputs land, every run changes something and every
+prediction is `FULL`, so the shadow can only show a saving after that.
+
+**Tests.** `scripts/ci/test_regeneration_shadow.py` (38 tests) is run by
+`ci_ci_05` and judged by `verdict`:
+
+- the handoff's 28 kernel tests, ported;
+- adapter tests in real git repositories, with a fake `gh` and a file URL
+  standing in for each remote;
+- a workflow test that the shadow surrounds an unchanged, ungated writer
+  step and cannot fail the job.
+
+| Plant | Check | Result with the plant | Restored |
+| --- | --- | --- | --- |
+| Authority file digests unchecked | `test_regeneration_shadow.py` | `FAIL: test_authority_must_be_the_websites_main` | `OK` |
+| Website's `main` not checked | `test_regeneration_shadow.py` | `FAIL: test_authority_must_be_the_websites_main` | `OK` |
+| Producer's workflow path unchecked | `test_regeneration_shadow.py` | `FAIL: test_producer_is_the_providers_word [other workflow]` | `OK` |
+| Producer's repository unchecked | `test_regeneration_shadow.py` | `FAIL: test_producer_is_the_providers_word [other repository]` | `OK` |
+| Producer's head unchecked | `test_regeneration_shadow.py` | `FAIL: test_producer_is_the_providers_word [the provider ran another head]` | `OK` |
+| Output manifest not bound | `test_regeneration_shadow.py` | `FAIL: test_identity_binds_every_input [output_manifest]` | `OK` |
+| Recipe not bound | `test_regeneration_shadow.py` | `FAIL: test_identity_binds_every_input [recipe]` | `OK` |
+| Runner platform not bound | `test_regeneration_shadow.py` | `FAIL: test_identity_binds_every_input [sdk_platform]` | `OK` |
+| Dirty checkout taken as clean | `test_regeneration_shadow.py` | `FAIL: test_no_or_bad_prior_is_full [dirty checkout]` | `OK` |
+| False eligible never flagged | `test_regeneration_shadow.py` | `FAIL: test_record_classifies_and_flags_false_eligible` | `OK` |
+| Successful writers always a noop | `test_regeneration_shadow.py` | `FAIL: test_record_classifies_and_flags_false_eligible` (a survivor until the committed and dirty cases were added) | `OK` |
+| `main` matched by tail | `test_regeneration_shadow.py` | `FAIL: test_main_is_read_by_exact_ref` | `OK` |
+| Kernel ignores the event | `test_regeneration_shadow.py` | `FAIL: test_manual`, `test_push`, `test_no_or_bad_prior_is_full [push event]` | `OK` |
+| Writer step gated on the shadow | `test_regeneration_shadow.py` | `ERROR: test_generate_steps` | `OK` |
+| Observe step can fail the job | `test_regeneration_shadow.py` | `ERROR: test_generate_steps` | `OK` |
+
+The plant that drops the producer's run check survives, as an equivalent
+mutant: the kernel compares the receipt's run and attempt with the
+provider's latest run, so it refuses the same receipt.
+
+**What this is not.**
+
+- It is not a saving: nothing is skipped.
+- It has not yet run on a host. The first `main` push or scheduled run after
+  merge must upload a receipt, and the second must read it.
+- Scheduled runs have not fired since 2026-11-28 13:44 UTC (cause not
+  visible to the API), and the kernel makes every non-schedule event `FULL`.
+  So until schedules resume, every hosted prediction is `FULL` by event.

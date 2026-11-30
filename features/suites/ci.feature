@@ -21,3 +21,9 @@ Feature: ci
     Given the fixture CI-03 needs
     When the suite exercises CI-03
     Then Crate shard artifacts enter the crates merge only for the planned crate each artifact's name designates, as that crate's flat register files written by uorust crate at the planned version and its own attempt; an unplanned, traversing, linked, nonregular, oversize or mislabeled artifact is refused with modeled CI_ARTIFACT_REFUSED after the admitted crates land, and every admitted byte is recorded with its SHA-256 in a receipt
+
+  @CI-05 @build
+  Scenario: Generate's regeneration decision is observed in shadow while every writer still runs: before the writers the CI Guard kernel's prediction is recorded from the checkout's commit and tree, the brand authority checked against the website's main by exact ref, the committed outputs, the SDK image and platform and the recipe, and a prior receipt verified against that run's provider metadata; after them the actual outcome and any false eligible prediction are recorded, and no step reads the prediction
+    Given the fixture CI-05 needs
+    When the suite exercises CI-05
+    Then Generate's regeneration decision is observed in shadow while every writer still runs: before the writers the CI Guard kernel's prediction is recorded from the checkout's commit and tree, the brand authority checked against the website's main by exact ref, the committed outputs, the SDK image and platform and the recipe, and a prior receipt verified against that run's provider metadata; after them the actual outcome and any false eligible prediction are recorded, and no step reads the prediction
