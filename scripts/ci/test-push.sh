@@ -79,12 +79,27 @@ SH
   chmod +x "$origin/hooks/pre-receive"
 }
 race() { printf '%s\n' "$1" >"$WORK/race-before"; }
+# Once, another writer lands a commit to FILE while the server holds the push
+# (in pre-receive) and the hook accepts: the server's own ref update then
+# fails, `[remote rejected] (failed to update ref)`, a race lost on the server.
+lock_race() {
+  printf '%s\n' "$1" >"$WORK/lock-once"
+  cat >"$origin/hooks/pre-receive" <<SH
+#!/bin/sh
+[ -f "$WORK/landing" ] && exit 0
+if [ -f "$WORK/lock-once" ]; then
+  file=\$(cat "$WORK/lock-once"); rm "$WORK/lock-once"; land "\$file" >&2 || exit 1
+fi
+exit 0
+SH
+  chmod +x "$origin/hooks/pre-receive"
+}
 
 # A fresh remote whose main holds this checkout's push.sh and generate-loop.sh
 # and stubs of the writers generate-loop.sh runs; $WORK/repo is a clone.
 setup() {
   rm -rf "$origin" "$WORK/seed" "$WORK/repo" "$WORK/other"
-  rm -f "$WORK/race-before" "$WORK/fail-after" "$WORK/landing"
+  rm -f "$WORK/race-before" "$WORK/fail-after" "$WORK/landing" "$WORK/lock-once"
   git init -q --bare "$origin"
   git init -q "$WORK/seed"
   mkdir -p "$WORK/seed/scripts/ci" "$WORK/seed/scripts/experience" "$WORK/seed/brand" \
@@ -142,7 +157,7 @@ for mode in "${modes[@]}"; do
   # shellcheck disable=SC2086
   run $mode
   expect 4 "refused ($mode)"
-  grep -q "::error::push: the remote refused" <<<"$out" || fail "refused ($mode): no error annotation"
+  grep -q "::error::push: the push of .* failed without losing a race" <<<"$out" || fail "refused ($mode): no error annotation"
   [ "$(remote_main)" = "$main0" ] || fail "refused ($mode): main moved"
   [ "$(count "$WORK/received")" = 1 ] || fail "refused ($mode): refused $(count "$WORK/received") times"
   [ ! -s "$GH_LOG" ] || fail "refused ($mode): a workflow was dispatched"
@@ -223,6 +238,21 @@ grep -q "has no main" <<<"$out" || fail "19: no missing-main message"
 setup; write unreadable; run GITHUB_REPOSITORY=example/gone
 expect 4 "19 (unreadable)"
 grep -q "cannot be read" <<<"$out" || fail "19: no unreadable-main message"
+passed=$((passed + 1))
+
+# 23. A race lost on the server (no rebase) is superseded, exit 0.
+setup; lock_race notes; write server-race; run
+expect 0 23
+grep -q "failed to update ref" <<<"$out" || fail "23: not a server-side race"
+grep -q "^push: main moved while pushing" <<<"$out" || fail "23: not read as superseded"
+[ "$(subject_at main)" = other ] && [ ! -s "$GH_LOG" ] || fail "23: landed or dispatched"
+passed=$((passed + 1))
+
+# 24. With REBASE=1, a race lost on the server in workflow files is rebased
+# over and lands.
+setup; lock_race .github/workflows/ci.yml; write server-rebase; run REBASE=1
+expect 0 24
+[ "$(subject_at main)" = Regenerate ] && [ "$(subject_at main~1)" = other ] || fail "24: not rebased onto the race and landed"
 passed=$((passed + 1))
 
 # 20. generate-loop: a refusal ends the job with 4 after the writers ran once,
