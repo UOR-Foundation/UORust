@@ -1089,7 +1089,7 @@ before the writer step, under `continue-on-error`. It binds:
 - the checkout's commit and tree, and whether it is clean;
 - the brand authority: the lock's bytes, its files' digests checked against
   the committed files, and the website's `main` read by exact ref
-  (`ls-remote` matches by tail, so `refs/heads/x/main` is a decoy);
+  (`ls-remote` matches by tail, so `refs/heads/a/refs/heads/main` is a decoy);
 - the outputs as committed, as the index's mode and blob for every path the
   writers write;
 - the SDK image from `prismpm.lock` and the runner's OS and architecture;
