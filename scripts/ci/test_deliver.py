@@ -36,17 +36,22 @@ def head_of(branch):
     import subprocess
     out = subprocess.run(["git", "--git-dir", os.environ["ORIGIN"], "rev-parse", "-q", "--verify", "refs/heads/" + branch], capture_output=True, text=True).stdout.strip()
     return out
+def body():
+    return open(opt("--body-file")).read() if "--body-file" in args else opt("--body")
 if args[:2] == ["pr", "list"]:
     head = opt("--head")
-    print(json.dumps([{"number": p["number"], "headRefOid": head_of(p["head"]), "body": p["body"]} for p in pulls if p["head"] == head and p["state"] == "open"]))
+    print(json.dumps([{"number": p["number"], "headRefOid": p.get("oid") or head_of(p["head"]), "body": p["body"],
+                       "isCrossRepository": p.get("cross", False), "author": {"login": p.get("author", "uorust-delivery[bot]")}}
+                      for p in pulls if p["head"] == head and p["state"] == "open"]))
 elif args[:2] == ["pr", "create"]:
     number = len(pulls) + 1
-    pulls.append({"number": number, "head": opt("--head"), "base": opt("--base"), "title": opt("--title"), "body": opt("--body"), "state": "open"})
+    pulls.append({"number": number, "head": opt("--head"), "base": opt("--base"), "title": opt("--title"), "body": body(), "state": "open",
+                  "author": os.environ.get("GH_FAKE_LOGIN", "uorust-delivery[bot]")})
     json.dump(pulls, open(state, "w"))
     print(f"https://example.invalid/pull/{number}")
 elif args[:2] == ["pr", "edit"]:
     pull = next(p for p in pulls if p["number"] == int(args[2]))
-    pull.update(title=opt("--title"), body=opt("--body"))
+    pull.update(body=body())
     json.dump(pulls, open(state, "w"))
 else:
     sys.exit("unexpected gh " + " ".join(args))
@@ -62,6 +67,8 @@ def run(*args, cwd, env=None, check=True):
 
 class Delivery(unittest.TestCase):
     REPO = "example/repo"
+    TOKEN = "ghs_fixtureTOKEN0123456789abcdefghijklmn"
+    AUTHOR = "uorust-delivery[bot]"
 
     def setUp(self):
         self.tmp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -70,20 +77,24 @@ class Delivery(unittest.TestCase):
         bin_dir.mkdir()
         (bin_dir / "gh").write_text(FAKE_GH)
         (bin_dir / "gh").chmod(0o755)
+        real_git = shutil.which("git")
+        (bin_dir / "git").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >>"{self.tmp}/git-argv.log"\nexec {real_git} "$@"\n')
+        (bin_dir / "git").chmod(0o755)
         gitconfig = self.tmp / "gitconfig"
         self.env = {
             "PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(self.tmp), "GIT_CONFIG_GLOBAL": str(gitconfig), "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
             "GH_STATE": str(self.tmp / "pulls.json"), "GH_LOG": str(self.tmp / "gh.log"), "ORIGIN": str(self.origin),
             "GITHUB_REPOSITORY": self.REPO, "GITHUB_RUN_ID": "77", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_WORKFLOW_REF": "example/repo/.github/workflows/w.yml@refs/heads/main",
-            "GH_TOKEN": "fixture-token",
+            "GH_TOKEN": self.TOKEN,
         }
         run("git", "config", "--file", str(gitconfig), f"url.file://{self.origin}.insteadOf", f"https://github.com/{self.REPO}.git", cwd=self.tmp)
         run("git", "config", "--file", str(gitconfig), "init.defaultBranch", "main", cwd=self.tmp)
         run("git", "init", "-q", "--bare", str(self.origin), cwd=self.tmp, env=self.env)
         seed = self.tmp / "seed"
         run("git", "init", "-q", str(seed), cwd=self.tmp, env=self.env)
-        files = {"TRANSLATOR_REV": "old\n", "crates/uorust/ledger/attempts.toml": "a = 1\n", "crates/uorust/crates/serde/frontier.toml": "x = 1\n",
+        files = {"TRANSLATOR_REV": "old\n", "crates/uorust/ledger/crates.toml": "a = 1\n", "crates/uorust/ledger/core.toml": "c = 1\n",
+                 "crates/uorust/crates/serde/frontier.toml": "x = 1\n", "app/src/Main.lex.tex": "app\n",
                  "crates/uorust/src/lib.rs": "fn main() {}\n", "README.md": "readme\n", ".github/workflows/w.yml": "on: push\n", "tool.sh": "echo\n"}
         for path, text in files.items():
             (seed / path).parent.mkdir(parents=True, exist_ok=True)
@@ -122,9 +133,19 @@ class Delivery(unittest.TestCase):
         return path
 
     def cli(self, command, out, producer, cwd=None, base=None, run_id="77", repository=None, policy=POLICY):
+        extra = ["--author", self.AUTHOR] if command == "deliver" else []
         return run(sys.executable, "-I", str(SOURCE), command, str(policy), str(out / "manifest.json"), str(out / "delivery.bundle"),
-                   "--base", base or self.base, "--producer", producer, "--repository", repository or self.REPO, "--run", run_id,
+                   "--base", base or self.base, "--producer", producer, "--repository", repository or self.REPO, "--run", run_id, *extra,
                    cwd=cwd or self.trusted(), env=self.env, check=False)
+
+    def move_main(self, path, text="moved\n"):
+        mover = self.clone(f"mover-{len(list(self.tmp.iterdir()))}")
+        (mover / path).parent.mkdir(parents=True, exist_ok=True)
+        (mover / path).write_text(text)
+        run("git", "add", "-A", cwd=mover, env=self.env)
+        run("git", "commit", "-q", "-m", f"move {path}", cwd=mover, env=self.env)
+        run("git", "push", "-q", "origin", "HEAD:main", cwd=mover, env=self.env)
+        return mover
 
     def refused(self, result, detail):
         self.assertEqual(result.returncode, deliver.REFUSED, result.stdout + result.stderr)
@@ -291,16 +312,32 @@ class Delivery(unittest.TestCase):
 
     # ---------------------------------------------------------- stale, duplicate, races
     def test_stale_source_is_superseded(self):
+        """A newer main that changed the producer's inputs supersedes it."""
         out = self.compute("translator-pin", {"TRANSLATOR_REV": "new\n"})
-        mover = self.clone("mover")
-        (mover / "README.md").write_text("newer\n")
-        run("git", "commit", "-q", "-am", "newer", cwd=mover, env=self.env)
-        run("git", "push", "-q", "origin", "HEAD:main", cwd=mover, env=self.env)
+        self.move_main("app/src/Main.lex.tex", "newer app\n")
         result = self.cli("deliver", out, "translator-pin")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("superseded", result.stdout)
         self.assertFalse(self.pulls())
         self.assertIsNone(self.branch("translator-pin"))
+
+    def test_unrelated_move_does_not_supersede(self):
+        """A newer main that changed neither the inputs nor a delivered path
+        leaves the delivery standing; one that changed a delivered path, or a
+        producer without inputs, is superseded."""
+        out = self.compute("translator-pin", {"TRANSLATOR_REV": "new\n"})
+        self.move_main("README.md", "unrelated\n")
+        result = self.cli("deliver", out, "translator-pin")
+        self.assertIn("translator-pin: open #1", result.stdout, result.stdout + result.stderr)
+        self.setUp()
+        out = self.compute("translator-pin", {"TRANSLATOR_REV": "new\n"})
+        self.move_main("TRANSLATOR_REV", "someone else\n")
+        self.assertIn("superseded", self.cli("deliver", out, "translator-pin").stdout)
+        document = deliver.read_manifest(out / "manifest.json")
+        state = {"main": "1" * 40, "moved": ["README.md"], "tip": None, "tip_is_delivery": False, "pulls": [], "author": self.AUTHOR}
+        _, producers = deliver.load_policy(POLICY)
+        self.assertEqual(deliver.plan(document, state, producers["upstream-frame"])["action"], "superseded")
+        self.assertEqual(deliver.plan(document, {**state, "moved": None}, producers["translator-pin"])["action"], "superseded")
 
     def test_duplicate_is_suppressed_and_new_outputs_update(self):
         out = self.compute("translator-pin", {"TRANSLATOR_REV": "new\n"})
@@ -312,6 +349,125 @@ class Delivery(unittest.TestCase):
         self.assertIn("update #1", updated.stdout, updated.stdout + updated.stderr)
         self.assertEqual(len(self.pulls()), 1)
         self.assertEqual(self.branch("translator-pin"), json.loads((newer / "manifest.json").read_text())["commit"])
+
+    def test_fork_pull_requests_are_not_this_delivery(self):
+        """Anyone can fork and open a pull request from a branch of the same
+        name; it is neither updated nor counted."""
+        forks = [{"number": n, "head": "delivery/translator-pin", "base": "main", "title": "x", "body": "x", "state": "open",
+                  "cross": True, "author": "stranger", "oid": "2" * 40} for n in (1, 2)]
+        (self.tmp / "pulls.json").write_text(json.dumps(forks))
+        out = self.compute("translator-pin", {"TRANSLATOR_REV": "new\n"})
+        result = self.cli("deliver", out, "translator-pin")
+        self.assertIn("translator-pin: open #3", result.stdout, result.stdout + result.stderr)
+        self.assertEqual([p["body"] for p in self.pulls()[:2]], ["x", "x"], "a fork's pull request was edited")
+
+    def test_strangers_pull_request_on_the_branch_is_refused(self):
+        (self.tmp / "pulls.json").write_text(json.dumps([{"number": 1, "head": "delivery/translator-pin", "base": "main", "title": "", "body": "",
+                                                          "state": "open", "author": "someone"}]))
+        out = self.compute("translator-pin", {"TRANSLATOR_REV": "new\n"})
+        result = self.cli("deliver", out, "translator-pin")
+        self.assertEqual(result.returncode, deliver.REFUSED, result.stdout)
+        self.assertIn("did not open: [1]", result.stdout)
+
+    def test_foreign_commit_on_the_branch_is_refused(self):
+        """A reviewer's fixup on the delivery branch is never overwritten."""
+        out = self.compute("translator-pin", {"TRANSLATOR_REV": "new\n"})
+        self.assertEqual(self.cli("deliver", out, "translator-pin").returncode, 0)
+        reviewer = self.clone("fixup")
+        run("git", "fetch", "-q", "origin", "delivery/translator-pin", cwd=reviewer, env=self.env)
+        run("git", "checkout", "-q", "FETCH_HEAD", cwd=reviewer, env=self.env)
+        (reviewer / "TRANSLATOR_REV").write_text("reviewed\n")
+        run("git", "commit", "-q", "-am", "reviewer fixup", cwd=reviewer, env=self.env)
+        run("git", "push", "-q", "origin", "HEAD:refs/heads/delivery/translator-pin", cwd=reviewer, env=self.env)
+        fixup = self.branch("translator-pin")
+        newer = self.compute("translator-pin", {"TRANSLATOR_REV": "newer\n"}, out="newer")
+        result = self.cli("deliver", newer, "translator-pin")
+        self.assertEqual(result.returncode, deliver.REFUSED, result.stdout)
+        self.assertIn("holds a commit the adapter did not make", result.stdout)
+        self.assertEqual(self.branch("translator-pin"), fixup)
+
+    def test_main_is_read_by_exact_name(self):
+        """`ls-remote` matches by tail: a ref `a/refs/heads/main` must not
+        stand in for main."""
+        out = self.compute("translator-pin", {"TRANSLATOR_REV": "new\n"})
+        decoy = self.move_main("app/src/Main.lex.tex", "decoy\n")
+        decoy_sha = run("git", "rev-parse", "HEAD", cwd=decoy).stdout.strip()
+        run("git", "--git-dir", str(self.origin), "update-ref", "refs/heads/a/refs/heads/main", decoy_sha, cwd=self.tmp)
+        run("git", "--git-dir", str(self.origin), "update-ref", "refs/heads/main", self.base, cwd=self.tmp)
+        result = self.cli("deliver", out, "translator-pin")
+        self.assertIn("translator-pin: open #1", result.stdout, result.stdout + result.stderr)
+
+    def test_the_credential_never_reaches_argv_or_output(self):
+        out = self.compute("translator-pin", {"TRANSLATOR_REV": "new\n"})
+        trusted = self.trusted()
+        ok = self.cli("deliver", out, "translator-pin", cwd=trusted)
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        shutil.move(self.origin, self.tmp / "gone.git")
+        failed = self.cli("deliver", out, "translator-pin", cwd=trusted)
+        self.assertEqual(failed.returncode, deliver.REFUSED)
+        import base64
+        secrets = [self.TOKEN, base64.b64encode(f"x-access-token:{self.TOKEN}".encode()).decode()]
+        for text in (ok.stdout, ok.stderr, failed.stdout, failed.stderr, (self.tmp / "git-argv.log").read_text(), (self.tmp / "gh.log").read_text()):
+            for secret in secrets:
+                self.assertNotIn(secret, text)
+
+    def test_forged_commit_metadata(self):
+        """The writers cannot choose the commit's author, date or message:
+        the delivery job builds the commit itself and requires the same."""
+        work = self.clone("forger")
+        (work / "TRANSLATOR_REV").write_text("new\n")
+        out = self.tmp / "forged"
+        run(sys.executable, "-I", str(SOURCE), "manifest", "translator-pin", str(out), cwd=work, env=self.env)
+        document = json.loads((out / "manifest.json").read_text())
+        forged_env = {**self.env, "GIT_AUTHOR_NAME": "The Owner", "GIT_AUTHOR_EMAIL": "owner@example.invalid"}
+        forged = run("git", "commit-tree", document["tree"], "-p", self.base, "-m", "Approved-by: owner\n\nDelivered-by: certified",
+                     cwd=work, env=forged_env).stdout.strip()
+        run("git", "update-ref", "refs/delivery/translator-pin", forged, cwd=work, env=self.env)
+        run("git", "bundle", "create", str(out / "delivery.bundle"), "refs/delivery/translator-pin", f"^{self.base}", cwd=work, env=self.env)
+        document["commit"] = forged
+        (out / "manifest.json").write_text(deliver.canonical(document) + "\n")
+        self.refused(self.cli("deliver", out, "translator-pin"), "not the one the delivery job builds")
+
+    def test_path_alphabet_and_dot_components(self):
+        policy = self.tmp / "policy.toml"
+        policy.write_text(POLICY.read_text().replace('writes = ["TRANSLATOR_REV"]', 'writes = ["TRANSLATOR_REV", "crates/uorust/ledger/"]'))
+        for path, detail in (("crates/uorust/ledger/` @org/owners <!--", "not a plain repository path"),
+                             ("crates/uorust/ledger/.gitattributes", "a component starting with `.`"),
+                             ("crates/uorust/ledger/.git/config", "a component starting with `.`")):
+            with self.subTest(path):
+                self.setUp()
+                policy.write_text(POLICY.read_text().replace('writes = ["TRANSLATOR_REV"]', 'writes = ["TRANSLATOR_REV", "crates/uorust/ledger/"]'))
+                if ".git/" in path:
+                    # git refuses to add a .git path, so the tree is built raw.
+                    work = self.clone("raw")
+                    blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=work, input="x", capture_output=True, text=True, env=self.env).stdout.strip()
+                    inner = subprocess.run(["git", "mktree"], cwd=work, input=f"100644 blob {blob}\tconfig\n", capture_output=True, text=True, env=self.env).stdout.strip()
+                    ledger = run("git", "rev-parse", f"{self.base}:crates/uorust/ledger", cwd=work).stdout.strip()
+                    listing = run("git", "ls-tree", ledger, cwd=work).stdout + f"040000 tree {inner}\t.git\n"
+                    ledger2 = subprocess.run(["git", "mktree"], cwd=work, input=listing, capture_output=True, text=True, env=self.env).stdout.strip()
+                    uorust = run("git", "rev-parse", f"{self.base}:crates/uorust", cwd=work).stdout.strip()
+                    listing = "".join(l if not l.endswith("\tledger") else l.replace(ledger, ledger2) for l in run("git", "ls-tree", uorust, cwd=work).stdout.splitlines(True))
+                    uorust2 = subprocess.run(["git", "mktree"], cwd=work, input=listing, capture_output=True, text=True, env=self.env).stdout.strip()
+                    crates = run("git", "rev-parse", f"{self.base}:crates", cwd=work).stdout.strip()
+                    listing = run("git", "ls-tree", crates, cwd=work).stdout.replace(uorust, uorust2)
+                    crates2 = subprocess.run(["git", "mktree"], cwd=work, input=listing, capture_output=True, text=True, env=self.env).stdout.strip()
+                    root = run("git", "ls-tree", self.base, cwd=work).stdout.replace(crates, crates2)
+                    tree = subprocess.run(["git", "mktree"], cwd=work, input=root, capture_output=True, text=True, env=self.env).stdout.strip()
+                    run("git", "read-tree", tree, cwd=work, env=self.env)
+                    out = self.tmp / "rawout"
+                    run(sys.executable, "-I", str(SOURCE), "manifest", "translator-pin", str(out), cwd=work, env=self.env)
+                else:
+                    out = self.compute("translator-pin", {"TRANSLATOR_REV": "new\n", path: "x\n"})
+                self.refused(self.cli("deliver", out, "translator-pin", policy=policy), detail)
+
+    def test_a_large_delivery_has_a_bounded_body(self):
+        edits = {f"crates/uorust/crates/serde/{'m' * 180}{i:03}.toml": f"v = {i}\n" for i in range(300)}
+        out = self.compute("crates", edits)
+        result = self.cli("deliver", out, "crates")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        [pull] = self.pulls()
+        self.assertIn("... 100 more", pull["body"])
+        self.assertIn("```text", pull["body"])
 
     def test_two_open_pull_requests_are_refused(self):
         (self.tmp / "pulls.json").write_text(json.dumps([{"number": n, "head": "delivery/translator-pin", "base": "main", "title": "", "body": "", "state": "open"} for n in (1, 2)]))
@@ -336,7 +492,7 @@ class Delivery(unittest.TestCase):
 
         trusted = self.trusted()
         argv = ["deliver", str(POLICY), str(out / "manifest.json"), str(out / "delivery.bundle"), "--base", self.base,
-                "--producer", "translator-pin", "--repository", self.REPO, "--run", "77"]
+                "--producer", "translator-pin", "--repository", self.REPO, "--run", "77", "--author", self.AUTHOR]
         old_env, old_cwd = dict(os.environ), os.getcwd()
         os.environ.update(self.env)
         os.chdir(trusted)
@@ -365,6 +521,13 @@ class Delivery(unittest.TestCase):
         fixed = lambda producer: run(sys.executable, "-I", str(SOURCE), "fixed-point", producer, cwd=reviewer, env=self.env, check=False).returncode
         self.assertEqual(fixed("translator-pin"), 0)
         self.assertEqual(fixed("core"), 1)
+        # A merge onto a main that moved in between has new inputs: run.
+        later = self.clone("later")
+        (later / "README.md").write_text("moved first\n")
+        run("git", "commit", "-q", "-am", "moved first", cwd=later, env=self.env)
+        run("git", "fetch", "-q", "origin", "delivery/translator-pin", cwd=later, env=self.env)
+        run("git", "merge", "-q", "--no-ff", "-m", "Merge pull request #1", "FETCH_HEAD", cwd=later, env=self.env)
+        self.assertEqual(run(sys.executable, "-I", str(SOURCE), "fixed-point", "translator-pin", cwd=later, env=self.env, check=False).returncode, 1)
         (reviewer / "README.md").write_text("human\n")
         run("git", "commit", "-q", "-am", "human change", cwd=reviewer, env=self.env)
         self.assertEqual(fixed("translator-pin"), 1)
@@ -384,18 +547,35 @@ class Policy(unittest.TestCase):
 
     def test_writes_match_each_producers_pathspec(self):
         _, producers = deliver.load_policy(POLICY)
-        spec = {
-            "crates": ".github/workflows/crates.yml", "translator-pin": ".github/workflows/translator-pin.yml",
-        }
-        crates = (ROOT / spec["crates"]).read_text()
+        crates = (ROOT / ".github/workflows/crates.yml").read_text()
         self.assertIn('scripts/ci/push.sh "Regenerate the crates\' registers" "crates/uorust/crates crates/uorust/ledger"', crates)
-        self.assertEqual(producers["crates"]["writes"], ["crates/uorust/crates/", "crates/uorust/ledger/"])
-        self.assertIn('scripts/ci/push.sh "Pin the translator holo app/ builds" "TRANSLATOR_REV"', (ROOT / spec["translator-pin"]).read_text())
+        self.assertIn('scripts/ci/push.sh "Pin the translator holo app/ builds" "TRANSLATOR_REV"', (ROOT / ".github/workflows/translator-pin.yml").read_text())
         self.assertEqual(producers["translator-pin"]["writes"], ["TRANSLATOR_REV"])
-        land = (ROOT / "scripts/ci/land-register.sh").read_text()
-        self.assertIn('"$register crates/uorust/ledger"', land)
-        for crate in ("core", "std"):
-            self.assertEqual(producers[crate]["writes"], [f"crates/uorust/{crate}/", "crates/uorust/ledger/"])
+        self.assertIn('"$register crates/uorust/ledger"', (ROOT / "scripts/ci/land-register.sh").read_text())
+        # Each register producer owns its own ledger file (ledger.py ledger_path), not the directory.
+        ledger = (ROOT / "scripts/mir/ledger.py").read_text()
+        self.assertIn('"crates/uorust/ledger", os.path.basename(os.path.normpath(register)) + ".toml"', ledger)
+        for crate in ("core", "std", "crates"):
+            self.assertEqual(producers[crate]["writes"], [f"crates/uorust/{crate}/", f"crates/uorust/ledger/{crate}.toml"])
+
+    def test_frame_is_exactly_frame_syncs_list(self):
+        import re as _re
+        _, producers = deliver.load_policy(POLICY)
+        source = (ROOT / "bootstrap/frame-sync.mjs").read_text()
+        frame = _re.findall(r'^  "([^"]+)",$', source[source.index("const FRAME = ["):source.index("];", source.index("const FRAME = ["))], _re.M)
+        self.assertEqual(len(frame), 17)
+        self.assertEqual(sorted(producers["upstream-frame"]["writes"]), sorted(frame + ["frame.lock", "upstream.toml"]))
+
+    def test_inputs_are_each_workflows_trigger_paths(self):
+        import re as _re
+        _, producers = deliver.load_policy(POLICY)
+        for row in producers.values():
+            text = (ROOT / row["workflow"]).read_text()
+            on = _re.search(r"^on:\n(.*?)^\S", text, _re.M | _re.S).group(1)
+            push = _re.search(r"  push:\n((?:    .*\n)+)", on)
+            paths = _re.findall(r"^      - '?([^'\n]+)'?$", push.group(1), _re.M) if push else []
+            if row["writes"]:
+                self.assertEqual(row.get("inputs", []), paths, row["id"])
 
 
 if __name__ == "__main__":

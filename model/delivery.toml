@@ -5,7 +5,10 @@
 # whatever its producer declares. A producer with no `writes` delivers
 # nothing: its outputs are not yet narrow enough to admit, or the authority
 # for its kind of write (#48: releases) is not established; `reason` says
-# which. The paths come from each writer's own pathspec (the second argument
+# which. `inputs` are the paths whose change starts the producer's workflow
+# (its `on.push.paths`): a newer main that changed none of them, nor a
+# delivered path, does not supersede a delivery; without `inputs`, any newer
+# main does. The paths come from each writer's own pathspec (the second argument
 # of scripts/ci/push.sh, or what upstream.py and release.yml commit); where
 # the factory graph declares an obligation's `writes`
 # (prism-factory/graph.toml), the two are the same.
@@ -37,22 +40,26 @@ reason = "generate commits whole directories (app, model, brand, crates, xtask; 
 [[producer]]
 id = "core"
 workflow = ".github/workflows/core.yml"
-writes = ["crates/uorust/core/", "crates/uorust/ledger/"]
+writes = ["crates/uorust/core/", "crates/uorust/ledger/core.toml"]
+inputs = ["crates/uorust/src/**", "crates/uorust/assets/**", "crates/uorust/Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "prismpm.lock", "scripts/mir/**", ".github/workflows/core.yml"]
 
 [[producer]]
 id = "std"
 workflow = ".github/workflows/std.yml"
-writes = ["crates/uorust/std/", "crates/uorust/ledger/"]
+writes = ["crates/uorust/std/", "crates/uorust/ledger/std.toml"]
+inputs = ["crates/uorust/src/**", "crates/uorust/assets/**", "crates/uorust/Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "prismpm.lock", "scripts/mir/**", ".github/workflows/std.yml"]
 
 [[producer]]
 id = "crates"
 workflow = ".github/workflows/crates.yml"
-writes = ["crates/uorust/crates/", "crates/uorust/ledger/"]
+writes = ["crates/uorust/crates/", "crates/uorust/ledger/crates.toml"]
+inputs = ["crates/uorust/src/**", "crates/uorust/assets/**", "crates/uorust/Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "prismpm.lock", "scripts/mir/**", ".github/workflows/crates.yml"]
 
 [[producer]]
 id = "certified"
 workflow = ".github/workflows/certified.yml"
 writes = ["crates/certified/", "crates/uorust/src/certified.rs"]
+inputs = ["crates/uorust/**", "crates/certified/**", "frontier.toml", "Cargo.lock", "rust-toolchain.toml", "prismpm.lock", "Justfile", ".github/workflows/certified.yml"]
 
 [[producer]]
 id = "release-bump"
@@ -64,11 +71,34 @@ reason = "a version bump is a release action, whose authority is #48's open deci
 id = "translator-pin"
 workflow = ".github/workflows/translator-pin.yml"
 writes = ["TRANSLATOR_REV"]
+inputs = ["app/**", "prismpm.lock", ".github/workflows/translator-pin.yml"]
 
 [[producer]]
 id = "upstream-frame"
 workflow = ".github/workflows/upstream.yml"
-writes = ["frame.lock", "upstream.toml", "lighthouserc.json", "bootstrap/", "site/"]
+# Exactly the frame (bootstrap/frame-sync.mjs FRAME) and its two records;
+# no trigger paths, so any newer main supersedes it.
+writes = [
+  "frame.lock",
+  "upstream.toml",
+  "bootstrap/frame-sync.mjs",
+  "bootstrap/icons.py",
+  "bootstrap/og.py",
+  "bootstrap/page.mjs",
+  "bootstrap/precache.mjs",
+  "bootstrap/register.mjs",
+  "bootstrap/screens.mjs",
+  "lighthouserc.json",
+  "site/acceptance-result.mjs",
+  "site/app.mjs",
+  "site/guest-worker.mjs",
+  "site/page.template.html",
+  "site/prism-page.css",
+  "site/spec.css",
+  "site/spec.mjs",
+  "site/sw.js",
+  "site/theme.js",
+]
 
 [[producer]]
 id = "release-formula"
