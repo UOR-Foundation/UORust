@@ -1096,6 +1096,10 @@ before the writer step, under `continue-on-error`. It binds:
 - the recipe: the Justfile, `generate.yml`, the loop, push and SDK scripts,
   the authority and experience scripts, and the toolchain and SDK locks.
 
+`main` is read twice: before the inputs are bound, and again after the
+prior receipt is fetched, so a move between them makes the prediction
+`FULL`.
+
 It takes the latest prior completed `generate` run on `main` from the
 provider's own listing and downloads that run's `regeneration-shadow`
 receipt. The producer is authenticated by the provider's word about that run,
@@ -1106,15 +1110,20 @@ handoff at `d90abac0`) then returns `SHADOW_ELIGIBLE` or `FULL` with a reason.
 **Record.** After the writers, `record` runs under `if: always()` and
 `continue-on-error`. It classifies the run:
 
-- `VERIFIED_NOOP`: the writers succeeded, the head did not move and no
-  output is dirty;
 - `CHANGED`: the head moved or an output is dirty, whatever the writers
   concluded;
-- `FAILED`: otherwise.
+- `FAILED`: nothing changed and the writer step did not succeed;
+- `UNRESOLVED`: nothing changed and the writers succeeded, but `main` moved
+  from the observed head or could not be read, so no fixed point is
+  established;
+- `VERIFIED_NOOP`: otherwise, the only outcome the kernel accepts.
+
+The receipt lists all seven writers as completed only when the writer step
+succeeded; a change followed by a failure lists none.
 
 It writes this run's receipt for the next run and flags `false_eligible`: an
-eligible prediction on a run that was not a noop, which a skip would have
-lost. That prints a `::warning::` without failing anything. The receipt is
+eligible prediction on any run that was not a verified noop, an unresolved
+one included, conservatively. That prints a `::warning::` without failing anything. The receipt is
 kept as `regeneration-shadow` for 7 days.
 
 **Not suppression.** No step reads the prediction. The writer step is the
@@ -1122,7 +1131,7 @@ same command, and its only change is `id: writers`, so `record` can read its
 outcome. Until #47 lets outputs land, every run changes something and every
 prediction is `FULL`, so the shadow can only show a saving after that.
 
-**Tests.** `scripts/ci/test_regeneration_shadow.py` (38 tests) is run by
+**Tests.** `scripts/ci/test_regeneration_shadow.py` (39 tests) is run by
 `ci_ci_05` and judged by `verdict`:
 
 - the handoff's 28 kernel tests, ported;
@@ -1148,6 +1157,9 @@ prediction is `FULL`, so the shadow can only show a saving after that.
 | Kernel ignores the event | `test_regeneration_shadow.py` | `FAIL: test_manual`, `test_push`, `test_no_or_bad_prior_is_full [push event]` | `OK` |
 | Writer step gated on the shadow | `test_regeneration_shadow.py` | `ERROR: test_generate_steps` | `OK` |
 | Observe step can fail the job | `test_regeneration_shadow.py` | `ERROR: test_generate_steps` | `OK` |
+| #78 review: a `CHANGED` run with a failed writer step lists all writers | `test_regeneration_shadow.py` | `FAIL: test_record_classifies_and_flags_false_eligible` | `OK` |
+| #78 review: a moved or unreadable `main` recorded as `VERIFIED_NOOP` | `test_regeneration_shadow.py` | `FAIL: test_moved_or_unresolved_main_is_never_a_noop` | `OK` |
+| #78 review: one `main` read fills before and after | `test_regeneration_shadow.py` | `FAIL: test_main_is_read_twice_by_observe` | `OK` |
 
 The plant that drops the producer's run check survives, as an equivalent
 mutant: the kernel compares the receipt's run and attempt with the

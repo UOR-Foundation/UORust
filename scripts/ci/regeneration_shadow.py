@@ -15,8 +15,8 @@ It then fetches the latest prior completed generate run's receipt, checked
 against that run's own API metadata, and records what the CI Guard
 regeneration kernel (`decide`, below) would have chosen: SHADOW_ELIGIBLE (an
 exact verified fixed point that could have been skipped) or FULL. After the
-writers, `record` classifies what they actually did (VERIFIED_NOOP, CHANGED
-or FAILED), writes this run's receipt for the next run, and flags a false
+writers, `record` classifies what they actually did (VERIFIED_NOOP, CHANGED,
+FAILED, or UNRESOLVED when main moved or could not be read), writes this run's receipt for the next run, and flags a false
 eligible prediction: a skip that would have lost a change.
 
     python3 -I scripts/ci/regeneration_shadow.py observe OUT WRITTEN...
@@ -212,6 +212,9 @@ def receipt_from(path):
 
 def observe(out, written):
     repository = os.environ.get("GITHUB_REPOSITORY", "")
+    # Main is read before the inputs are bound and again after the prior
+    # receipt is fetched: two reads, so a move between them is seen.
+    main_before = remote_head(f"https://github.com/{repository}.git")
     current = identity(written)
     with open(AUTHORITY_LOCK, encoding="utf-8") as handle:
         lock = json.load(handle)
@@ -231,12 +234,12 @@ def observe(out, written):
                          and (prior.get("repository") or {}).get("full_name") == repository
                          and receipt.run_id == prior.get("id") and receipt.attempt == prior.get("run_attempt")
                          and receipt.identity.head == prior.get("head_sha"))
-    main = remote_head(f"https://github.com/{repository}.git")
+    main_after = remote_head(f"https://github.com/{repository}.git")
     observation = Observation(
         identity=current, event=os.environ.get("GITHUB_EVENT_NAME", ""),
         checkout_clean=run("git", "status", "--porcelain").strip() == "",
         authority_verified=verified, authority_accepted=verified,
-        actual_main_before=main or "", actual_main_after=main or "",
+        actual_main_before=main_before or "", actual_main_after=main_after or "",
         latest_run_id=prior["id"] if prior else 0, latest_attempt=prior.get("run_attempt", 0) if prior else 0,
         latest_conclusion=(prior or {}).get("conclusion") or "",
         producer_authenticated=authenticated, receipt_verified=receipt is not None,
@@ -259,20 +262,28 @@ def record(observation_path, out, base, writer_outcome, written):
         document = json.load(handle)
     head = run("git", "rev-parse", "HEAD").strip()
     dirty = run("git", "status", "--porcelain", "--", *written).strip() != ""
-    if writer_outcome == "success" and head == base and not dirty:
-        outcome = "VERIFIED_NOOP"
-    elif head != base or dirty:
-        outcome = "CHANGED"
-    else:
-        outcome = "FAILED"
     main_after = remote_head(f"https://github.com/{os.environ.get('GITHUB_REPOSITORY', '')}.git") or ""
     observed = document["observation"]["identity"]
+    moved = main_after != observed["head"]
+    if head != base or dirty:
+        outcome = "CHANGED"
+    elif writer_outcome != "success":
+        outcome = "FAILED"
+    elif moved:
+        # The writers left nothing, but main moved or could not be read:
+        # no fixed point of the observed head is established.
+        outcome = "UNRESOLVED"
+    else:
+        outcome = "VERIFIED_NOOP"
     receipt = {"identity": observed, "run_id": int(os.environ.get("GITHUB_RUN_ID", "0") or 0),
                "attempt": int(os.environ.get("GITHUB_RUN_ATTEMPT", "0") or 0), "outcome": outcome,
-               "completed_writers": list(WRITERS) if writer_outcome == "success" or outcome == "CHANGED" else [],
+               # Only a successful writer step completed all seven writers;
+               # a change before a failure is not a completion.
+               "completed_writers": list(WRITERS) if writer_outcome == "success" else [],
                "dispatch_pending": outcome != "VERIFIED_NOOP"}
+    # Conservative: any eligible prediction on a run that is not a verified
+    # noop, an unresolved one included, counts against suppression.
     false_eligible = document["prediction"] == "SHADOW_ELIGIBLE" and outcome != "VERIFIED_NOOP"
-    moved = main_after != observed["head"]
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, "receipt.json"), "w", encoding="utf-8") as handle:
         json.dump({"schema": SCHEMA, "receipt": receipt, "prediction": document["prediction"], "reason": document["reason"],

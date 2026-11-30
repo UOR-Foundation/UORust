@@ -300,10 +300,13 @@ class Adapter(unittest.TestCase):
         self.assertEqual((changed["actual"], changed["false_eligible"]), ("CHANGED", True))
         self.assertIn("::warning::regeneration shadow", printed)
         self.assertTrue(changed["receipt"]["dispatch_pending"])
+        # A change before a failed writer step is not all seven writers.
+        self.assertEqual(changed["receipt"]["completed_writers"], [])
         # Writers that succeeded and committed, or left an output dirty,
         # changed something: never a noop.
         committed, _ = record("success")
         self.assertEqual((committed["actual"], committed["false_eligible"]), ("CHANGED", True))
+        self.assertEqual(committed["receipt"]["completed_writers"], list(WRITERS))
         git(self.work, "reset", "-q", "--hard", self.head, env=self.env)
         (self.work / "frontier.toml").write_text("f = 4\n")
         dirty, _ = record("success")
@@ -312,6 +315,56 @@ class Adapter(unittest.TestCase):
         failed, _ = record("failure")
         self.assertEqual(failed["actual"], "FAILED")
         self.assertEqual(failed["receipt"]["completed_writers"], [])
+
+    def test_moved_or_unresolved_main_is_never_a_noop(self):
+        """A clean, successful run whose main moved or could not be read
+        establishes no fixed point of the observed head."""
+        self.prior()
+        document, out = self.observe()
+        self.assertEqual(document["prediction"], "SHADOW_ELIGIBLE")
+        obs = out / "observation.json"
+
+        def record():
+            target = self.tmp / f"rec-{len(list(self.tmp.iterdir()))}"
+            self.inside(shadow.record, str(obs), str(target), self.head, "success", WRITTEN)
+            return json.loads((target / "receipt.json").read_text())
+        moved = self.tmp / "moved"
+        git(self.tmp, "clone", "-q", str(self.origin), str(moved), env=self.env)
+        (moved / "CONFORMANCE.md").write_text("moved\n")
+        git(moved, "commit", "-qam", "Move main", env=self.env)
+        git(moved, "push", "-q", "origin", "main", env=self.env)
+        receipt = record()
+        self.assertEqual((receipt["actual"], receipt["main_moved"], receipt["false_eligible"]), ("UNRESOLVED", True, True))
+        self.assertTrue(receipt["receipt"]["dispatch_pending"])
+        self.assertEqual(shadow.decide(shadow.Observation(**{**document["observation"], "identity": shadow.Identity(**document["observation"]["identity"])}),
+                                       shadow.receipt_from(str(self.tmp / sorted(p.name for p in self.tmp.iterdir() if p.name.startswith("rec-"))[-1] / "receipt.json")))[0], "FULL")
+        original = shadow.remote_head
+        shadow.remote_head = lambda *args, **kwargs: None
+        try:
+            unread = record()
+        finally:
+            shadow.remote_head = original
+        self.assertEqual((unread["actual"], unread["main_moved"]), ("UNRESOLVED", True))
+
+    def test_main_is_read_twice_by_observe(self):
+        """Before and after are two reads: a main that moves between them
+        is seen, and the prediction is FULL."""
+        self.prior()
+        original, reads = shadow.remote_head, []
+
+        def reading(url, *args, **kwargs):
+            if self.REPO not in url:
+                return original(url, *args, **kwargs)
+            reads.append(url)
+            return self.head if len(reads) == 1 else "f" * 40
+        shadow.remote_head = reading
+        try:
+            document, _ = self.observe()
+        finally:
+            shadow.remote_head = original
+        self.assertEqual(len(reads), 2)
+        self.assertEqual((document["observation"]["actual_main_before"], document["observation"]["actual_main_after"]), (self.head, "f" * 40))
+        self.assertEqual((document["prediction"], document["reason"]), ("FULL", "main moved or unresolved"))
 
     def test_a_recorded_noop_makes_the_next_run_eligible(self):
         """The receipt one run writes is what the next run verifies."""
