@@ -1135,6 +1135,13 @@ eligible prediction on any run that was not a verified noop, an unresolved
 one included, conservatively. That prints a `::warning::` without failing anything. The receipt is
 kept as `regeneration-shadow` for 7 days.
 
+**Observable on every run.** The observe line also prints what the prior
+receipt established: `prior run <id> attempt <n>: receipt verified|not
+verified, producer authenticated|not authenticated`, or `no prior run`. A push
+is `FULL` by event before the kernel weighs the receipt, so without this line
+the first post-merge runs (`46453294368`, `46474127093`) showed no evidence
+that the receipt one run writes is the receipt the next one reads.
+
 **Not suppression.** No step reads the prediction. The writer step is the
 same command, and its only change is `id: writers`, so `record` can read its
 outcome. Until #47 lets outputs land, every run changes something and every
@@ -1173,6 +1180,8 @@ prediction is `FULL`, so the shadow can only show a saving after that.
 | #78 Codex review: a control conditionally skipped | `test_regeneration_shadow.py` | exit 1: `CI-05: controls incomplete: … skipped 1` | `OK` |
 | #78 Codex review: an unlisted extra control | `test_regeneration_shadow.py` | exit 1: `CI-05: controls incomplete: … unexpected ['Extra.test_x']` | `OK` |
 | #78 Codex review: the inventory gate always passes | `test_regeneration_shadow.py` | `FAIL: test_incomplete_results_are_refused` (5 failures); `verdict` refuses `FAILED` | `OK` |
+| Post-merge: the prior receipt's evidence not printed | `test_regeneration_shadow.py` | `FAIL: test_positive_fixed_point_is_eligible` | `OK` |
+| Post-merge: the producer always reported authenticated | `test_regeneration_shadow.py` | `FAIL: test_positive_fixed_point_is_eligible` | `OK` |
 
 The plant that drops the producer's run check survives, as an equivalent
 mutant: the kernel compares the receipt's run and attempt with the
