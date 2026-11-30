@@ -813,6 +813,21 @@ one definition never has a second row there to meet. The guarded insert in
 `stopped` is the second line behind the `pathed` rule: with the rule limited
 to trait methods (plant (c)), bypassing it gives the path two rows again.
 
+The fix stays within main's register counts (348 lifted, 901 residue,
+1,186 unlifted). Its first head added five residue rows of its own
+(`Notes::held`, `Notes::put`, `collide`, `kappas`,
+`multi_definition_paths`: 906 residue, 1,191 unlifted). Now the precedence
+decision is `Row::yields`, which lifts; `multi_definition_paths` collects
+with two sets and lifts; `collide` and `kappas` are inline at their one call
+site each, in functions already residue for the same type (`register::kappa`
+does not lift, so the κ map could not either); and
+`certify::profile::quoted`, a copy of `certify::toml_quoted`, calls it.
+`just generate` in the pinned SDK writes 352 lifted, 900 residue and 1,185
+unlifted. One lift and one residue row of those are not this change:
+`prove` now proves `xtask::scaffold::id_is_well_formed`, whose verdict
+main's `lift-verdicts.toml` did not yet carry. Without it the counts are 351,
+901 and 1,186. `Notes::put` is the one new residue row.
+
 ## Rejected pushes fail visibly (C3, #66)
 
 Hosted generate jobs [140963108244](https://github.com/UOR-Foundation/UORust/actions/runs/46136567545/job/140963108244)
