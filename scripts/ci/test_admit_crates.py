@@ -226,6 +226,8 @@ class Admission(unittest.TestCase):
                 root = self.artifacts / "crate-register-serde"
                 root.mkdir()
                 (root / "serde@1.0.0").write_bytes(seconds)
+                # An attempt-only artifact is a failed lift's.
+                self.conclusions["serde"] = ("completed", "failure", "success")
             rows, _ = self.run_admit(self.crates[:1])
             return rows["serde"]
         a, b = admitted(b"109\n"), admitted(b"83\n")
@@ -271,6 +273,9 @@ class Admission(unittest.TestCase):
             "absent without upload evidence": lambda r: r["crates"].__setitem__(r["crates"].index(row(r, "rand")), {"name": "rand", "version": "0.9.1", "artifact": "crate-register-rand", "status": "absent", "shard": "failure", "lift": "failure", "upload": "success", "attempt": 1, "carried": False}),
             "admitted without upload success": lambda r: row(r, "serde").update(upload="failure"),
             "a register without lift success": lambda r: row(r, "serde").update(lift="failure"),
+            # Self-consistent but for the lift: an attempt-only row whose lift succeeded.
+            "a successful lift without its register": lambda r: (row(r, "serde").update(files=[f for f in row(r, "serde")["files"] if "@" in f["path"]]),
+                                                                 row(r, "serde").update(manifest=admit_crates.digest(row(r, "serde")["files"]), kind="attempt-only", register=None)),
             "unplanned row that admits": lambda r: r["crates"].append({"artifact": "crate-register-evil", "status": "admitted", "reason": ""}),
             "extra top-level key": lambda r: r.update(trusted=True),
         }
@@ -317,6 +322,13 @@ class Admission(unittest.TestCase):
             self.conclusions["serde"] = ("completed", "failure", "success")
             rows, _ = self.run_admit(self.crates[:1])
             self.assert_refused(rows, "serde", "a register its lift did not produce")
+        with self.subTest("a successful lift without its register"):
+            self.setUp()
+            root = self.artifacts / "crate-register-serde"
+            root.mkdir()
+            (root / "serde@1.0.0").write_bytes(b"12")
+            rows, _ = self.run_admit(self.crates[:1])
+            self.assert_refused(rows, "serde", "a successful lift without its register")
         with self.subTest("an attempt from a failed lift"):
             self.setUp()
             root = self.artifacts / "crate-register-serde"
@@ -359,9 +371,7 @@ class Admission(unittest.TestCase):
         """Three pages of 100, 100 and 58, as run 46117428696 listed."""
         crates = [{"name": f"c{i:03}", "version": "1.0.0"} for i in range(257)]
         for c in crates:
-            root = self.artifacts / f"crate-register-{c['name']}"
-            root.mkdir()
-            (root / f"{c['name']}@1.0.0").write_bytes(b"5")
+            self.shard(c["name"], c["version"])
         rows, _ = self.run_admit(crates, jobs=self.write_jobs(crates, per_page=100))
         self.assertEqual(json.loads((self.tmp / "jobs.json").read_text())[2]["total_count"], 258)
         self.assertEqual(sum(r["status"] == "admitted" for r in rows.values()), 257)

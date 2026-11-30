@@ -893,7 +893,8 @@ crate's register or the seconds that plan its next attempt.
   succeeded, so an earlier attempt's stale artifact beside a failed or
   skipped upload is refused. Register files are admitted only when the lift
   step succeeded; an attempt-only artifact from a failed lift stays
-  attempt-only. Each row records the shard's typed outcome, attempt and
+  attempt-only. The producer copies the register whenever the lift exits
+  zero, so a successful lift whose artifact has no register is refused. Each row records the shard's typed outcome, attempt and
   `carried`: its job conclusion, its lift step's and its upload step's.
 - **Register-only digest.** Each admitted row carries both the full
   `manifest`, for custody, and the register-only digest `register` with its
@@ -906,9 +907,9 @@ crate's register or the seconds that plan its next attempt.
   per status, the fields that status has:
   - an absent row, with upload evidence;
   - an admitted row, with its upload step's success, unique contained file
-    records (non-negative sizes, SHA-256 syntax), its own attempt, a
-    `frontier.toml` and the lift's success whenever it has register files,
-    and digests and kind recomputed from its files.
+    records (non-negative sizes, SHA-256 syntax), its own attempt, register
+    files exactly when the lift succeeded, a `frontier.toml` with them, and
+    digests and kind recomputed from its files.
 
   Anything else is refused with `CI_ARTIFACT_REFUSED`.
 
@@ -1028,6 +1029,13 @@ Each is fixed and has a plant below.
 | #78 contract review: verdict admits without upload success | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [admitted without upload success]` | `OK` |
 | #78 contract review: verdict admits a register without lift success | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [a register without lift success]` | `OK` |
 | #78 contract review: the jobs inventory projected with `--jq` | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
+| #78 checkpoint review: a successful lift without its register admitted | `test_admit_crates.py` | `FAIL: test_contradictory_job_and_artifact_evidence [a successful lift without its register]` | `OK` |
+| #78 checkpoint review: verdict passes a successful lift without its register | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [a successful lift without its register]` | `OK` |
+
+The checkpoint review of `77c34c5` also found two fixtures that built an
+attempt-only artifact for a successful lift: the parity oracle's attempt-only
+control, now a failed lift's, and the 258-job paginated inventory, now
+register-bearing shards.
 
 The plant that drops the verdict's empty-receipt check survives: the coverage
 check refuses the same receipt, since every planned crate needs a row.

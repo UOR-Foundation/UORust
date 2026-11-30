@@ -23,11 +23,12 @@ with its totals, job IDs, run, head and attempts.
 
 Each planned crate is reconciled with its shard job `lift <name>@<version>`:
 
-- **admitted:** its artifact holds exactly its inventory;
-- **refused:** its artifact does not; or its shard succeeded but no artifact
-  arrived; or it has no completed shard job in the attempt;
-- **absent:** its shard did not succeed and left no artifact, a crate that
-  did not build.
+- **admitted:** its artifact holds exactly its inventory, with a register
+  exactly when its lift succeeded, since the producer copies the register
+  whenever the lift exits zero;
+- **refused:** its artifact does not; or its upload step succeeded but no
+  artifact arrived; or it has no completed shard job in the attempt;
+- **absent:** its upload step did not succeed and no artifact arrived.
 
 OUT receives `<name>/<file>.toml` and `<name>@<version>` for each admitted
 crate, the layout `ledger.py record-crates` and the merge read. RECEIPT
@@ -299,6 +300,10 @@ def admit(plan_path, artifacts, out, receipt_path, jobs_path):
                 files = inspect(os.path.join(artifacts, artifact), name, version)
                 if job["lift"] != "success" and any(path.startswith(f"{name}/") for path, _ in files):
                     raise Refused(f"a register its lift did not produce (lift {job['lift']!r})")
+                # The producer copies the register whenever the lift exits
+                # zero, so a successful lift without one lost its output.
+                if job["lift"] == "success" and not any(path.startswith(f"{name}/") for path, _ in files):
+                    raise Refused("a successful lift without its register")
                 for path, data in files:
                     target = os.path.join(out, path)
                     os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -419,6 +424,8 @@ def validate(receipt, crates):
                 raise Refused(f"{name}: a register without frontier.toml")
             if register and row["lift"] != "success":
                 raise Refused(f"{name}: a register without its lift's success")
+            if not register and row["lift"] == "success":
+                raise Refused(f"{name}: a successful lift without its register")
             if row["manifest"] != digest(row["files"]) or row["register"] != (digest(register) if register else None) \
                     or row["kind"] != ("register-bearing" if register else "attempt-only"):
                 raise Refused(f"{name}: its digests or kind are not its files'")
