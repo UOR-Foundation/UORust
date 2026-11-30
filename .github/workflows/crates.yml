@@ -234,15 +234,17 @@ jobs:
       # What each shard job of this attempt concluded, in one paginated
       # read: a shard that succeeded must have uploaded, so its missing
       # artifact is refused rather than read as a crate that did not build.
-      - name: Read every shard job's conclusion in this run attempt
+      - name: Read every shard job's conclusion and steps
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           CRATES: ${{ needs.list.outputs.crates }}
         run: |
           printf '%s' "$CRATES" >"$RUNNER_TEMP/plan.json"
-          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"
-          gh api --paginate "$jobs" --jq '.jobs[] | {name, status, conclusion}' >"$RUNNER_TEMP/jobs.jsonl"
+          # The latest execution of each job, so a re-run of failed jobs
+          # still sees the shards it did not run again.
+          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100"
+          gh api --paginate "$jobs" --jq '.jobs[] | {name, status, conclusion, steps: [.steps[] | {name, conclusion}]}' >"$RUNNER_TEMP/jobs.jsonl"
       - name: Admit each planned crate's register and attempt
         shell: bash
         run: python3 -I scripts/ci/admit_crates.py admit "$RUNNER_TEMP/plan.json" target/artifacts target/registers target/admission.json "$RUNNER_TEMP/jobs.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -293,4 +295,4 @@ jobs:
       - name: Refuse the run when an artifact was refused
         if: always()
         shell: bash
-        run: python3 -I scripts/ci/admit_crates.py verdict target/admission.json
+        run: python3 -I scripts/ci/admit_crates.py verdict target/admission.json "$RUNNER_TEMP/plan.json"

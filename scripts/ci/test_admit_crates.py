@@ -57,9 +57,11 @@ class Admission(unittest.TestCase):
         jobs = self.tmp / "jobs.jsonl"
         lines = [{"name": "build uorust and plan the crates", "status": "completed", "conclusion": "success"}]
         for c in crates if isinstance(crates, list) else []:
-            status, conclusion = self.conclusions.get(c["name"], ("completed", "success"))
+            status, conclusion, *upload = self.conclusions.get(c["name"], ("completed", "success"))
+            upload = upload[0] if upload else ("success" if status == "completed" else None)
+            steps = [{"name": admit_crates.LIFT_STEP, "conclusion": conclusion}] + ([{"name": admit_crates.UPLOAD_STEP, "conclusion": upload}] if upload else [])
             if status is not None:
-                lines.append({"name": f"lift {c['name']}@{c['version']}", "status": status, "conclusion": conclusion})
+                lines.append({"name": f"lift {c['name']}@{c['version']}", "status": status, "conclusion": conclusion, "steps": steps})
         jobs.write_text("".join(json.dumps(line) + "\n" for line in lines))
         return jobs
 
@@ -75,7 +77,7 @@ class Admission(unittest.TestCase):
 
     def verdict(self):
         with redirect_stdout(io.StringIO()) as out:
-            status = admit_crates.verdict(str(self.receipt))
+            status = admit_crates.verdict(str(self.receipt), str(self.tmp / "plan.json"))
         return status, out.getvalue()
 
     def landed(self):
@@ -109,13 +111,25 @@ class Admission(unittest.TestCase):
 
     def test_absent_only_when_its_shard_did_not_succeed(self):
         self.shard("serde", "1.0.0")
-        for conclusion in ("failure", "cancelled", "skipped", "timed_out"):
+        for conclusion, upload in (("failure", "failure"), ("cancelled", "cancelled"), ("skipped", "skipped"), ("timed_out", "skipped")):
             with self.subTest(conclusion):
-                self.conclusions["rand"] = ("completed", conclusion)
+                self.conclusions["rand"] = ("completed", conclusion, upload)
                 shutil.rmtree(self.out, ignore_errors=True)
                 rows, _ = self.run_admit()
-                self.assertEqual((rows["rand"]["status"], rows["rand"]["shard"]), ("absent", conclusion))
+                self.assertEqual((rows["rand"]["status"], rows["rand"]["shard"], rows["rand"]["upload"]), ("absent", conclusion, upload))
                 self.assertEqual(self.verdict()[0], 0)
+
+    def test_a_failed_shard_whose_upload_succeeded_must_have_its_artifact(self):
+        """Run 46117428696: lift adler2@2.0.1 failed and still uploaded its
+        attempt. Absence is the upload step's word, not the shard's."""
+        self.conclusions["rand"] = ("completed", "failure", "success")
+        self.shard("serde", "1.0.0")
+        rows, _ = self.run_admit()
+        self.assert_refused(rows, "rand", "its upload step succeeded but no artifact reached the merge")
+        self.conclusions["rand"] = ("completed", "failure", None)
+        shutil.rmtree(self.out)
+        rows, _ = self.run_admit()
+        self.assert_refused(rows, "rand", "no evidence of its upload step")
 
     def test_a_successful_shard_without_its_artifact_is_refused(self):
         """The reconciliation the review asked for: a shard that succeeded
@@ -123,7 +137,7 @@ class Admission(unittest.TestCase):
         a crate that did not build."""
         self.shard("serde", "1.0.0")
         rows, _ = self.run_admit()
-        self.assert_refused(rows, "rand", "its shard succeeded but no artifact reached the merge")
+        self.assert_refused(rows, "rand", "its upload step succeeded but no artifact reached the merge")
         self.assertEqual(rows["serde"]["status"], "admitted")
 
     def test_inventory_gaps_and_failures_refuse(self):
@@ -132,7 +146,7 @@ class Admission(unittest.TestCase):
         with self.subTest("no job for a crate"):
             self.conclusions["rand"] = (None, None)
             rows, _ = self.run_admit()
-            self.assert_refused(rows, "rand", "no shard job lift rand@0.9.1 in this run attempt")
+            self.assert_refused(rows, "rand", "no shard job lift rand@0.9.1 in this run")
             self.assertEqual(rows["serde"]["status"], "admitted")
         with self.subTest("job not completed"):
             shutil.rmtree(self.out)
@@ -159,7 +173,7 @@ class Admission(unittest.TestCase):
         shutil.rmtree(self.artifacts)
         self.artifacts.mkdir()
         (self.artifacts / admit_crates.SENTINEL_FILE).write_text("[]")
-        self.conclusions = {"serde": ("completed", "failure"), "rand": ("completed", "failure")}
+        self.conclusions = {"serde": ("completed", "failure", "skipped"), "rand": ("completed", "cancelled", "cancelled")}
         rows, _ = self.run_admit()
         self.assertEqual({r["status"] for r in rows.values()}, {"absent"})
         self.conclusions = {}
@@ -172,6 +186,85 @@ class Admission(unittest.TestCase):
                 rows, _ = self.run_admit()
                 self.assertEqual({r["status"] for r in rows.values()}, {"refused"})
                 self.assertIn("neither the sentinel beside the artifacts nor the sentinel alone", rows["serde"]["reason"])
+
+    def test_register_digest_is_the_parity_oracle(self):
+        """The full manifest includes the attempt's seconds, which differ
+        between runs of the same output; the register digest does not."""
+        def admitted(seconds, lib="rows = 1\n", register=True):
+            self.setUp()
+            if register:
+                self.shard("serde", "1.0.0", seconds=seconds, register={"frontier.toml": frontier("serde", "1.0.0"), "lib.toml": lib})
+            else:
+                root = self.artifacts / "crate-register-serde"
+                root.mkdir()
+                (root / "serde@1.0.0").write_bytes(seconds)
+            rows, _ = self.run_admit(self.crates[:1])
+            return rows["serde"]
+        a, b = admitted(b"109\n"), admitted(b"83\n")
+        self.assertNotEqual(a["manifest"], b["manifest"])
+        self.assertEqual((a["kind"], a["register"]), (b["kind"], b["register"]))
+        self.assertEqual(a["kind"], "register-bearing")
+        changed = admitted(b"109\n", lib="rows = 2\n")
+        self.assertNotEqual(changed["register"], a["register"])
+        attempt = admitted(b"109\n", register=False)
+        self.assertEqual((attempt["kind"], attempt["register"]), ("attempt-only", None))
+
+    def test_verdict_rederives_the_receipt(self):
+        """A receipt that is not exactly this run's admission of exactly the
+        plan is a refusal, whatever its rows claim."""
+        self.shard("serde", "1.0.0")
+        self.shard("rand", "0.9.1")
+        self.run_admit()
+        good = json.loads(self.receipt.read_text())
+        self.assertEqual(self.verdict()[0], 0)
+
+        def row(receipt, name):
+            return next(r for r in receipt["crates"] if r.get("name") == name)
+        plants = {
+            "no crates": lambda r: r.update(crates=[]),
+            "unknown status": lambda r: row(r, "serde").update(status="lifted"),
+            "admitted without files": lambda r: row(r, "serde").pop("files"),
+            "missing row": lambda r: r["crates"].remove(row(r, "rand")),
+            "duplicate row": lambda r: r["crates"].append(dict(row(r, "rand"))),
+            "unplanned crate": lambda r: r["crates"].append({**row(r, "rand"), "name": "evil", "artifact": "crate-register-evil"}),
+            "other version": lambda r: row(r, "rand").update(version="9.9.9"),
+            "other artifact": lambda r: row(r, "rand").update(artifact="crate-register-serde"),
+            "tampered manifest": lambda r: row(r, "serde").update(manifest="0" * 64),
+            "tampered register digest": lambda r: row(r, "serde").update(register="0" * 64),
+            "wrong kind": lambda r: row(r, "serde").update(kind="attempt-only"),
+            # The digests are recomputed, so only containment can refuse it.
+            "file outside its crate": lambda r: (row(r, "serde")["files"].append({"path": "rand/frontier.toml", "bytes": 1, "sha256": "0" * 64}),
+                                                 row(r, "serde").update(manifest=admit_crates.digest(row(r, "serde")["files"]),
+                                                                        register=admit_crates.digest([f for f in row(r, "serde")["files"] if "@" not in f["path"]]))),
+            "negative size": lambda r: row(r, "serde")["files"][0].update(bytes=-1),
+            "bad sha256": lambda r: row(r, "serde")["files"][0].update(sha256="xyz"),
+            "missing attempt": lambda r: row(r, "serde").update(files=[f for f in row(r, "serde")["files"] if "@" not in f["path"]]),
+            "register without frontier": lambda r: row(r, "serde").update(files=[f for f in row(r, "serde")["files"] if not f["path"].endswith("frontier.toml")]),
+            "absent without upload evidence": lambda r: r["crates"].__setitem__(r["crates"].index(row(r, "rand")), {"name": "rand", "version": "0.9.1", "artifact": "crate-register-rand", "status": "absent", "shard": "failure", "lift": "failure", "upload": "success"}),
+            "unplanned row that admits": lambda r: r["crates"].append({"artifact": "crate-register-evil", "status": "admitted", "reason": ""}),
+            "extra top-level key": lambda r: r.update(trusted=True),
+        }
+        import copy
+        for label, plant in plants.items():
+            with self.subTest(label):
+                receipt = copy.deepcopy(good)
+                plant(receipt)
+                self.receipt.write_text(json.dumps(receipt))
+                status, out = self.verdict()
+                self.assertEqual(status, 1, label)
+                self.assertEqual(json.loads(out)["code"], "CI_ARTIFACT_REFUSED")
+                self.assertIn("no valid admission receipt", out)
+        with self.subTest("another run's receipt"):
+            self.receipt.write_text(json.dumps(good))
+            old = os.environ.get("GITHUB_RUN_ID")
+            os.environ["GITHUB_RUN_ID"] = "999"
+            try:
+                self.assertEqual(self.verdict()[0], 1)
+            finally:
+                if old is None:
+                    del os.environ["GITHUB_RUN_ID"]
+                else:
+                    os.environ["GITHUB_RUN_ID"] = old
 
     def test_largest_plan(self):
         """256 crates, the run's job cap, in bounded time."""
@@ -357,8 +450,9 @@ class Admission(unittest.TestCase):
         self.assert_refused(rows, "serde", "the artifact is not a directory")
 
     def test_no_receipt_is_a_refusal(self):
+        (self.tmp / "plan.json").write_text(json.dumps(self.crates))
         with redirect_stdout(io.StringIO()) as printed:
-            status = admit_crates.verdict(str(self.tmp / "missing.json"))
+            status = admit_crates.verdict(str(self.tmp / "missing.json"), str(self.tmp / "plan.json"))
         self.assertEqual(status, 1)
         self.assertEqual(json.loads(printed.getvalue())["code"], "CI_ARTIFACT_REFUSED")
 
@@ -413,7 +507,7 @@ class Admission(unittest.TestCase):
         plan.write_text(json.dumps(self.crates[:1]))
         run = lambda *a: subprocess.run([sys.executable, "-I", str(SOURCE), *a], capture_output=True, text=True)
         self.assertEqual(run("admit", str(plan), str(self.artifacts), str(self.out), str(self.receipt), str(self.write_jobs(self.crates[:1]))).returncode, 0)
-        self.assertEqual(run("verdict", str(self.receipt)).returncode, 0)
+        self.assertEqual(run("verdict", str(self.receipt), str(plan)).returncode, 0)
         self.assertNotEqual(run("verdict").returncode, 0)
 
 
@@ -435,18 +529,22 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("gh run download", merge)
         fetch = merge.index("- name: Fetch every crate's artifact beside the plan's sentinel\n        uses: actions/download-artifact@")
         self.assertIn("          pattern: crate-register-*\n          path: target/artifacts", merge)
-        jobs = merge.index('jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"\n          gh api --paginate "$jobs"')
+        jobs = merge.index('jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100"\n          gh api --paginate "$jobs" --jq \'.jobs[] | {name, status, conclusion, steps: [.steps[] | {name, conclusion}]}\'')
         admit = merge.index('scripts/ci/admit_crates.py admit "$RUNNER_TEMP/plan.json" target/artifacts target/registers target/admission.json "$RUNNER_TEMP/jobs.jsonl"')
         replace = merge.index("- name: Replace each lifted crate's register")
         push = merge.index("scripts/ci/push.sh \"Regenerate the crates' registers\"")
         keep = merge.index("- name: Keep the admission receipt\n        if: always()\n        continue-on-error: true")
-        verdict = merge.index("- name: Refuse the run when an artifact was refused\n        if: always()\n        shell: bash\n        run: python3 -I scripts/ci/admit_crates.py verdict target/admission.json")
+        verdict = merge.index("- name: Refuse the run when an artifact was refused\n        if: always()\n        shell: bash\n        run: python3 -I scripts/ci/admit_crates.py verdict target/admission.json \"$RUNNER_TEMP/plan.json\"")
         self.assertEqual(sorted([fetch, jobs, admit, replace, push, keep, verdict]), [fetch, jobs, admit, replace, push, keep, verdict])
 
     def test_shard_job_name_is_what_admission_reconciles(self):
         text = (ROOT / ".github/workflows/crates.yml").read_text()
         self.assertIn("    name: lift ${{ matrix.crate.name }}@${{ matrix.crate.version }}\n", text)
         self.assertIn('jobs.get(f"lift {name}@{version}")', SOURCE.read_text())
+        shard = text[text.index("\n  shard:\n"):text.index("\n  merge:\n")]
+        for step in (admit_crates.LIFT_STEP, admit_crates.UPLOAD_STEP):
+            self.assertIn(f"      - name: {step}\n", shard)
+        self.assertIn(f"      - name: {admit_crates.UPLOAD_STEP}\n        if: always()\n", shard)
 
 
 if __name__ == "__main__":

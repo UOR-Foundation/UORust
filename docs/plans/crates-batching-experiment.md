@@ -67,14 +67,29 @@ B pairs each planted control with a fast crate.
 
 ## Correctness controls (all must hold; any failure stops the experiment)
 
-1. **Register parity.** For every crate admitted in both arms, CI-03's
-   `target/admission.json` manifest digest is equal. That is SHA-256 over
-   every admitted file's path, size and SHA-256. A crate admitted in one arm
-   and not the other is a failure.
-2. **Outcome parity.** Each crate's status (admitted, absent or refused) is
-   equal across arms. The shard's exit is classified as terminal or as a
-   typed HTTP 429 retry. Unknown errors stay pending and are never made
-   terminal.
+1. **Register parity.** Compare each crate's (`kind`, `register`) across the
+   arms. `register` is the register-only digest: SHA-256 over its sorted
+   `<name>/*.toml` paths, sizes and SHA-256, or none for an attempt-only
+   artifact. It must be equal, and so must the `kind`, register-bearing or
+   attempt-only.
+   - The full `manifest` stays the custody record and is not compared: it
+     includes the attempt's seconds, which legitimately differ between runs
+     of the same output.
+   - Attempt seconds are compared as a metric, not for equality.
+   - Positive control: identical register bytes with different seconds pass.
+     Negative controls: changed register bytes fail, and register-bearing
+     against attempt-only fails. Both are tested in `test_admit_crates.py`.
+2. **Outcome parity, typed.** For every crate of the frozen cohort's exact
+   `name@version` inventory, both arms' receipts must hold one row, with no
+   missing or extra rows; `verdict` enforces this against the plan. The rows
+   must agree on:
+   - status (admitted, absent or refused);
+   - the shard's typed outcome, its lift step's conclusion, `lift`;
+   - its upload step's conclusion, `upload`.
+
+   Admission status alone cannot distinguish a successful lift from a failed
+   attempt that still uploaded its seconds; `lift` does. A typed HTTP 429
+   retry and unknown errors stay pending and are never made terminal.
 3. **Failure isolation.** In B, the fast partner of each planted control is
    admitted with the singleton manifest digest. The planted timeout ends
    only its own crate, at its own deadline.

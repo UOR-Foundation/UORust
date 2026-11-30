@@ -865,15 +865,37 @@ crate's register or the seconds that plan its next attempt.
   alone. download-artifact puts a lone match at the top of its path, so
   without the sentinel a one-crate run would have been refused, or a
   sibling's register forged. Any other layout refuses every crate.
-- **Reconciliation.** The merge reads the run attempt's jobs once, paginated
-  (`gh api --paginate …/attempts/<n>/jobs`). Admission then reconciles each
-  planned crate with its shard job `lift <name>@<version>`:
-  - a shard that succeeded uploaded its attempt (`if: always()`), so a
-    missing artifact is refused, not taken for a crate that did not build;
+- **Reconciliation.** The merge reads the run's jobs and their steps once,
+  paginated, taking the latest execution of each job (`filter=latest`, so a
+  re-run of failed jobs still sees the shards it did not re-run). Admission
+  reconciles each planned crate with its shard job `lift <name>@<version>`:
+  - absence needs the producer's own word, that its upload step did not
+    succeed;
+  - a missing artifact whose upload step succeeded is refused, whatever the
+    shard concluded. Run 46117428696's `lift adler2@2.0.1` failed and still
+    uploaded;
+  - an upload step with no record is refused;
   - a planned crate with no completed shard job is refused;
   - an unreadable, malformed or duplicated jobs inventory refuses every
-    crate;
-  - only a shard that did not succeed and left nothing is absent.
+    crate.
+
+  Each row records the shard's typed outcome: its job conclusion, its lift
+  step's and its upload step's.
+- **Register-only digest.** Each admitted row carries both the full
+  `manifest`, for custody, and the register-only digest `register` with its
+  `kind`, register-bearing or attempt-only. Two runs of the same output can
+  differ only in the attempt's seconds, so `register` is what parity
+  compares.
+- **A strict verdict.** `verdict RECEIPT PLAN` re-derives the receipt
+  instead of trusting it. It requires the run identity to be this run's, and
+  exactly one row per planned `name@version` and no other. It also requires,
+  per status, the fields that status has:
+  - an absent row, with upload evidence;
+  - an admitted row, with unique contained file records (non-negative sizes,
+    SHA-256 syntax), its own attempt, a `frontier.toml` whenever it has
+    register files, and digests and kind recomputed from its files.
+
+  Anything else is refused with `CI_ARTIFACT_REFUSED`.
 
 **Measured retrieval overhead.** The same pattern download of 256 artifacts
 took 2–5 s in the old merge's "Fetch every crate's register" step. That is
@@ -914,7 +936,7 @@ landing. `admit_crates.py verdict` then ends the run red with the modeled
 `CI_ARTIFACT_REFUSED` (`model/ci-artifact-diagnostics.toml`) if anything was
 refused, or if there is no receipt.
 
-**Tests.** `scripts/ci/test_admit_crates.py` (33 tests, including a 256-crate plan) is run by `ci_ci_03`
+**Tests.** `scripts/ci/test_admit_crates.py` (36 tests, including a 256-crate plan) is run by `ci_ci_03`
 and judged by `verdict`. It also checks that the rendered merge job fetches by
 exact name, admits before it replaces, pushes before it keeps the receipt, and
 runs the verdict last, under `if: always()`.
@@ -967,6 +989,21 @@ Each is fixed and has a plant below.
 | #78 review: the sentinel upload renamed | `test_admit_crates.py` | `FAIL: test_list_job_uploads_the_sentinel` | `OK` |
 | #78 review: the jobs inventory not passed to admission | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
 | #78 review: the jobs read unpaginated | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
+| #78 review: absence taken from the shard's conclusion | `test_admit_crates.py` | `FAIL: test_a_failed_shard_whose_upload_succeeded_must_have_its_artifact` | `OK` |
+| #78 review: no upload record read as absent | `test_admit_crates.py` | `FAIL: test_a_failed_shard_whose_upload_succeeded_must_have_its_artifact` | `OK` |
+| #78 review: register digest includes the attempt | `test_admit_crates.py` | `FAIL: test_absent_only_when_its_shard_did_not_succeed [failure]` (the verdict's recomputation refuses it) | `OK` |
+| #78 review: verdict trusts statuses | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [unknown status]` | `OK` |
+| #78 review: verdict skips plan coverage | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [missing row]` | `OK` |
+| #78 review: verdict trusts digests | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [tampered manifest]` | `OK` |
+| #78 review: verdict ignores run identity | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [another run's receipt]` | `OK` |
+| #78 review: verdict ignores file containment | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [file outside its crate]` | `OK` |
+| #78 review: an absent row without upload evidence passes | `test_admit_crates.py` | `FAIL: test_verdict_rederives_the_receipt [absent without upload evidence]` | `OK` |
+| #78 review: jobs read without `filter=latest` | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
+| #78 review: steps not read | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
+| #78 review: verdict run without the plan | `test_admit_crates.py` | `ERROR: test_merge_job` | `OK` |
+
+The plant that drops the verdict's empty-receipt check survives: the coverage
+check refuses the same receipt, since every planned crate needs a row.
 
 The re-review of `5d29c6c` found every earlier finding resolved. It found
 these follow-ups, all fixed:

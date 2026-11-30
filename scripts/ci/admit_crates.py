@@ -10,7 +10,7 @@ register files and its own attempt, by an exact inventory, and copies only
 those bytes into the merge's directory:
 
     python3 -I scripts/ci/admit_crates.py admit PLAN ARTIFACTS OUT RECEIPT JOBS
-    python3 -I scripts/ci/admit_crates.py verdict RECEIPT
+    python3 -I scripts/ci/admit_crates.py verdict RECEIPT PLAN
 
 PLAN is the run's planned crates (the list job's JSON, each with `name` and
 `version`). ARTIFACTS is one `download-artifact` of every `crate-register-*`
@@ -59,6 +59,12 @@ SCHEMA = "uor/crate-admission-receipt/1"
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
 SENTINEL, SENTINEL_FILE = "crate-register--plan", "plan-sentinel.json"
 MAX_JOBS = 4096
+# The shard steps whose conclusions are the producer's own evidence: the
+# lift (its typed outcome) and the upload (whether an artifact was made).
+LIFT_STEP = "Fetch, dump, translate and embed the crate through the locked SDK"
+UPLOAD_STEP = "Keep the crate's register and its seconds"
+STATUSES = {"admitted", "refused", "absent"}
+HEX = re.compile(r"[0-9a-f]{64}")
 VERSION = re.compile(r"[0-9A-Za-z.+-]{1,64}")
 # The module files `uorust crate` writes: a module's name, which starts as
 # `dump_module` (crates/uorust/src/registry.rs) requires, lowercase or `_`,
@@ -200,8 +206,19 @@ def shard_jobs(path):
                 raise Refused("a job record is malformed")
             if job["name"] in jobs:
                 raise Refused(f"two jobs named {job['name']!r}")
-            jobs[job["name"]] = (job.get("status"), job.get("conclusion"))
+            steps = job.get("steps") or []
+            if not isinstance(steps, list) or any(not isinstance(st, dict) for st in steps):
+                raise Refused(f"{job['name']}: its steps are malformed")
+            step = {st.get("name"): st.get("conclusion") for st in steps}
+            jobs[job["name"]] = {"status": job.get("status"), "conclusion": job.get("conclusion"),
+                                 "lift": step.get(LIFT_STEP), "upload": step.get(UPLOAD_STEP)}
     return jobs
+
+
+def digest(files):
+    """SHA-256 over FILES' canonical listing, sorted by path."""
+    listing = "".join(f"{f['sha256']} {f['bytes']} {f['path']}\n" for f in sorted(files, key=lambda f: f["path"]))
+    return hashlib.sha256(listing.encode()).hexdigest()
 
 
 def admit(plan_path, artifacts, out, receipt_path, jobs_path):
@@ -227,17 +244,20 @@ def admit(plan_path, artifacts, out, receipt_path, jobs_path):
         if present is None:
             row.update(status="refused", reason=everything)
         elif job is None:
-            row.update(status="refused", reason=f"no shard job lift {name}@{version} in this run attempt")
-        elif job[0] != "completed":
-            row.update(status="refused", reason=f"its shard job is {job[0]}, not completed")
+            row.update(status="refused", reason=f"no shard job lift {name}@{version} in this run")
+        elif job["status"] != "completed":
+            row.update(status="refused", reason=f"its shard job is {job['status']}, not completed")
         elif artifact not in present:
-            # A shard uploads its attempt whatever its build did (`if:
-            # always()`), so one that succeeded and left nothing is a lost
-            # artifact, not a crate that did not build.
-            if job[1] == "success":
-                row.update(status="refused", reason="its shard succeeded but no artifact reached the merge")
+            # Absence needs the producer's own word: its upload step did not
+            # succeed. A shard uploads whatever its build did (`if:
+            # always()`), so a successful upload with no artifact is lost
+            # evidence, and so is an upload step with no record at all.
+            if job["upload"] == "success":
+                row.update(status="refused", reason="its upload step succeeded but no artifact reached the merge")
+            elif job["upload"] in ("failure", "cancelled", "skipped"):
+                row.update(status="absent", shard=job["conclusion"], lift=job["lift"], upload=job["upload"])
             else:
-                row.update(status="absent", shard=job[1])
+                row.update(status="refused", reason=f"no evidence of its upload step ({job['upload']!r})")
         elif not stat.S_ISDIR(present[artifact].st_mode):
             row.update(status="refused", reason="the artifact is not a directory")
         else:
@@ -259,8 +279,14 @@ def admit(plan_path, artifacts, out, receipt_path, jobs_path):
                     os.remove(os.path.join(out, f"{name}@{version}"))
             else:
                 listed = [{"path": path, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()} for path, data in files]
-                manifest = "".join(f"{f['sha256']} {f['bytes']} {f['path']}\n" for f in listed)
-                row.update(status="admitted", files=listed, manifest=hashlib.sha256(manifest.encode()).hexdigest(), shard=job[1])
+                register = [f for f in listed if f["path"].startswith(f"{name}/")]
+                # The full manifest is the custody record; the register-only
+                # digest is what two runs of one crate can agree on, since the
+                # attempt's seconds differ between runs of the same output.
+                row.update(status="admitted", files=listed, manifest=digest(listed),
+                           kind="register-bearing" if register else "attempt-only",
+                           register=digest(register) if register else None,
+                           shard=job["conclusion"], lift=job["lift"], upload=job["upload"])
         rows.append(row)
     receipt = {
         "schema": SCHEMA,
@@ -293,21 +319,87 @@ def refusal():
     return next(row for row in rows if row["code"] == "CI_ARTIFACT_REFUSED")
 
 
-def verdict(receipt_path):
+RUN_KEYS = (("repository", "GITHUB_REPOSITORY"), ("workflow", "GITHUB_WORKFLOW_REF"), ("sha", "GITHUB_SHA"),
+            ("run_id", "GITHUB_RUN_ID"), ("run_attempt", "GITHUB_RUN_ATTEMPT"))
+
+
+def validate(receipt, crates):
+    """Refused unless RECEIPT is exactly this run's admission of exactly the
+    planned CRATES: what `admit` writes, re-derived rather than trusted."""
+    if not isinstance(receipt, dict) or receipt.get("schema") != SCHEMA or set(receipt) != {"schema", "run", "crates"}:
+        raise Refused(f"not exactly a {SCHEMA}")
+    run = receipt["run"]
+    if not isinstance(run, dict) or set(run) != {k for k, _ in RUN_KEYS}:
+        raise Refused("its run identity is malformed")
+    for key, var in RUN_KEYS:
+        if os.environ.get(var) is not None and run[key] != os.environ[var]:
+            raise Refused(f"its run {key} is not this run's")
+    rows = receipt["crates"]
+    if not isinstance(rows, list) or not rows:
+        raise Refused("it records no crate")
+    planned = {name: version for name, version in crates}
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict) or row.get("status") not in STATUSES:
+            raise Refused(f"a row's status is {row.get('status') if isinstance(row, dict) else row!r}")
+        if "name" not in row:
+            if row["status"] != "refused" or set(row) != {"artifact", "status", "reason"}:
+                raise Refused("an unplanned artifact's row is not a refusal")
+            continue
+        name, version = row["name"], row.get("version")
+        if planned.get(name) != version or name in seen:
+            raise Refused(f"{name!r}@{version!r}: not a planned crate, or recorded twice")
+        seen.add(name)
+        if row.get("artifact") != f"crate-register-{name}":
+            raise Refused(f"{name}: the artifact name is not its own")
+        base = {"name", "version", "artifact", "status"}
+        if row["status"] == "refused":
+            if set(row) != base | {"reason"} or not isinstance(row["reason"], str):
+                raise Refused(f"{name}: a refused row is malformed")
+        elif row["status"] == "absent":
+            if set(row) != base | {"shard", "lift", "upload"} or row["upload"] not in ("failure", "cancelled", "skipped"):
+                raise Refused(f"{name}: an absent row has no evidence its upload did not succeed")
+        else:
+            if set(row) != base | {"files", "manifest", "kind", "register", "shard", "lift", "upload"} or not isinstance(row["files"], list):
+                raise Refused(f"{name}: an admitted row is malformed")
+            paths = set()
+            for f in row["files"]:
+                if not isinstance(f, dict) or set(f) != {"path", "bytes", "sha256"} or not isinstance(f["path"], str) \
+                        or not isinstance(f["bytes"], int) or isinstance(f["bytes"], bool) or f["bytes"] < 0 \
+                        or not isinstance(f["sha256"], str) or not HEX.fullmatch(f["sha256"]):
+                    raise Refused(f"{name}: a file record is malformed")
+                path = f["path"]
+                if path in paths or not (path == f"{name}@{version}" or (path.startswith(f"{name}/") and FILE.fullmatch(path[len(name) + 1:]))):
+                    raise Refused(f"{name}: {path!r} is repeated or not its own")
+                paths.add(path)
+            register = [f for f in row["files"] if f["path"] != f"{name}@{version}"]
+            if f"{name}@{version}" not in paths:
+                raise Refused(f"{name}: an admitted row without its attempt")
+            if register and f"{name}/frontier.toml" not in paths:
+                raise Refused(f"{name}: a register without frontier.toml")
+            if row["manifest"] != digest(row["files"]) or row["register"] != (digest(register) if register else None) \
+                    or row["kind"] != ("register-bearing" if register else "attempt-only"):
+                raise Refused(f"{name}: its digests or kind are not its files'")
+    missing = sorted(set(planned) - seen)
+    if missing:
+        raise Refused(f"no row for {missing}")
+
+
+def verdict(receipt_path, plan_path):
     try:
+        crates = plan(plan_path)
         with open(receipt_path, encoding="utf-8") as handle:
             receipt = json.load(handle)
-        if receipt.get("schema") != SCHEMA:
-            raise ValueError(f"not a {SCHEMA}")
+        validate(receipt, crates)
         refused = [row for row in receipt["crates"] if row["status"] == "refused"]
-    # No receipt, or not this one: admission did not finish, so nothing it
-    # would have refused can be said admitted.
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        refused = [{"artifact": receipt_path, "reason": f"no admission receipt ({error.__class__.__name__})"}]
+    # No receipt, or not exactly this run's: nothing it would have refused can
+    # be said admitted.
+    except (OSError, ValueError, Refused, SystemExit) as error:
+        refused = [{"artifact": receipt_path, "reason": f"no valid admission receipt ({error.__class__.__name__}: {error})"}]
     if refused:
         row = refusal()
         print(json.dumps({"code": row["code"], "kind": row["kind"], "message": row["message"],
-                          "refused": [{"artifact": r["artifact"], "reason": r["reason"]} for r in refused]}))
+                          "refused": [{"artifact": quote(r["artifact"]), "reason": quote(r["reason"])} for r in refused]}))
         return 1
     return 0
 
@@ -316,7 +408,7 @@ if __name__ == "__main__":
     command = sys.argv[1] if len(sys.argv) > 1 else ""
     if command == "admit" and len(sys.argv) == 7:
         admit(*sys.argv[2:])
-    elif command == "verdict" and len(sys.argv) == 3:
-        sys.exit(verdict(sys.argv[2]))
+    elif command == "verdict" and len(sys.argv) == 4:
+        sys.exit(verdict(sys.argv[2], sys.argv[3]))
     else:
         raise SystemExit(__doc__)
