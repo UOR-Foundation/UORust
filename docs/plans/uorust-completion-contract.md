@@ -181,3 +181,29 @@ Run from a scratch directory on an approved native host using the pinned rustc, 
 Evaluator-only negative controls to author before implementation: invalid metadata kind when type evidence demands length; missing allocation identity; dereference of null or overlong raw slice; misalignment; byte extent beyond isize::MAX; wrapped extent; access beyond view but within backing allocation; mutation through a shared view; expired allocation. Do not execute these as UB native tests. Preserve distinction between model unsupported/undefined and Rust UB; do not classify unknown provenance as proven UB. Confirm pointer representation carries metadata separately from location and preserves view through reads, writes, casts, calls and reborrows. Existing wholeArrayPointer only accepts exact tuple length, sliceFromParts returns unchanged pointer for unit metadata; no proof that current functions support the required subranges. No new capability claim, source gate or generated register changed.
 
 Next: native fixture qualification outside serialized SDK job where the pinned compiler is available; owner/writer coordination D5; then source-model/scenario and failing evaluator controls under UE-19 before any production change. No need to merge #11/#45 wholesale to qualify the fixture.
+
+## E2a native qualification and E2c preparation
+
+[Native E2a evidence](https://github.com/UOR-Foundation/UORust/issues/82#issuecomment-7300462350): Claude reports 10/10 at each of opt-level=0 and 3, twice each, with two planted expectation defects detected. Exact fixture blob 85903e935ed1ced75deed198f00e988ee8177742; host rustc and driver match pinned SDK bytes. E2a native reference qualification is complete as reported, evaluator control/implementation remains blocked on D5 writer coordination. No native oracle equivalence claim.
+
+E2c independent reference preparation: [pointer distance fixture](fixtures/e2c-pointer-distance.rs), commit `b7a680c43417a84bac391344c2e4666554de6a2c`, blob `b3edca59b0b2fa105091ebc1efce50131214643b`. Nine named tests and explicit expected observations. Not compiled or run here. Native calls are intended to be defined, with nonzero sized pointees, same live allocation and valid in-bounds/one-past endpoints. Confirm the raw field provenance case with the pinned compiler/API and allocation model; if not justified, narrow that case rather than run a questionable oracle.
+
+| Reference case | Expected |
+|---|---|
+| signed_forward | 3 |
+| signed_backward | -3 |
+| unsigned_forward | 3 |
+| zero_distance | 0,0 |
+| one_past | 4,-4,4 |
+| element_and_byte_distance | 3,6,6 |
+| mutable_distance | 2,2 |
+| nested_array | 1,2 |
+| fields_in_one_allocation | 1,1 |
+
+Pinned Rust API authority to confirm: core pointer `offset_from`, `offset_from_unsigned`, `byte_offset_from`, `byte_offset_from_unsigned` ([documentation](https://doc.rust-lang.org/core/primitive.pointer.html)). Signed differences may be negative, unsigned differences may not; byte extent must be representable in isize, element distance is exact division by element size, ZST wrapper behavior is panic. Equal-address exception in the Rust API needs explicit modeling; do not blanket classify different or unknown provenance as UB. The positive fixture deliberately uses identical live pointers for zero distance.
+
+Static implementation findings at main ebfb8d94: Mir.lex.tex pointerOffset (2466) compares frame/base and prefix of place steps and subtracts their last indices; finalStep (2387) returns 0 for an empty list. No explicit byte layout, element-size division, isize bound or allocation-extent check occurs in that definition. It is not yet proven that callers enforce those missing premises. offsetPointer (2054) modifies the last step and checks negative underflow, but the shared intrinsic dispatch (2106) treats offset and arith_offset identically. Establish caller invariants before concluding a reachable incorrect result; distinguish in-bounds offset from wrapping address arithmetic. Do not make step indices into byte offsets by assumption.
+
+Before E2c implementation, add evaluator-only controls for distinct allocations with nonzero address difference, unknown provenance, nonintegral element distance, endpoints beyond one-past, isize byte-distance overflow, unsigned negative distance, empty/non-array place paths, byte vs element cast and stale allocation. Distinguish wrapper ZST panic from underlying intrinsic precondition. Use synthetic model states or typed refusal cases, never native UB. Preserve shared pointer representation dependencies with E2a, derive offsets and element size from source-bound layout, not the ordinal of a field. Requalify same-kappa core register and native differential under UE-19. No claim of 2 new translations.
+
+Native reference run: pinned rustc --edition=2021 --test, ordinary and -C opt-level=3, two repetitions each, exact compiler/target and source/binary hashes, planted sign or element-vs-byte expectation. This can run outside serialized SDK queue as with E2a, but avoid redundant jobs and do not preempt active qualification. Production changes remain subject to LANES.md and D5. 
