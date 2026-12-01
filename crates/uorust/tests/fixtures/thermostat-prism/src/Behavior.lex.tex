@@ -642,10 +642,7 @@ definition{
   result: CmpOrdering,
   body: (match (compare_Priority (project left priority) (project right priority))
     | CmpOrdering.Less => (ctor CmpOrdering.Less)
-    | CmpOrdering.Equal => (match (compare_String (project left room) (project right room))
-      | CmpOrdering.Less => (ctor CmpOrdering.Less)
-      | CmpOrdering.Equal => (ctor CmpOrdering.Equal)
-      | CmpOrdering.Greater => (ctor CmpOrdering.Greater))
+    | CmpOrdering.Equal => (compare_String (project left room) (project right room))
     | CmpOrdering.Greater => (ctor CmpOrdering.Greater)),
   axioms: [Classical.choice, Quot.sound, propext]
 }
@@ -656,17 +653,11 @@ definition{
   result: CmpOrdering,
   body: (match left
     | Zone.Room x0 => (match right
-      | Zone.Room y0 => (match (compare_String x0 y0)
-        | CmpOrdering.Less => (ctor CmpOrdering.Less)
-        | CmpOrdering.Equal => (ctor CmpOrdering.Equal)
-        | CmpOrdering.Greater => (ctor CmpOrdering.Greater))
+      | Zone.Room y0 => (compare_String x0 y0)
       | Zone.Group y0 => (ctor CmpOrdering.Less))
     | Zone.Group x0 => (match right
       | Zone.Room y0 => (ctor CmpOrdering.Greater)
-      | Zone.Group y0 => (match (compare_ListZone x0 y0)
-        | CmpOrdering.Less => (ctor CmpOrdering.Less)
-        | CmpOrdering.Equal => (ctor CmpOrdering.Equal)
-        | CmpOrdering.Greater => (ctor CmpOrdering.Greater)))),
+      | Zone.Group y0 => (compare_ListZone x0 y0))),
   axioms: [Classical.choice, Quot.sound, propext],
   mutual: CompareOfZone,
   recursive_argument: left
@@ -684,10 +675,7 @@ definition{
       | List.nil => (ctor CmpOrdering.Greater)
       | List.cons y0 y1 => (match (compare_Zone x0 y0)
         | CmpOrdering.Less => (ctor CmpOrdering.Less)
-        | CmpOrdering.Equal => (match (compare_ListZone x1 y1)
-          | CmpOrdering.Less => (ctor CmpOrdering.Less)
-          | CmpOrdering.Equal => (ctor CmpOrdering.Equal)
-          | CmpOrdering.Greater => (ctor CmpOrdering.Greater))
+        | CmpOrdering.Equal => (compare_ListZone x1 y1)
         | CmpOrdering.Greater => (ctor CmpOrdering.Greater)))),
   axioms: [Classical.choice, Quot.sound, propext],
   mutual: CompareOfZone,
@@ -707,10 +695,7 @@ definition{
   result: CmpOrdering,
   body: (match (compare_Priority (project left item0) (project right item0))
     | CmpOrdering.Less => (ctor CmpOrdering.Less)
-    | CmpOrdering.Equal => (match (compare_Nat (project left item1) (project right item1))
-      | CmpOrdering.Less => (ctor CmpOrdering.Less)
-      | CmpOrdering.Equal => (ctor CmpOrdering.Equal)
-      | CmpOrdering.Greater => (ctor CmpOrdering.Greater))
+    | CmpOrdering.Equal => (compare_Nat (project left item1) (project right item1))
     | CmpOrdering.Greater => (ctor CmpOrdering.Greater))
 }
 
