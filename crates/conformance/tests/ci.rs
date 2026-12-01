@@ -188,9 +188,15 @@ impl Kind {
 /// CI-01 above through [`verdict`], `test_change_impact.py` through
 /// `test_pr_stage.py`'s nested check, and `test_pages_identity.py` through
 /// its own `complete_result`, which PG-01 runs, as `test_obligation_plan.py`
-/// does under CI-02 and `test_admit_crates.py` and `test_regeneration_shadow.py`
-/// do under CI-03 and CI-05.
-const ELSEWHERE: [(&str, &str); 6] = [
+/// does under CI-02, `test_admit_crates.py` and `test_regeneration_shadow.py`
+/// do under CI-03 and CI-05, and `test-push.sh` and `test-land-register.sh`
+/// under CI-06.
+const ELSEWHERE: [(&str, &str); 8] = [
+    ("scripts/ci/test-push.sh", "run by CI-06 (ci_ci_06)"),
+    (
+        "scripts/ci/test-land-register.sh",
+        "run by CI-06 (ci_ci_06)",
+    ),
     (
         "scripts/ci/test_regeneration_shadow.py",
         "run by CI-05 (ci_ci_05)",
@@ -490,4 +496,51 @@ fn ci_ci_05() {
     if let Err(why) = verdict(Kind::Python, output.status.success(), &out, &err) {
         panic!("{suite}: {why}\nstdout:\n{out}\nstderr:\n{err}");
     }
+}
+
+/// `CI-06`: each delivery states one typed outcome, a producer claim, beside
+/// an exit status it never changes (scripts/ci/push.sh, land-register.sh).
+/// Both shell suites are judged by `verdict`; `test-push.sh` holds the
+/// outcomes the scripts state to model/ci-delivery-outcomes.toml both ways,
+/// and here the register itself is held to its schema: every outcome has a
+/// unique code and a kind.
+#[test]
+fn ci_ci_06() {
+    for suite in [
+        "scripts/ci/test-push.sh",
+        "scripts/ci/test-land-register.sh",
+    ] {
+        let output = Command::new("bash")
+            .arg(suite)
+            .current_dir(root())
+            .output()
+            .expect("CI-06 fixture suite is executable");
+        let (out, err) = (
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        if let Err(why) = verdict(Kind::Shell, output.status.success(), &out, &err) {
+            panic!("{suite}: {why}\nstdout:\n{out}\nstderr:\n{err}");
+        }
+    }
+    let register = std::fs::read_to_string(root().join("model/ci-delivery-outcomes.toml"))
+        .expect("CI-06 outcome register is readable");
+    assert!(
+        register
+            .lines()
+            .any(|l| l == "schema = \"uor/ci-delivery-outcomes/1\""),
+        "CI-06 outcome register schema"
+    );
+    let codes: Vec<&str> = register
+        .lines()
+        .filter_map(|l| l.strip_prefix("code = \"")?.strip_suffix('"'))
+        .collect();
+    let kinds = register
+        .lines()
+        .filter(|l| l.starts_with("kind = \""))
+        .count();
+    let unique: std::collections::BTreeSet<&str> = codes.iter().copied().collect();
+    assert!(!codes.is_empty(), "CI-06 models no outcome");
+    assert_eq!(unique.len(), codes.len(), "CI-06 outcome codes repeat");
+    assert_eq!(kinds, codes.len(), "CI-06 outcome without a kind");
 }

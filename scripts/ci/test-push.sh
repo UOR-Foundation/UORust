@@ -146,8 +146,14 @@ outcome_is() {
     [ "$lines" = 1 ] || fail "$2: stated $lines outcomes, expected one: $out"
     grep -q "^::notice title=uor-delivery-outcome::{\"outcome\":\"$1\"," <<<"$out" || fail "$2: outcome is not $1: $out"
     grep -q '"claim":"producer"}$' <<<"$out" || fail "$2: outcome is not marked a producer claim"
+    grep -qx "code = \"$1\"" "$OUTCOMES" || fail "$2: outcome $1 is not modeled in model/ci-delivery-outcomes.toml (CI-06)"
   fi
 }
+# The modeled outcomes (CI-06), and the codes a script states: every
+# `outcome CODE` call in push.sh and land-register.sh.
+OUTCOMES="$ROOT/model/ci-delivery-outcomes.toml"
+modeled() { sed -n 's/^code = "\([A-Z_]*\)"$/\1/p' "$1" | sort -u; }
+stated() { grep -ohE '(^|[^[:alnum:]_])outcome [A-Z][A-Z_]+' "$@" | sed -E 's/.*outcome //' | sort -u; }
 
 # 1. A change lands on main and its workflow is dispatched.
 setup; write one; run
@@ -315,6 +321,19 @@ expect 0 25
 outcome_is LANDED 25
 ! grep -q '^::error::forged' <<<"$out" && ! grep -q '^::warning::x' <<<"$out" || fail "25: the subject started a workflow command"
 grep -q 'Regen%250A::error::forged' <<<"$out" || fail "25: the subject's percent sign is not escaped"
+passed=$((passed + 1))
+
+# 26. CI-06: the outcomes the scripts state are exactly the modeled ones, both
+# ways, and the parity check refuses a script stating an unmodeled code and a
+# modeled code no script states.
+scripts=("$ROOT/scripts/ci/push.sh" "$ROOT/scripts/ci/land-register.sh")
+grep -q '^schema = "uor/ci-delivery-outcomes/1"$' "$OUTCOMES" || fail "26: the outcome register's schema"
+[ -n "$(modeled "$OUTCOMES")" ] || fail "26: the outcome register is empty"
+[ "$(stated "${scripts[@]}")" = "$(modeled "$OUTCOMES")" ] || fail "26: stated outcomes $(stated "${scripts[@]}" | tr '\n' ' ')differ from modeled $(modeled "$OUTCOMES" | tr '\n' ' ')"
+cp "${scripts[0]}" "$WORK/planted.sh"; echo 'outcome UNMODELED' >>"$WORK/planted.sh"
+[ "$(stated "$WORK/planted.sh" "${scripts[1]}")" != "$(modeled "$OUTCOMES")" ] || fail "26: an unmodeled stated outcome passes"
+{ cat "$OUTCOMES"; printf '\n[[outcome]]\ncode = "UNSTATED"\nkind = "deferred"\nmessage = "planted"\n'; } >"$WORK/planted.toml"
+[ "$(stated "${scripts[@]}")" != "$(modeled "$WORK/planted.toml")" ] || fail "26: a modeled outcome no script states passes"
 passed=$((passed + 1))
 
 echo "$passed isolated shell scenarios passed"

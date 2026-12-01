@@ -842,7 +842,7 @@ refusal fails the step without the annotation), and the semantics of a
 reusable workflow. The hosted proof of a refused delivery is the next
 generate run on main, which must end red at its first refusal.
 
-## Typed delivery outcomes, a producer claim (#22)
+## Typed delivery outcomes, a producer claim (CI-06, #22)
 
 **The gap.** `push.sh` exits 0 for five different deliveries:
 - nothing changed;
@@ -859,9 +859,10 @@ generate run on main, which must end red at its first refusal.
 - **Fields:** the outcome, subject or crate, base or measured commit, local head, remote head or MIR key, run and attempt, and `"claim":"producer"`. The record is the script's own claim, never authenticated evidence that anything landed: a consumer still verifies `main`.
 - **A `MOVED_EXIT` retry is not an outcome.** The caller states the final one.
 - **Escaping:** the subject is caller text, escaped for JSON and for workflow commands (`%`, CR, LF), so it cannot start another command.
+- **Model (R1, R3, R5):** the capability is registered as `CI-06` in `model/ids.toml`, with its scenario in `features/suites/ci.feature`, its row in `CONFORMANCE.md`, and its outcomes in `model/ci-delivery-outcomes.toml` (schema `uor/ci-delivery-outcomes/1`, one code and kind per outcome). `crates/conformance/tests/ci.rs` `ci_ci_06` runs both shell suites through `verdict` and holds the register to its schema; both suites are listed in `ELSEWHERE`, so the generic runner does not run them twice.
 
 **Tests.**
-- `test-push.sh`: 25 scenarios. Each of the existing 24 now asserts exactly one outcome of the right type, or none for the `MOVED_EXIT` retry. Scenario 25 is the injection case.
+- `test-push.sh`: 26 scenarios. Each of the existing 24 now asserts exactly one outcome of the right type, or none for the `MOVED_EXIT` retry, and that the outcome is modeled. Scenario 25 is the injection case. Scenario 26 holds the codes the two scripts state (`outcome CODE`) equal to the modeled ones, both ways, and checks that its parity test refuses an unmodeled stated code and a modeled code no script states.
 - `test-land-register.sh`: 6 cases, each asserting its outcome.
 
 | Plant | Check | Result with the plant | Restored |
@@ -874,10 +875,12 @@ generate run on main, which must end red at its first refusal.
 | Deadline outcome dropped | `test-land-register.sh` | `FAIL new deadline remains benign deferral did not state DEFERRED_DEADLINE` | 6 passed |
 | Stale key reported as deadline | `test-land-register.sh` | `FAIL new moved key remains benign deferral did not state DEFERRED_STALE_KEY` | 6 passed |
 | `FAILED` outcome dropped | `test-land-register.sh` | `FAIL negative control: old failure swallowed did not state FAILED` | 6 passed |
+| Register code renamed (`DEFERRED_STALE_KEY` → `DEFERRED_KEY`) | `test-push.sh` | `FAIL: 26: stated outcomes … differ from modeled …` | 26 passed |
+| Code renamed in `push.sh` and its test (`NO_CHANGE` → `NOTHING`), register untouched | `test-push.sh` | `FAIL: 2: outcome NOTHING is not modeled in model/ci-delivery-outcomes.toml (CI-06)` | 26 passed |
 
 **Equivalent mutant.** The plant that removes the line-feed escape survives. `outcome_text` already deletes every control character from caller text, and the remaining values are fixed words or commits, so no line feed reaches that escape. It stays as a second line of defence.
 
-**Not covered.** `DEFERRED_RETRY_LIMIT` needs five consecutive races and has no scenario. No consumer reads these outcomes yet; establishing that contract comes before any change to exit semantics.
+**Not covered.** `DEFERRED_RETRY_LIMIT` needs five consecutive races and has no scenario; only scenario 26's static parity check covers its code. No consumer reads these outcomes yet; establishing that contract comes before any change to exit semantics.
 
 ## Crate shard artifacts admitted only for their own crate (CI-03, #28)
 

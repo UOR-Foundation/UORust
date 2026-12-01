@@ -27,3 +27,9 @@ Feature: ci
     Given the fixture CI-05 needs
     When the suite exercises CI-05
     Then Generate's regeneration decision is observed in shadow while every writer still runs: before the writers the CI Guard kernel's prediction is recorded from the checkout's commit and tree, the brand authority checked against the website's main by exact ref, the committed outputs, the SDK image and platform and the recipe, and a prior receipt verified against that run's provider metadata; after them the actual outcome and any false eligible prediction are recorded, and no step reads the prediction
+
+  @CI-06 @build
+  Scenario: Each delivery that scripts/ci/push.sh and scripts/ci/land-register.sh perform states one typed outcome as a producer claim, beside an unchanged exit status: a uor-delivery-outcome notice and a step-summary line whose JSON names the outcome, subject, base, head, remote, run, attempt and claim producer, every value escaped so no subject or branch injects a workflow command; the outcomes are modeled in model/ci-delivery-outcomes.toml, and a refused or failed delivery is stated as modeled REFUSED or FAILED
+    Given the fixture CI-06 needs
+    When the suite exercises CI-06
+    Then Each delivery that scripts/ci/push.sh and scripts/ci/land-register.sh perform states one typed outcome as a producer claim, beside an unchanged exit status: a uor-delivery-outcome notice and a step-summary line whose JSON names the outcome, subject, base, head, remote, run, attempt and claim producer, every value escaped so no subject or branch injects a workflow command; the outcomes are modeled in model/ci-delivery-outcomes.toml, and a refused or failed delivery is stated as modeled REFUSED or FAILED

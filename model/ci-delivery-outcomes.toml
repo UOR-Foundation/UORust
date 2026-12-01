@@ -1,0 +1,53 @@
+schema = "uor/ci-delivery-outcomes/1"
+
+# The typed outcomes a delivery states (CI-06): scripts/ci/push.sh and
+# scripts/ci/land-register.sh write each one beside an exit status it never
+# changes, as a `uor-delivery-outcome` notice and a step-summary line. Every
+# outcome is the producer's own claim about what it did, not evidence that
+# anything landed: a consumer verifies main itself. The shell suites refuse a
+# script that states a code this register lacks, and a code no script states.
+
+[[outcome]]
+code = "LANDED"
+kind = "delivered"
+message = "The producer claims its commit is on main"
+
+[[outcome]]
+code = "NO_CHANGE"
+kind = "no-change"
+message = "The producer found nothing to deliver"
+
+[[outcome]]
+code = "DEFERRED_MOVED"
+kind = "deferred"
+message = "Main moved under the delivery; the producer left it to the next run"
+
+[[outcome]]
+code = "DEFERRED_CONFLICT"
+kind = "deferred"
+message = "The delivery conflicts with main as it now stands; the producer left it to the next run"
+
+[[outcome]]
+code = "DEFERRED_RETRY_LIMIT"
+kind = "deferred"
+message = "Main kept moving through every retry; the producer left the delivery to the next run"
+
+[[outcome]]
+code = "DEFERRED_DEADLINE"
+kind = "deferred"
+message = "The landing's deadline passed before its census; the producer left it to the next run"
+
+[[outcome]]
+code = "DEFERRED_STALE_KEY"
+kind = "deferred"
+message = "The register's MIR key moved before its census; the producer left it to the next run"
+
+[[outcome]]
+code = "REFUSED"
+kind = "refused"
+message = "The push failed for a reason other than main moving under it; nothing landed"
+
+[[outcome]]
+code = "FAILED"
+kind = "failed"
+message = "The census the landing depends on failed; nothing was recorded"
