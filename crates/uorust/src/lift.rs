@@ -2162,6 +2162,13 @@ fn is_literal(e: &rs::RustExpr) -> bool {
 /// A LexLean string literal holding exactly `text`, control characters
 /// escaped; `None` when LexLean source cannot write it.
 pub(crate) fn exact_string(text: &str) -> Option<String> {
+    // LexLean source is Unicode NFC (LLL1003) and its canonical form writes
+    // every character raw, so a text NFC would change, `'\u{f900}'` or `"e"`
+    // followed by a combining acute, has no spelling that states its own
+    // characters (#87).
+    if !unicode_normalization::is_nfc(text) {
+        return None;
+    }
     let mut out = String::from("\"");
     for c in text.chars() {
         match c {
@@ -2184,6 +2191,15 @@ pub(crate) fn exact_string(text: &str) -> Option<String> {
 
 /// Why a string literal does not lift.
 const PERCENT: &str = "a string with a percent sign, which LexLean source cannot write";
+
+/// Why a string or character literal NFC would change does not lift.
+const NOT_NFC: &str =
+    "a string that is not Unicode NFC, which LexLean source cannot write without changing its characters";
+
+/// Why `text` has no LexLean literal ([`exact_string`]).
+fn unwritable(text: &str) -> Residue {
+    Residue::Form(if text.contains('%') { PERCENT } else { NOT_NFC }.to_string())
+}
 
 fn literal_of(lit: &rs::Lit, want: Option<&Ty>, negative: bool) -> Lift<(Expr, Ty)> {
     let flat = |s: String, t: Ty| Ok((Expr::Flat(s), t));
@@ -2230,11 +2246,11 @@ fn literal_of(lit: &rs::Lit, want: Option<&Ty>, negative: bool) -> Lift<(Expr, T
         }
         rs::Lit::Str(s) if !negative => match exact_string(s) {
             Some(text) => flat(text, Ty::Str),
-            None => Err(Residue::Form(PERCENT.to_string())),
+            None => Err(unwritable(s)),
         },
         rs::Lit::Char(c) if !negative => match exact_string(&c.to_string()) {
             Some(text) => flat(text, Ty::Char),
-            None => Err(Residue::Form(PERCENT.to_string())),
+            None => Err(unwritable(&c.to_string())),
         },
         rs::Lit::Byte(b) if !negative => flat(b.to_string(), Ty::Nat(Some(8))),
         rs::Lit::ByteStr(b) if !negative => {
@@ -11700,6 +11716,51 @@ mod tests {
     fn a_percent_sign_is_residue() {
         let out = lift(r#"fn rem() -> String { "%=".to_string() }"#, &plain());
         assert_eq!(out, Err(Residue::Form(PERCENT.to_string())));
+    }
+
+    /// A literal NFC would change has no LexLean spelling, so its function is
+    /// residue and the projection never writes text LexLean refuses (#87);
+    /// an NFC literal of any plane still lifts, character for character.
+    #[test]
+    fn a_literal_nfc_would_change_is_residue() {
+        let refused = Err(Residue::Form(NOT_NFC.to_string()));
+        // A CJK compatibility ideograph (NFC: U+8C48), as a char and in a range.
+        assert_eq!(lift("fn f() -> char { '\\u{f900}' }", &plain()), refused);
+        // A range pattern's bounds are literals too: the compatibility block
+        // does not lift, the CJK block below it still does.
+        let ranged = |lo: &str, hi: &str| {
+            lift(
+                &format!(
+                    "fn f(c: char) -> bool {{ match c {{ '{lo}'..='{hi}' => true, _ => false }} }}"
+                ),
+                &plain(),
+            )
+        };
+        assert!(ranged("\\u{f900}", "\\u{faff}").is_err());
+        let lifted = ranged("\\u{3400}", "\\u{9fff}").expect("an NFC range lifts");
+        assert!(!format!("{lifted:?}").contains('\u{f900}'));
+        // ANGSTROM SIGN (NFC: U+00C5) and a decomposed sequence (NFC: U+00E9).
+        assert_eq!(lift("fn f() -> char { '\\u{212b}' }", &plain()), refused);
+        assert_eq!(
+            lift("fn f() -> String { \"e\\u{301}\".to_string() }", &plain()),
+            refused
+        );
+        for (text, nfc) in [
+            ("\u{f900}", false),
+            ("\u{212b}", false),
+            ("e\u{301}", false),
+            ("\u{e9}", true),
+            ("\u{20000}", true),
+            ("a%", true),
+        ] {
+            assert_eq!(unicode_normalization::is_nfc(text), nfc, "{text:?}");
+            if nfc && !text.contains('%') {
+                assert_eq!(exact_string(text), Some(format!("\"{text}\"")), "{text:?}");
+            } else {
+                assert_eq!(exact_string(text), None, "{text:?}");
+            }
+        }
+        assert_eq!(unwritable("a%"), Residue::Form(PERCENT.to_string()));
     }
 
     #[test]
