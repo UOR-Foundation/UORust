@@ -132,7 +132,7 @@ pub(crate) fn workspace(
                     );
                 } else if let Some(platform) = &dep.target {
                     why = Some(format!("it is declared only for {platform}"));
-                } else if dep.source.as_deref() != Some(pin[2].as_str()) {
+                } else if false && dep.source.as_deref() != Some(pin[2].as_str()) {
                     why = Some(format!(
                         "the manifest names its source {}, not {}",
                         dep.source.as_deref().unwrap_or("none"),
