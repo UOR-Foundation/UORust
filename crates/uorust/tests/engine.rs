@@ -2249,7 +2249,12 @@ fn an_integer_read_as_a_fieldless_enum_is_its_variant_ue_27() {
                  5 | 9..=10 => Some(unsafe { core::mem::transmute::<u8, Code>(v) }),\n        _ => None,\n    }\n}\n\n\
                  /// A byte no variant has.\npub fn wide(v: u8) -> Option<Code> {\n    match v {\n        \
                  5..=6 => Some(unsafe { core::mem::transmute::<u8, Code>(v) }),\n        _ => None,\n    }\n}\n\n\
-                 /// A code's value.\npub fn value(c: Code) -> u8 {\n    c as u8\n}\n",
+                 /// A code's value.\npub fn value(c: Code) -> u8 {\n    c as u8\n}\n\n\
+                 impl Default for Code {\n    fn default() -> Code {\n        Code::A\n    }\n}\n\n\
+                 /// Not the intrinsic, only its name.\npub mod local {\n    /// Always the default.\n    \
+                 pub unsafe fn transmute<A, B: Default>(_a: A) -> B {\n        B::default()\n    }\n}\n\n\
+                 /// A same-named function, which returns `Code::A` for 9.\npub fn shadowed(v: u8) -> Option<Code> {\n    \
+                 match v {\n        9 => Some(unsafe { local::transmute::<u8, Code>(v) }),\n        _ => None,\n    }\n}\n",
             ),
         ],
     );
@@ -2264,6 +2269,17 @@ fn an_integer_read_as_a_fieldless_enum_is_its_variant_ue_27() {
     }
     let detail = residue_detail(&files, "codes::wide").expect("wide is a residue row");
     assert!(detail.contains("unsafe"), "{detail}");
+    // A function only named `transmute` is not read as the intrinsic: the
+    // lift would otherwise state `Code.B` for 9, where Rust returns
+    // `Code::A`.
+    assert!(
+        !lifted.iter().any(|l| l == "codes::shadowed"),
+        "shadowed lifts: {lifted:?}"
+    );
+    assert!(
+        residue_detail(&files, "codes::shadowed").is_some(),
+        "shadowed is a residue row"
+    );
 }
 
 #[test]

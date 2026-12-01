@@ -2802,9 +2802,22 @@ fn transmute_in(e: &rs::RustExpr, x: &str, env: &Env) -> Option<(rs::Path, Vec<(
             let rs::RustExpr::Path(f) = &*c.func else {
                 return None;
             };
+            // The intrinsic only, by the full path the source writes: a
+            // function of the workspace, a module's or a `use`'s that is
+            // also named `transmute` can return any value, so its spelling
+            // is no evidence of the intrinsic's semantics.
+            let intrinsic = match f.segments.as_slice() {
+                [krate, module, name] => {
+                    (krate.ident == "core" || krate.ident == "std")
+                        && module.ident == "mem"
+                        && matches!(module.arguments, rs::PathArguments::None)
+                        && matches!(krate.arguments, rs::PathArguments::None)
+                        && name.ident == "transmute"
+                }
+                _ => false,
+            };
             let last = f.segments.last()?;
-            let ([rs::RustExpr::Path(arg)], true) = (c.args.as_slice(), last.ident == "transmute")
-            else {
+            let ([rs::RustExpr::Path(arg)], true) = (c.args.as_slice(), intrinsic) else {
                 return None;
             };
             if !arg.is_ident(x) {
