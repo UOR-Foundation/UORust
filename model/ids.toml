@@ -179,6 +179,30 @@ suite = "engine"
 statement = "Every body of core's MIR is embedded in LexLean: `uorust embed` writes each body, never refusing one, as a value of the MIR datatype that one fuel-indexed small-step evaluator over frames of values runs, with calls the linker resolves as data and a callee a trait bound leaves abstract named for the caller's dictionary; the constructs the evaluator does not define are read from its own source and every register row carries its embedding's digest and the constructs blocking it, ranked by the bodies they block; and core's stable scalar methods whose closure the evaluator defines are run on inputs drawn from their types' widths both by rustc's build of core and by the evaluator, a theorem per case that `lexlean verify` decides, so a disagreement fails naming its body"
 
 [[id]]
+id = "UE-33"
+level = "build"
+suite = "engine"
+statement = "The evaluator places raw slice pointers: aggregate_raw_ptr of a thin pointer into an allocation and a length is a pointer whose location, allocation and element extent are kept apart, for a full, prefix, interior, empty one-past, overlong or usize::MAX length, const or mut, so PtrMetadata reads the length back and an element read or write through it lands in place; a read past the allocation or past the view is undefined behavior, metadata of another kind than the pointee's is refused, and core's from_raw_parts, from_raw_parts_mut and get_offset_len_noubcheck bodies and their mut forms are evaluable (provisional ID, pending owner allocation)"
+
+[[id]]
+id = "UE-34"
+level = "build"
+suite = "engine"
+statement = "The evaluator defines ptr_mask of a placed pointer by its pointee's alignment: a mask that clears only bits the alignment rustc's data layout gives fixes keeps the pointer's place and provenance, the all-ones mask is the identity, and a mask that clears a bit no alignment fixes is refused as a model limit, never claimed undefined behavior and never given a forged place; core's const and mut mask bodies are evaluable (provisional ID, pending owner allocation)"
+
+[[id]]
+id = "UE-35"
+level = "build"
+suite = "engine"
+statement = "The evaluator defines ptr_offset_from and ptr_offset_from_unsigned of two pointers into one allocation as their distance in elements of the pointee's size, forward, backward, zero, one past the end, in a nested array and in bytes after a cast to u8, whatever casts and offsets made the pointers; pointers into different allocations, a distance that is not a whole number of elements and an unsigned distance backwards are undefined behavior, and core's offset_from and offset_from_unsigned bodies are evaluable (provisional ID, pending owner allocation)"
+
+[[id]]
+id = "UE-36"
+level = "build"
+suite = "engine"
+statement = "The evaluator builds the vtable an unsizing coercion to a trait object makes from rustc's layout of the concrete type, so vtable_size, vtable_align, size_of_val and align_of_val of the trait object read that type's size and alignment, and a pointer to memory no coercion made a vtable is never read as one; core's DynMetadata size_of and align_of bodies are evaluable (provisional ID, pending owner allocation)"
+
+[[id]]
 id = "UE-20"
 level = "build"
 suite = "factory"

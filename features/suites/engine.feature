@@ -120,3 +120,27 @@ Feature: engine
     Given core's MIR dumps, rust-src at the pinned toolchain and the MIR semantics module
     When the suite exercises UE-19
     Then every body is a value of the MIR datatype whose kinds are rustc's, a long list nests no deeper than its root, the constructs the evaluator does not define are read from its source, each register row records its embedding and what blocks it, and each sampled case is a theorem that the evaluator returns what rustc's build returned
+
+  @UE-33 @build
+  Scenario: Raw slice pointers carry their extent
+    Given synthetic core MIR of core's slice-pointer bodies and wrappers of the qualified E2a native reference cases
+    When the suite exercises UE-33
+    Then every body is evaluable, each wrapper's evaluation returns what the native build returned, an overlong or out-of-view read is undefined behavior and metadata of the wrong kind is refused
+
+  @UE-34 @build
+  Scenario: Pointer masks keep aligned places
+    Given synthetic core MIR of core's mask bodies and wrappers of the qualified E2b native reference cases
+    When the suite exercises UE-34
+    Then every body is evaluable, the all-ones and alignment-fixed masks keep the pointer's place, and a mask of a bit no alignment fixes is refused without a claim of undefined behavior
+
+  @UE-35 @build
+  Scenario: Pointer distances count elements
+    Given synthetic core MIR of core's offset_from bodies and wrappers of the qualified E2c native reference cases
+    When the suite exercises UE-35
+    Then every body is evaluable, each distance is the native build's in elements or bytes, and different allocations, a partial element and an unsigned backward distance are undefined behavior
+
+  @UE-36 @build
+  Scenario: Vtables carry their type's layout
+    Given synthetic core MIR of core's vtable bodies and a wrapper of the qualified E2d native reference case
+    When the suite exercises UE-36
+    Then every body is evaluable, a trait object's size and alignment are its concrete type's, and memory no coercion made a vtable is not read as one
