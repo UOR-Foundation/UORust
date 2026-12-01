@@ -152,3 +152,32 @@ Direct comparison of complete definitions in Mir.lex.tex at main, maintainer PR 
 Do not implement these as four independent competing changes to Value or layout machinery. Start with one accepted bounded representation and fixture contract, then extend in dependency order after inspection of #11/#45. Capture source, target/ABI, instantiation, compiler and exact evaluator identity. Run positive and negative LexLean controls, native differential on defined inputs only, regenerate core/std evidence through LANES.md, retain same-kappa nonregression and full pinned-SDK acceptance. A smaller first slice (maskPointer all-ones/known-bit reasoning) is only viable after collision and semantic review; no promise of coverage gain from masking alone.
 
 E2 census complete; integration decision and native implementation not yet admitted.
+
+## E1 and E2a development preparation checkpoint
+
+Claude's [E1 checkpoint 1](https://github.com/UOR-Foundation/UORust/issues/82#issuecomment-7300302284) reports amd64 binary bytes match the locked SDK artifact, but binary-to-source provenance is not established and compiler-semantics identities differ. It reconciles the 675→674 change to removal of the residue method_nat_checked_div, not certification regression. ENTRY names core_shard, which is not a source function; shard is a candidate, not confirmed from actual MIR. All six LLB6005 roots appear to reach Ty::mentions, the chosen representative; actual native reproduction is queued. These are reported results, not independently repeated native tests. Do not restart that job.
+
+### E2a fixture prepared
+
+[Standalone native reference cases](fixtures/e2a-raw-slice.rs), exact fixture commit a0f542eb2c059b2e1c49d5f3387383ab32d0f576, blob 85903e935ed1ced75deed198f00e988ee8177742. Ten named tests with explicit expected native outcomes, not yet compiled or executed. It is outside production and conformance; the fixture must not become a second proof authority.
+
+The stable Rust API contracts distinguish raw construction from reference formation: [core::ptr::slice_from_raw_parts](https://doc.rust-lang.org/core/ptr/fn.slice_from_raw_parts.html), [core::ptr::slice_from_raw_parts_mut](https://doc.rust-lang.org/core/ptr/fn.slice_from_raw_parts_mut.html), [raw pointer len](https://doc.rust-lang.org/core/primitive.pointer.html), [core::slice::from_raw_parts](https://doc.rust-lang.org/core/slice/raw/fn.from_raw_parts.html). Verify these against pinned rust-src 1.97.1 during native qualification. In particular a null/overlong raw slice can be constructed and inspected without creating a reference; element count is not byte count. Do not reject raw construction merely because dereference would be invalid, and do not accidentally run undefined behavior as a native oracle.
+
+| Test | Expected | Boundary |
+|---|---|---|
+| full | 4,44 | existing full-array positive |
+| prefix | 2,22 | shorter extent |
+| interior | 2,22,33 | offset and length |
+| empty_at_end | 0,true | aligned non-null one-past, empty reference |
+| mutable_interior | 2,[11,91,92,44] | write-through, unchanged adjacent elements |
+| different_element_width | 1,303 | u16 element count not bytes |
+| null_metadata_only | 3,true | raw construction, no access |
+| overlong_metadata_only | 5,true | raw construction, no access |
+| huge_metadata_only | true | maximum usize metadata, no arithmetic or access |
+| mutable_null_metadata_only | 0,true | raw construction, no access |
+
+Run from a scratch directory on an approved native host using the pinned rustc, with exact host and compiler identity. Build the standalone fixture with `rustc --edition=2021 --test e2a-raw-slice.rs -o e2a-oracle`, execute `./e2a-oracle --test-threads=1`, and repeat with `-C opt-level=3` using a distinct binary. Record actual test inventory, exit codes, compiler/target, source and binary digests. This does not run the repository MIR writer; follow LANES.md to acquire existing compiler dumps and integrate evaluator fixtures. Native rustc is absent in ChatGPT's environment. No native acceptance or observed current failure claimed.
+
+Evaluator-only negative controls to author before implementation: invalid metadata kind when type evidence demands length; missing allocation identity; dereference of null or overlong raw slice; misalignment; byte extent beyond isize::MAX; wrapped extent; access beyond view but within backing allocation; mutation through a shared view; expired allocation. Do not execute these as UB native tests. Preserve distinction between model unsupported/undefined and Rust UB; do not classify unknown provenance as proven UB. Confirm pointer representation carries metadata separately from location and preserves view through reads, writes, casts, calls and reborrows. Existing wholeArrayPointer only accepts exact tuple length, sliceFromParts returns unchanged pointer for unit metadata; no proof that current functions support the required subranges. No new capability claim, source gate or generated register changed.
+
+Next: native fixture qualification outside serialized SDK job where the pinned compiler is available; owner/writer coordination D5; then source-model/scenario and failing evaluator controls under UE-19 before any production change. No need to merge #11/#45 wholesale to qualify the fixture.
