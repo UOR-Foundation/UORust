@@ -122,7 +122,7 @@ Feature: engine
     Then every body is a value of the MIR datatype whose kinds are rustc's, a long list nests no deeper than its root, the constructs the evaluator does not define are read from its source, each register row records its embedding and what blocks it, and each sampled case is a theorem that the evaluator returns what rustc's build returned
 
   @UE-31 @build
-  Scenario: A string or character literal lifts character for character when LexLean source can state it; one that Unicode NFC would change (LexLean source is NFC, LLL1003) or a string with a percent sign has no such spelling, so its function is residue with that stated reason and no character is altered, normalized or escaped
-    Given functions returning an NFC literal of any plane, a literal NFC would change, and a string with a percent sign
+  Scenario: A string or character literal whose scalar sequence Unicode NFC would change has no LexLean spelling (LexLean source is NFC, LLL1003, and its canonical form writes characters raw), so its function is residue with the stated reason that it is not NFC, and no scalar is normalized or escaped; an NFC literal of any plane still lifts character for character
+    Given functions with a literal NFC would change, as a character, a string and a match-range bound, and functions with NFC literals of several planes
     When the suite exercises UE-31
-    Then the NFC literal lifts unchanged, and the others are residue naming why LexLean source cannot write them, with no character altered
+    Then each literal NFC would change is residue stating it is not NFC, no scalar is altered, and every NFC literal lifts character for character

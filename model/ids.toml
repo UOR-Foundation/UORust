@@ -236,4 +236,4 @@ statement = "Generate's regeneration decision is observed in shadow while every 
 id = "UE-31"
 level = "build"
 suite = "engine"
-statement = "A string or character literal lifts character for character when LexLean source can state it; one that Unicode NFC would change (LexLean source is NFC, LLL1003) or a string with a percent sign has no such spelling, so its function is residue with that stated reason and no character is altered, normalized or escaped"
+statement = "A string or character literal whose scalar sequence Unicode NFC would change has no LexLean spelling (LexLean source is NFC, LLL1003, and its canonical form writes characters raw), so its function is residue with the stated reason that it is not NFC, and no scalar is normalized or escaped; an NFC literal of any plane still lifts character for character"
