@@ -7372,7 +7372,7 @@ mod tests {
     }
 
     #[test]
-    fn a_module_of_separate_records_beyond_the_limit_is_written_in_parts() {
+    fn a_module_of_separate_records_beyond_the_limit_is_written_in_parts_ue_30() {
         let module = design_like(40);
         let whole = module.render();
         // Within the limit it is written whole, byte for byte.
@@ -7531,7 +7531,7 @@ mod tests {
     /// One indivisible record beyond the limit leaves its module whole, one
     /// byte beyond the limit, and the projection is the typed error's.
     #[test]
-    fn a_record_alone_beyond_the_limit_is_the_typed_error() {
+    fn a_record_alone_beyond_the_limit_is_the_typed_error_ue_30() {
         let mut module = design_like(3);
         let long = "x".repeat(4096);
         module.decls[1] = Decl::value("process0", "String", string(&long));

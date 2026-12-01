@@ -1196,7 +1196,9 @@ provider's latest run, so it refuses the same receipt.
   visible to the API), and the kernel makes every non-schedule event `FULL`.
   So until schedules resume, every hosted prediction is `FULL` by event.
 
-## A cited facet module written in parts (#83)
+## A cited facet module written in parts (UE-30, #83)
+
+**Model (R3, R5).** Writing a module in parts is registered as `UE-30` (`model/ids.toml`, `features/suites/engine.feature`, `CONFORMANCE.md`). The refusal that remains, a module that cannot be parted, is the existing typed `ModuleTooLarge` (exit 8). `project::tests::a_module_of_separate_records_beyond_the_limit_is_written_in_parts_ue_30` and `a_record_alone_beyond_the_limit_is_the_typed_error_ue_30` carry the ID.
 
 `uorust project` on block/buzz at `712e890f` (35 crates) with #70's
 cfg-variant fix refused the whole run:
@@ -1231,6 +1233,6 @@ not established yet: see the PR.
 | collision refusal not renamed | `a_refused_collision_names_the_part_its_record_is_in` | `ModuleTooLarge { module: "src/Interface.lex.tex", bytes: 5083, limit: 3318 }` |
 | stale-citation gate disabled | `a_stale_citation_of_a_moved_record_is_the_typed_error` | `left: Ok(())`, `right: Err(ModuleTooLarge { .. })` |
 | boundary dropped (`MyDesign::`, `X.Design::` counted) | `a_stale_citation_of_a_moved_record_is_the_typed_error` | `left: Err(ModuleTooLarge { .. })`, `right: Ok(())` |
-| a module at the limit parted (`>=`) | `a_module_at_the_limit_is_whole_and_one_byte_beyond_it_is_parted`, `a_module_of_separate_records_beyond_the_limit_is_written_in_parts`, `a_parted_interface_is_cited_by_the_part_of_each_record` | assertion `left == right` failed |
+| a module at the limit parted (`>=`) | `a_module_at_the_limit_is_whole_and_one_byte_beyond_it_is_parted`, `a_module_of_separate_records_beyond_the_limit_is_written_in_parts_ue_30`, `a_parted_interface_is_cited_by_the_part_of_each_record` | assertion `left == right` failed |
 
 Each plant was restored, and `project::tests` passes 30 of 30.
