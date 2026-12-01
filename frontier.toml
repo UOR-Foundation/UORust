@@ -8051,7 +8051,7 @@ reason = "mir"
 detail = "mir::AggregateKind::Closure: registry::crate_component::{closure#0}: mir::TerminatorKind::Call: std::char::methods::<impl char>::is_ascii_alphabetic"
 
 [[residue]]
-kappa = "d95d1437add61f96760a7629fe7c3dd2e2f199541ca84ba95d3e64e632cad4f6"
+kappa = "833b4a5f4cf16cdd926efd86050fbef7f10c417eb9252901eb1180078514a1cd"
 function = "uorust::registry::link_dir"
 reason = "mir"
 detail = "mir::Ty: std::path::Path"
@@ -9507,7 +9507,7 @@ function = "uorust::registry::dump"
 effect = "Fs effect: std::fs::create_dir_all"
 
 [[effect]]
-kappa = "72dcb8763e1c50c2fadbc7c132d94998fcfa833735878e9e78dd3591f0e369f8"
+kappa = "5259cc884a37111caa512bc627c0f13ad22fc5e37c85d0f6a09cdcb4384dc117"
 function = "uorust::registry::embed_crate"
 effect = "Process effect: Command::new"
 
@@ -9517,7 +9517,7 @@ function = "uorust::registry::fetch"
 effect = "Process effect: Command::new"
 
 [[effect]]
-kappa = "dd0cea4cef3c31fabe58a98f9d7ae61f1f5bcb9dba6d6ef3262f51a31ca62843"
+kappa = "ebc122299bd61e82a0b517e1753947eb059cfd340a6a7b9e9a6a05a9f3e52434"
 function = "uorust::registry::layouts"
 effect = "Fs effect: std::fs::create_dir_all"
 
@@ -9527,7 +9527,7 @@ function = "uorust::registry::lib_name"
 effect = "calls uorust::embed::read_text, which performs a Fs effect: std::fs::read_to_string"
 
 [[effect]]
-kappa = "28ac475b0f4458f8385f8157a84397a2bfc7777b6e4439b3f94cd789e3d61e6e"
+kappa = "a6fd2c38253c8fdd2a96f9d6afb0b4c7f6d95a3d6c4a0a62fb3ff8de50e0b408"
 function = "uorust::registry::lift_crate"
 effect = "Env effect: std::env::temp_dir"
 
@@ -9547,7 +9547,7 @@ function = "uorust::registry::verify_differential"
 effect = "Fs effect: Path::is_file"
 
 [[effect]]
-kappa = "9472f95560566ed2082b097862b016f1eadb23f895cbbc64f6e14aac04d2aac2"
+kappa = "f6bd8647b87af085a327f4130b60209a302a4c7cf489c0ea4c08f6262b8f0c03"
 function = "uorust::run"
 effect = "calls uorust::bridge::verify, which performs a Process effect: std::process::Command::new"
 
