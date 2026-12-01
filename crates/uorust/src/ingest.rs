@@ -317,6 +317,19 @@ fn lints_of(table: Option<&toml::Value>) -> BTreeMap<String, String> {
     out
 }
 
+/// A path as the facts hold it: text with `/` separators, and without the
+/// `\\?\` prefix Windows gives a canonical path, which the paths cargo
+/// reports do not carry. A projection is then the same text on every host.
+fn path_text(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    match text.strip_prefix("//?/UNC/") {
+        Some(share) => format!("//{share}"),
+        None => text
+            .strip_prefix("//?/")
+            .map_or(text.clone(), str::to_string),
+    }
+}
+
 /// `path` relative to `root`, both as text: the path itself when it is not
 /// inside `root`.
 fn rel(root: &str, path: &str) -> String {
@@ -343,8 +356,6 @@ fn package(
     meta: &Value,
     workspace_lints: &BTreeMap<String, String>,
 ) -> Result<(Package, BTreeMap<String, FileSyntax>), UorustError> {
-    // Paths as the facts hold them: text with `/` separators.
-    let path_text = |path: &Path| path.to_string_lossy().replace('\\', "/");
     let root_text = path_text(root);
     let manifest = PathBuf::from(text(meta, "manifest_path"));
     let dir_abs = manifest.parent().unwrap_or(root).to_path_buf();
@@ -1850,6 +1861,30 @@ mod tests {
                 ("D".to_string(), "an enum with type parameters"),
                 ("E".to_string(), "a union"),
             ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod path_text_tests {
+    use super::{path_text, rel};
+    use std::path::Path;
+
+    // A canonical root on Windows is verbatim; the paths cargo reports are
+    // not. Both must read as one path, or every span stays absolute.
+    #[test]
+    fn a_verbatim_root_holds_the_paths_cargo_reports() {
+        let root = path_text(Path::new(r"\\?\C:\work\ws"));
+        assert_eq!(root, "C:/work/ws");
+        let file = path_text(Path::new(r"C:\work\ws\core\src\lib.rs"));
+        assert_eq!(rel(&root, &file), "core/src/lib.rs");
+        assert_eq!(
+            path_text(Path::new(r"\\?\UNC\host\share\ws")),
+            "//host/share/ws"
+        );
+        assert_eq!(
+            path_text(Path::new("/home/ws/src/lib.rs")),
+            "/home/ws/src/lib.rs"
         );
     }
 }

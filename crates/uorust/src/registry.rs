@@ -60,7 +60,14 @@ macro_rules! link_dir {
                 Ok(()) => Ok(()),
                 Err(e) => Err(tool(what, e)),
             };
-            #[cfg(not(unix))]
+            // Windows makes a directory link with `symlink_dir`, which needs
+            // Developer Mode or an elevated shell.
+            #[cfg(windows)]
+            let linked = match std::os::windows::fs::symlink_dir(target, link) {
+                Ok(()) => Ok(()),
+                Err(e) => Err(tool(what, e)),
+            };
+            #[cfg(not(any(unix, windows)))]
             let linked = {
                 let _ = (target, link);
                 Err(tool(what, NO_UNIX_LINKS))
