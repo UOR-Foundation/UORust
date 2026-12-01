@@ -282,10 +282,42 @@ fn dump(dir: &Path, work: &Path, shards: &Path) -> Result<(), UorustError> {
 /// is now residue. A module file the crate no longer has is removed.
 ///
 /// Embedding (`library`) links the crate's sources beside the library's,
-/// which needs Unix symbolic links (`unix`; the caller passes `cfg!(unix)`).
-/// Without them the embedding is refused before anything is fetched or the
-/// register is touched (UE-29), and the census alone stays supported.
+/// which needs Unix symbolic links. On a host compiled without them the
+/// embedding is refused before anything is fetched or the register is
+/// touched (UE-29), and the census alone stays supported. The host's
+/// capability is the compiled one; no caller can claim another.
 pub fn lift_crate(
+    name: &str,
+    version: &str,
+    register: &Path,
+    library: Option<&Path>,
+    differential: bool,
+    link: &[(String, PathBuf)],
+) -> Result<Lifted, UorustError> {
+    lift_crate_on(
+        name,
+        version,
+        register,
+        library,
+        differential,
+        link,
+        cfg!(unix),
+    )
+}
+
+/// Whether a run may embed (`library`) on a host with (`unix`) or without
+/// Unix symbolic links: the census alone needs none (UE-29).
+fn embedding_supported(library: Option<&Path>, unix: bool) -> Result<(), UorustError> {
+    if library.is_some() && !unix {
+        return Err(tool("library", NO_UNIX_LINKS));
+    }
+    Ok(())
+}
+
+/// [`lift_crate`] on a host whose link capability is `unix`: crate-private,
+/// so the refusal is tested on every host while the public entry takes only
+/// the compiled capability.
+pub(crate) fn lift_crate_on(
     name: &str,
     version: &str,
     register: &Path,
@@ -295,9 +327,7 @@ pub fn lift_crate(
     unix: bool,
 ) -> Result<Lifted, UorustError> {
     crate_component(name, version)?;
-    if library.is_some() && !unix {
-        return Err(tool("library", NO_UNIX_LINKS));
-    }
+    embedding_supported(library, unix)?;
     // Under the temporary directory, named by validated components only.
     let work = std::env::temp_dir().join(format!("uorust-crate-{name}-{version}"));
     let _ = std::fs::remove_dir_all(&work);
@@ -1049,7 +1079,7 @@ mod tests {
         let before = listing(&register);
         let work = std::env::temp_dir().join("uorust-crate-nolinkprobe-1.0.0");
         let _ = std::fs::remove_dir_all(&work);
-        let refused = lift_crate(
+        let refused = lift_crate_on(
             "nolinkprobe",
             "1.0.0",
             &register,
@@ -1064,6 +1094,45 @@ mod tests {
         );
         assert_eq!(listing(&register), before, "the register is untouched");
         assert!(!work.exists(), "no work directory, so nothing was fetched");
+        std::fs::remove_dir_all(&seed).expect("cleaned");
+    }
+
+    /// The boundary itself (UE-29): embedding needs Unix links, the census
+    /// alone never does, and a host with links may embed.
+    #[test]
+    fn embedding_is_refused_only_without_unix_links_ue_29() {
+        let library = Path::new("library");
+        let refused = Err(UorustError::Tool(format!("library: {NO_UNIX_LINKS}")));
+        assert_eq!(embedding_supported(Some(library), false), refused);
+        assert_eq!(embedding_supported(Some(library), true), Ok(()));
+        assert_eq!(embedding_supported(None, false), Ok(()));
+        assert_eq!(embedding_supported(None, true), Ok(()));
+    }
+
+    /// On a host compiled without Unix links, the public entry refuses the
+    /// embedding itself, before any fetch, with the register untouched: no
+    /// argument lets a caller claim the capability (UE-29).
+    #[cfg(not(unix))]
+    #[test]
+    fn the_public_entry_refuses_embedding_without_unix_ue_29() {
+        let seed = std::env::temp_dir().join(format!("uorust-public-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&seed);
+        let register = seed.join("register");
+        std::fs::create_dir_all(&register).expect("register");
+        std::fs::write(register.join("frontier.toml"), "seeded = true\n").expect("frontier");
+        let before = std::fs::read(register.join("frontier.toml")).expect("read");
+        let work = std::env::temp_dir().join("uorust-crate-publicprobe-1.0.0");
+        let _ = std::fs::remove_dir_all(&work);
+        let refused = lift_crate("publicprobe", "1.0.0", &register, Some(&seed), false, &[]);
+        assert_eq!(
+            refused.err(),
+            Some(UorustError::Tool(format!("library: {NO_UNIX_LINKS}")))
+        );
+        assert_eq!(
+            std::fs::read(register.join("frontier.toml")).expect("read"),
+            before
+        );
+        assert!(!work.exists(), "nothing was fetched");
         std::fs::remove_dir_all(&seed).expect("cleaned");
     }
 
