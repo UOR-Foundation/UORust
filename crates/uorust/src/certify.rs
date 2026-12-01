@@ -2466,6 +2466,10 @@ pub struct Manifest {
     /// The roots the production project could not export, by κ, with
     /// their causes.
     pub refused: BTreeMap<String, String>,
+    /// The closure κ ([`closure_kappas`]) each refused root was refused at,
+    /// by κ: a refusal is repeated before any build only at the same
+    /// closure ([`prior_refusals`]); a row without one is built again.
+    pub refused_closures: BTreeMap<String, String>,
     /// The build seconds the export spent per root it published, over all
     /// its passes and shards: what the next export sizes its shards by.
     pub seconds_per_root: Option<u64>,
@@ -2565,6 +2569,7 @@ impl Manifest {
                 .and_then(toml::Value::as_integer)
                 .and_then(|n| u64::try_from(n).ok()),
             refused,
+            refused_closures: BTreeMap::new(),
             result: text_of(&doc, "result")?,
             compiler: text_of(&doc, "compiler")?,
             project: doc
@@ -3004,6 +3009,7 @@ pub(crate) fn sync(
     refused.retain(|kappa, _| !kappas.contains(kappa));
     let manifest = Manifest {
         refused,
+        refused_closures: BTreeMap::new(),
         // The bundles this export published, then those the carried
         // packages were published in.
         result: {
@@ -4245,14 +4251,22 @@ mod tests {
                 reachable_certified: 1,
             },
             seconds_per_root: Some(9),
-            refused: [(
-                "k2".to_string(),
-                "reaches Behavior::walk, a \"function\"".to_string(),
-            )]
+            refused: [
+                (
+                    "k2".to_string(),
+                    "reaches Behavior::walk, a \"function\"".to_string(),
+                ),
+                ("k3".to_string(), "LLT4005 not eligible".to_string()),
+            ]
             .into_iter()
             .collect(),
+            // A refusal keeps the closure it was refused at; one of an
+            // export before closures (k3) has none.
+            refused_closures: [("k2".to_string(), "c2".to_string())].into_iter().collect(),
         };
         let document = m.to_text();
+        assert!(document.contains("[[refused]]\nkappa = \"k2\"\ncause = "));
+        assert!(document.contains("\nclosure = \"c2\"\n"));
         assert!(
             document.starts_with('#'),
             "the manifest includes a comment header"
@@ -4580,6 +4594,12 @@ mod tests {
         let exported = rows("k1");
         let source = "pub fn run(p0: u64) -> u64 {\n    p0\n}\n";
         kept_bundle(&kept, &profile, &profile.roots(&exported)[0], source);
+        // The closure κ each root was exported at, the refused one's too.
+        std::fs::write(
+            kept.join(CLOSURES),
+            "meter_certified_read = \"c1\"\nmeter_certified_scale = \"c2\"\n",
+        )
+        .expect("write");
         assert_eq!(kept_profile(&kept), Ok(profile.clone()));
         let take = |register: &Register| {
             let s = Sync {
@@ -4597,6 +4617,18 @@ mod tests {
         assert_eq!(manifest.roots[0].function, "meter::read");
         assert_eq!(manifest.roots[0].package, "meter_certified_read");
         assert_eq!(manifest.refused["k2"], "LLT4005 not eligible");
+        // The refusal keeps the closure it was refused at, so the next
+        // export repeats it only while the closure is unchanged.
+        assert_eq!(
+            manifest.refused_closures.get("k2").map(String::as_str),
+            Some("c2")
+        );
+        assert_eq!(
+            Manifest::read(&dir.join("manifest.toml"))
+                .expect("the written manifest")
+                .refused_closures,
+            manifest.refused_closures
+        );
         assert_eq!(manifest.seconds_per_root, Some(12));
         // Two functions in scope, one certified; the gauge is not measured.
         assert_eq!(
@@ -5826,6 +5858,61 @@ mod tests {
 
     // The planted defect: a plan or an export that counts only the prior
     // compiler's refusals misses the marking's.
+    // A refusal is repeated before any build only at the closure κ it was
+    // refused at, under the same compiler version. The planted defect: a
+    // refusal keyed by the root's κ and the version alone, which repeats a
+    // refusal whose closure changed or was never recorded (the eight
+    // `built alone: LLV7015` rows ebfb8d94 kept, whose roots build alone).
+    #[test]
+    fn keyed_a_refusal_is_repeated_only_at_the_closure_it_was_refused_at() {
+        let tmp = scratch("keyed-refusal");
+        let targets = keyed_targets("r1");
+        let ids = keyed_ids(
+            &tmp,
+            "p",
+            KEYED_BEHAVIOR,
+            KEYED_PRELUDE,
+            KEYED_COMPILER,
+            &targets,
+        );
+        let register = keyed_register();
+        let projection = tmp.join("p");
+        let cause =
+            "built alone: LLV7015 certificate B: rejected in `fun1` of root `Meter.Behavior.scale`";
+        let decide = |version: &str, closure: Option<&str>| {
+            let mut manifest = Manifest {
+                result: "r-prior".into(),
+                compiler: version.into(),
+                ..Manifest::default()
+            };
+            manifest.refused.insert("k2".into(), cause.into());
+            if let Some(closure) = closure {
+                manifest
+                    .refused_closures
+                    .insert("k2".into(), closure.into());
+            }
+            let prior = Prior {
+                manifest: &manifest,
+                sources: &[],
+                verify: keyed_never_verified,
+            };
+            keyed_decide(&projection, &register, &prior)
+                .refused
+                .into_keys()
+                .collect::<Vec<_>>()
+        };
+        let scale = ids["scale"].as_str();
+        // Unchanged closure, same version: refused again, never built.
+        assert_eq!(decide("0.4.0", Some(scale)), ["scale"]);
+        // No recorded closure: built again once.
+        assert_eq!(decide("0.4.0", None), Vec::<String>::new());
+        // A changed closure: built again.
+        assert_eq!(decide("0.4.0", Some("another")), Vec::<String>::new());
+        // Another compiler version: built again.
+        assert_eq!(decide("0.3.9", Some(scale)), Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
     #[test]
     fn keyed_the_plan_counts_the_markings_refusals_as_the_export_does() {
         let tmp = scratch("keyed-marked");
