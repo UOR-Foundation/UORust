@@ -2104,6 +2104,10 @@ mod tests {
             "40813fd08e1f6d0e30680a050f481c3a3746528389f0a4f468c5a793a51954b3",
         ),
         (
+            "language/uorust.titles/entries/figures.toml",
+            "90fc55c888561718c352cfa9994cb1a583cfd5171dd10cb1c7a1d501a5d1dd53",
+        ),
+        (
             "language/uorust.titles/entries/supply-chain.toml",
             "da71d931a70afde8f4702287d7f72263963bab01058d1051cc575d72a0015aa2",
         ),
@@ -2125,7 +2129,7 @@ mod tests {
         ),
         (
             "src/Mir.lex.tex",
-            "a20b728a18a622e2431be933f56bbd1a3a669dc9308fedd083759ab332bda723",
+            "db97b48fd2407fe0146c71e1e870ff66f988ed381bc3cbc3188fd00aefc672da",
         ),
         (
             "src/Prelude.lex.tex",

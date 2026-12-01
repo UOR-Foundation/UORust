@@ -267,7 +267,9 @@ mod tests {
             ),
             (
                 UorustError::Regressed(rows(&["k1", "k2"])),
-                "a lifted function is no longer lifted, and a lifted \u{3ba} is never re-decided: k1; k2",
+                "a function is re-decided: a lifted \u{3ba} stays lifted, and against a parent's register an \
+                 unchanged \u{3ba} stays under its construct until the register shows that construct gone \
+                 for it: k1; k2",
             ),
             (
                 UorustError::ModuleTooLarge {
@@ -290,6 +292,23 @@ mod tests {
                 UorustError::Disagree(rows(&["a: x, y", "b: x, z"])),
                 "the certified and the hand-written translator disagree: a: x, y; b: x, z",
             ),
+            (
+                UorustError::NoName(PathBuf::from("w/Cargo.toml")),
+                "no project name: pass --name, since w/Cargo.toml declares no [package] whose \
+                 name the projection could take",
+            ),
+            (
+                UorustError::Limits {
+                    path: PathBuf::from("limits.toml"),
+                    reason: "[sdk] max_file_bytes is not a positive integer".into(),
+                },
+                "the limits file limits.toml is refused: [sdk] max_file_bytes is not a positive \
+                 integer",
+            ),
+            (
+                UorustError::Figures(rows(&["a: 1, recorded 2", "b: missing"])),
+                "the figures do not hold:\n  a: 1, recorded 2\n  b: missing",
+            ),
         ];
         // An exhaustive match: a new variant does not compile until it has
         // a row.
@@ -306,9 +325,12 @@ mod tests {
             UorustError::Tool(_) => 9,
             UorustError::Grown(_) => 10,
             UorustError::Disagree(_) => 11,
+            UorustError::NoName(_) => 12,
+            UorustError::Limits { .. } => 13,
+            UorustError::Figures(_) => 14,
         };
         let covered: Vec<usize> = table.iter().map(|(e, _)| variant(e)).collect();
-        assert_eq!(covered, (0..12).collect::<Vec<_>>(), "one row per variant");
+        assert_eq!(covered, (0..15).collect::<Vec<_>>(), "one row per variant");
         for (error, text) in table {
             assert_eq!(error.to_string(), text, "{error:?}");
         }
