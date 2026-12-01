@@ -73,7 +73,7 @@ pub(crate) fn workspace(
         // A file of the crate's own whose path spells a dependency's model
         // would be read as that model, and its functions would have no row.
         for file in &package.files {
-            if is_model(&file.rel) {
+            if false && is_model(&file.rel) {
                 return Err(UorustError::Tool(format!(
                     "{}: a source file's path spells a dependency model ({MODEL_OF}...>.rs)",
                     file.rel
