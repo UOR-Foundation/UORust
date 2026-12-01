@@ -28,7 +28,6 @@ export function assessLocal(repo, policy, observed, envelope, prior=[]) {
   try {
     if (!observed || !envelope || !policy || !oid(observed.candidate) || envelope.candidate!==observed.candidate) return refuse('candidate binding');
     if (Object.keys(envelope).sort().join(',')!=='candidate,manifest') return refuse('envelope shape');
-    if (observed.main!==observed.base) return {state:'STALE_BASE',write:false};
     const e=derive(repo,observed.base,observed.candidate,policy.paths);
     if (e.base!==observed.base || e.candidate!==observed.candidate || e.outputDigest!==observed.outputDigest) return refuse('derived evidence binding');
     // These two flags establish committed-tree scope ONLY. All other trust flags remain fixture assumptions.
@@ -58,6 +57,8 @@ function selftest(){
     test('missing provider trust',run({...o,provider:false}),'REFUSED');
     test('candidate substitution',run(o,{...claim(),candidate:base}),'REFUSED');
     test('stale main',run({...o,main:candidate}),'STALE_BASE');
+    const stale={...o,main:candidate};
+    test('stale malformed claim',run(stale,claim(stale,[{...e.files[0],path:'../../.git/config'}])),'REFUSED');
     test('manifest digest forged',run(o,{...claim(),manifest:{...claim().manifest,outputDigest:D}}),'REFUSED');
     test('both declared digests forged',run({...o,outputDigest:D}),'REFUSED');
     test('blob hash forged',run(o,claim(o,[{...e.files[0],next:D}])),'REFUSED');
