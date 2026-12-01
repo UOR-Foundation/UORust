@@ -8,12 +8,12 @@ function decide(p,o,m,d,prior) {
  const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join("|")===k.slice().sort().join("|");
  const path=v=>typeof v==="string"&&v.length<=240&&/^[A-Za-z0-9_.\/-]+$/.test(v)&&v.split("/").every(x=>x&&x!=="."&&x!==".."&&x.toLowerCase()!==".git");
  const b=["repo","workflow","revision","event","ref","base","run","attempt","sdk","brand","artifact","artifactDigest","outputDigest","issued"];
- if(!p||!o||!exact(m,[...b,"files"])||!Array.isArray(d)||!Array.isArray(prior))return no("shape");
+ if(!exact(p,["id","repo","workflow","revision","sdk","maxAge","maxFiles","maxBytes","paths"])||typeof p.id!=="string"||! /^[A-Za-z0-9_.-]{1,128}$/.test(p.id)||![p.repo,p.workflow,p.maxAge,p.maxFiles,p.maxBytes].every(pos)||!h(p.revision,40)||!h(p.sdk,64)||!Array.isArray(p.paths)||!p.paths.length||!p.paths.every(path)||new Set(p.paths).size!==p.paths.length)return no("policy");
+ if(!o||!exact(m,[...b,"files"])||!Array.isArray(d)||!Array.isArray(prior))return no("shape");
  if(b.some(k=>o[k]!==m[k]))return no("binding");
  if(![o.repo,o.workflow,o.run,o.attempt,o.artifact,o.issued,o.now].every(pos)||![o.revision,o.base,o.brand,o.main].every(v=>h(v,40))||![o.sdk,o.artifactDigest,o.outputDigest].every(v=>h(v,64)))return no("identity");
  if(o.repo!==p.repo||o.workflow!==p.workflow||o.revision!==p.revision||o.sdk!==p.sdk||o.ref!=="refs/heads/main"||!["schedule","push","workflow_dispatch"].includes(o.event)||!["provider","producer","artifactVerified","brandVerified","diffVerified","inventoryVerified"].every(k=>o[k]===true))return no("trust");
  if(o.issued>o.now||o.now-o.issued>p.maxAge)return no("freshness");
- if(o.main!==o.base)return {state:"STALE_BASE",write:false};
  if(!Array.isArray(m.files)||m.files.length!==d.length||d.length>p.maxFiles)return no("inventory");
  const fields=["path","old","next","oldMode","newMode","bytes"], rows=new Map(), seen=new Set(); let bytes=0;
  for(const r of m.files){if(!exact(r,fields)||!path(r.path)||rows.has(r.path))return no("manifest");rows.set(r.path,r)}
@@ -25,6 +25,7 @@ function decide(p,o,m,d,prior) {
   if(!p.paths.includes(r.path)||r.oldMode!=="100644"||r.newMode!=="100644"||!h(r.old,64)||!h(r.next,64)||r.old===r.next||!Number.isSafeInteger(r.bytes)||r.bytes<0)return no("output policy");
   bytes+=r.bytes;if(!Number.isSafeInteger(bytes)||bytes>p.maxBytes)return no("size");
  }
+ if(o.main!==o.base)return {state:"STALE_BASE",write:false};
  if(!d.length)return {state:"NO_CHANGE",write:false};
  const key=[p.id,o.repo,o.revision,o.base,o.sdk,o.brand,o.outputDigest].join(":");
  if(prior.length>1)return no("multiple candidates");
@@ -73,6 +74,12 @@ function tests(){
  test("wrong readback head",reconcile(expected,{...candidate,head:A}),"UNKNOWN");
  test("merge without approval",reconcile(expected,{...candidate,state:"MERGED",mergeTreeVerified:true,mainAncestryVerified:true,mainGateVerified:true}),"UNKNOWN");
  test("merge with full evidence",reconcile(expected,{...candidate,state:"MERGED",mergeTreeVerified:true,mainAncestryVerified:true,mainGateVerified:true,ownerApprovalVerified:true}),"MERGED_VERIFIED");
+ for(const patch of [{maxAge:undefined},{maxFiles:undefined},{maxBytes:undefined},{maxAge:0},{maxFiles:1.5},{maxBytes:NaN},{paths:"CONFORMANCE.md,frontier.toml"},{paths:["../bad"]},{paths:["frontier.toml","frontier.toml"]},{extra:true}]){
+  test("bad policy "+JSON.stringify(patch),decide({...p,...patch},o,manifest(o,[row]),[row],[]),"REFUSED");
+ }
+ const stale={...o,main:C};const forged={...row,path:"../../.git/config",oldMode:"120000",bytes:-1};
+ test("malformed stale manifest",run(stale,[forged]),"REFUSED");
+ test("stale omitted row",run(stale,[row],manifest(stale,[])),"REFUSED");
  return checks;
 }
 const passed=tests(); console.log(`${passed.length} synthetic tests passed`); for(const name of passed) console.log('PASS '+name);
