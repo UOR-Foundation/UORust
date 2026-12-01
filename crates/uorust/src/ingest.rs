@@ -159,7 +159,7 @@ pub(crate) fn workspace(
                             "Cargo.lock records no edge from {} {} to it",
                             package.name, package.version
                         ));
-                    } else if candidates.len() != 1 {
+                    } else if candidates.is_empty() {
                         why = Some(format!(
                             "Cargo.lock resolves {} packages named {}, not one",
                             candidates.len(),
