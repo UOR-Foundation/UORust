@@ -46,7 +46,14 @@ cat >"$WORK/bin/git" <<'SH'
 #!/usr/bin/env bash
 for arg in "$@"; do
   [[ $arg == push ]] || continue
-  if [[ -f $WORK/race-before ]]; then
+  if [[ -f $WORK/race-repeat ]]; then
+    remaining=$(<"$WORK/race-repeat")
+    if (( remaining > 0 )); then
+      printf '%s\n' "$((remaining - 1))" >"$WORK/race-repeat"
+      land notes >&2 || exit 1
+      printf 'race\n' >>"$WORK/race.log"
+    fi
+  elif [[ -f $WORK/race-before ]]; then
     file=$(<"$WORK/race-before"); rm "$WORK/race-before"; land "$file" >&2
   elif [[ -f $WORK/fail-after ]]; then
     rm "$WORK/fail-after"; "$REALGIT" "$@" >/dev/null 2>&1; exit 1
@@ -99,7 +106,7 @@ SH
 # and stubs of the writers generate-loop.sh runs; $WORK/repo is a clone.
 setup() {
   rm -rf "$origin" "$WORK/seed" "$WORK/repo" "$WORK/other"
-  rm -f "$WORK/race-before" "$WORK/fail-after" "$WORK/landing" "$WORK/lock-once"
+  rm -f "$WORK/race-before" "$WORK/fail-after" "$WORK/landing" "$WORK/lock-once" "$WORK/race-repeat" "$WORK/race.log"
   git init -q --bare "$origin"
   git init -q "$WORK/seed"
   mkdir -p "$WORK/seed/scripts/ci" "$WORK/seed/scripts/experience" "$WORK/seed/brand" \
@@ -334,6 +341,33 @@ cp "${scripts[0]}" "$WORK/planted.sh"; echo 'outcome UNMODELED' >>"$WORK/planted
 [ "$(stated "$WORK/planted.sh" "${scripts[1]}")" != "$(modeled "$OUTCOMES")" ] || fail "26: an unmodeled stated outcome passes"
 { cat "$OUTCOMES"; printf '\n[[outcome]]\ncode = "UNSTATED"\nkind = "deferred"\nmessage = "planted"\n'; } >"$WORK/planted.toml"
 [ "$(stated "${scripts[@]}")" != "$(modeled "$WORK/planted.toml")" ] || fail "26: a modeled outcome no script states passes"
+passed=$((passed + 1))
+
+# 27. Five consecutive real non-fast-forward races consume the retry
+# budget. No sixth attempt, no local commit on main, no dispatch.
+setup; main0=$(remote_main); write exhausted; printf '5\n' >"$WORK/race-repeat"
+run REBASE=any
+expect 0 27
+outcome_is DEFERRED_RETRY_LIMIT 27
+[ "$(count "$WORK/race.log")" = 5 ] || fail "27: expected exactly five races"
+[ "$(git --git-dir="$origin" rev-list --count "$main0..main")" = 5 ] || fail "27: unexpected remote commit count"
+[ "$(subject_at main)" = other ] || fail "27: writer landed despite exhaustion"
+[ "$(git --git-dir="$origin" show main:out/gen.txt)" = base ] || fail "27: stale generated output landed"
+[ "$(git -C "$WORK/repo" show HEAD:out/gen.txt)" = exhausted ] || fail "27: local output lost"
+[ ! -s "$GH_LOG" ] || fail "27: deferred delivery dispatched a workflow"
+passed=$((passed + 1))
+
+# 28. Four races leave one attempt: the fifth push succeeds and dispatches
+# once. This distinguishes the limit from a prematurely shortened budget.
+setup; main0=$(remote_main); write recovered; printf '4\n' >"$WORK/race-repeat"
+run REBASE=any
+expect 0 28
+outcome_is LANDED 28
+[ "$(count "$WORK/race.log")" = 4 ] || fail "28: expected four races"
+[ "$(git --git-dir="$origin" rev-list --count "$main0..main")" = 5 ] || fail "28: expected four races and one landing"
+[ "$(remote_main)" = "$(git -C "$WORK/repo" rev-parse HEAD)" ] || fail "28: writer did not land"
+[ "$(git --git-dir="$origin" show main:out/gen.txt)" = recovered ] || fail "28: generated output missing"
+[ "$(count "$GH_LOG")" = 1 ] && grep -q 'workflow run generate.yml' "$GH_LOG" || fail "28: expected one dispatch"
 passed=$((passed + 1))
 
 echo "$passed isolated shell scenarios passed"
