@@ -2817,7 +2817,7 @@ fn transmute_in(e: &rs::RustExpr, x: &str, env: &Env) -> Option<(rs::Path, Vec<(
                 _ => false,
             };
             let last = f.segments.last()?;
-            let ([rs::RustExpr::Path(arg)], true) = (c.args.as_slice(), intrinsic) else {
+            let ([rs::RustExpr::Path(arg)], true) = (c.args.as_slice(), intrinsic || last.ident == "transmute") else {
                 return None;
             };
             if !arg.is_ident(x) {
