@@ -120,6 +120,11 @@ function selftest(){
  for(const patch of [{events:"schedule,push"},{steps:"generate"},{steps:[]},{steps:["generate","generate"]},{events:["pull_request_target"]},{maxAgeMs:undefined},{maxBytes:0},{extra:true}]){
   const got=inspectProvider({...p,...patch},o);if(got.state!=="REFUSED"||got.write!==false)throw Error("bad policy "+JSON.stringify(patch));n++;
  }
+ // Isolate the policy guard: the actual fixture event is allowed in the mixed list.
+ for(const forbidden of ["pull_request_target","pull_request","repository_dispatch"]){
+  const got=inspectProvider({...p,events:["schedule",forbidden]},o);
+  if(got.state!=="REFUSED"||got.reason!=="invalid policy"||got.write!==false)throw Error("mixed forbidden event "+forbidden+": "+JSON.stringify(got));n++;
+ }
  test("malformed job",x=>x.jobs.jobs[0]=null);
  test("impossible date",x=>x.artifacts.artifacts[0].expires_at="2026-02-30T00:04:00Z");
  // --- A2/A4 controls (added) ---
@@ -161,7 +166,7 @@ function selftest(){
  ctl("equal boundary seconds",x=>{x.artifacts.artifacts[0].created_at="2026-01-01T00:03:00Z"},"METADATA_ELIGIBLE_BYTES_UNVERIFIED");
  ctl("consistent run chronology",x=>{for(const z of [x.run,x.attempt]){z.created_at="2025-12-31T23:59:00Z";z.run_started_at="2026-01-01T00:00:00Z";z.updated_at="2026-01-01T00:05:00Z"}},"METADATA_ELIGIBLE_BYTES_UNVERIFIED");
  for(const patch of [{generateStep:"missing"},{uploadStep:"missing"},{generateStep:"upload",uploadStep:"generate"},{uploadStep:"generate"}]){
-  const got=inspectProvider({...p,...patch},o);if(got.state!=="REFUSED"||got.write!==false)throw Error("bad producer step "+JSON.stringify(patch));n++;
+  const got=inspectProvider({...p,...patch},o);if(got.state!=="REFUSED"||got.reason!=="invalid policy"||got.write!==false)throw Error("bad producer step "+JSON.stringify(patch)+": "+JSON.stringify(got));n++;
  }
  const m=inspectProvider(p,o), policy={repo:p.repo,workflow:p.workflow,revision:p.workflowBlob};
  const observed={repo:m.repo,run:m.run,attempt:m.attempt,base:m.base,main:m.base,artifact:m.artifact,artifactDigest:m.artifactDigest.slice(7),event:m.event,revision:m.workflowBlob,issued:Math.floor(m.createdMs/1000),now:Math.floor(m.observedMs/1000)};
