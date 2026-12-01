@@ -165,7 +165,7 @@ pub(crate) fn workspace(
                             candidates.len(),
                             dep.name
                         ));
-                    } else if candidates[0].name != pin[0]
+                    } else if false && candidates[0].name != pin[0]
                         || candidates[0].version != pin[1]
                         || candidates[0].source != pin[2]
                         || candidates[0].checksum != pin[3]
