@@ -57,6 +57,21 @@ function inspectProvider(p,o){
  return {state:"METADATA_ELIGIBLE_BYTES_UNVERIFIED",write:false,repo:p.repo,run:r.id,attempt:1,job:job.id,base:r.head_sha,artifact:x.id,artifactDigest:x.digest,size:x.size_in_bytes,event:r.event,workflowBlob:p.workflowBlob,createdMs:created,updatedMs:updated,observedMs:o.now};
  } catch (_) {return {state:"REFUSED",reason:"malformed provider evidence",write:false};}
 }
+// The joined revision is the provider-bound workflow blob. Issuance is the artifact creation second;
+// acquisition time is the independently supplied metadata clock. Not transport authentication or route approval.
+function matchesObservation(policy, providerPolicy, meta, observed) {
+ try {
+  return meta.state==="METADATA_ELIGIBLE_BYTES_UNVERIFIED"&&
+   providerPolicy.repo===policy.repo&&providerPolicy.workflow===policy.workflow&&
+   meta.repo===observed.repo&&meta.run===observed.run&&meta.attempt===observed.attempt&&
+   meta.base===observed.base&&meta.base===observed.main&&meta.artifact===observed.artifact&&
+   meta.artifactDigest==="sha256:"+observed.artifactDigest&&meta.event===observed.event&&
+   meta.workflowBlob===policy.revision&&meta.workflowBlob===observed.revision&&
+   Number.isSafeInteger(observed.issued)&&Number.isSafeInteger(observed.now)&&
+   Number.isSafeInteger(meta.createdMs)&&Number.isSafeInteger(meta.observedMs)&&
+   observed.issued===Math.floor(meta.createdMs/1000)&&observed.now===Math.floor(meta.observedMs/1000);
+ } catch (_) {return false;}
+}
 // Synthetic fixture shaped like a provider jobs readback (setup and post steps included). NOT measured production output.
 const CHECKOUT="actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",UPLOAD="actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9";
 const STEPS=["Set up job","Run "+CHECKOUT,"generate","upload","Post Run "+CHECKOUT,"Complete job"];
@@ -148,8 +163,16 @@ function selftest(){
  for(const patch of [{generateStep:"missing"},{uploadStep:"missing"},{generateStep:"upload",uploadStep:"generate"},{uploadStep:"generate"}]){
   const got=inspectProvider({...p,...patch},o);if(got.state!=="REFUSED"||got.write!==false)throw Error("bad producer step "+JSON.stringify(patch));n++;
  }
+ const m=inspectProvider(p,o), policy={repo:p.repo,workflow:p.workflow,revision:p.workflowBlob};
+ const observed={repo:m.repo,run:m.run,attempt:m.attempt,base:m.base,main:m.base,artifact:m.artifact,artifactDigest:m.artifactDigest.slice(7),event:m.event,revision:m.workflowBlob,issued:Math.floor(m.createdMs/1000),now:Math.floor(m.observedMs/1000)};
+ if(!matchesObservation(policy,p,m,observed))throw Error("joined metadata positive");n++;
+ for(const patch of [{event:"push"},{revision:"f".repeat(40)},{issued:observed.issued-1},{now:observed.now+1},{main:"f".repeat(40)},{run:99},{artifactDigest:"f".repeat(64)}]){
+  if(matchesObservation(policy,p,m,{...observed,...patch}))throw Error("joined metadata accepted "+JSON.stringify(patch));n++;
+ }
+ if(matchesObservation({...policy,revision:"f".repeat(40)},p,m,observed))throw Error("wrong policy revision");n++;
+ if(matchesObservation(policy,p,{...m,state:"REFUSED"},observed))throw Error("refused metadata accepted");n++;
  for(const name of names)console.log("PASS "+name);
  return n;
 }
 if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1])console.log(`${selftest()} synthetic metadata controls passed`);
-export {inspectProvider,selftest,fixture,CEILINGS};
+export {inspectProvider,matchesObservation,selftest,fixture,CEILINGS};
