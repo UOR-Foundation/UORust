@@ -160,6 +160,22 @@ class GapMeasurement(unittest.TestCase):
         path.write_text('[[fn]]\nstatus = "residue"\ncause = "missing"\n', encoding="utf-8")
         self.assertEqual(upstream.stopped_at(["missing"]), 1)
 
+    def test_combined_register_scopes(self):
+        text = '[[fn]]\nstatus = "residue"\ncause = "missing"\n'
+        self.write_register("ptr.toml", text)
+        for relative in ("std/io.toml", "crates/example/module.toml"):
+            path = self.root / "crates" / "uorust" / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        self.assertEqual(upstream.stopped_at(["missing"]), 3)
+
+    def test_malformed_nested_register_is_unmeasured(self):
+        self.write_register("ptr.toml", '[[fn]]\nstatus = "residue"\ncause = "other"\n')
+        path = self.root / "crates" / "uorust" / "crates" / "example" / "bad.toml"
+        path.parent.mkdir(parents=True)
+        path.write_text('[[fn]\n', encoding="utf-8")
+        self.assertIsNone(upstream.stopped_at(["missing"]))
+
     def test_malformed_register_is_unmeasured(self):
         self.write_register("ptr.toml", '[[fn]]\nstatus = "residue"\ncause = "unrelated"\n')
         self.write_register("broken.toml", '[[fn]\n')
