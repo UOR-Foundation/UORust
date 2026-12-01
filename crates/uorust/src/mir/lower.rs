@@ -9158,8 +9158,9 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
     /// `impl AddAssign<&u8> for u8` (`forward_ref_op_assign!`, which passes
     /// its `&mut self` on) and the by-value `AddAssign` impls of `u8` and
     /// `u16`, two bodies at the one path `add_assign_impl!` gives them, as
-    /// the pinned toolchain dumps them (`scripts/mir/dump-lib.sh`'s flags),
-    /// with the two files of rust-src they are written in.
+    /// the pinned toolchain dumps them (`scripts/mir/dump-lib.sh`'s flags)
+    /// and the census reads them (their spans dropped), with the two files
+    /// of rust-src they are written in.
     fn mut_borrow_link() -> (super::super::link::CoreLink, String) {
         let root =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/core-mut-borrow");
@@ -9173,7 +9174,10 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                     .and_then(|n| n.to_str())
                     .unwrap_or_default()
                     .to_string();
-                (name, std::fs::read_to_string(&p).expect("reads a dump"))
+                (
+                    name,
+                    crate::embed::read_plain_dump(&p).expect("reads a dump"),
+                )
             })
             .collect();
         texts.sort();
