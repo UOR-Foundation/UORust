@@ -263,14 +263,18 @@ fn kebab(name: &str) -> String {
     out
 }
 
-/// The whole projection: path -> bytes. There is none where the function
-/// rows it would write are not a lift register, or where a module it would
-/// write is larger than the limit its own `lexlean.toml` states.
+/// The whole projection: path -> bytes, each module beyond `part` bytes
+/// written in parts where it can be ([`sized`]): the `max_file_bytes` the
+/// projection states, or in a test a lower bound that parts a small
+/// workspace's modules. There is none where the function rows it would
+/// write are not a lift register, or where a module it would write is larger
+/// than the limit its own `lexlean.toml` states.
 pub(crate) fn project(
     ws: &Workspace,
     syntax: &Syntax,
     options: &Options,
     dumps: Option<&crate::mir::Dumps>,
+    part: usize,
 ) -> Result<BTreeMap<String, Vec<u8>>, UorustError> {
     let mut notes = Notes::default();
     // Items under `cfg` predicates no build holds together are one fact:
@@ -395,9 +399,43 @@ pub(crate) fn project(
         .filter(|p| p.ends_with(MODULE_SUFFIX))
         .cloned()
         .collect();
-    // Every file that is no generated module comes first: beside the modules
-    // themselves, these are what can cite a record of one by its ID.
-    for (path, bytes) in register(&iface.register) {
+    // Each module within the limit the project file below states, in parts
+    // where it is beyond it and its declarations can be written apart.
+    let (written, parted) = sized(&modules, part);
+    // The files that cite a record by its ID name the part it moved to: the
+    // feature register names each feature, call and acceptance row, and the
+    // frontier names the record a refused collision would have been.
+    let moved = |id: &str| {
+        id.split_once("::")
+            .and_then(|(module, name)| {
+                let p = parted.iter().find(|p| p.name == module)?;
+                p.moved.get(name).map(|part| qualified(part, name))
+            })
+            .unwrap_or_else(|| id.to_string())
+    };
+    let features: Vec<RegisterRow> = iface
+        .register
+        .iter()
+        .map(|row| RegisterRow {
+            id: row.id.clone(),
+            suite: row.suite.clone(),
+            record: moved(&row.record),
+            statement: row.statement.clone(),
+            calls: row.calls.iter().map(|c| moved(c)).collect(),
+            acceptance: row.acceptance.iter().map(|a| moved(a)).collect(),
+        })
+        .collect();
+    notes.refusals = std::mem::take(&mut notes.refusals)
+        .into_iter()
+        .map(|refusal| match refusal {
+            Refusal::Collision { span, name } => Refusal::Collision {
+                span,
+                name: moved(&name),
+            },
+            other => other,
+        })
+        .collect();
+    for (path, bytes) in register(&features) {
         files.insert(path, bytes);
     }
     files.insert("supply/spdx.json".into(), spdx(ws, options).into_bytes());
@@ -406,14 +444,6 @@ pub(crate) fn project(
         files.insert(crate::mir::CANDIDATES.into(), listing.into_bytes());
     }
     files.insert(FRONTIER.into(), frontier(&notes, &lift, &rows).into_bytes());
-    let cited = |id: &str| {
-        files
-            .values()
-            .any(|bytes| String::from_utf8_lossy(bytes).contains(id))
-    };
-    // Each module within the limit the project file below states, in parts
-    // where it is beyond it and its declarations can be written apart.
-    let written = sized(&modules, MAX_FILE_BYTES, &cited);
     for (path, text) in written {
         entrypoints.push(path.clone());
         files.insert(path, text.into_bytes());
@@ -486,7 +516,7 @@ pub(crate) fn project(
         ".gitignore".into(),
         b"/.lexlean/\n/.prism/\n/.lake/\n".to_vec(),
     );
-    within_limit(&files)?;
+    within_limit(&files, &parted)?;
     Ok(files)
 }
 
@@ -5888,7 +5918,12 @@ fn function_rows(notes: &Notes, kappas: &BTreeMap<String, String>) -> String {
 /// (LLS8002): the limit is read back from the project file the same run
 /// writes, so the check and the stated limit cannot part. A module beyond it
 /// is [`UorustError::ModuleTooLarge`], naming the first such module.
-fn within_limit(files: &BTreeMap<String, Vec<u8>>) -> Result<(), UorustError> {
+///
+/// A module written in parts is held to its parts: no file may cite a record
+/// a later part took by the ID it had in the module whole (`Module::name`,
+/// not the tail of a longer module's name), since that ID names no record.
+/// A projection that would is refused as the module whole would be.
+fn within_limit(files: &BTreeMap<String, Vec<u8>>, parted: &[Parted]) -> Result<(), UorustError> {
     let at = std::path::Path::new(LEXLEAN_TOML);
     let bad = |reason: String| UorustError::Malformed {
         path: at.to_path_buf(),
@@ -5902,49 +5937,99 @@ fn within_limit(files: &BTreeMap<String, Vec<u8>>) -> Result<(), UorustError> {
         .and_then(toml::Value::as_integer)
         .and_then(|n| usize::try_from(n).ok())
         .ok_or_else(|| bad("it states no [limits] max_file_bytes".to_string()))?;
-    match files
+    if let Some((path, bytes)) = files
         .iter()
         .find(|(path, bytes)| path.ends_with(MODULE_SUFFIX) && bytes.len() > limit)
     {
-        Some((path, bytes)) => Err(UorustError::ModuleTooLarge {
+        return Err(UorustError::ModuleTooLarge {
             module: path.clone(),
             bytes: bytes.len(),
             limit,
-        }),
-        None => Ok(()),
+        });
     }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    for p in parted {
+        let opening = format!("{}::", p.name);
+        let stale = files.values().any(|bytes| {
+            let text = String::from_utf8_lossy(bytes);
+            text.match_indices(&opening).any(|(at, _)| {
+                let after = &text[at + opening.len()..];
+                let name = &after[..after.find(|c: char| !word(c)).unwrap_or(after.len())];
+                let tail = text[..at]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| word(c) || c == '.');
+                !tail && p.moved.contains_key(name)
+            })
+        });
+        if stale {
+            return Err(UorustError::ModuleTooLarge {
+                module: p.path.clone(),
+                bytes: p.bytes,
+                limit: p.limit,
+            });
+        }
+    }
+    Ok(())
 }
 
 /// What the path of a LexLean module's source ends with.
 const MODULE_SUFFIX: &str = ".lex.tex";
 
-/// The modules as they are written, each `(path, text)`: a module within
-/// `limit` bytes whole, and a module beyond it as its [`parts`] where its
-/// records can be written apart and nothing but the module itself cites one
-/// (no other module, and no other file, which `cited` answers for the text
-/// `Module::`). A module beyond the limit that cannot be parted is written
-/// whole, and [`within_limit`] refuses the projection by its name and size.
-fn sized(modules: &[Module], limit: usize, cited: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
+/// A module written in parts: its path and size whole, the limit it was
+/// parted beyond, and each record a later part took, by name, with the name
+/// of that part.
+#[derive(Debug, PartialEq)]
+struct Parted {
+    name: String,
+    path: String,
+    bytes: usize,
+    limit: usize,
+    moved: BTreeMap<String, String>,
+}
+
+/// The modules as they are written, each `(path, text)`, and the modules
+/// written in parts: a module within `limit` bytes whole, and a module beyond
+/// it as its [`parts`] where its records can be written apart and no other
+/// module cites one. The files beside the modules that cite a record name
+/// the part it is in, which [`within_limit`] holds them to. A module beyond
+/// the limit that cannot be parted is written whole, and [`within_limit`]
+/// refuses the projection by its name and size.
+fn sized(modules: &[Module], limit: usize) -> (Vec<(String, String)>, Vec<Parted>) {
     let texts: Vec<String> = modules.iter().map(Module::render).collect();
     let taken: BTreeSet<&str> = modules.iter().map(|m| m.name.as_str()).collect();
     let mut out = Vec::new();
+    let mut parted = Vec::new();
     for (i, (module, text)) in modules.iter().zip(&texts).enumerate() {
         if text.len() > limit {
             let id = format!("{}::", module.name);
-            let elsewhere = cited(&id)
-                || texts
+            let elsewhere = texts
+                .iter()
+                .enumerate()
+                .any(|(j, other)| j != i && other.contains(&id));
+            if let Some(parts) = (!elsewhere).then(|| parts(module, limit, &taken)).flatten() {
+                let moved = parts[1..]
                     .iter()
-                    .enumerate()
-                    .any(|(j, other)| j != i && other.contains(&id));
-            let parted = (!elsewhere).then(|| parts(module, limit, &taken)).flatten();
-            if let Some(parted) = parted {
-                out.extend(parted.iter().map(|part| (part.path(), part.render())));
+                    .flat_map(|part| {
+                        part.decls
+                            .iter()
+                            .map(|decl| (decl.name().to_string(), part.name.clone()))
+                    })
+                    .collect();
+                out.extend(parts.iter().map(|part| (part.path(), part.render())));
+                parted.push(Parted {
+                    name: module.name.clone(),
+                    path: module.path(),
+                    bytes: text.len(),
+                    limit,
+                    moved,
+                });
                 continue;
             }
         }
         out.push((module.path(), text.clone()));
     }
-    out
+    (out, parted)
 }
 
 /// The parts a module is written as when it is beyond `limit` bytes: its
@@ -7170,8 +7255,8 @@ mod tests {
         };
         let limit = 64;
         // At the limit a module is admitted; one byte beyond it is refused.
-        assert_eq!(within_limit(&project(limit, limit)), Ok(()));
-        let refused = within_limit(&project(limit, limit + 1)).expect_err("beyond the limit");
+        assert_eq!(within_limit(&project(limit, limit), &[]), Ok(()));
+        let refused = within_limit(&project(limit, limit + 1), &[]).expect_err("beyond the limit");
         assert_eq!(
             refused,
             UorustError::ModuleTooLarge {
@@ -7189,7 +7274,7 @@ mod tests {
         let mut silent = project(limit, limit);
         silent.insert(LEXLEAN_TOML.to_string(), b"[limits]\n".to_vec());
         assert!(matches!(
-            within_limit(&silent),
+            within_limit(&silent, &[]),
             Err(UorustError::Malformed { .. })
         ));
     }
@@ -7203,7 +7288,7 @@ mod tests {
         let stated = format!("max_file_bytes = {MAX_FILE_BYTES}\n");
         let config = String::from_utf8_lossy(&files[LEXLEAN_TOML]).to_string();
         assert!(config.contains(&stated), "{config}");
-        assert_eq!(within_limit(&files), Ok(()));
+        assert_eq!(within_limit(&files, &[]), Ok(()));
         // The first of the largest, in the order the check reads them.
         let (largest, bytes) = files
             .iter()
@@ -7220,7 +7305,7 @@ mod tests {
                 .into_bytes(),
         );
         assert_eq!(
-            within_limit(&files),
+            within_limit(&files, &[]),
             Err(UorustError::ModuleTooLarge {
                 module: largest,
                 bytes,
@@ -7229,7 +7314,7 @@ mod tests {
         );
     }
 
-    use super::{parts, record, sized, string, Decl, Module};
+    use super::{parts, record, sized, string, Decl, Module, Parted};
 
     /// A module of separate records in the shape of a design facet: a view,
     /// `n` processes, and `n` things that each cite the view and a process.
@@ -7290,18 +7375,18 @@ mod tests {
     fn a_module_of_separate_records_beyond_the_limit_is_written_in_parts() {
         let module = design_like(40);
         let whole = module.render();
-        let nothing = |_: &str| false;
         // Within the limit it is written whole, byte for byte.
         assert_eq!(
-            sized(std::slice::from_ref(&module), whole.len(), &nothing),
-            [(module.path(), whole.clone())]
+            sized(std::slice::from_ref(&module), whole.len()),
+            (vec![(module.path(), whole.clone())], Vec::new())
         );
         // A third of its size holds no more than a third of it.
         let limit = whole.len() / 3;
-        let written = sized(std::slice::from_ref(&module), limit, &nothing);
+        let (written, parted) = sized(std::slice::from_ref(&module), limit);
         assert!(written.len() > 3, "{} parts", written.len());
         let mut ids = BTreeSet::new();
         let mut order = Vec::new();
+        let mut moved = BTreeMap::new();
         for (k, (path, text)) in written.iter().enumerate() {
             // Each part is a module of its own, within the limit, named in turn.
             let name = match k {
@@ -7316,11 +7401,25 @@ mod tests {
                     ids.insert(format!("{name}::{declared}")),
                     "{declared} twice"
                 );
+                if k > 0 {
+                    moved.insert(declared.clone(), name.clone());
+                }
                 order.push(declared);
             }
         }
-        // Every record is written once, in its order.
+        // Every record is written once, in its order, and the records a later
+        // part took are the ones the parting reports moved.
         assert_eq!(order, declared(&whole));
+        assert_eq!(
+            parted,
+            [Parted {
+                name: "Design".into(),
+                path: module.path(),
+                bytes: whole.len(),
+                limit,
+                moved,
+            }]
+        );
         // Every reference names the part its record is in, and some reach
         // back into the first part and some into a later one.
         let cited: Vec<String> = written.iter().flat_map(|(_, t)| cited_ids(t)).collect();
@@ -7333,13 +7432,45 @@ mod tests {
         assert!(cited.iter().any(|id| !id.starts_with("Design::")));
         // The parts are the same on a second run.
         assert_eq!(
-            written,
-            sized(std::slice::from_ref(&module), limit, &nothing)
+            (written, parted),
+            sized(std::slice::from_ref(&module), limit)
         );
     }
 
-    /// What is not a module of separate records, or is cited from outside
-    /// itself, is written whole, and the size check refuses the projection.
+    /// A module of exactly the stated limit is written whole and admitted;
+    /// one byte beyond it, it is written in parts each within the limit.
+    #[test]
+    fn a_module_at_the_limit_is_whole_and_one_byte_beyond_it_is_parted() {
+        let module = design_like(40);
+        let whole = module.render();
+        let checked = |limit: usize, written: &[(String, String)]| {
+            let mut files: BTreeMap<String, Vec<u8>> = written
+                .iter()
+                .map(|(path, text)| (path.clone(), text.clone().into_bytes()))
+                .collect();
+            files.insert(
+                LEXLEAN_TOML.to_string(),
+                format!("[limits]\nmax_file_bytes = {limit}\n").into_bytes(),
+            );
+            within_limit(&files, &[])
+        };
+        let below = sized(std::slice::from_ref(&module), whole.len() + 1);
+        let at = sized(std::slice::from_ref(&module), whole.len());
+        assert_eq!(below, at);
+        assert_eq!(at.0, [(module.path(), whole.clone())]);
+        assert!(at.1.is_empty());
+        assert_eq!(checked(whole.len(), &at.0), Ok(()));
+        let limit = whole.len() - 1;
+        let (beyond, parted) = sized(std::slice::from_ref(&module), limit);
+        assert_eq!(beyond.len(), 2, "{beyond:?}");
+        assert_eq!(parted.len(), 1);
+        assert_eq!(checked(limit, &beyond), Ok(()));
+        let order: Vec<String> = beyond.iter().flat_map(|(_, t)| declared(t)).collect();
+        assert_eq!(order, declared(&whole));
+    }
+
+    /// What is not a module of separate records, or is cited by another
+    /// module, is written whole, and the size check refuses the projection.
     #[test]
     fn a_module_that_cannot_be_parted_is_left_to_the_typed_error() {
         let module = design_like(40);
@@ -7348,20 +7479,16 @@ mod tests {
         let taken = BTreeSet::new();
         assert!(parts(&module, limit, &taken).is_some());
         let unparted = [(module.path(), whole.clone())];
-        // Another file cites one of its records.
-        let elsewhere = |id: &str| id == "Design::";
-        assert_eq!(
-            sized(std::slice::from_ref(&module), limit, &elsewhere),
-            unparted
-        );
-        // Another module does.
+        // Another module cites one of its records.
         let citing = Module {
             name: "Interface".into(),
             decls: vec![Decl::value("journey", "String", string("Design::opmView"))],
             ..design_like(0)
         };
         let both = [module.clone(), citing];
-        assert_eq!(sized(&both, limit, &|_| false)[0], unparted[0]);
+        let (written, parted) = sized(&both, limit);
+        assert_eq!(written[0], unparted[0]);
+        assert!(parted.is_empty());
         // A record with a canonical index, whose order its ID decides.
         let mut indexed = design_like(40);
         indexed.decls[0] = Decl::value("opmView", "T", record("T", &[("index", "0".into())]));
@@ -7392,13 +7519,285 @@ mod tests {
         .into_iter()
         .collect();
         assert_eq!(
-            within_limit(&files),
+            within_limit(&files, &[]),
             Err(UorustError::ModuleTooLarge {
                 module: "src/Design.lex.tex".into(),
                 bytes: whole.len(),
                 limit,
             })
         );
+    }
+
+    /// One indivisible record beyond the limit leaves its module whole, one
+    /// byte beyond the limit, and the projection is the typed error's.
+    #[test]
+    fn a_record_alone_beyond_the_limit_is_the_typed_error() {
+        let mut module = design_like(3);
+        let long = "x".repeat(4096);
+        module.decls[1] = Decl::value("process0", "String", string(&long));
+        let whole = module.render();
+        let record = crate::lex::render_decl(&module.decls[1]).len();
+        let limit = record;
+        assert!(whole.len() > limit);
+        let (written, parted) = sized(std::slice::from_ref(&module), limit);
+        assert_eq!(written, [(module.path(), whole.clone())]);
+        assert!(parted.is_empty());
+        let files: BTreeMap<String, Vec<u8>> = [
+            (
+                LEXLEAN_TOML.to_string(),
+                format!("[limits]\nmax_file_bytes = {limit}\n").into_bytes(),
+            ),
+            (module.path(), whole.clone().into_bytes()),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            within_limit(&files, &[]),
+            Err(UorustError::ModuleTooLarge {
+                module: module.path(),
+                bytes: whole.len(),
+                limit,
+            })
+        );
+    }
+
+    /// A file that still cites a moved record by the ID it had before the
+    /// parting refuses the projection as the whole module would be refused;
+    /// citing a record the first part kept, a moved one by its part, or a
+    /// longer name or another module's, does not.
+    #[test]
+    fn a_stale_citation_of_a_moved_record_is_the_typed_error() {
+        let module = design_like(40);
+        let whole = module.render();
+        let limit = whole.len() / 3;
+        let (written, parted) = sized(std::slice::from_ref(&module), limit);
+        let last = "thing39";
+        let part = &parted[0].moved[last];
+        assert!(!parted[0].moved.contains_key("opmView"));
+        let mut files: BTreeMap<String, Vec<u8>> = written
+            .iter()
+            .map(|(path, text)| (path.clone(), text.clone().into_bytes()))
+            .collect();
+        files.insert(
+            LEXLEAN_TOML.to_string(),
+            format!("[limits]\nmax_file_bytes = {limit}\n").into_bytes(),
+        );
+        files.insert(
+            "model/ids.toml".into(),
+            format!(
+                "record = \"{part}::{last}\"\nkept = \"Design::opmView\"\n\
+                 longer = \"Design::{last}Extra\"\nother = \"MyDesign::{last}\"\n\
+                 dotted = \"X.Design::{last}\"\n"
+            )
+            .into_bytes(),
+        );
+        assert_eq!(within_limit(&files, &parted), Ok(()));
+        for stale in [
+            format!("    Given the record Design::{last}\n"),
+            format!("(Design::{last})"),
+            format!("\"Design::{last}\""),
+        ] {
+            let mut citing = files.clone();
+            citing.insert(
+                "features/suites/s.feature".into(),
+                stale.as_bytes().to_vec(),
+            );
+            assert_eq!(
+                within_limit(&citing, &parted),
+                Err(UorustError::ModuleTooLarge {
+                    module: "src/Design.lex.tex".into(),
+                    bytes: whole.len(),
+                    limit,
+                }),
+                "{stale}"
+            );
+        }
+    }
+
+    /// Every record ID a projection's files cite, each `(module, name)`:
+    /// the strings of its modules, the register's records and the feature
+    /// suites' records, calls and acceptance rows.
+    fn every_citation(files: &BTreeMap<String, Vec<u8>>, module: &str) -> Vec<(String, String)> {
+        let opening = format!("{module}::");
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let mut out = Vec::new();
+        for bytes in files.values() {
+            let text = String::from_utf8_lossy(bytes);
+            for (at, _) in text.match_indices(&opening) {
+                let before = &text[..at];
+                let start = before
+                    .rfind(|c: char| !(word(c) || c == '.'))
+                    .map_or(0, |i| i + 1);
+                let after = &text[at + opening.len()..];
+                let name = &after[..after.find(|c: char| !word(c)).unwrap_or(after.len())];
+                out.push((format!("{}{module}", &before[start..]), name.to_string()));
+            }
+        }
+        out
+    }
+
+    /// The workspace at `root` projected with its modules parted beyond
+    /// `part` bytes.
+    fn parted_at(root: &std::path::Path, name: &str, part: usize) -> BTreeMap<String, Vec<u8>> {
+        let options = super::Options {
+            name: name.into(),
+            last_modified: "2026-11-11T00:00:00Z".into(),
+            advisories: None,
+            mir: None,
+        };
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(1 << 26)
+                .spawn_scoped(scope, || {
+                    let (ws, syntax) = crate::ingest::workspace(root, None).expect("ingests");
+                    let syntax = crate::names::read(root, &ws, syntax).expect("names");
+                    super::project(&ws, &syntax, &options, None, part)
+                })
+                .expect("a thread")
+                .join()
+                .expect("projects")
+        })
+        .expect("a projection")
+    }
+
+    /// The thermostat fixture projected with its modules parted beyond
+    /// `part` bytes.
+    fn thermostat_parted(part: usize) -> BTreeMap<String, Vec<u8>> {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/thermostat");
+        parted_at(&root, "thermostat", part)
+    }
+
+    /// Two public functions whose calls take one record name: the frontier
+    /// refuses the collision by the record's ID, and where a later part took
+    /// the record, by the ID it has in that part.
+    #[test]
+    fn a_refused_collision_names_the_part_its_record_is_in() {
+        let dir = workspace("collision");
+        let mut source = String::from("//! Q.\n");
+        for i in 0..24 {
+            source.push_str(&format!(
+                "\n/// Step {i}.\npub fn step{i}(x: u8) -> u8 {{\n    x\n}}\n"
+            ));
+        }
+        source.push_str(
+            "\n/// One.\npub fn a_b() -> u8 {\n    1\n}\n\n/// Two.\npub fn a__b() -> u8 {\n    2\n}\n\n\
+             #[test]\nfn steps() {\n    assert_eq!(step0(1), 1);\n}\n",
+        );
+        std::fs::write(dir.join("src/lib.rs"), source).expect("a library");
+        let whole = parted_at(&dir, "queue", MAX_FILE_BYTES);
+        // A bound the records before the contested one fit within, and it
+        // does not.
+        let text = String::from_utf8_lossy(&whole["src/Interface.lex.tex"]).to_string();
+        let named = text
+            .find("name: callQueueAB,")
+            .expect("the contested record");
+        let before = text[..named].rfind("definition{").expect("its declaration");
+        let footer = "\\end{semanticmodule}\n\\end{lexlean}\n".len();
+        let parted = parted_at(&dir, "queue", before + footer + 16);
+        let _ = std::fs::remove_dir_all(dir);
+        let refused = |files: &BTreeMap<String, Vec<u8>>| -> String {
+            let frontier = toml_of(files, FRONTIER);
+            let names: Vec<String> = frontier["refusal"]
+                .as_array()
+                .expect("refusals")
+                .iter()
+                .filter(|r| r["reason"].as_str() == Some("name-collision"))
+                .map(|r| r["detail"].as_str().expect("a detail").to_string())
+                .filter(|detail| detail.starts_with("Interface"))
+                .collect();
+            assert_eq!(names.len(), 1, "{names:?}");
+            names[0].clone()
+        };
+        let detail = refused(&whole);
+        assert!(detail.starts_with("Interface::callQueueAB "), "{detail}");
+        let detail = refused(&parted);
+        let id = detail.split(' ').next().expect("an ID");
+        let (module, name) = id.split_once("::").expect("an ID");
+        assert_ne!(module, "Interface", "{detail}");
+        let text = String::from_utf8_lossy(&parted[&format!("src/{module}.lex.tex")]).to_string();
+        assert!(
+            declared(&text).iter().any(|d| d == name),
+            "{id} names no record"
+        );
+    }
+
+    /// The Interface facet, whose records the feature register and suites
+    /// cite, is parted as any module of separate records: at its own size it
+    /// is written whole, byte for byte, and beyond a third of it every part
+    /// is within the bound, every record is written once, and every ID any
+    /// file of the projection cites is a record of the part it names.
+    #[test]
+    fn a_parted_interface_is_cited_by_the_part_of_each_record() {
+        let normal = thermostat_parted(MAX_FILE_BYTES);
+        let iface = "src/Interface.lex.tex";
+        let size = normal[iface].len();
+        let at = thermostat_parted(size);
+        assert_eq!(at[iface], normal[iface]);
+        assert_eq!(at["model/ids.toml"], normal["model/ids.toml"]);
+        assert!(!at.contains_key("src/Interface2.lex.tex"));
+        let part = size / 3;
+        let parted = thermostat_parted(part);
+        assert_eq!(parted, thermostat_parted(part), "the same parts twice");
+        let parts: Vec<(&String, String)> = parted
+            .iter()
+            .filter(|(path, _)| {
+                path.strip_prefix("src/Interface")
+                    .and_then(|rest| rest.strip_suffix(".lex.tex"))
+                    .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()))
+            })
+            .map(|(path, bytes)| (path, String::from_utf8_lossy(bytes).to_string()))
+            .collect();
+        assert!(parts.len() > 3, "{} parts", parts.len());
+        let mut records = BTreeSet::new();
+        let mut order = Vec::new();
+        for (path, text) in &parts {
+            assert!(text.len() <= part, "{path}: {} > {part}", text.len());
+            let name = path.trim_start_matches("src/").trim_end_matches(".lex.tex");
+            for declared in declared(text) {
+                records.insert((name.to_string(), declared.clone()));
+                order.push(declared);
+            }
+        }
+        let mut whole: Vec<String> = declared(&String::from_utf8_lossy(&normal[iface]));
+        assert_eq!(order.len(), whole.len(), "every record once");
+        order.sort();
+        whole.sort();
+        assert_eq!(order, whole);
+        // Each part is an entrypoint of the project.
+        let config = String::from_utf8_lossy(&parted[LEXLEAN_TOML]).to_string();
+        for (path, _) in &parts {
+            assert!(config.contains(&format!("\"{path}\"")), "{path}");
+        }
+        // The register and suites name parts beyond the first.
+        let register = String::from_utf8_lossy(&parted["model/ids.toml"]).to_string();
+        assert!(
+            register.contains("record = \"Interface2::")
+                || register.contains("record = \"Interface3::")
+        );
+        let mut cited = 0;
+        for (path, _) in &parts {
+            let module = path.trim_start_matches("src/").trim_end_matches(".lex.tex");
+            for (named, name) in every_citation(&parted, module) {
+                assert_eq!(named, module);
+                assert!(
+                    records.contains(&(module.to_string(), name.clone())),
+                    "{module}::{name} names no record"
+                );
+                cited += 1;
+            }
+        }
+        // As many citations as the whole projection makes.
+        assert_eq!(cited, every_citation(&normal, "Interface").len());
+        // The register's rows keep their IDs and order.
+        let ids = |files: &BTreeMap<String, Vec<u8>>| -> Vec<String> {
+            String::from_utf8_lossy(&files["model/ids.toml"])
+                .lines()
+                .filter(|l| l.starts_with("id = "))
+                .map(str::to_string)
+                .collect()
+        };
+        assert_eq!(ids(&parted), ids(&normal));
     }
 
     // Name resolution: admission resolves names as the language does.
