@@ -1863,13 +1863,17 @@ pub struct Carry {
 }
 
 /// The refusals of the prior export an export repeats before any build: a
-/// root at the κ the prior refused under the same compiler version, whose
-/// cause names a production root, and not a kernel rejection in a batch.
+/// root at the κ the prior refused under the same compiler version and at
+/// the closure κ (`ids`, [`closure_kappas`]) it was refused at, whose cause
+/// names a production root, and not a kernel rejection in a batch. A row
+/// that records no closure, or another one, is built again: what the root
+/// reaches, or the compiler's full statement, changed since the refusal.
 fn prior_refusals(
     roots: &[Root],
     prior: &Manifest,
     version: &str,
     prefix: &str,
+    ids: &BTreeMap<String, String>,
 ) -> BTreeMap<String, String> {
     if prior.compiler.is_empty() || prior.compiler != version {
         return BTreeMap::new();
@@ -1884,6 +1888,12 @@ fn prior_refusals(
         .filter_map(|(kappa, cause)| {
             by_kappa
                 .get(kappa.as_str())
+                .filter(|d| {
+                    prior
+                        .refused_closures
+                        .get(kappa)
+                        .is_some_and(|c| ids.get(**d) == Some(c))
+                })
                 .filter(|_| cause.contains(&format!("`{prefix}")))
                 // A kernel rejection is carried only when the root was built
                 // alone: in a batch it can be the batch's, not the root's.
@@ -1916,7 +1926,7 @@ pub fn carry(
     let ids = closure_kappas(input, roots, compiler)?;
     let project = project_identity(input, compiler)?;
     let prefix = format!("{}.{BEHAVIOR}.", module_prefix(projection)?);
-    let before = prior_refusals(roots, prior.manifest, &compiler.version(), &prefix);
+    let before = prior_refusals(roots, prior.manifest, &compiler.version(), &prefix, &ids);
     let carried = carried(roots, &ids, prior)?;
     let verified = prior.manifest.project.as_deref() == Some(project.as_str());
     let names: BTreeSet<&str> = carried.iter().map(|c| c.definition.as_str()).collect();
@@ -2554,13 +2564,18 @@ impl Manifest {
             });
         }
         let mut refused = BTreeMap::new();
+        let mut refused_closures = BTreeMap::new();
         for row in doc
             .get("refused")
             .and_then(toml::Value::as_array)
             .into_iter()
             .flatten()
         {
-            refused.insert(text_of(row, "kappa")?, text_of(row, "cause")?);
+            let kappa = text_of(row, "kappa")?;
+            if let Some(closure) = row.get("closure").and_then(toml::Value::as_str) {
+                refused_closures.insert(kappa.clone(), closure.to_string());
+            }
+            refused.insert(kappa, text_of(row, "cause")?);
         }
         Ok(Manifest {
             seconds_per_root: doc
@@ -2569,7 +2584,7 @@ impl Manifest {
                 .and_then(toml::Value::as_integer)
                 .and_then(|n| u64::try_from(n).ok()),
             refused,
-            refused_closures: BTreeMap::new(),
+            refused_closures,
             result: text_of(&doc, "result")?,
             compiler: text_of(&doc, "compiler")?,
             project: doc
@@ -2666,6 +2681,9 @@ impl Manifest {
             out.push_str("\n[[refused]]\n");
             out.push_str(&format!("kappa = \"{kappa}\"\n"));
             out.push_str(&format!("cause = {}\n", toml_quoted(cause)));
+            if let Some(closure) = self.refused_closures.get(kappa) {
+                out.push_str(&format!("closure = \"{closure}\"\n"));
+            }
         }
         out
     }
@@ -3007,9 +3025,19 @@ pub(crate) fn sync(
     }
     // A root a shard built is not refused by another shard's view of it.
     refused.retain(|kappa, _| !kappas.contains(kappa));
+    // The closure each refused root was exported at, so that the next
+    // export repeats the refusal only while the closure is unchanged.
+    let refused_closures: BTreeMap<String, String> = roots
+        .iter()
+        .filter(|r| refused.contains_key(&r.kappa))
+        .filter_map(|r| {
+            let closure = identified.get(&r.package())?.as_str()?;
+            Some((r.kappa.clone(), closure.to_string()))
+        })
+        .collect();
     let manifest = Manifest {
         refused,
-        refused_closures: BTreeMap::new(),
+        refused_closures,
         // The bundles this export published, then those the carried
         // packages were published in.
         result: {
