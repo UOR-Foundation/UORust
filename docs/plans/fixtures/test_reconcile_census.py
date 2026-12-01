@@ -3,7 +3,8 @@ P=pathlib.Path(__file__).with_name('reconcile-census.py')
 s=importlib.util.spec_from_file_location('reconcile',P); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
 A='a'*64; B='b'*64; C='c'*64
 ROWS=[dict(path='core::a',kappa=A,status='translated',embedded=B),dict(path='core::b',kappa=B,status='residue',embedded=C,blocked=['x','y']),dict(path='core::c',kappa=C,status='residue',cause='z')]
-SUMMARY=dict(bodies=3,translated=1,residue=2,module={'ptr':dict(bodies=3,translated=1,residue=2)},embedding=dict(bodies=2,embedded=2,evaluable=1,blocked=1))
+SUMMARY=dict(bodies=3,translated=1,residue=2,module={'ptr':dict(bodies=3,translated=1,residue=2)},embedding=dict(bodies=3,embedded=2,evaluable=1,blocked=1))
+# embedding.bodies is every kappa the rows record, stamped or not (generator: kappas.len()).
 class Measure(unittest.TestCase):
  def test_valid(self):
   r=m.measure(SUMMARY,{'ptr':ROWS});self.assertEqual(r['errors'],[]);self.assertEqual(r['without_embedding_stamp'][0]['kappa'],C);self.assertEqual(r['blocker_incidences'],{'x':1,'y':1})
@@ -40,7 +41,7 @@ class Git(unittest.TestCase):
   self.git('init','-q');self.git('config','user.name','Test');self.git('config','user.email','test@example.invalid')
   for scope in ('core','std'):
    root=self.repo/'crates/uorust'/scope;root.mkdir(parents=True)
-   (root/'frontier.toml').write_text('toolchain="1.97.1"\ninstantiation="u32"\nbodies=3\ntranslated=1\nresidue=2\n[module.ptr]\nbodies=3\ntranslated=1\nresidue=2\n[embedding]\nbodies=2\nembedded=2\nevaluable=1\nblocked=1\n')
+   (root/'frontier.toml').write_text('toolchain="1.97.1"\ninstantiation="u32"\nbodies=3\ntranslated=1\nresidue=2\n[module.ptr]\nbodies=3\ntranslated=1\nresidue=2\n[embedding]\nbodies=3\nembedded=2\nevaluable=1\nblocked=1\n')
    (root/'ptr.toml').write_text(''.join('[[fn]]\n'+''.join(f'{k}={json.dumps(v)}\n' for k,v in row.items()) for row in ROWS))
   self.commit()
  def git(self,*a): return subprocess.check_output(['git','-C',str(self.repo),*a],stderr=subprocess.STDOUT).decode().strip()
