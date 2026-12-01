@@ -42,28 +42,38 @@ fn tool(what: &str, reason: impl std::fmt::Display) -> UorustError {
 
 /// Names `target`, a directory, at `link`. The registry's library roots are
 /// links to source directories, so the files a dump reads are the sources
-/// themselves, never a copy that could differ from them. A host without
-/// Unix symbolic links (`unix` false: callers pass `cfg!(unix)`) refuses
-/// with a typed error instead (UE-29, #85); `project` and `check` need no
-/// links and build everywhere.
-fn link_dir(target: &Path, link: &Path, what: &str, unix: bool) -> Result<(), UorustError> {
-    if !unix {
-        return Err(tool(what, NO_UNIX_LINKS));
+/// themselves, never a copy that could differ from them. Unix makes the link
+/// with `symlink`, Windows with `symlink_dir`, which needs Developer Mode or
+/// an elevated shell (#90). A host that makes no directory links (`links`
+/// false: callers pass `cfg!(any(unix, windows))`) refuses with a typed error
+/// instead (UE-29, #85); `project` and `check` need no links and build
+/// everywhere.
+fn link_dir(target: &Path, link: &Path, what: &str, links: bool) -> Result<(), UorustError> {
+    if !links {
+        return Err(tool(what, NO_DIRECTORY_LINKS));
     }
     #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(target, link).map_err(|e| tool(what, e))
-    }
-    #[cfg(not(unix))]
-    {
+    let linked = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let linked = std::os::windows::fs::symlink_dir(target, link);
+    #[cfg(not(any(unix, windows)))]
+    let linked: std::io::Result<()> = {
         let _ = (target, link);
-        Err(tool(what, NO_UNIX_LINKS))
+        Err(std::io::ErrorKind::Unsupported.into())
+    };
+    match linked {
+        Ok(()) => Ok(()),
+        Err(e) => Err(tool(
+            what,
+            format!("{} -> {}: {e}", link.display(), target.display()),
+        )),
     }
 }
 
-/// The refusal of a registry command on a host without Unix symbolic links.
-const NO_UNIX_LINKS: &str =
-    "embedding a registry crate (crate --library) links its source directories, which needs a Unix host; run it on Linux, macOS or WSL, or omit --library for the census alone";
+/// The refusal of a registry embedding on a host that cannot make a
+/// directory link.
+const NO_DIRECTORY_LINKS: &str =
+    "embedding a registry crate (crate --library) links its source directories, which this host cannot do; on Windows enable Developer Mode or use an elevated shell, or run it on Linux, macOS or WSL, or omit --library for the census alone";
 
 fn run(what: &str, command: &mut Command) -> Result<Vec<u8>, UorustError> {
     let out = command.output().map_err(|e| tool(what, e))?;
@@ -277,26 +287,27 @@ fn dump(dir: &Path, work: &Path, shards: &Path) -> Result<(), UorustError> {
     Ok(())
 }
 
-/// Whether a run may embed (`library`) on a host with (`unix`) or without
-/// Unix symbolic links: the census alone needs none (UE-29).
-fn embedding_supported(library: bool, unix: bool) -> bool {
-    !library || unix
+/// Whether a run may embed (`library`) on a host with (`links`) or without
+/// directory links: the census alone needs none (UE-29).
+fn embedding_supported(library: bool, links: bool) -> bool {
+    !library || links
 }
 
-/// Whether this host has Unix symbolic links: the compiled answer. Only a
-/// test can withhold them, on its own thread, to exercise the refusal on
-/// every host; no caller of the library can.
+/// Whether this host's build makes directory links: the compiled answer,
+/// Unix or Windows. Only a test can withhold them, on its own thread, to
+/// exercise the refusal on every host; no caller of the library can.
+/// Whether Windows grants the link is asked once, by `lift_crate`.
 fn host_links() -> bool {
     #[cfg(test)]
     if LINKS_WITHHELD.with(std::cell::Cell::get) {
         return false;
     }
-    cfg!(unix)
+    cfg!(any(unix, windows))
 }
 
 #[cfg(test)]
 thread_local! {
-    /// Set by a test to run [`lift_crate`] as on a host without Unix links.
+    /// Set by a test to run [`lift_crate`] as on a host without directory links.
     static LINKS_WITHHELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -305,10 +316,12 @@ thread_local! {
 /// is now residue. A module file the crate no longer has is removed.
 ///
 /// Embedding (`library`) links the crate's sources beside the library's,
-/// which needs Unix symbolic links. On a host compiled without them the
-/// embedding is refused before anything is fetched or the register is
-/// touched (UE-29), and the census alone stays supported. The host's
-/// capability is the compiled one; no argument can claim another.
+/// which needs directory links. On a host compiled without them, or a
+/// Windows host that does not grant one (no Developer Mode or elevated
+/// shell), the embedding is refused before anything is fetched or the
+/// register is touched (UE-29), and the census alone stays supported. The
+/// host's capability is the compiled one and, on Windows, one trial link;
+/// no argument can claim another.
 pub fn lift_crate(
     name: &str,
     version: &str,
@@ -319,7 +332,22 @@ pub fn lift_crate(
 ) -> Result<Lifted, UorustError> {
     crate_component(name, version)?;
     if !embedding_supported(library.is_some(), host_links()) {
-        return Err(tool("library", NO_UNIX_LINKS));
+        return Err(tool("library", NO_DIRECTORY_LINKS));
+    }
+    // Windows grants a directory link only under Developer Mode or an
+    // elevated shell: one trial link, before anything is fetched (#90).
+    #[cfg(windows)]
+    if library.is_some() {
+        let trial = std::env::temp_dir().join(format!("uorust-link-trial-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&trial);
+        if let Err(e) = std::fs::create_dir_all(trial.join("dir")) {
+            return Err(tool("library", e));
+        }
+        let granted = std::os::windows::fs::symlink_dir(trial.join("dir"), trial.join("link"));
+        let _ = std::fs::remove_dir_all(&trial);
+        if let Err(e) = granted {
+            return Err(tool("library", format!("{NO_DIRECTORY_LINKS} ({e})")));
+        }
     }
     // Under the temporary directory, named by validated components only.
     let work = std::env::temp_dir().join(format!("uorust-crate-{name}-{version}"));
@@ -457,16 +485,21 @@ fn embed_crate(
             &library.join(krate),
             &root.join(krate),
             "library",
-            cfg!(unix),
+            cfg!(any(unix, windows)),
         )?;
     }
-    link_dir(&dir, &root.join(name), "library", cfg!(unix))?;
+    link_dir(&dir, &root.join(name), "library", cfg!(any(unix, windows)))?;
     // The crates it builds on, beside it by their names, whose enums and
     // structs its bodies make values of.
     let mut builds_on = Vec::new();
     for (lib, source) in dependencies(&dir, &toolchain)? {
         if lib != name && !root.join(&lib).exists() {
-            link_dir(&source, &root.join(&lib), "library", cfg!(unix))?;
+            link_dir(
+                &source,
+                &root.join(&lib),
+                "library",
+                cfg!(any(unix, windows)),
+            )?;
             builds_on.push(lib);
         }
     }
@@ -982,7 +1015,7 @@ fn layouts(
             &library.join(krate),
             &copy.join(krate),
             "layouts",
-            cfg!(unix),
+            cfg!(any(unix, windows)),
         )?;
     }
     let own = copy.join(name);
@@ -1046,7 +1079,7 @@ mod tests {
         std::fs::remove_dir_all(&work).expect("cleaned");
     }
 
-    /// Without Unix links the public embedding refuses before any external
+    /// Without directory links the public embedding refuses before any external
     /// work or change to the register: a seeded register is byte for byte
     /// as it was, and no work directory is made (UE-29). The host's
     /// capability is the argument, so this runs on every host.
@@ -1078,14 +1111,14 @@ mod tests {
         LINKS_WITHHELD.with(|w| w.set(false));
         assert_eq!(
             refused.err(),
-            Some(UorustError::Tool(format!("library: {NO_UNIX_LINKS}")))
+            Some(UorustError::Tool(format!("library: {NO_DIRECTORY_LINKS}")))
         );
         assert_eq!(listing(&register), before, "the register is untouched");
         assert!(!work.exists(), "no work directory, so nothing was fetched");
         std::fs::remove_dir_all(&seed).expect("cleaned");
     }
 
-    /// The boundary itself (UE-29): embedding needs Unix links, the census
+    /// The boundary itself (UE-29): embedding needs directory links, the census
     /// alone never does, and a host with links may embed.
     #[test]
     fn embedding_is_refused_only_without_unix_links_ue_29() {
@@ -1097,16 +1130,16 @@ mod tests {
         );
         assert!(embedding_supported(false, true), "the census with links");
         // The host's own answer is the compiled one unless a test withholds it.
-        assert_eq!(host_links(), cfg!(unix));
+        assert_eq!(host_links(), cfg!(any(unix, windows)));
         LINKS_WITHHELD.with(|w| w.set(true));
         assert!(!host_links(), "a withheld capability");
         LINKS_WITHHELD.with(|w| w.set(false));
     }
 
-    /// On a host compiled without Unix links, the public entry refuses the
-    /// embedding itself, before any fetch, with the register untouched: no
-    /// argument lets a caller claim the capability (UE-29).
-    #[cfg(not(unix))]
+    /// On a host compiled without directory links, the public entry refuses
+    /// the embedding itself, before any fetch, with the register untouched:
+    /// no argument lets a caller claim the capability (UE-29).
+    #[cfg(not(any(unix, windows)))]
     #[test]
     fn the_public_entry_refuses_embedding_without_unix_ue_29() {
         let seed = std::env::temp_dir().join(format!("uorust-public-{}", std::process::id()));
@@ -1120,7 +1153,7 @@ mod tests {
         let refused = lift_crate("publicprobe", "1.0.0", &register, Some(&seed), false, &[]);
         assert_eq!(
             refused.err(),
-            Some(UorustError::Tool(format!("library: {NO_UNIX_LINKS}")))
+            Some(UorustError::Tool(format!("library: {NO_DIRECTORY_LINKS}")))
         );
         assert_eq!(
             std::fs::read(register.join("frontier.toml")).expect("read"),
@@ -1140,10 +1173,11 @@ mod tests {
         for what in ["library", "layouts"] {
             assert_eq!(
                 link_dir(&work.join("src"), &work.join("never"), what, false),
-                Err(UorustError::Tool(format!("{what}: {NO_UNIX_LINKS}")))
+                Err(UorustError::Tool(format!("{what}: {NO_DIRECTORY_LINKS}")))
             );
         }
-        assert!(NO_UNIX_LINKS.contains("Linux, macOS or WSL"));
+        assert!(NO_DIRECTORY_LINKS.contains("Linux, macOS or WSL"));
+        assert!(NO_DIRECTORY_LINKS.contains("Developer Mode"));
         assert!(
             std::fs::symlink_metadata(work.join("never")).is_err(),
             "nothing created"

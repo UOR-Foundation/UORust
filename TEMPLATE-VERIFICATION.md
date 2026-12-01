@@ -766,22 +766,25 @@ Lean and so needs the SDK's tools on PATH; it stays open in GAP-TEST-04. The
 core fixture's bridge project has no theorem part, since both its bodies are
 pending, so `render_parts` of a part with blocks is not in the golden.
 
-## Registry links refuse without Unix symbolic links (UE-29, #85)
+## Registry links need a host that makes directory links (UE-29, #85, #90)
 
 Only embedding a registry crate (`uorust crate --library`, `lift_crate` with a library) links source directories. That is `embed_crate` and its `layouts`. The census without `--library`, `core`, `std`, `project` and `check` use no links.
 
-- `lift_crate` takes the host's capability (`main.rs` passes `cfg!(unix)`).
-- Without it, embedding is refused as a typed `UorustError::Tool` naming Linux, macOS or WSL. The refusal comes right after the crate name and version are validated, so it happens **before** a work directory is made, anything is fetched, or the register is touched.
+- `link_dir` makes the link with `std::os::unix::fs::symlink` on Unix and `std::os::windows::fs::symlink_dir` on Windows (humuhumu33, #90). On any other host it refuses.
+- The public `lift_crate` keeps main's six arguments. Its capability is `host_links()`, the compiled `cfg!(any(unix, windows))`, which only a test build can withhold, through a thread-local on its own thread.
+- On Windows, `lift_crate` also makes one trial directory link under the temporary directory, then removes it. Without Developer Mode or an elevated shell the trial fails.
+- Both refusals are a typed `UorustError::Tool` naming Developer Mode and Linux, macOS or WSL. They come right after the crate name and version are validated, so **before** a work directory is made, anything is fetched, or the register is touched.
 - `link_dir` refuses the same way as a second line of defence.
-- Because the capability is an argument, both refusals are tested on every host, including the Linux `just vv` host.
+- `ingest::path_text` drops the `\\?\` verbatim prefix Windows gives a canonical root, so a projection's spans are workspace-relative on every host (#90's native Windows 11 evidence; not reproduced here).
 
 | Plant | Check | Result with the plant | Restored |
 | --- | --- | --- | --- |
-| The capability check removed (Unix links attempted regardless) | `registry::tests::registry_links_refuse_without_unix_ue_29` | `FAILED` (panicked at the typed-refusal assertion) | passes |
-| The early check in `lift_crate` removed (the refusal deferred to `link_dir`, after the fetch) | `registry::tests::embedding_refuses_without_unix_before_touching_the_register_ue_29` | `FAILED`: `left: Some(Tool("crates.io: curl: (22) … 404"))`. The public operation reached external work before refusing | passes |
-| Unconditional `std::os::unix::fs::symlink` (the #85 report) | `cargo check -p uorust --target x86_64-pc-windows-gnu` | 4 × `E0433 cannot find unix in os` (on `main` `ebfb8d94`) | compiles |
+| The capability check removed (links attempted regardless) | `registry::tests::registry_links_refuse_without_unix_ue_29` | expected `FAILED` (typed-refusal assertion); not rerun on this candidate | expected to pass |
+| The early check in `lift_crate` removed (the refusal deferred to `link_dir`, after the fetch) | `registry::tests::embedding_refuses_without_unix_before_touching_the_register_ue_29` | `FAILED` at `f3a702b9`'s predecessor: the public operation reached external work before refusing; not rerun on this candidate | expected to pass |
+| `path_text` reverted to separator replacement only | `ingest::path_text_tests::a_verbatim_root_holds_the_paths_cargo_reports` | `FAILED` at its first assertion (#90's report) | passes (#90's report) |
+| Unconditional `std::os::unix::fs::symlink` (the #85 report) | `cargo check -p uorust --target x86_64-pc-windows-gnu` | 4 × `E0433 cannot find unix in os` (on `main` `ebfb8d94`) | to be rerun on this candidate |
 
-Native Windows runtime is not established here: the Windows-only branch is compiled, not run.
+Native Windows runtime is not established here: the Windows trial link and `symlink_dir` branch are compiled at most, not run. #90 reports a native Windows 11 build and a `thermostat` projection equal to the committed golden, ignoring line endings.
 
 ## Rejected pushes fail visibly (C3, #66)
 

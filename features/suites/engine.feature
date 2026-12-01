@@ -122,7 +122,7 @@ Feature: engine
     Then every body is a value of the MIR datatype whose kinds are rustc's, a long list nests no deeper than its root, the constructs the evaluator does not define are read from its source, each register row records its embedding and what blocks it, and each sampled case is a theorem that the evaluator returns what rustc's build returned
 
   @UE-29 @build
-  Scenario: On a host without Unix symbolic links, embedding a registry crate (`uorust crate --library`) is refused as a typed tool error naming Linux, macOS or WSL before anything is fetched or its register is touched, and never copies a source directory in place of the link its library root needs, so it never reads files that can differ from the sources; the crate census without `--library`, core, std, project and check use no links and build on such a host
-    Given a seeded register and a host without Unix symbolic links
+  Scenario: Embedding a registry crate (`uorust crate --library`) links its library root's source directories, with symbolic links on Unix and directory symbolic links on Windows, and never copies a source directory in place of a link, so it never reads files that can differ from the sources; on a host that cannot make a directory link (Windows without Developer Mode or an elevated shell, or a host with neither) it is refused as a typed tool error naming Developer Mode and Linux, macOS or WSL before anything is fetched or its register is touched; the crate census without `--library`, core, std, project and check use no links and build on every such host
+    Given a seeded register and a host that makes no directory links
     When the suite exercises UE-29
-    Then the embedding refuses as a typed tool error naming Linux, macOS or WSL before any work, the register is byte for byte as it was, and nothing is copied or created
+    Then the embedding refuses as a typed tool error naming Developer Mode and Linux, macOS or WSL before any work, the register is byte for byte as it was, and nothing is copied or created
