@@ -144,20 +144,39 @@ def template_update(release):
 
 
 def stopped_at(causes):
-    """The MIR register rows (crates/uorust/core, std, crates) whose residue
-    cause starts with one of `causes`."""
+    """Count matching residue rows in observed MIR registers, or None if unmeasured.
+
+    This is a prefix match over the available registers, not a complete
+    workspace census or a proof that fixing a gap will unblock every match.
+    """
+    if not isinstance(causes, list) or not causes or not all(
+        isinstance(c, str) and c.strip() for c in causes
+    ):
+        return None
     rows = 0
+    observed = False
     for register in sorted((ROOT / "crates" / "uorust").glob("*/*.toml")):
         if register.name == "frontier.toml":
             continue
         try:
-            doc = tomllib.loads(register.read_text())
-        except tomllib.TOMLDecodeError:
+            doc = tomllib.loads(register.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, tomllib.TOMLDecodeError):
+            return None
+        if "fn" not in doc:
             continue
-        for row in doc.get("fn", []):
-            cause = row.get("cause", "")
-            rows += row.get("status") == "residue" and any(cause.startswith(c) for c in causes)
-    return rows
+        entries = doc["fn"]
+        if not isinstance(entries, list):
+            return None
+        for row in entries:
+            if not isinstance(row, dict) or row.get("status") not in ("translated", "residue"):
+                return None
+            observed = True
+            if row["status"] == "residue":
+                cause = row.get("cause")
+                if not isinstance(cause, str) or not cause.strip():
+                    return None
+                rows += any(cause.startswith(c) for c in causes)
+    return rows if observed else None
 
 
 def gaps(act, rows):
@@ -165,9 +184,11 @@ def gaps(act, rows):
     for gap in rows:
         repository, number = gap["repository"], gap.get("pull")
         held = stopped_at(gap.get("causes", []))
+        measurement = ("residue unmeasured (no usable cause prefixes or register evidence)"
+                       if held is None else f"{held} observed MIR register rows match cause prefixes")
         pr = pull(repository, number) if number else None
         if pr and pr["merged_at"]:
-            line = f"{gap['id']}: {repository}#{number} merged; {held} register rows stop at it"
+            line = f"{gap['id']}: {repository}#{number} merged; {measurement}"
             print(line)
             if act:
                 issue(f"Upstream gap fixed: {gap['id']}",
@@ -175,7 +196,7 @@ def gaps(act, rows):
                       f"{pr['merge_commit_sha']}, and delete the `{gap['id']}` gap.\n\n{gap['what']}")
             continue
         state = f"{repository}#{number} is {pr['state']}" if pr else "no upstream PR yet"
-        print(f"{gap['id']}: {state}; {held} register rows stop at it")
+        print(f"{gap['id']}: {state}; {measurement}")
         if act:
             issue(f"Upstream gap: {gap['id']}",
                   f"{gap['what']}\n\nPlan: {gap['plan']}\n\nResidue: {gap['residue']}\n\n"
