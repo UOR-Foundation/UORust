@@ -149,6 +149,17 @@ class GapMeasurement(unittest.TestCase):
         self.assertEqual(upstream.stopped_at(["missing", "missing primitive"]), 1)
         self.assertEqual(upstream.stopped_at(["another"]), 0)
 
+    def test_retracted_register_is_not_current_inventory(self):
+        self.write_register("ptr.toml", '[[fn]]\nstatus = "residue"\ncause = "other"\n')
+        self.write_register("retracted.toml", '[[fn]]\nstatus = "residue"\ncause = "missing"\n')
+        self.assertEqual(upstream.stopped_at(["missing"]), 0)
+
+    def test_nested_registry_inventory_is_measured(self):
+        path = self.root / "crates" / "uorust" / "crates" / "example" / "module.toml"
+        path.parent.mkdir(parents=True)
+        path.write_text('[[fn]]\nstatus = "residue"\ncause = "missing"\n', encoding="utf-8")
+        self.assertEqual(upstream.stopped_at(["missing"]), 1)
+
     def test_malformed_register_is_unmeasured(self):
         self.write_register("ptr.toml", '[[fn]]\nstatus = "residue"\ncause = "unrelated"\n')
         self.write_register("broken.toml", '[[fn]\n')
