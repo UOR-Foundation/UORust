@@ -259,3 +259,24 @@ No coercion builds a vtable value. Core's bodies also pass through
 - Solving these ten bodies is not ten new translations: four are already
   translated (see the plan's E2 census). Requalify the core register with
   the same κ, and the native differential, under UE-19 through LANES.md.
+
+## 5. Observed status (one SDK job, `a3e2` at `bdbb88df`)
+
+- `cargo test -q --locked -p uorust --test e2 -- --test-threads=1`: 4 failed,
+  0 passed, 0 ignored. In every test the planted control (`e2ctl`) embedded
+  as 1 of 1 evaluable. The family assertions then failed:
+  - UE-33: 1 of 17 evaluable. Blocked by
+    `aggregate_raw_ptr: a subrange ...` 16 and `... metadata ...` 16.
+  - UE-34: 1 of 7. Blocked by `ptr_mask: an address bit ...` 6.
+  - UE-35: 1 of 14. Blocked by `ptr_offset_from, ...` 13.
+  - UE-36: 1 of 5. Blocked by `vtable_size, vtable_align: ...` 3, plus
+    `intrinsic size_of_val` 1 and `intrinsic align_of_val` 1. The evaluator
+    defines no `size_of_val`/`align_of_val` of an unsized `dyn` pointee,
+    which is part of E2d's change.
+- The CM-02 meta-gate test (`repo-conformance` `bdd`) passed with the four
+  rows. `check-model --write` regenerated CONFORMANCE.md, which is committed.
+- `lexlean verify` of the theorem modules was **not observed**. That job's
+  harness inserted the module out of order, and lexlean refused it
+  (`LLC0101 entrypoints must be unique and sorted`) before elaborating
+  anything. The harness now sorts the entrypoints. The semantic theorems
+  still need one run of the four `lexlean lock && lexlean verify`.

@@ -1091,16 +1091,27 @@ fn family(id: &str, module: &str, cases: Vec<Case>, gaps: &[&str]) {
     )
     .expect("the family's embedding");
     std::fs::write(out.join("src/E2Controls.lex.tex"), theorems(&out, &all)).expect("the theorems");
+    // lexlean refuses entrypoints that are not unique and sorted
+    // (LLC0101), so the theorems' module joins the list in its order.
     let config = std::fs::read_to_string(out.join("lexlean.toml")).expect("the project");
-    std::fs::write(
-        out.join("lexlean.toml"),
-        config.replacen(
-            "entrypoints = [",
-            "entrypoints = [\"src/E2Controls.lex.tex\", ",
-            1,
-        ),
-    )
-    .expect("the project with its theorems");
+    let config: String = config
+        .lines()
+        .map(|line| match line.strip_prefix("entrypoints = [") {
+            Some(rest) => {
+                let mut entries: Vec<String> = rest
+                    .trim_end_matches(']')
+                    .split(", ")
+                    .map(str::to_string)
+                    .collect();
+                entries.push("\"src/E2Controls.lex.tex\"".to_string());
+                entries.sort();
+                entries.dedup();
+                format!("entrypoints = [{}]\n", entries.join(", "))
+            }
+            None => format!("{line}\n"),
+        })
+        .collect();
+    std::fs::write(out.join("lexlean.toml"), config).expect("the project with its theorems");
     assert_eq!(census.bodies, all.len(), "every body is embedded");
     let gapped: Vec<&String> = census
         .blocked
