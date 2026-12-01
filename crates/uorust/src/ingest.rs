@@ -126,7 +126,7 @@ pub(crate) fn workspace(
                 let mut why: Option<String> = None;
                 if let Some(alias) = &dep.rename {
                     why = Some(format!("the manifest renames it to {alias}"));
-                } else if dep.optional {
+                } else if dep.optional && false {
                     why = Some(
                         "it is optional, and which features activate it is not read".to_string(),
                     );
