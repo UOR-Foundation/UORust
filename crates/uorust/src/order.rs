@@ -258,27 +258,38 @@ fn by_tests(less: &str, same: &str) -> Expr {
     ))
 }
 
-/// The lexicographic comparison of these fields, in order.
+/// The lexicographic comparison of these fields, in order. The last field's
+/// comparison is the value itself, not a match that rebuilds each of its
+/// three results: the two are equal, and LexLean 0.4.0's Rust lowering
+/// renders the rebuilding match as its scrutinee while its loop analysis
+/// does not, so a sequence's comparison, whose last field compares the tail
+/// by a call to itself, was refused (LLB6005).
 fn lexicographic(fields: &[(Ty, String, String)]) -> Expr {
     match fields.split_first() {
         None => Expr::Flat(ordering_value("Equal")),
-        Some(((t, l, r), rest)) => Expr::Match {
-            scrutinee: call(t, l, r),
-            arms: vec![
-                Arm {
-                    pattern: format!("{ORDERING}.Less"),
-                    body: Expr::Flat(ordering_value("Less")),
-                },
-                Arm {
-                    pattern: format!("{ORDERING}.Equal"),
-                    body: lexicographic(rest),
-                },
-                Arm {
-                    pattern: format!("{ORDERING}.Greater"),
-                    body: Expr::Flat(ordering_value("Greater")),
-                },
-            ],
-        },
+        Some(((t, l, r), rest)) => {
+            if rest.is_empty() {
+                Expr::Flat(call(t, l, r))
+            } else {
+                Expr::Match {
+                    scrutinee: call(t, l, r),
+                    arms: vec![
+                        Arm {
+                            pattern: format!("{ORDERING}.Less"),
+                            body: Expr::Flat(ordering_value("Less")),
+                        },
+                        Arm {
+                            pattern: format!("{ORDERING}.Equal"),
+                            body: lexicographic(rest),
+                        },
+                        Arm {
+                            pattern: format!("{ORDERING}.Greater"),
+                            body: Expr::Flat(ordering_value("Greater")),
+                        },
+                    ],
+                }
+            }
+        }
     }
 }
 
@@ -639,4 +650,46 @@ fn laws(ty: &Ty, variants: &[String]) -> Vec<Decl> {
             axioms: Vec::new(),
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn field(ty: Ty, at: &str) -> (Ty, String, String) {
+        (ty, format!("l{at}"), format!("r{at}"))
+    }
+
+    #[test]
+    fn the_last_field_compares_by_the_call_itself() {
+        assert_eq!(
+            lexicographic(&[field(Ty::Nat(None), "0")]),
+            Expr::Flat("(compare_Nat l0 r0)".into())
+        );
+        let Expr::Match { scrutinee, arms } =
+            lexicographic(&[field(Ty::Str, "0"), field(Ty::List(Box::new(Ty::Str)), "1")])
+        else {
+            panic!("two fields compare the first by a match");
+        };
+        assert_eq!(scrutinee, "(compare_String l0 r0)");
+        assert_eq!(
+            arms[1].body,
+            Expr::Flat("(compare_ListString l1 r1)".into())
+        );
+        assert_eq!(lexicographic(&[]), Expr::Flat(ordering_value("Equal")));
+    }
+
+    #[test]
+    fn a_sequence_compares_its_tail_by_a_tail_call() {
+        let list = Ty::List(Box::new(Ty::Nat(None)));
+        let Expr::Match { arms, .. } = body(&list, &Types::default()) else {
+            panic!("a sequence compares by its constructors");
+        };
+        let rendered = format!("{arms:?}");
+        assert!(rendered.contains("(compare_ListNat x1 y1)"), "{rendered}");
+        assert!(
+            !rendered.contains("scrutinee: \"(compare_ListNat"),
+            "{rendered}"
+        );
+    }
 }
