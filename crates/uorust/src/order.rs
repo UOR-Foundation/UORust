@@ -692,4 +692,407 @@ mod tests {
             "{rendered}"
         );
     }
+
+    // Semantic controls. The comparisons are run, not only read: `Lex`
+    // below is a test-local interpreter of the terms this module emits
+    // (constructors of `Ordering`, comparison calls, projections, the
+    // natural and string tests, matches on a comparison or a constructor),
+    // and each comparison it runs is checked against Rust's own
+    // `#[derive(PartialOrd, Ord)]` on mirror types. It interprets the
+    // emitted text as LexLean reads it; it is not LexLean's evaluator.
+
+    use std::cmp::Ordering as O;
+
+    /// A value of the interpreter.
+    #[derive(Clone, Debug, PartialEq)]
+    enum V {
+        Nat(u64),
+        Str(String),
+        Bool(bool),
+        Ord(O),
+        /// A constructor and its fields (enums, `Option`, `List`).
+        Ctor(String, Vec<V>),
+        /// A structure's or tuple's fields, by name.
+        Rec(Vec<(String, V)>),
+    }
+
+    /// A term of the emitted text: an atom or a parenthesized list.
+    #[derive(Debug)]
+    enum Term {
+        Atom(String),
+        List(Vec<Term>),
+    }
+
+    fn parse(text: &str) -> Term {
+        let spaced = text.replace('(', " ( ").replace(')', " ) ");
+        let mut tokens = spaced.split_whitespace().peekable();
+        fn one<'a>(tokens: &mut std::iter::Peekable<impl Iterator<Item = &'a str>>) -> Term {
+            match tokens.next().expect("a token") {
+                "(" => {
+                    let mut items = Vec::new();
+                    while tokens.peek() != Some(&")") {
+                        items.push(one(tokens));
+                    }
+                    tokens.next();
+                    Term::List(items)
+                }
+                atom => Term::Atom(atom.to_string()),
+            }
+        }
+        let term = one(&mut tokens);
+        assert!(tokens.next().is_none(), "one term: {text}");
+        term
+    }
+
+    /// The comparisons a run may call, by name, and the types they decide.
+    struct Lex {
+        types: Types,
+        by_name: BTreeMap<String, Ty>,
+    }
+
+    impl Lex {
+        fn new(types: Types, tys: &[Ty]) -> Self {
+            let by_name = tys.iter().map(|t| (name(t), normal(t))).collect();
+            Self { types, by_name }
+        }
+
+        fn compare(&self, ty: &Ty, left: V, right: V) -> O {
+            let env = BTreeMap::from([("left".to_string(), left), ("right".to_string(), right)]);
+            match self.run(&body(&normal(ty), &self.types), &env) {
+                V::Ord(o) => o,
+                other => panic!("a comparison is an Ordering: {other:?}"),
+            }
+        }
+
+        fn run(&self, expr: &Expr, env: &BTreeMap<String, V>) -> V {
+            match expr {
+                Expr::Flat(text) => self.term(&parse(text), env),
+                Expr::Match { scrutinee, arms } => {
+                    let value = self.term(&parse(scrutinee), env);
+                    for arm in arms {
+                        let mut words = arm.pattern.split_whitespace();
+                        let head = words.next().expect("a pattern head");
+                        let binders: Vec<&str> = words.collect();
+                        let fields = match &value {
+                            V::Ord(o) if head == format!("{ORDERING}.{o:?}") => Vec::new(),
+                            V::Ctor(c, fs) if c == head => fs.clone(),
+                            _ => continue,
+                        };
+                        assert_eq!(binders.len(), fields.len(), "{}", arm.pattern);
+                        let mut inner = env.clone();
+                        for (b, f) in binders.iter().zip(fields) {
+                            inner.insert(b.to_string(), f);
+                        }
+                        return self.run(&arm.body, &inner);
+                    }
+                    panic!("no arm of {scrutinee} matches {value:?}")
+                }
+                other => panic!("a comparison emits no {other:?}"),
+            }
+        }
+
+        fn term(&self, term: &Term, env: &BTreeMap<String, V>) -> V {
+            let items = match term {
+                Term::Atom(a) => return env.get(a).cloned().unwrap_or_else(|| panic!("{a}")),
+                Term::List(items) => items,
+            };
+            let atom = |i: usize| match items.get(i) {
+                Some(Term::Atom(a)) => a.as_str(),
+                _ => "",
+            };
+            let nat = |t: &Term| match self.term(t, env) {
+                V::Nat(n) => n,
+                other => panic!("a natural: {other:?}"),
+            };
+            let text = |t: &Term| match self.term(t, env) {
+                V::Str(s) => s,
+                other => panic!("a string: {other:?}"),
+            };
+            let truth = |t: &Term| match self.term(t, env) {
+                V::Bool(b) => b,
+                other => panic!("a Boolean: {other:?}"),
+            };
+            match (atom(0), atom(1), items.len()) {
+                ("ctor", c, 2) => {
+                    let v = c
+                        .strip_prefix(&format!("{ORDERING}."))
+                        .expect("an Ordering");
+                    V::Ord(match v {
+                        "Less" => O::Less,
+                        "Equal" => O::Equal,
+                        "Greater" => O::Greater,
+                        other => panic!("{other}"),
+                    })
+                }
+                ("project", _, 3) => match self.term(&items[1], env) {
+                    V::Rec(fields) => fields
+                        .into_iter()
+                        .find(|(f, _)| f == atom(2))
+                        .map(|(_, v)| v)
+                        .expect("the field"),
+                    other => panic!("a record: {other:?}"),
+                },
+                ("if", _, 6) => {
+                    if truth(&items[1]) {
+                        self.term(&items[3], env)
+                    } else {
+                        self.term(&items[5], env)
+                    }
+                }
+                (_, "<?", 3) => V::Bool(nat(&items[0]) < nat(&items[2])),
+                (_, "=?", 3) => V::Bool(nat(&items[0]) == nat(&items[2])),
+                ("prim", "less_than", 6) => V::Bool(text(&items[2]) < text(&items[3])),
+                ("prim", "equal", 6) => V::Bool(text(&items[2]) == text(&items[3])),
+                (f, _, 3) if f.starts_with("compare_") => {
+                    let ty = self.by_name.get(f).unwrap_or_else(|| panic!("{f}")).clone();
+                    let (l, r) = (self.term(&items[1], env), self.term(&items[2], env));
+                    V::Ord(self.compare(&ty, l, r))
+                }
+                _ => panic!("a comparison emits no {term:?}"),
+            }
+        }
+    }
+
+    /// Every way the field comparisons a lexicographic comparison makes can
+    /// come out, each decided as a call the environment answers.
+    fn outcomes(n: usize) -> Vec<Vec<O>> {
+        (0..n).fold(vec![Vec::new()], |acc, _| {
+            acc.into_iter()
+                .flat_map(|v| {
+                    [O::Less, O::Equal, O::Greater].map(|o| {
+                        let mut w = v.clone();
+                        w.push(o);
+                        w
+                    })
+                })
+                .collect()
+        })
+    }
+
+    /// The fields `f0 .. fn`, of a type compared by `compare_Field`, and a
+    /// run in which the comparison of field `i` is `os[i]`.
+    fn run_fields(os: &[O]) -> O {
+        let field = Ty::Named("Field".into());
+        let fields: Vec<(Ty, String, String)> = (0..os.len())
+            .map(|i| (field.clone(), format!("l{i}"), format!("r{i}")))
+            .collect();
+        // compare_Field over `Field` values `Nat(0)` and `Nat(k)` is the
+        // order of 1 against k: Less, Equal, Greater for k = 2, 1, 0.
+        let mut types = Types::default();
+        types
+            .structs
+            .insert("Field".into(), vec![("v".into(), Ty::Nat(None))]);
+        let lex = Lex::new(types, &[field, Ty::Nat(None)]);
+        let mut env = BTreeMap::new();
+        for (i, o) in os.iter().enumerate() {
+            let k = match o {
+                O::Less => 2,
+                O::Equal => 1,
+                O::Greater => 0,
+            };
+            let rec = |n| V::Rec(vec![("v".into(), V::Nat(n))]);
+            env.insert(format!("l{i}"), rec(1));
+            env.insert(format!("r{i}"), rec(k));
+        }
+        match lex.run(&lexicographic(&fields), &env) {
+            V::Ord(o) => o,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn no_fields_compare_equal() {
+        assert_eq!(run_fields(&[]), O::Equal);
+        // A struct of no fields, and a unit variant against itself.
+        let mut types = Types::default();
+        types.structs.insert("Empty".into(), Vec::new());
+        types.datas.insert(
+            "Shape".into(),
+            vec![
+                ("Dot".into(), Vec::new()),
+                ("Seg".into(), vec![(None, Ty::Nat(None))]),
+            ],
+        );
+        let empty = Ty::Named("Empty".into());
+        let shape = Ty::Named("Shape".into());
+        let lex = Lex::new(types, &[empty.clone(), shape.clone(), Ty::Nat(None)]);
+        assert_eq!(
+            lex.compare(&empty, V::Rec(Vec::new()), V::Rec(Vec::new())),
+            O::Equal
+        );
+        let dot = || V::Ctor("Shape.Dot".into(), Vec::new());
+        let seg = |n| V::Ctor("Shape.Seg".into(), vec![V::Nat(n)]);
+        assert_eq!(lex.compare(&shape, dot(), dot()), O::Equal);
+        assert_eq!(lex.compare(&shape, dot(), seg(0)), O::Less);
+        assert_eq!(lex.compare(&shape, seg(0), dot()), O::Greater);
+    }
+
+    #[test]
+    fn the_last_field_decides_each_of_the_three_outcomes() {
+        for n in 1..=3 {
+            let mut os = vec![O::Equal; n - 1];
+            for last in [O::Less, O::Equal, O::Greater] {
+                os.push(last);
+                assert_eq!(run_fields(&os), last, "{os:?}");
+                os.pop();
+            }
+        }
+    }
+
+    #[test]
+    fn a_decisive_earlier_field_wins_over_every_later_one() {
+        for n in 0..=4 {
+            for os in outcomes(n) {
+                let want = os
+                    .iter()
+                    .copied()
+                    .find(|o| *o != O::Equal)
+                    .unwrap_or(O::Equal);
+                assert_eq!(run_fields(&os), want, "{os:?}");
+            }
+        }
+    }
+
+    /// Mirrors of the types below, under Rust's own derived order.
+    #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+    struct Inner {
+        x: u64,
+        y: u64,
+    }
+
+    #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+    struct Outer {
+        name: String,
+        inner: Inner,
+        tail: Option<u64>,
+    }
+
+    #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+    enum Tree {
+        Leaf(u64),
+        Node(Vec<Tree>, u64),
+    }
+
+    fn inner_v(i: &Inner) -> V {
+        V::Rec(vec![("x".into(), V::Nat(i.x)), ("y".into(), V::Nat(i.y))])
+    }
+
+    fn option_v(o: Option<u64>) -> V {
+        match o {
+            None => V::Ctor("Option.none".into(), Vec::new()),
+            Some(n) => V::Ctor("Option.some".into(), vec![V::Nat(n)]),
+        }
+    }
+
+    fn outer_v(o: &Outer) -> V {
+        V::Rec(vec![
+            ("name".into(), V::Str(o.name.clone())),
+            ("inner".into(), inner_v(&o.inner)),
+            ("tail".into(), option_v(o.tail)),
+        ])
+    }
+
+    fn tree_v(t: &Tree) -> V {
+        match t {
+            Tree::Leaf(n) => V::Ctor("Tree.Leaf".into(), vec![V::Nat(*n)]),
+            Tree::Node(ts, n) => V::Ctor(
+                "Tree.Node".into(),
+                vec![
+                    ts.iter()
+                        .rev()
+                        .fold(V::Ctor("List.nil".into(), Vec::new()), |acc, t| {
+                            V::Ctor("List.cons".into(), vec![tree_v(t), acc])
+                        }),
+                    V::Nat(*n),
+                ],
+            ),
+        }
+    }
+
+    #[test]
+    fn a_derived_order_through_derived_orders_is_rusts() {
+        let inner = Ty::Named("Inner".into());
+        let outer = Ty::Named("Outer".into());
+        let tree = Ty::Named("Tree".into());
+        let trees = Ty::List(Box::new(tree.clone()));
+        let mut types = Types::default();
+        types.structs.insert(
+            "Inner".into(),
+            vec![("x".into(), Ty::Nat(None)), ("y".into(), Ty::Nat(None))],
+        );
+        types.structs.insert(
+            "Outer".into(),
+            vec![
+                ("name".into(), Ty::Str),
+                ("inner".into(), inner.clone()),
+                ("tail".into(), Ty::Option(Box::new(Ty::Nat(None)))),
+            ],
+        );
+        types.datas.insert(
+            "Tree".into(),
+            vec![
+                ("Leaf".into(), vec![(None, Ty::Nat(None))]),
+                (
+                    "Node".into(),
+                    vec![(None, trees.clone()), (None, Ty::Nat(None))],
+                ),
+            ],
+        );
+        let lex = Lex::new(
+            types,
+            &[
+                inner,
+                outer.clone(),
+                tree.clone(),
+                trees,
+                Ty::Nat(None),
+                Ty::Str,
+                Ty::Option(Box::new(Ty::Nat(None))),
+            ],
+        );
+        let inners: Vec<Inner> = (0..2)
+            .flat_map(|x| (0..2).map(move |y| Inner { x, y }))
+            .collect();
+        let outers: Vec<Outer> = ["a", "b"]
+            .iter()
+            .flat_map(|n| {
+                inners.iter().flat_map(move |i| {
+                    [None, Some(0), Some(1)].map(|tail| Outer {
+                        name: n.to_string(),
+                        inner: i.clone(),
+                        tail,
+                    })
+                })
+            })
+            .collect();
+        for a in &outers {
+            for b in &outers {
+                assert_eq!(
+                    lex.compare(&outer, outer_v(a), outer_v(b)),
+                    a.cmp(b),
+                    "{:?} {:?}",
+                    outer_v(a),
+                    outer_v(b)
+                );
+            }
+        }
+        let leaf = Tree::Leaf;
+        let trees_list = [
+            leaf(0),
+            leaf(1),
+            Tree::Node(Vec::new(), 0),
+            Tree::Node(Vec::new(), 1),
+            Tree::Node(vec![leaf(0)], 0),
+            Tree::Node(vec![leaf(0)], 1),
+            Tree::Node(vec![leaf(1)], 0),
+            Tree::Node(vec![leaf(0), leaf(1)], 0),
+            Tree::Node(vec![Tree::Node(vec![leaf(0)], 0)], 0),
+            Tree::Node(vec![Tree::Node(vec![leaf(0)], 1)], 0),
+        ];
+        for a in &trees_list {
+            for b in &trees_list {
+                assert_eq!(lex.compare(&tree, tree_v(a), tree_v(b)), a.cmp(b));
+            }
+        }
+    }
 }
