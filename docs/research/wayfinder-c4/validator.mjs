@@ -1,6 +1,20 @@
 // Research-only pure model. No network, credentials or Git writes.
 // Synthetic trusted observations are assumptions, NOT authenticated evidence.
 // Run with node validator.mjs. No production integration or approval implied.
+import {fileURLToPath} from 'node:url';
+// Immutable generate-route output allowlist: exact file paths, never roots or patterns. Pinned from UORust main
+// ebfb8d94ffa3aff4d3ec25e93ca99a9d7570020c: the producer contract is .github/workflows/generate.yml (blob 6b9534a4)
+// WRITTEN="CONFORMANCE.md README.md app model brand crates xtask frontier.toml lift-verdicts.toml"; narrowed to the
+// files that scripts/ci/merge-main.sh (blob 581c62db) lists as written WHOLE by a `just generate` writer, each a
+// regular 100644 blob at that commit. Deliberately excluded (narrower than the contract): app/lexlean.lock and every
+// other lock (template.lock, prismpm.lock, brand/*.lock), the thermostat-prism/ directory entry, README.md, brand/,
+// model/, xtask/, rustfmt-touched sources, partially rewritten facets, and all of .github/. Policy may narrow, never expand.
+const GENERATE_OUTPUTS=Object.freeze(["frontier.toml","lift-verdicts.toml","CONFORMANCE.md",
+ "crates/uorust/tests/fixtures/mir-path/lift-verdicts.toml","app/src/Architecture.lex.tex","app/src/Design.lex.tex",
+ "app/src/Features.lex.tex","app/src/Security.lex.tex","app/src/Quality.lex.tex","app/src/Release.lex.tex",
+ "app/src/Cadence.lex.tex","app/src/Brand.lex.tex","app/src/Users.lex.tex","app/src/Foundation/Experience/V1/Model.lex.tex"]);
+// Finite hard ceilings (maxAge in seconds). Adapters: artifact_bytes MAX_FILES/MAX_TOTAL, tree_evidence MAX_CHANGES/MAX_TOTAL.
+const CEILINGS=Object.freeze({maxAge:86400,maxFiles:100,maxBytes:16*1024*1024});
 function decide(p,o,m,d,prior) {
  const no=reason=>({state:"REFUSED",reason,write:false});
  const h=(v,n)=>typeof v==="string"&&v.length===n&&/^[0-9a-f]+$/.test(v);
@@ -8,7 +22,7 @@ function decide(p,o,m,d,prior) {
  const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join("|")===k.slice().sort().join("|");
  const path=v=>typeof v==="string"&&v.length<=240&&/^[A-Za-z0-9_.\/-]+$/.test(v)&&v.split("/").every(x=>x&&x!=="."&&x!==".."&&x.toLowerCase()!==".git");
  const b=["repo","workflow","revision","event","ref","base","run","attempt","sdk","brand","artifact","artifactDigest","outputDigest","issued"];
- if(!exact(p,["id","repo","workflow","revision","sdk","maxAge","maxFiles","maxBytes","paths"])||typeof p.id!=="string"||! /^[A-Za-z0-9_.-]{1,128}$/.test(p.id)||![p.repo,p.workflow,p.maxAge,p.maxFiles,p.maxBytes].every(pos)||!h(p.revision,40)||!h(p.sdk,64)||!Array.isArray(p.paths)||!p.paths.length||!p.paths.every(path)||new Set(p.paths).size!==p.paths.length)return no("policy");
+ if(!exact(p,["id","repo","workflow","revision","sdk","maxAge","maxFiles","maxBytes","paths"])||typeof p.id!=="string"||! /^[A-Za-z0-9_.-]{1,128}$/.test(p.id)||![p.repo,p.workflow,p.maxAge,p.maxFiles,p.maxBytes].every(pos)||!h(p.revision,40)||!h(p.sdk,64)||!Array.isArray(p.paths)||!p.paths.length||!p.paths.every(path)||new Set(p.paths).size!==p.paths.length||!p.paths.every(x=>GENERATE_OUTPUTS.includes(x))||p.maxAge>CEILINGS.maxAge||p.maxFiles>CEILINGS.maxFiles||p.maxBytes>CEILINGS.maxBytes)return no("policy");
  if(!o||!exact(m,[...b,"files"])||!Array.isArray(d)||!Array.isArray(prior))return no("shape");
  if(b.some(k=>o[k]!==m[k]))return no("binding");
  if(![o.repo,o.workflow,o.run,o.attempt,o.artifact,o.issued,o.now].every(pos)||![o.revision,o.base,o.brand,o.main].every(v=>h(v,40))||![o.sdk,o.artifactDigest,o.outputDigest].every(v=>h(v,64)))return no("identity");
@@ -80,7 +94,25 @@ function tests(){
  const stale={...o,main:C};const forged={...row,path:"../../.git/config",oldMode:"120000",bytes:-1};
  test("malformed stale manifest",run(stale,[forged]),"REFUSED");
  test("stale omitted row",run(stale,[row],manifest(stale,[])),"REFUSED");
+ // --- A3 controls (added) ---
+ const pol=(patch,rows=[row],obs=o)=>decide({...p,...patch},obs,manifest(obs,rows),rows,[]);
+ const old={...o,issued:1,now:1e15};
+ test("policy maxAge MAX_SAFE_INTEGER with ancient evidence",pol({maxAge:Number.MAX_SAFE_INTEGER},[row],old),"REFUSED");
+ test("policy maxAge above ceiling",pol({maxAge:CEILINGS.maxAge+1}),"REFUSED");
+ test("policy maxFiles above ceiling",pol({maxFiles:CEILINGS.maxFiles+1}),"REFUSED");
+ test("policy maxBytes above ceiling",pol({maxBytes:CEILINGS.maxBytes+1}),"REFUSED");
+ test("policy at hard ceilings",pol({maxAge:CEILINGS.maxAge,maxFiles:CEILINGS.maxFiles,maxBytes:CEILINGS.maxBytes}),"CANDIDATE_PLAN");
+ test("policy equal to full allowlist",pol({paths:[...GENERATE_OUTPUTS]}),"CANDIDATE_PLAN");
+ const at=x=>({...row,path:x});
+ for(const x of [".github/workflows/core.yml",".github/workflows/generate.yml","template.lock","prismpm.lock","app/lexlean.lock","brand/foundation.lock","Cargo.lock","README.md","crates/uorust/src/lib.rs","xtask/src/main.rs","app/src/System.lex.tex","crates/uorust/tests/fixtures/thermostat-prism/frontier.toml","model/routes.toml"])
+  test("substitution outside allowlist "+x,pol({paths:[x]},[at(x)]),"REFUSED");
+ for(const x of ["Frontier.toml","FRONTIER.TOML","conformance.md","./frontier.toml","frontier.toml/","//frontier.toml","app//src/Brand.lex.tex","app\\src\\Brand.lex.tex","frontier.toml\\","frontier.t\u043eml","frontier.toml\u200b","\uff46rontier.toml","frontier.toml ","crates/uorust/tests/fixtures/mir-path/../../../../../frontier.toml"]){
+  test("alias policy "+JSON.stringify(x),pol({paths:[x]},[at(x)]),"REFUSED");
+  test("alias row "+JSON.stringify(x),run(o,[at(x)]),"REFUSED");
+ }
+ let frozen=false;try{GENERATE_OUTPUTS.push(".github/workflows/core.yml")}catch(_){frozen=true}
+ test("allowlist is immutable",frozen&&!GENERATE_OUTPUTS.includes(".github/workflows/core.yml")?{state:"REFUSED",write:false}:{state:"MUTATED",write:false},"REFUSED");
  return checks;
 }
-const passed=tests(); console.log(`${passed.length} synthetic tests passed`); for(const name of passed) console.log('PASS '+name);
-export {decide,reconcile,tests};
+if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){const passed=tests(); console.log(`${passed.length} synthetic tests passed`); for(const name of passed) console.log('PASS '+name);}
+export {decide,reconcile,tests,GENERATE_OUTPUTS,CEILINGS};
