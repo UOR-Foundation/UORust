@@ -1,10 +1,13 @@
 // Research-only metadata screening. Inputs MUST originate in independently authenticated provider readbacks; this module does not authenticate transport or fetch bytes. First attempt only. No writes, token or publication authority.
 function inspectProvider(p,o){
+ try {
  const fail=reason=>({state:"REFUSED",reason,write:false});
  const oid=v=>typeof v==="string"&&/^[0-9a-f]{40}$/.test(v);
  const id=v=>Number.isSafeInteger(v)&&v>0;
  const sha=v=>typeof v==="string"&&/^sha256:[0-9a-f]{64}$/.test(v);
- const time=v=>typeof v==="string"&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v)?Date.parse(v):NaN;
+ const time=v=>{if(typeof v!=="string"||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v))return NaN;const t=Date.parse(v);return Number.isFinite(t)&&new Date(t).toISOString()===v.replace("Z",".000Z")?t:NaN};
+ const uniqueStrings=v=>Array.isArray(v)&&v.length>0&&v.every(x=>typeof x==="string"&&x.length>0&&x.length<=240)&&new Set(v).size===v.length;
+ if(!p||typeof p!=="object"||Array.isArray(p)||Object.keys(p).sort().join("|")!=="artifact|events|job|maxAgeMs|maxBytes|path|repo|steps|workflow|workflowBlob"||!uniqueStrings(p.events)||!p.events.every(x=>["schedule","push","workflow_dispatch"].includes(x))||!uniqueStrings(p.steps)||typeof p.path!=="string"||!/^\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/.test(p.path)||typeof p.job!=="string"||!p.job||typeof p.artifact!=="string"||!p.artifact)return fail("invalid policy");
  if(!p||!o||!id(p.repo)||!id(p.workflow)||!oid(p.workflowBlob)||!id(p.maxBytes)||!id(p.maxAgeMs)||!oid(o.currentMain)||!id(o.requestedRun)||!Number.isSafeInteger(o.now))return fail("invalid trusted inputs");
  const {run:r,attempt:a,jobs:j,artifacts:ar,tree:t}=o;
  if(!r||!a||!j||!ar||!t||r.id!==o.requestedRun||a.id!==r.id)return fail("missing run binding");
@@ -29,6 +32,7 @@ function inspectProvider(p,o){
  const started=time(job.started_at),ended=time(job.completed_at),created=time(x.created_at),updated=time(x.updated_at),expires=time(x.expires_at);
  if(![started,ended,created,updated,expires].every(Number.isFinite)||started>created||created>updated||updated>ended||ended>o.now||expires<=o.now||o.now-created>p.maxAgeMs)return fail("artifact freshness");
  return {state:"METADATA_ELIGIBLE_BYTES_UNVERIFIED",write:false,repo:p.repo,run:r.id,attempt:1,job:job.id,base:r.head_sha,artifact:x.id,artifactDigest:x.digest,size:x.size_in_bytes};
+ } catch (_) {return {state:"REFUSED",reason:"malformed provider evidence",write:false};}
 }
 function fixture(){
  const base="a".repeat(40),blob="b".repeat(40),repo=1,workflow=2,run=3;
@@ -71,6 +75,11 @@ function selftest(){
  test("post-job update",x=>x.artifacts.artifacts[0].updated_at="2026-01-01T00:06:00Z");
  test("expired by clock",x=>x.now=Date.parse("2026-01-03T00:00:00Z"));
  test("invalid date",x=>x.artifacts.artifacts[0].expires_at="invalid");
+ for(const patch of [{events:"schedule,push"},{steps:"generate"},{steps:[]},{steps:["generate","generate"]},{events:["pull_request_target"]},{maxAgeMs:undefined},{maxBytes:0},{extra:true}]){
+  const got=inspectProvider({...p,...patch},o);if(got.state!=="REFUSED"||got.write!==false)throw Error("bad policy "+JSON.stringify(patch));n++;
+ }
+ test("malformed job",x=>x.jobs.jobs[0]=null);
+ test("impossible date",x=>x.artifacts.artifacts[0].expires_at="2026-02-30T00:04:00Z");
  return n;
 }
 console.log(`${selftest()} synthetic metadata controls passed`);
