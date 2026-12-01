@@ -1,0 +1,188 @@
+diff --git a/frontier.toml b/frontier.toml
+index a41ae9d53..caa31118d 100644
+--- a/frontier.toml
++++ b/frontier.toml
+@@ -5,7 +5,7 @@
+ # stops the functions it counts (the detail their rows state, under its
+ # cause), the one that stops the most first: the work queue.
+ 
+-# Honesty report: 351 of 1537 functions of product code are lifted; 901
++# Honesty report: 351 of 1538 functions of product code are lifted; 902
+ # are residue, 95 foreign and 190 effect rows.
+ # Residue by cause:
+ #   arithmetic: 1
+@@ -218,7 +218,7 @@
+ #     59 a loop nested in a loop, whose helpers would call each other
+ #   mir::TerminatorKind::SwitchInt: 1
+ #     1 a loop whose header does not exit on an order of naturals, so no measure is derived
+-#   mir::Ty: 354
++#   mir::Ty: 355
+ #     1 A0
+ #     1 K
+ #     2 audit::Scan<'_>
+@@ -279,7 +279,7 @@
+ #     1 std::iter::Enumerate<std::slice::Iter<'_, project::Component>>
+ #     2 std::iter::Enumerate<std::slice::Iter<'_, std::vec::Vec<char>>>
+ #     1 std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:5746:17: 5746:20}>
+-#     1 std::iter::Filter<std::slice::Iter<'_, facts::FnFact>, {closure@crates/uorust/src/ingest.rs:746:32: 746:35}>
++#     1 std::iter::Filter<std::slice::Iter<'_, facts::FnFact>, {closure@crates/uorust/src/ingest.rs:757:32: 757:35}>
+ #     1 std::iter::FlatMap<std::collections::btree_set::Iter<'_, std::string::String>, std::vec::Vec<lift::Ty>, {closure@crates/uorust/src/lift.rs:1099:54: 1099:57}>
+ #     1 std::iter::Map<std::collections::btree_set::Iter<'_, std::string::String>, {closure@crates/uorust/src/order.rs:182:37: 182:40}>
+ #     1 std::iter::Map<std::slice::Iter<'_, &str>, {closure@crates/uorust/src/order.rs:121:18: 121:21}>
+@@ -302,7 +302,7 @@
+ #     1 std::ops::RangeInclusive<u32>
+ #     7 std::ops::RangeTo<usize>
+ #     1 std::option::IntoIter<&std::vec::Vec<std::string::String>>
+-#     16 std::path::Path
++#     17 std::path::Path
+ #     1 std::process::Command
+ #     3 std::slice::Iter<'_, &ast::RustExpr>
+ #     1 std::slice::Iter<'_, (&ast::Pat, lift::Body<'_>)>
+@@ -489,9 +489,9 @@
+ spec = "uorust/register/1"
+ 
+ [lift]
+-functions = 1537
++functions = 1538
+ lifted = 351
+-residue = 901
++residue = 902
+ foreign = 95
+ effect = 190
+ 
+@@ -531,14 +531,14 @@ cause = "mir::Ty"
+ functions = 17
+ 
+ [[construct]]
+-construct = "mir::Ty: std::str::Chars<'_>"
++construct = "mir::Ty: std::path::Path"
+ cause = "mir::Ty"
+ functions = 17
+ 
+ [[construct]]
+-construct = "mir::Ty: std::path::Path"
++construct = "mir::Ty: std::str::Chars<'_>"
+ cause = "mir::Ty"
+-functions = 16
++functions = 17
+ 
+ [[construct]]
+ construct = "mir::Ty: std::str::Lines<'_>"
+@@ -2526,7 +2526,7 @@ cause = "mir::Ty"
+ functions = 1
+ 
+ [[construct]]
+-construct = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::FnFact>, {closure@crates/uorust/src/ingest.rs:746:32: 746:35}>"
++construct = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::FnFact>, {closure@crates/uorust/src/ingest.rs:757:32: 757:35}>"
+ cause = "mir::Ty"
+ functions = 1
+ 
+@@ -4406,7 +4406,7 @@ detail = "mir::Ty: std::str::Lines<'_>"
+ kappa = "6072d5388d15bdfe7731c0f67ccd15e3b85549a2fa5b322d468e661f1ccde49a"
+ function = "uorust::ingest::name_apart"
+ reason = "mir"
+-detail = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::FnFact>, {closure@crates/uorust/src/ingest.rs:746:32: 746:35}>"
++detail = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::FnFact>, {closure@crates/uorust/src/ingest.rs:757:32: 757:35}>"
+ 
+ [[residue]]
+ kappa = "ce922a3406bf8e32fffe5b1efda9b502eb735df561acd551d7f67ad93a2bc232"
+@@ -4420,6 +4420,12 @@ function = "uorust::ingest::parent"
+ reason = "mir"
+ detail = "mir::Ty: std::path::Path"
+ 
++[[residue]]
++kappa = "b04c5dd74fd6fadeed21ed5803d13ab05893b02c8177e993014dc964f0183895"
++function = "uorust::ingest::path_text"
++reason = "mir"
++detail = "mir::Ty: std::path::Path"
++
+ [[residue]]
+ kappa = "130bbc22e984648090be1f3b4dbc11c6b631ba439f40e3510b310b33135e8182"
+ function = "uorust::ingest::read_text"
+@@ -8051,7 +8057,7 @@ reason = "mir"
+ detail = "mir::AggregateKind::Closure: registry::crate_component::{closure#0}: mir::TerminatorKind::Call: std::char::methods::<impl char>::is_ascii_alphabetic"
+ 
+ [[residue]]
+-kappa = "833b4a5f4cf16cdd926efd86050fbef7f10c417eb9252901eb1180078514a1cd"
++kappa = "f6e6a82416ce29a997d9d39a6957d1729ba801cd33456a2288c951a6660f8718"
+ function = "uorust::registry::link_dir"
+ reason = "mir"
+ detail = "mir::Ty: std::path::Path"
+@@ -9237,7 +9243,7 @@ function = "uorust::ingest::metadata"
+ effect = "Env effect: std::env::var_os"
+ 
+ [[effect]]
+-kappa = "be0770af18f5a8b4ea1b8ef0f35ccedceb820dc85f3d5f47dc29d19858b60661"
++kappa = "8c0cad76c33f59175ba54470112564ac0698131a5e2fda188efcfe09376ee491"
+ function = "uorust::ingest::package"
+ effect = "Fs effect: std::fs::read_to_string"
+ 
+@@ -9507,7 +9513,7 @@ function = "uorust::registry::dump"
+ effect = "Fs effect: std::fs::create_dir_all"
+ 
+ [[effect]]
+-kappa = "5259cc884a37111caa512bc627c0f13ad22fc5e37c85d0f6a09cdcb4384dc117"
++kappa = "b80420f4015ee9f0b894877bf1400f75b15b16e93c6724ddb8c05dac0d870e96"
+ function = "uorust::registry::embed_crate"
+ effect = "Process effect: Command::new"
+ 
+@@ -9517,7 +9523,7 @@ function = "uorust::registry::fetch"
+ effect = "Process effect: Command::new"
+ 
+ [[effect]]
+-kappa = "ebc122299bd61e82a0b517e1753947eb059cfd340a6a7b9e9a6a05a9f3e52434"
++kappa = "2235beca5dc173621e22f51c1cd45993838ae4c994f5ba8fa66aa8dcc13a2308"
+ function = "uorust::registry::layouts"
+ effect = "Fs effect: std::fs::create_dir_all"
+ 
+@@ -9527,7 +9533,7 @@ function = "uorust::registry::lib_name"
+ effect = "calls uorust::embed::read_text, which performs a Fs effect: std::fs::read_to_string"
+ 
+ [[effect]]
+-kappa = "48b4a92978c30fdbca64f63da192e5d445bbfac7be9666f3f63d4e1354b21fa6"
++kappa = "f3a571b8995c37175b28004c1b73182dbb942a8d40398403e8963efc184861f9"
+ function = "uorust::registry::lift_crate"
+ effect = "Env effect: std::env::temp_dir"
+ 
+@@ -11287,12 +11293,12 @@ function = "uorust::registry::dump_module"
+ definition = "Behavior::dumpModule"
+ 
+ [[lifted]]
+-kappa = "e17193555dacb13ccb7655b2c13e63c496523fca9750a003e34c81eadf997a2b"
++kappa = "01b3707c33bd935b71006fc4f221b393f705132a1c7616d42f061706ef5176da"
+ function = "uorust::registry::embedding_supported"
+ definition = "Behavior::embeddingSupported"
+ 
+ [[lifted]]
+-kappa = "bafddcef88a5a2c1f847bea91dd86844e211204a73b5ea1e6b8fdfb9723634fa"
++kappa = "2e11572dcee376e0a4c221597561d0c7ed3e4507b21c2c77a275bbd0d1d67ce0"
+ function = "uorust::registry::host_links"
+ definition = "Behavior::uorustHostLinks"
+ 
+diff --git a/lift-verdicts.toml b/lift-verdicts.toml
+index bbc3c7827..64b0567f6 100644
+--- a/lift-verdicts.toml
++++ b/lift-verdicts.toml
+@@ -20,6 +20,12 @@ digest = "37767cad88cb273b544451ab73ac75fb652ef2d791e5ee9a308a17a4374488a1"
+ status = "proved"
+ axioms = { stdSliceIterIterFindClosureCratesUorustSrcMirIntRs3142531428MirIntHelper = ["Quot.sound", "propext"], uorustHelper = ["Quot.sound", "propext"] }
+ 
++[[verdict]]
++kappa = "2e11572dcee376e0a4c221597561d0c7ed3e4507b21c2c77a275bbd0d1d67ce0"
++function = "uorust::registry::host_links"
++digest = "5bc6e35b63fb402cffed5bd2d7a7c5d2d2e32b1d681ecfa2e57290ba334d9316"
++status = "proved"
++
+ [[verdict]]
+ kappa = "41446ba2a55750fec6fb1679d32967cd3c557acc2f935c1c7d254a61bbaee227"
+ function = "xtask::audit::TestItem::step"
+@@ -59,9 +65,3 @@ kappa = "6de4c8ec05979ad95602c832c8f8adc48ad49cb8907800d2fa126bafb9ac19db"
+ function = "uorust::lift::refused"
+ digest = "862116e3d76cd28bd06737f00a9695b26ca2e4debd89b4334dc05b2d67c8f816"
+ status = "proved"
+-
+-[[verdict]]
+-kappa = "bafddcef88a5a2c1f847bea91dd86844e211204a73b5ea1e6b8fdfb9723634fa"
+-function = "uorust::registry::host_links"
+-digest = "5bc6e35b63fb402cffed5bd2d7a7c5d2d2e32b1d681ecfa2e57290ba334d9316"
+-status = "proved"

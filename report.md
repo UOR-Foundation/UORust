@@ -379,3 +379,73 @@ What the candidate still needs:
 The plants in the TEMPLATE-VERIFICATION table were not rerun.
 
 `wip/agent5-ue27-identity` was not compiled. Its base is 171 commits behind main, and building it would invalidate the shared SDK cache.
+
+---
+
+## 6. Follow-up SDK evidence (2026-12-01, after the lead's request)
+
+### 6a. `just generate` on `wip/agent5-85-consolidated` at `7064a4bb`: over the residue ceiling
+
+**Job:** `gen85a`, log `$S/bench/logs/gen85a-7064a4bb.log`.
+
+| Field | Value |
+|---|---|
+| Log sha256 | `2493f4951e8e8267b26c947c4845849e93f164621c6eb7c202767d6c1fae78f3` |
+| Run | 19:59:03–20:15:40 UTC (16.6 min) |
+| Exit | 0; `GENERATE_EXIT=0` |
+| Disk guard | 9.46 GB free before the run, 9.33 GB after |
+| Files changed | `frontier.toml`, `lift-verdicts.toml` |
+| Patch | `evidence/gen-7064a4bb.patch`, sha256 `4f1f28749632e2efe6a29c548f95f27b33852062ec354116ba73ecfe13d0c700` |
+
+**Result:** 351 of 1538 functions lifted. Residue **902**, foreign 95, effect 190. Main is 348 / 1534 with 901 / 95 / 190. **Residue is one row over the 901 ceiling.** Per the instruction, the output was not committed and no `just vv` was queued.
+
+**What grew:** one new residue row, `uorust::ingest::path_text`, reason `mir`, detail `mir::Ty: std::path::Path` (it takes `&Path`). That is #90's function.
+
+Rows whose κ changed but whose table did not:
+
+| Function | Table |
+|---|---|
+| `ingest::package` | effect |
+| `registry::embed_crate` | effect |
+| `registry::layouts` | effect |
+| `registry::lift_crate` | effect |
+| `registry::embedding_supported` | lifted |
+| `registry::host_links` | lifted |
+| `registry::link_dir` | residue |
+
+Lifted (351), foreign and effect are unchanged against `f3a702b9`. No translator (certified-scope) rows changed: the only modules touched are `ingest` and `registry`.
+
+**Possible corrections:** these are suggestions only and are not applied.
+- (a) Keep the verbatim-prefix logic inside `package`'s existing local closure, as main had it, so no new function row is added.
+- (b) Have `path_text` take `&str`, with the caller passing `to_string_lossy()`, so it can lift. Whether it then lifts is not established.
+
+Either needs another `just generate`.
+
+### 6b. UE-27 identity defect: reproduced, and the fix is confirmed
+
+**Job:** `ue27a`, log `$S/bench/logs/ue27a-670be5ed.log`.
+
+| Field | Value |
+|---|---|
+| Log sha256 | `82defb49ed31d7d07532b6993b5cc22726802ab28d286491b0bd88a9b087cf16` |
+| Run | 20:15:42–20:16:30 UTC (0.8 min) |
+| Exit | 0; clean=0 |
+
+**Commits under test:**
+- `wip/agent5-ue27-plant` at `670be5ed`: `lift.rs` is #14's `781ccaef` byte for byte, and `engine.rs` is the fix's. This tree is exactly #14's head plus the new negative test, which makes it also the "fix reverted" plant.
+- The fix's `lift.rs`, from `26400354`, was then checked out over it.
+
+**Results:**
+- **Plant / #14 head:** `an_integer_read_as_a_fieldless_enum_is_its_variant_ue_27` FAILED at `engine.rs:2275`, with `shadowed lifts: ["codes::Code::default", "codes::code", "codes::shadowed", "codes::value"]`. So #14 lifts a call to a same-named non-intrinsic `local::transmute` as the intrinsic. `PLANT_EXIT=101`.
+- **With the fix:** 1 passed. `FIX_EXIT=0`.
+
+#14's registers were not regenerated.
+
+### SDK time used by this lane
+
+| Job | Minutes |
+|---|---|
+| `a5c85` | 1.4 |
+| `gen85a` | 16.6 |
+| `ue27a` | 0.8 |
+| **Total** | **18.8** |
