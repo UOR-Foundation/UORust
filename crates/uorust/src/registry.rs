@@ -36,6 +36,32 @@ pub struct Lifted {
     pub translated: usize,
 }
 
+/// Link `link` to the directory `target`, a failure reported as `stage`'s.
+/// Windows makes a directory link with `symlink_dir`, which needs Developer
+/// Mode or an elevated shell.
+fn link_dir(
+    target: impl AsRef<Path>,
+    link: impl AsRef<Path>,
+    stage: &str,
+) -> Result<(), UorustError> {
+    let (target, link) = (target.as_ref(), link.as_ref());
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let linked = std::os::windows::fs::symlink_dir(target, link);
+    #[cfg(not(any(unix, windows)))]
+    let linked = Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "this host makes no directory links",
+    ));
+    linked.map_err(|e| {
+        tool(
+            stage,
+            format!("{} -> {}: {e}", link.display(), target.display()),
+        )
+    })
+}
+
 fn tool(what: &str, reason: impl std::fmt::Display) -> UorustError {
     UorustError::Tool(format!("{what}: {reason}"))
 }
@@ -396,16 +422,15 @@ fn embed_crate(
     let library = std::fs::canonicalize(library).map_err(|e| tool("library", e))?;
     let dir = std::fs::canonicalize(dir).map_err(|e| tool("library", e))?;
     for krate in ["core", "alloc", "std"] {
-        std::os::unix::fs::symlink(library.join(krate), root.join(krate))
-            .map_err(|e| tool("library", e))?;
+        link_dir(library.join(krate), root.join(krate), "library")?;
     }
-    std::os::unix::fs::symlink(&dir, root.join(name)).map_err(|e| tool("library", e))?;
+    link_dir(&dir, root.join(name), "library")?;
     // The crates it builds on, beside it by their names, whose enums and
     // structs its bodies make values of.
     let mut builds_on = Vec::new();
     for (lib, source) in dependencies(&dir, &toolchain)? {
         if lib != name && !root.join(&lib).exists() {
-            std::os::unix::fs::symlink(&source, root.join(&lib)).map_err(|e| tool("library", e))?;
+            link_dir(&source, root.join(&lib), "library")?;
             builds_on.push(lib);
         }
     }
@@ -917,8 +942,7 @@ fn layouts(
     let copy = work.join("layouts").join("library");
     std::fs::create_dir_all(&copy).map_err(|e| tool("layouts", e))?;
     for krate in ["core", "alloc", "std"] {
-        std::os::unix::fs::symlink(library.join(krate), copy.join(krate))
-            .map_err(|e| tool("layouts", e))?;
+        link_dir(library.join(krate), copy.join(krate), "layouts")?;
     }
     let own = copy.join(name);
     copy_tree(dir, &own)?;
