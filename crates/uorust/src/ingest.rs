@@ -184,6 +184,7 @@ pub(crate) fn workspace(
                         ));
                     }
                 }
+                let why: Option<String> = None;
                 match why {
                     None => {
                         bound.insert(krate);
