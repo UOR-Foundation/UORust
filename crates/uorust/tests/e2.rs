@@ -636,11 +636,8 @@ fn e2b() -> Vec<Case> {
 /// one allocation.
 fn e2c() -> Vec<Case> {
     const ARRAY: &str = "_1 = [const 10_u32, const 20_u32, const 30_u32, const 40_u32];";
-    const BASE: [&str; 3] = [
-        ARRAY,
-        "_2 = &raw const _1;",
-        "_3 = copy _2 as *const u32 (PtrToPtr);",
-    ];
+    const RAW: &str = "_2 = &raw const _1;";
+    const CAST: &str = "_3 = copy _2 as *const u32 (PtrToPtr);";
     vec![
         // `ptr::const_ptr::<impl *const T>::offset_from` and `_unsigned`.
         Case {
@@ -673,9 +670,9 @@ fn e2c() -> Vec<Case> {
             locals: &["[u32; 4]", "*const [u32; 4]", "*const u32", "*const u32"],
             blocks: &[
                 &[
-                    BASE[0],
-                    BASE[1],
-                    BASE[2],
+                    ARRAY,
+                    RAW,
+                    CAST,
                     "_4 = intrinsics::offset::<*const u32, usize>(copy _3, const 3_usize) -> [return: bb1, unwind unreachable];",
                 ],
                 &["_0 = intrinsics::ptr_offset_from::<u32>(copy _4, copy _3) -> [return: bb2, unwind unreachable];"],
@@ -691,9 +688,9 @@ fn e2c() -> Vec<Case> {
             locals: &["[u32; 4]", "*const [u32; 4]", "*const u32", "*const u32"],
             blocks: &[
                 &[
-                    BASE[0],
-                    BASE[1],
-                    BASE[2],
+                    ARRAY,
+                    RAW,
+                    CAST,
                     "_4 = intrinsics::offset::<*const u32, usize>(copy _3, const 3_usize) -> [return: bb1, unwind unreachable];",
                 ],
                 &["_0 = intrinsics::ptr_offset_from::<u32>(copy _3, copy _4) -> [return: bb2, unwind unreachable];"],
@@ -709,9 +706,9 @@ fn e2c() -> Vec<Case> {
             locals: &["[u32; 4]", "*const [u32; 4]", "*const u32", "*const u32"],
             blocks: &[
                 &[
-                    BASE[0],
-                    BASE[1],
-                    BASE[2],
+                    ARRAY,
+                    RAW,
+                    CAST,
                     "_4 = intrinsics::offset::<*const u32, usize>(copy _3, const 3_usize) -> [return: bb1, unwind unreachable];",
                 ],
                 &["_0 = intrinsics::ptr_offset_from_unsigned::<u32>(copy _4, copy _3) -> [return: bb2, unwind unreachable];"],
@@ -727,9 +724,9 @@ fn e2c() -> Vec<Case> {
             locals: &["[u32; 4]", "*const [u32; 4]", "*const u32", "*const u32", "isize", "usize"],
             blocks: &[
                 &[
-                    BASE[0],
-                    BASE[1],
-                    BASE[2],
+                    ARRAY,
+                    RAW,
+                    CAST,
                     "_4 = intrinsics::arith_offset::<u32>(copy _3, const 2_isize) -> [return: bb1, unwind unreachable];",
                 ],
                 &["_5 = intrinsics::ptr_offset_from::<u32>(copy _4, copy _4) -> [return: bb2, unwind unreachable];"],
@@ -746,9 +743,9 @@ fn e2c() -> Vec<Case> {
             locals: &["[u32; 4]", "*const [u32; 4]", "*const u32", "*const u32", "isize", "isize", "usize"],
             blocks: &[
                 &[
-                    BASE[0],
-                    BASE[1],
-                    BASE[2],
+                    ARRAY,
+                    RAW,
+                    CAST,
                     "_4 = intrinsics::offset::<*const u32, usize>(copy _3, const 4_usize) -> [return: bb1, unwind unreachable];",
                 ],
                 &["_5 = intrinsics::ptr_offset_from::<u32>(copy _4, copy _3) -> [return: bb2, unwind unreachable];"],
