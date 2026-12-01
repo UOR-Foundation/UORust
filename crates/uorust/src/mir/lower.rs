@@ -6410,8 +6410,11 @@ impl Fun<'_, '_> {
         for (_, b) in &bound {
             // A const parameter's value, `40`, names the instance; a type
             // parameter's type must lift.
+            // A `&mut` parameter names an instance of a macro's impls by
+            // `mut T` (`link::CoreLink::instance`): its type is the `T` the
+            // borrow holds, as `ty` reads `&mut T`; the name keeps `mut`.
             if !is_const_argument(b) {
-                ty(b, self.cx.types)?;
+                ty(b.strip_prefix("mut ").unwrap_or(b), self.cx.types)?;
             }
             tags.push_str(&crate::lex::pascal(&[b.as_str()]));
         }
@@ -6622,8 +6625,11 @@ impl Fun<'_, '_> {
         for (_, b) in &bound {
             // A const parameter's value, `40`, names the instance; a type
             // parameter's type must lift.
+            // A `&mut` parameter names an instance of a macro's impls by
+            // `mut T` (`link::CoreLink::instance`): its type is the `T` the
+            // borrow holds, as `ty` reads `&mut T`; the name keeps `mut`.
             if !is_const_argument(b) {
-                ty(b, self.cx.types)?;
+                ty(b.strip_prefix("mut ").unwrap_or(b), self.cx.types)?;
             }
             tags.push_str(&crate::lex::pascal(&[b.as_str()]));
         }
