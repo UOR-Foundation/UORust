@@ -11724,7 +11724,7 @@ mod tests {
     /// residue and the projection never writes text LexLean refuses (#87);
     /// an NFC literal of any plane still lifts, character for character.
     #[test]
-    fn a_literal_nfc_would_change_is_residue() {
+    fn a_literal_nfc_would_change_is_residue_ue_31() {
         let refused = Err(Residue::Form(NOT_NFC.to_string()));
         // A CJK compatibility ideograph (NFC: U+8C48), as a char and in a range.
         assert_eq!(lift("fn f() -> char { '\\u{f900}' }", &plain()), refused);
