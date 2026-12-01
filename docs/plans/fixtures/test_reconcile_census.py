@@ -8,7 +8,22 @@ class Measure(unittest.TestCase):
  def test_valid(self):
   r=m.measure(SUMMARY,{'ptr':ROWS});self.assertEqual(r['errors'],[]);self.assertEqual(r['without_embedding_stamp'][0]['kappa'],C);self.assertEqual(r['blocker_incidences'],{'x':1,'y':1})
  def test_duplicate(self):
-  r=copy.deepcopy(ROWS);r[2]['kappa']=A;self.assertTrue(any('duplicate kappa' in e for e in m.measure(SUMMARY,{'ptr':r})['errors']))
+  # The generator counts the embedding by kappa (mir/core.rs summarize_register):
+  # rows sharing a kappa are one body; the duplicate is reported, not an error.
+  r=copy.deepcopy(ROWS)+[dict(path='core::a#2',kappa=A,status='translated',embedded=B)];q=copy.deepcopy(SUMMARY);q['bodies']=4;q['translated']=2;q['module']['ptr']=dict(bodies=4,translated=2,residue=2)
+  x=m.measure(q,{'ptr':r});self.assertEqual(x['errors'],[]);self.assertEqual(x['totals']['bodies'],4);self.assertEqual(x['kappas']['embedded'],2)
+  self.assertEqual([[d['path'] for d in g['rows']] for g in x['duplicate_kappas']],[['core::a','core::a#2']]);self.assertEqual(x['duplicate_kappas'][0]['extra_rows'],1)
+ def test_duplicate_conflicting_digest(self):
+  r=copy.deepcopy(ROWS)+[dict(path='core::a#2',kappa=A,status='translated',embedded=C)];q=copy.deepcopy(SUMMARY);q['bodies']=4;q['translated']=2;q['module']['ptr']=dict(bodies=4,translated=2,residue=2)
+  self.assertTrue(any('conflicting embedding digests' in e for e in m.measure(q,{'ptr':r})['errors']))
+ def test_duplicate_blockers_union(self):
+  # One kappa blocked by the union of its rows' constructs, counted once.
+  r=copy.deepcopy(ROWS)+[dict(path='core::b#2',kappa=B,status='residue',embedded=C,blocked=['y','w'])];q=copy.deepcopy(SUMMARY);q['bodies']=4;q['residue']=3;q['module']['ptr']=dict(bodies=4,translated=1,residue=3)
+  x=m.measure(q,{'ptr':r});self.assertEqual(x['errors'],[]);self.assertEqual(x['blocker_incidences'],{'w':1,'x':1,'y':1})
+ def test_unstamped_row_of_stamped_kappa(self):
+  # generator unembedded(): a row is unembedded only if no row of its kappa is stamped.
+  r=copy.deepcopy(ROWS)+[dict(path='core::a#2',kappa=A,status='translated')];q=copy.deepcopy(SUMMARY);q['bodies']=4;q['translated']=2;q['module']['ptr']=dict(bodies=4,translated=2,residue=2)
+  x=m.measure(q,{'ptr':r});self.assertEqual(x['errors'],[]);self.assertEqual([d['kappa'] for d in x['without_embedding_stamp']],[C])
  def test_missing(self): self.assertTrue(m.measure(SUMMARY,{})['errors'])
  def test_unexpected(self): self.assertIn('unexpected register module: stray',m.measure(SUMMARY,{'ptr':ROWS,'stray':[]})['errors'])
  def test_invalid_digest(self):
@@ -38,6 +53,9 @@ class Git(unittest.TestCase):
  def test_bad_ref(self):self.assertEqual(self.run_tool('not-a-ref').returncode,2)
  def test_bad_toml(self):
   (self.repo/'crates/uorust/core/ptr.toml').write_text('[');self.commit();self.assertEqual(self.run_tool().returncode,2)
+ def test_retracted_ignored(self):
+  # The generator skips retracted.toml (queue::RETRACTED) whatever it holds.
+  (self.repo/'crates/uorust/core/retracted.toml').write_text('[[fn]]\npath="core::r"\nkappa="%s"\nstatus="residue"\n'%('d'*64));self.commit();r=self.run_tool();self.assertEqual(r.returncode,0,r.stdout+r.stderr)
  def test_missing_rows(self):
   (self.repo/'crates/uorust/core/ptr.toml').unlink();self.commit();self.assertEqual(self.run_tool().returncode,1)
 if __name__=='__main__': unittest.main(verbosity=2)
