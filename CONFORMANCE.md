@@ -23,6 +23,9 @@ model does not sanction.
 | ID | Level | Statement |
 | --- | --- | --- |
 | `CI-01` | `build` | PR impact reporting evaluates exact base/head Git changes using a trusted-base classifier and factory input graph; passive documentation is distinguished from model inputs, while missing, renamed or nonregular evidence never authorizes skipping native acceptance |
+| `CI-02` | `build` | Trusted-base PR qualification planning resolves the normative just vv recipe and factory dependency graph to a deterministic per-obligation selection, expanding dependent checks, refusing unknown or policy changes with full execution, and never granting merge acceptance from an advisory plan; the CI-02 suite emits modeled CI_COMPONENT_CONTROLS_INCOMPLETE on skipped, missing, failed or unexecuted controls; component execution emits modeled CI_COMPONENT_REFUSED on unverified evidence and CI_COMPONENT_FAILED on failing selected components |
+| `CI-03` | `build` | Crate shard artifacts enter the crates merge only for the planned crate each artifact's name designates, as that crate's flat register files written by uorust crate at the planned version and its own attempt; an unplanned, traversing, linked, nonregular, oversize or mislabeled artifact is refused with modeled CI_ARTIFACT_REFUSED after the admitted crates land, and every admitted byte is recorded with its SHA-256 in a receipt |
+| `CI-05` | `build` | Generate's regeneration decision is observed in shadow while every writer still runs: before the writers the CI Guard kernel's prediction is recorded from the checkout's commit and tree, the brand authority checked against the website's main by exact ref, the committed outputs, the SDK image and platform and the recipe, and a prior receipt verified against that run's provider metadata; after them the actual outcome and any false eligible prediction are recorded, and no step reads the prediction |
 
 ## engine
 
@@ -54,6 +57,14 @@ model does not sanction.
 | ID | Level | Statement |
 | --- | --- | --- |
 | `UE-20` | `build` | The gate, the writers and the certified export are obligations of the upstream Prism factory installed under prism-factory/: its engine, standard library and identity protocol are upstream's at the revision prism-factory/upstream.toml names and an installed file that differs from what that record states is refused, the graph's one source is prism-factory/graph.toml with the Justfile's recipe bodies and a model text or table that differs from what graph.py writes from them is refused, no obligation reads the whole tree, one run in the SDK declares the lock that pins the image and the launcher, the certified plan routes each obligation proved, observe, refuted or blocked from receipts of its identity, a test target that names or a compiled source that embeds a tracked file its obligation does not declare is refused before the plan, each obligation runs in a closure that is its own repository whose parent holds exactly the base entries it declares, under a work directory no cargo or rustup configuration sits above, a command stopped by a signal leaves no receipt, and one run at a time holds the receipt store |
+
+## model
+
+| ID | Level | Statement |
+| --- | --- | --- |
+| `CM-01` | `build` | The model in model/*.toml is self-consistent, and the committed CONFORMANCE.md is exactly its rendering, listing every registered ID |
+| `CM-02` | `build` | Every registered ID is unique and well formed, is tagged in exactly one scenario of its suite with its level, and has a test named for it; every scenario and test names a registered ID; and the honesty meta-gate reports each of these defects when it is planted |
+| `CM-03` | `build` | Every some-true claim cites an authority that has a row in model/authorities.toml, with a citation and either a checksum or a stated reason for its absence |
 
 ## pages
 
