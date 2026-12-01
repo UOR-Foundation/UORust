@@ -1,0 +1,30 @@
+// MIR for `ops::arith::<impl at library/core/src/internal_macros.rs:61:9: 61:36>::add_assign` before ElaborateBoxDerefs
+
+fn arith::<impl at library/core/src/internal_macros.rs:61:9: 61:36>::add_assign(_1: &mut u8, _2: &u8) -> () {
+    debug self => _1;                    // in scope 0 at library/core/src/internal_macros.rs:64:24: 64:33
+    debug other => _2;                   // in scope 0 at library/core/src/internal_macros.rs:64:35: 64:40
+    let mut _0: ();                      // return place in scope 0 at library/core/src/internal_macros.rs:64:46: 64:46
+    let _3: ();                          // in scope 0 at library/core/src/internal_macros.rs:65:17: 65:44
+    let mut _4: &mut u8;                 // in scope 0 at library/core/src/internal_macros.rs:65:31: 65:35
+    let mut _5: u8;                      // in scope 0 at library/core/src/internal_macros.rs:65:37: 65:43
+
+    bb0: {
+        StorageLive(_3);                 // scope 0 at library/core/src/internal_macros.rs:65:17: 65:44
+        StorageLive(_4);                 // scope 0 at library/core/src/internal_macros.rs:65:31: 65:35
+        _4 = &mut (*_1);                 // scope 0 at library/core/src/internal_macros.rs:65:31: 65:35
+        StorageLive(_5);                 // scope 0 at library/core/src/internal_macros.rs:65:37: 65:43
+        _5 = copy (*_2);                 // scope 0 at library/core/src/internal_macros.rs:65:37: 65:43
+        _3 = <u8 as AddAssign>::add_assign(move _4, move _5) -> [return: bb1, unwind continue]; // scope 0 at library/core/src/internal_macros.rs:65:17: 65:44
+                                         // mir::ConstOperand
+                                         // + span: library/core/src/internal_macros.rs:65:17: 65:30
+                                         // + const_: Const { ty: for<'a> fn(&'a mut u8, u8) {<u8 as AddAssign>::add_assign}, val: Value(<u8 as AddAssign>::add_assign) }
+    }
+
+    bb1: {
+        StorageDead(_5);                 // scope 0 at library/core/src/internal_macros.rs:65:43: 65:44
+        StorageDead(_4);                 // scope 0 at library/core/src/internal_macros.rs:65:43: 65:44
+        StorageDead(_3);                 // scope 0 at library/core/src/internal_macros.rs:65:44: 65:45
+        _0 = const ();                   // scope 0 at library/core/src/internal_macros.rs:64:47: 66:14
+        return;                          // scope 0 at library/core/src/internal_macros.rs:66:14: 66:14
+    }
+}

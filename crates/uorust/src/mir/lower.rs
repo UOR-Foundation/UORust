@@ -9148,6 +9148,63 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         }
     }
 
+    /// The link of core's `ops` dumps in `tests/fixtures/core-mut-borrow`:
+    /// `impl AddAssign<&u8> for u8` (`forward_ref_op_assign!`, which passes
+    /// its `&mut self` on) and the by-value `AddAssign` impls of `u8` and
+    /// `u16`, two bodies at the one path `add_assign_impl!` gives them, as
+    /// the pinned toolchain dumps them (`scripts/mir/dump-lib.sh`'s flags),
+    /// with the two files of rust-src they are written in.
+    fn mut_borrow_link() -> (super::super::link::CoreLink, String) {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/core-mut-borrow");
+        let dir = root.join("mir/ops");
+        let mut texts: Vec<(String, String)> = std::fs::read_dir(&dir)
+            .expect("reads the dumps")
+            .map(|e| {
+                let p = e.expect("an entry").path();
+                let name = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default()
+                    .to_string();
+                (name, std::fs::read_to_string(&p).expect("reads a dump"))
+            })
+            .collect();
+        texts.sort();
+        let forwarder = texts
+            .iter()
+            .find(|(_, t)| t.contains("internal_macros.rs:61:9: 61:36>::add_assign(_1: &mut u8"))
+            .map(|(_, t)| t.clone())
+            .expect("the forwarder's dump");
+        let link = super::super::link::CoreLink::new(
+            super::super::core::core_decls(&root),
+            &root,
+            texts.iter().map(|(n, t)| (n.as_str(), t)),
+        );
+        (link, forwarder)
+    }
+
+    /// A body that passes its `&mut` on to an impl a macro writes lowers:
+    /// the link names the callee's instance by the types its signature
+    /// takes (`mut u8` for its `&mut u8`), and that name's type is the type
+    /// the borrow holds, as `ty` reads `&mut u8`. The instance keeps the
+    /// name, so the `&mut`-taking impl and a by-value one at one path stay
+    /// two definitions.
+    #[test]
+    fn a_call_passing_a_mut_borrow_to_a_macros_impl_lowers_ue_17() {
+        let (link, forwarder) = mut_borrow_link();
+        let lowered = lowered_in(&forwarder, "core", Some(&link));
+        if let Err(Residue::Type(t)) = &lowered {
+            assert!(
+                !t.starts_with("mut "),
+                "the instance's name read as a type: {t}"
+            );
+        }
+        let text = lowered.unwrap_or_else(|r| panic!("lowers in core, not {r:?}"));
+        // The callee's definition, named by `mut u8` and `u8`.
+        has(&text, &["MutU8U8"]);
+    }
+
     #[test]
     fn checked_add_sub_and_mul_lower_with_their_overflow_theorems() {
         has(
