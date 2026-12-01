@@ -277,6 +277,29 @@ fn dump(dir: &Path, work: &Path, shards: &Path) -> Result<(), UorustError> {
     Ok(())
 }
 
+/// Whether a run may embed (`library`) on a host with (`unix`) or without
+/// Unix symbolic links: the census alone needs none (UE-29).
+fn embedding_supported(library: bool, unix: bool) -> bool {
+    !library || unix
+}
+
+/// Whether this host has Unix symbolic links: the compiled answer. Only a
+/// test can withhold them, on its own thread, to exercise the refusal on
+/// every host; no caller of the library can.
+fn host_links() -> bool {
+    #[cfg(test)]
+    if LINKS_WITHHELD.with(std::cell::Cell::get) {
+        return false;
+    }
+    cfg!(unix)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Set by a test to run [`lift_crate`] as on a host without Unix links.
+    static LINKS_WITHHELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Fetch, dump and translate `name@version` and write its register to
 /// `register`, refusing it when a body the register records as translated
 /// is now residue. A module file the crate no longer has is removed.
@@ -285,7 +308,7 @@ fn dump(dir: &Path, work: &Path, shards: &Path) -> Result<(), UorustError> {
 /// which needs Unix symbolic links. On a host compiled without them the
 /// embedding is refused before anything is fetched or the register is
 /// touched (UE-29), and the census alone stays supported. The host's
-/// capability is the compiled one; no caller can claim another.
+/// capability is the compiled one; no argument can claim another.
 pub fn lift_crate(
     name: &str,
     version: &str,
@@ -294,40 +317,10 @@ pub fn lift_crate(
     differential: bool,
     link: &[(String, PathBuf)],
 ) -> Result<Lifted, UorustError> {
-    lift_crate_on(
-        name,
-        version,
-        register,
-        library,
-        differential,
-        link,
-        cfg!(unix),
-    )
-}
-
-/// Whether a run may embed (`library`) on a host with (`unix`) or without
-/// Unix symbolic links: the census alone needs none (UE-29).
-fn embedding_supported(library: Option<&Path>, unix: bool) -> Result<(), UorustError> {
-    if library.is_some() && !unix {
+    crate_component(name, version)?;
+    if !embedding_supported(library.is_some(), host_links()) {
         return Err(tool("library", NO_UNIX_LINKS));
     }
-    Ok(())
-}
-
-/// [`lift_crate`] on a host whose link capability is `unix`: crate-private,
-/// so the refusal is tested on every host while the public entry takes only
-/// the compiled capability.
-pub(crate) fn lift_crate_on(
-    name: &str,
-    version: &str,
-    register: &Path,
-    library: Option<&Path>,
-    differential: bool,
-    link: &[(String, PathBuf)],
-    unix: bool,
-) -> Result<Lifted, UorustError> {
-    crate_component(name, version)?;
-    embedding_supported(library, unix)?;
     // Under the temporary directory, named by validated components only.
     let work = std::env::temp_dir().join(format!("uorust-crate-{name}-{version}"));
     let _ = std::fs::remove_dir_all(&work);
@@ -1079,15 +1072,10 @@ mod tests {
         let before = listing(&register);
         let work = std::env::temp_dir().join("uorust-crate-nolinkprobe-1.0.0");
         let _ = std::fs::remove_dir_all(&work);
-        let refused = lift_crate_on(
-            "nolinkprobe",
-            "1.0.0",
-            &register,
-            Some(&seed),
-            false,
-            &[],
-            false,
-        );
+        // The public entry, on this test's thread, as on a host without links.
+        LINKS_WITHHELD.with(|w| w.set(true));
+        let refused = lift_crate("nolinkprobe", "1.0.0", &register, Some(&seed), false, &[]);
+        LINKS_WITHHELD.with(|w| w.set(false));
         assert_eq!(
             refused.err(),
             Some(UorustError::Tool(format!("library: {NO_UNIX_LINKS}")))
@@ -1101,12 +1089,18 @@ mod tests {
     /// alone never does, and a host with links may embed.
     #[test]
     fn embedding_is_refused_only_without_unix_links_ue_29() {
-        let library = Path::new("library");
-        let refused = Err(UorustError::Tool(format!("library: {NO_UNIX_LINKS}")));
-        assert_eq!(embedding_supported(Some(library), false), refused);
-        assert_eq!(embedding_supported(Some(library), true), Ok(()));
-        assert_eq!(embedding_supported(None, false), Ok(()));
-        assert_eq!(embedding_supported(None, true), Ok(()));
+        assert!(!embedding_supported(true, false), "embedding without links");
+        assert!(embedding_supported(true, true), "embedding with links");
+        assert!(
+            embedding_supported(false, false),
+            "the census without links"
+        );
+        assert!(embedding_supported(false, true), "the census with links");
+        // The host's own answer is the compiled one unless a test withholds it.
+        assert_eq!(host_links(), cfg!(unix));
+        LINKS_WITHHELD.with(|w| w.set(true));
+        assert!(!host_links(), "a withheld capability");
+        LINKS_WITHHELD.with(|w| w.set(false));
     }
 
     /// On a host compiled without Unix links, the public entry refuses the
