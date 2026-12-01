@@ -862,7 +862,8 @@ generate run on main, which must end red at its first refusal.
 - **Model (R1, R3, R5):** the capability is registered as `CI-06` in `model/ids.toml`, with its scenario in `features/suites/ci.feature`, its row in `CONFORMANCE.md`, and its outcomes in `model/ci-delivery-outcomes.toml` (schema `uor/ci-delivery-outcomes/1`, one code and kind per outcome). `crates/conformance/tests/ci.rs` `ci_ci_06` runs both shell suites through `verdict` and holds the register to its schema; both suites are listed in `ELSEWHERE`, so the generic runner does not run them twice.
 
 **Tests.**
-- `test-push.sh`: 26 scenarios. Each of the existing 24 now asserts exactly one outcome of the right type, or none for the `MOVED_EXIT` retry, and that the outcome is modeled. Scenario 25 is the injection case. Scenario 26 holds the codes the two scripts state (`outcome CODE`) equal to the modeled ones, both ways, and checks that its parity test refuses an unmodeled stated code and a modeled code no script states.
+- `test-push.sh`: 28 scenarios. Each of the existing 24 now asserts exactly one outcome of the right type, or none for the `MOVED_EXIT` retry, and that the outcome is modeled. Scenario 25 is the injection case. Scenario 26 holds the codes the two scripts state (`outcome CODE`) equal to the modeled ones, both ways, and checks that its parity test refuses an unmodeled stated code and a modeled code no script states.
+- Scenarios 27 and 28 (`a61ebcbc`) run real non-fast-forward races against a bare remote. In 27, five races exhaust the retry budget: the run states `DEFERRED_RETRY_LIMIT`, keeps the local output, leaves the remote's generated output unchanged and dispatches nothing. In 28, four races leave the fifth attempt to land; it states `LANDED` and dispatches once. Together they pin the budget at exactly five.
 - `test-land-register.sh`: 6 cases, each asserting its outcome.
 
 | Plant | Check | Result with the plant | Restored |
@@ -877,10 +878,12 @@ generate run on main, which must end red at its first refusal.
 | `FAILED` outcome dropped | `test-land-register.sh` | `FAIL negative control: old failure swallowed did not state FAILED` | 6 passed |
 | Register code renamed (`DEFERRED_STALE_KEY` → `DEFERRED_KEY`) | `test-push.sh` | `FAIL: 26: stated outcomes … differ from modeled …` | 26 passed |
 | Code renamed in `push.sh` and its test (`NO_CHANGE` → `NOTHING`), register untouched | `test-push.sh` | `FAIL: 2: outcome NOTHING is not modeled in model/ci-delivery-outcomes.toml (CI-06)` | 26 passed |
+| Retry limit at 4 attempts (`attempt == 4`) | `test-push.sh` | `FAIL: 27: expected exactly five races` | 28 passed |
+| Retry limit at 6 attempts (`attempt == 6`, loop to 6) | `test-push.sh` | `FAIL: 27: outcome is not DEFERRED_RETRY_LIMIT` (it landed) | 28 passed |
 
 **Equivalent mutant.** The plant that removes the line-feed escape survives. `outcome_text` already deletes every control character from caller text, and the remaining values are fixed words or commits, so no line feed reaches that escape. It stays as a second line of defence.
 
-**Not covered.** `DEFERRED_RETRY_LIMIT` needs five consecutive races and has no scenario; only scenario 26's static parity check covers its code. No consumer reads these outcomes yet; establishing that contract comes before any change to exit semantics.
+**Not covered.** No consumer reads these outcomes yet; establishing that contract comes before any change to exit semantics.
 
 ## Crate shard artifacts admitted only for their own crate (CI-03, #28)
 
