@@ -1236,3 +1236,32 @@ not established yet: see the PR.
 | a module at the limit parted (`>=`) | `a_module_at_the_limit_is_whole_and_one_byte_beyond_it_is_parted`, `a_module_of_separate_records_beyond_the_limit_is_written_in_parts_ue_30`, `a_parted_interface_is_cited_by_the_part_of_each_record` | assertion `left == right` failed |
 
 Each plant was restored, and `project::tests` passes 30 of 30.
+
+## The packaged compiler identity (PR #32)
+
+`crates/uorust/src/project.rs` read its compiler semantics with
+`include_str!("../../../app/lexlean.lock")`, a file outside the crate, so
+the crates.io tarball did not compile: install.yml's `package` job command,
+`cargo publish --dry-run --locked -p=uorust-certified -p=uorust`, exits 101
+on `41525ff` with `couldn't read src/../../../app/lexlean.lock` at
+`src/project.rs:498` and `failed to verify package tarball`. The crate now
+embeds only the 64-hex identity, `crates/uorust/assets/compiler-semantics.txt`
+(inside its `/assets/**` include); `just self-model-write` copies it from
+`app/lexlean.lock` after `lexlean lock`, and `just self-model-check` derives
+the expected bytes from `app/lexlean.lock` and compares the committed copy.
+The self-model-check obligation declares the file, so the factory was
+exported again, and `frontier.toml` was rewritten by `just register`. The
+same dry run exits 0 with the fix. `package-smoke.yml` runs that command on
+pull requests that touch the crates or their packaging inputs; install.yml
+does not run on pull requests, and its push paths omit crate sources.
+
+Each plant made on `dbfef3c` in the pinned SDK image, in one run:
+
+| Plant | Check | Result with the plant | Restored |
+| --- | --- | --- | --- |
+| The asset's last hex digit altered (`…6721e` for `…6721d`) | `just self-model-check` | exit 1: `self-model: crates/uorust/assets/compiler-semantics.txt is not what scripts/self-model writes; run just self-model-write`, with the one-line diff | `self-model: every generated file matches its generator`, exit 0 |
+| The asset deleted | `just self-model-check` | exit 1: the same message, and `diff: …/compiler-semantics.txt: No such file or directory` | as above |
+
+Not covered: a lock whose `compiler_semantics` line is absent or malformed
+refuses with `self-model: compiler semantics missing`, which was not
+planted here.
