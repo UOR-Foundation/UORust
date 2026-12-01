@@ -2292,6 +2292,23 @@ fn account_metas_and_branch_hints_lift_by_their_models_ue_28() {
                 "[package]\nname = \"builder\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
                  [dependencies]\nsolana-instruction = \"2\"\nsolana-pubkey = \"2\"\npinocchio = \"0.9\"\n",
             ),
+            // The packages the models pin, locked on the crate's own edges:
+            // a model is bound to its locked package, not to a name (UE-28).
+            (
+                "Cargo.lock",
+                "version = 4\n\n\
+                 [[package]]\nname = \"builder\"\nversion = \"0.1.0\"\n\
+                 dependencies = [\n \"pinocchio\",\n \"solana-instruction\",\n \"solana-pubkey\",\n]\n\n\
+                 [[package]]\nname = \"pinocchio\"\nversion = \"0.9.3\"\n\
+                 source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+                 checksum = \"b8afe4f39c0e25cc471b35b89963312791a5162d45a86578cbeaad9e5e7d1b3b\"\n\n\
+                 [[package]]\nname = \"solana-instruction\"\nversion = \"2.3.3\"\n\
+                 source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+                 checksum = \"bab5682934bd1f65f8d2c16f21cb532526fcc1a09f796e2cacdb091eee5774ad\"\n\n\
+                 [[package]]\nname = \"solana-pubkey\"\nversion = \"2.4.0\"\n\
+                 source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+                 checksum = \"9b62adb9c3261a052ca1f999398c388f1daf558a1b492f60a6d9e64857db4ff1\"\n",
+            ),
             (
                 "src/lib.rs",
                 "//! Builders.\nuse pinocchio::hint::{likely, unlikely};\nuse solana_instruction::AccountMeta;\nuse solana_pubkey::Pubkey;\n\n\
@@ -2312,4 +2329,209 @@ fn account_metas_and_branch_hints_lift_by_their_models_ue_28() {
     let behavior = text(&files, "src/Behavior.lex.tex");
     assert!(behavior.contains("isWritable := true"), "{behavior}");
     assert!(behavior.contains("isWritable := false"), "{behavior}");
+}
+
+/// The `[[refusal]]` details of `reason` in a projection's frontier.
+fn refusal_details(files: &BTreeMap<String, Vec<u8>>, reason: &str) -> Vec<String> {
+    frontier_rows(files, "refusal")
+        .iter()
+        .filter(|r| r.get("reason").and_then(|v| v.as_str()) == Some(reason))
+        .filter_map(|r| r.get("detail").and_then(|v| v.as_str()))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn a_foreign_model_binds_only_its_pinned_package_ue_28() {
+    const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
+    const GIT: &str = "git+https://example.invalid/solana-pubkey?rev=0";
+    const PINNED: &str = "9b62adb9c3261a052ca1f999398c388f1daf558a1b492f60a6d9e64857db4ff1";
+    const OTHER: &str = "16bcff57fc2a096f6c57851e22587a7a36b6fdaa567eab75bb0bcd06f449fcbc";
+    const UNBOUND: &str = "unbound-foreign-model";
+    let source = "//! Keys.\nuse solana_pubkey::Pubkey;\n\n\
+                  /// A key, unchanged.\npub fn same(key: Pubkey) -> Pubkey {\n    key\n}\n";
+    let manifest = |deps: &str| {
+        format!("[package]\nname = \"keys\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n{deps}")
+    };
+    let locked = |edges: &str, packages: &[(&str, &str, &str)]| {
+        let mut out = format!(
+            "version = 4\n\n[[package]]\nname = \"keys\"\nversion = \"0.1.0\"\n\
+             dependencies = [{edges}]\n"
+        );
+        for (version, from, checksum) in packages {
+            out.push_str(&format!(
+                "\n[[package]]\nname = \"solana-pubkey\"\nversion = \"{version}\"\n\
+                 source = \"{from}\"\n"
+            ));
+            if !checksum.is_empty() {
+                out.push_str(&format!("checksum = \"{checksum}\"\n"));
+            }
+        }
+        out
+    };
+    let run = |name: &str, deps: &str, lock: Option<String>, src: &str| {
+        let manifest = manifest(deps);
+        let mut files = vec![("Cargo.toml", manifest.as_str()), ("src/lib.rs", src)];
+        if let Some(lock) = &lock {
+            files.push(("Cargo.lock", lock.as_str()));
+        }
+        project(&scratch(name, &files), "keys")
+    };
+    let plain = "[dependencies]\nsolana-pubkey = \"2\"\n";
+    let pinned = [("2.4.0", REGISTRY, PINNED)];
+
+    // Positive: the locked package is the one the model pins.
+    let files = run(
+        "ue28-bound",
+        plain,
+        Some(locked("\"solana-pubkey\"", &pinned)),
+        source,
+    );
+    let lifted = lifted_functions(&files);
+    assert!(
+        lifted.iter().any(|l| l == "keys::same"),
+        "same lifts: {lifted:?}"
+    );
+    assert_eq!(
+        refused(&files, UNBOUND).0,
+        0,
+        "{:?}",
+        refusal_details(&files, UNBOUND)
+    );
+
+    // Negatives: the model is not read, the function does not lift through
+    // it, and one open refusal names the dependency and why.
+    let git = "[dependencies]\n\
+               solana-pubkey = { git = \"https://example.invalid/solana-pubkey\", rev = \"0\" }\n"
+        .to_string();
+    let patched = format!(
+        "{plain}\n[patch.crates-io]\n\
+         solana-pubkey = {{ git = \"https://example.invalid/solana-pubkey\", rev = \"0\" }}\n"
+    );
+    let git_locked = format!("{GIT}#0000000000000000000000000000000000000000");
+    let cases: Vec<(&str, String, Option<String>, &str)> = vec![
+        (
+            "ue28-wrong-source",
+            git,
+            Some(locked(
+                "\"solana-pubkey\"",
+                &[("2.4.0", git_locked.as_str(), "")],
+            )),
+            "the manifest names its source",
+        ),
+        (
+            "ue28-wrong-version",
+            plain.to_string(),
+            Some(locked("\"solana-pubkey\"", &[("2.1.21", REGISTRY, OTHER)])),
+            "not the model's solana-pubkey 2.4.0",
+        ),
+        (
+            "ue28-patched",
+            patched,
+            Some(locked(
+                "\"solana-pubkey\"",
+                &[("2.4.0", git_locked.as_str(), "")],
+            )),
+            "not the model's solana-pubkey 2.4.0",
+        ),
+        (
+            "ue28-renamed",
+            "[dependencies]\npk = { package = \"solana-pubkey\", version = \"2\" }\n".to_string(),
+            Some(locked("\"solana-pubkey\"", &pinned)),
+            "renames it to pk",
+        ),
+        (
+            "ue28-optional",
+            "[dependencies]\nsolana-pubkey = { version = \"2\", optional = true }\n".to_string(),
+            Some(locked("\"solana-pubkey\"", &pinned)),
+            "it is optional",
+        ),
+        (
+            "ue28-inactive-cfg",
+            "[target.'cfg(any())'.dependencies]\nsolana-pubkey = \"2\"\n".to_string(),
+            Some(locked("\"solana-pubkey\"", &pinned)),
+            "declared only for cfg(any())",
+        ),
+        (
+            "ue28-ambiguous",
+            plain.to_string(),
+            Some(locked(
+                "\"solana-pubkey 2.4.0\"",
+                &[("2.1.21", REGISTRY, OTHER), ("2.4.0", REGISTRY, PINNED)],
+            )),
+            "resolves 2 packages named solana-pubkey",
+        ),
+        (
+            "ue28-unlocked",
+            plain.to_string(),
+            None,
+            "records no edge from keys 0.1.0",
+        ),
+    ];
+    for (name, deps, lock, why) in cases {
+        let files = run(name, &deps, lock, source);
+        let lifted = lifted_functions(&files);
+        assert!(
+            !lifted.iter().any(|l| l == "keys::same"),
+            "{name}: same lifts through an unbound model: {lifted:?}"
+        );
+        let details = refusal_details(&files, UNBOUND);
+        assert_eq!(details.len(), 1, "{name}: {details:?}");
+        assert!(details[0].contains("solana-pubkey"), "{name}: {details:?}");
+        assert!(details[0].contains(why), "{name}: {why}: {details:?}");
+    }
+
+    // No model is attributed to a local type: a crate's own `Pubkey`, with
+    // the model bound beside it or with no modeled dependency at all, keeps
+    // its own fields, and a crate without a modeled dependency is refused
+    // nothing.
+    let local = "//! Keys.\n/// Local keys.\npub mod local {\n    /// A local key.\n    \
+                 pub struct Pubkey(pub u64);\n}\n\n\
+                 /// A local key's value.\npub fn width(key: local::Pubkey) -> u64 {\n    key.0\n}\n";
+    let files = run(
+        "ue28-local-bound",
+        plain,
+        Some(locked("\"solana-pubkey\"", &pinned)),
+        local,
+    );
+    let lifted = lifted_functions(&files);
+    assert!(
+        lifted.iter().any(|l| l == "keys::width"),
+        "width lifts: {lifted:?}"
+    );
+    let files = run(
+        "ue28-local-alone",
+        "[dependencies]\nserde = \"1\"\n",
+        Some(locked("", &[])),
+        local,
+    );
+    let lifted = lifted_functions(&files);
+    assert!(
+        lifted.iter().any(|l| l == "keys::width"),
+        "width lifts: {lifted:?}"
+    );
+    assert_eq!(refused(&files, UNBOUND).0, 0);
+    // A file of the crate's own whose path spells a model is refused, not
+    // read as the model.
+    let bare = manifest("");
+    let sneaky = scratch(
+        "ue28-spelled",
+        &[
+            ("Cargo.toml", bare.as_str()),
+            (
+                "src/lib.rs",
+                "//! Keys.\n#[path = \"<model of solana_pubkey>.rs\"]\npub mod sneaky;\n",
+            ),
+            (
+                "src/<model of solana_pubkey>.rs",
+                "//! Not a model.\n/// A key.\npub struct Pubkey(pub u64);\n",
+            ),
+        ],
+    );
+    let refused_whole = uorust::project_workspace(&sneaky, &options("keys"));
+    let error = refused_whole.expect_err("a file spelling a model is refused");
+    assert!(
+        error.to_string().contains("spells a dependency model"),
+        "{error}"
+    );
 }

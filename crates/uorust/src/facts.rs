@@ -59,6 +59,9 @@ pub(crate) struct LockedPackage {
     pub(crate) version: String,
     pub(crate) source: String,
     pub(crate) checksum: String,
+    /// The package's resolved dependencies as `Cargo.lock` writes them:
+    /// `name`, `name version` or `name version (source)`.
+    pub(crate) dependencies: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -79,6 +82,10 @@ pub(crate) struct Package {
     /// Lint levels the package declares or inherits.
     pub(crate) lints: BTreeMap<String, String>,
     pub(crate) files: Vec<SourceFile>,
+    /// The dependencies `Foreign::foreignModel` models that are not bound to
+    /// the model's pinned package, each with why: the model of such a
+    /// dependency is not read (UE-28).
+    pub(crate) unbound_models: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,6 +114,16 @@ pub(crate) struct Dep {
     /// absolute path when it lies outside it.
     pub(crate) path: Option<String>,
     pub(crate) inside: bool,
+    /// The name the manifest gives the dependency (`alias = { package =
+    /// "name" }`), when it renames it.
+    pub(crate) rename: Option<String>,
+    /// Whether a feature must activate the dependency.
+    pub(crate) optional: bool,
+    /// The platform (`cfg(...)` or a triple) the dependency is declared for.
+    pub(crate) target: Option<String>,
+    /// The source the manifest names (`registry+...`, `git+...`); none for
+    /// a path dependency.
+    pub(crate) source: Option<String>,
 }
 
 /// What one source file holds.

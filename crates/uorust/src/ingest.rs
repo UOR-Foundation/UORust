@@ -36,11 +36,15 @@ pub(crate) fn is_model(rel: &str) -> bool {
 
 /// The text of the model file at `rel`: what `Foreign::foreignModel` of the
 /// model declares for the dependency it names, `None` for any other file or
-/// a dependency the model does not declare.
+/// a dependency the model does not declare. Ingest writes a model file only
+/// for a dependency bound to the model's pinned package (UE-28).
 pub(crate) fn model_source(rel: &str) -> Option<String> {
     let (_, tail) = rel.rsplit_once(MODEL_OF)?;
     let dep = tail.strip_suffix(">.rs")?;
-    let model = foreign_model::run(foreign_model::Str::lit(dep));
+    let model = foreign_model::run(
+        foreign_model::Str::lit(dep),
+        foreign_model::Str::lit("rust"),
+    );
     Some(model.text().to_string()).filter(|t| !t.is_empty())
 }
 
@@ -59,26 +63,142 @@ pub(crate) fn workspace(
         .and_then(Value::as_array)
         .map(|p| p.iter().collect())
         .unwrap_or_default();
+    // The locked packages: a dependency's model is bound to the package
+    // Cargo.lock resolves for it, never to its name alone (UE-28).
+    let lock = lock(&root.join("Cargo.lock"))?;
     let mut packages = Vec::new();
     let mut syntax = Syntax::default();
     for member in members {
         let (mut package, files) = package(&root, member, &workspace_lints)?;
+        // A file of the crate's own whose path spells a dependency's model
+        // would be read as that model, and its functions would have no row.
+        for file in &package.files {
+            if is_model(&file.rel) {
+                return Err(UorustError::Tool(format!(
+                    "{}: a source file's path spells a dependency model ({MODEL_OF}...>.rs)",
+                    file.rel
+                )));
+            }
+        }
         syntax.files.extend(files);
         // The types of a registry dependency the model declares
         // (`Foreign::foreignModel`), read as a source file of the crate's
-        // library: the lift reads them as it reads the crate's own.
+        // library: the lift reads them as it reads the crate's own. A model
+        // is read only for an unconditional, unrenamed, non-optional normal
+        // edge whose one locked package is the model's pinned package, name,
+        // version, source and checksum; any other edge to a modeled crate is
+        // recorded as unbound and its model is not read.
         if let Some(lib) = package
             .targets
             .iter()
             .position(|t| t.kind == TargetKind::Lib)
         {
-            let deps: BTreeSet<String> = package
-                .deps
-                .iter()
-                .filter(|d| d.path.is_none() && d.kind == "normal")
-                .map(|d| d.name.replace('-', "_"))
-                .collect();
-            for dep in deps {
+            // The package's own record in Cargo.lock: the edges it resolved.
+            let mut own: Option<&LockedPackage> = None;
+            for locked in &lock {
+                if locked.name == package.name
+                    && locked.version == package.version
+                    && locked.source.is_empty()
+                {
+                    own = Some(locked);
+                }
+            }
+            let mut bound: BTreeSet<String> = BTreeSet::new();
+            let mut unbound: Vec<(String, String)> = Vec::new();
+            for dep in &package.deps {
+                if dep.path.is_some() || dep.kind != "normal" {
+                    continue;
+                }
+                let krate = dep.name.replace('-', "_");
+                // The model's pin: package, version, source and checksum.
+                let mut pin: Vec<String> = Vec::new();
+                for field in ["package", "version", "source", "checksum"] {
+                    let value = foreign_model::run(
+                        foreign_model::Str::lit(&krate),
+                        foreign_model::Str::lit(field),
+                    );
+                    pin.push(value.text().to_string());
+                }
+                if pin[0].is_empty() {
+                    // The model declares nothing for this crate.
+                    continue;
+                }
+                let mut why: Option<String> = None;
+                if let Some(alias) = &dep.rename {
+                    why = Some(format!("the manifest renames it to {alias}"));
+                } else if dep.optional {
+                    why = Some(
+                        "it is optional, and which features activate it is not read".to_string(),
+                    );
+                } else if let Some(platform) = &dep.target {
+                    why = Some(format!("it is declared only for {platform}"));
+                } else if dep.source.as_deref() != Some(pin[2].as_str()) {
+                    why = Some(format!(
+                        "the manifest names its source {}, not {}",
+                        dep.source.as_deref().unwrap_or("none"),
+                        pin[2]
+                    ));
+                }
+                if why.is_none() {
+                    let mut edge = false;
+                    if let Some(own) = own {
+                        for entry in &own.dependencies {
+                            if entry.split(' ').next() == Some(dep.name.as_str()) {
+                                edge = true;
+                            }
+                        }
+                    }
+                    let mut candidates: Vec<&LockedPackage> = Vec::new();
+                    for locked in &lock {
+                        if locked.name == dep.name {
+                            candidates.push(locked);
+                        }
+                    }
+                    if !edge {
+                        why = Some(format!(
+                            "Cargo.lock records no edge from {} {} to it",
+                            package.name, package.version
+                        ));
+                    } else if candidates.len() != 1 {
+                        why = Some(format!(
+                            "Cargo.lock resolves {} packages named {}, not one",
+                            candidates.len(),
+                            dep.name
+                        ));
+                    } else if candidates[0].name != pin[0]
+                        || candidates[0].version != pin[1]
+                        || candidates[0].source != pin[2]
+                        || candidates[0].checksum != pin[3]
+                    {
+                        why = Some(format!(
+                            "Cargo.lock resolves {} {} from {} with checksum {}, not the \
+                             model's {} {} from {} with checksum {}",
+                            candidates[0].name,
+                            candidates[0].version,
+                            candidates[0].source,
+                            candidates[0].checksum,
+                            pin[0],
+                            pin[1],
+                            pin[2],
+                            pin[3]
+                        ));
+                    }
+                }
+                match why {
+                    None => {
+                        bound.insert(krate);
+                    }
+                    Some(reason) => unbound.push((dep.name.clone(), reason)),
+                }
+            }
+            // An edge that binds wins over another edge to the same crate
+            // that does not (`[dependencies]` beside a `[target]` table).
+            for (dependency, reason) in unbound {
+                if !bound.contains(&dependency.replace('-', "_")) {
+                    package.unbound_models.push((dependency, reason));
+                }
+            }
+            for dep in bound {
                 let rel = format!("{}/{MODEL_OF}{dep}>.rs", package.dir);
                 let Some(text) = model_source(&rel) else {
                     continue;
@@ -106,7 +226,6 @@ pub(crate) fn workspace(
         .and_then(|n| n.to_str())
         .unwrap_or("workspace")
         .to_string();
-    let lock = lock(&root.join("Cargo.lock"))?;
     let deny = root.join("deny.toml");
     let deny_ignores = if deny.is_file() {
         ignores(&read_toml(&deny)?)
@@ -474,6 +593,19 @@ fn package(
                 .to_string(),
             path: path.map(|p| rel(&root_text, &path_text(&p))),
             inside,
+            rename: dep
+                .get("rename")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            optional: dep.get("optional").and_then(Value::as_bool) == Some(true),
+            target: dep
+                .get("target")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            source: dep
+                .get("source")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         });
     }
     deps.sort_by(|a, b| {
@@ -542,6 +674,7 @@ fn package(
         deps,
         lints,
         files,
+        unbound_models: Vec::new(),
     };
     Ok((package, syntax))
 }
@@ -633,11 +766,20 @@ fn lock(path: &Path) -> Result<Vec<LockedPackage>, UorustError> {
                     .unwrap_or_default()
                     .to_string()
             };
+            let mut dependencies = Vec::new();
+            if let Some(entries) = p.get("dependencies").and_then(toml::Value::as_array) {
+                for entry in entries {
+                    if let Some(entry) = entry.as_str() {
+                        dependencies.push(entry.to_string());
+                    }
+                }
+            }
             LockedPackage {
                 name: field("name"),
                 version: field("version"),
                 source: field("source"),
                 checksum: field("checksum"),
+                dependencies,
             }
         })
         .collect();

@@ -750,6 +750,13 @@ fn components(
                 },
             ));
         }
+        for (dependency, reason) in &package.unbound_models {
+            refusals.push(Refusal::UnboundForeignModel {
+                package: package.dir.clone(),
+                dependency: dependency.clone(),
+                reason: reason.clone(),
+            });
+        }
     }
     rows.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     rows.dedup_by(|a, b| a.0 == b.0);

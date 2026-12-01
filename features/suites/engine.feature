@@ -166,5 +166,10 @@ Feature: engine
   @UE-28 @build
   Scenario: Account metas and branch hints lift by their models
     Given a planted crate depending on solana-instruction, solana-pubkey and pinocchio, with a function pushing AccountMeta::new and AccountMeta::new_readonly onto a vector and another testing likely and unlikely
+    And Cargo.lock locks the packages the models pin on the crate's own edges
+    And planted crates whose dependency on solana-pubkey has another source, another version, a patched package, a rename, an optional activation, an inactive cfg, two locked versions or no locked edge
+    And a planted crate with a local Pubkey type, and one whose own source file's path spells a model
     When the suite exercises UE-28
     Then both functions lift, the metas writable and read-only as their constructors set them
+    And each planted dependency that is not the pinned package is one open unbound-foreign-model refusal naming why, and its key function does not lift
+    And the local Pubkey keeps its own field, and the file spelling a model refuses the projection
