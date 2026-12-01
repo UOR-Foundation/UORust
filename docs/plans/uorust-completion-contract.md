@@ -113,3 +113,42 @@ From the same committed core register, evaluator construct queue: aggregate_raw_
 Read current main and active work before every slice; never hand-edit generated evidence. Every admitted capability follows model ID, behavioral scenario, failing test, implementation, planted defect, full pinned SDK vv, accountable-owner review and exact revision evidence. Respect LANES.md, template byte locks and the existing factory receipt identity. Qortara governed lifecycle evidence remains required as applicable; unavailable gates are blockers rather than manufactured passes. Preserve all existing proof and ratchet constraints. Document measured results separately from plans and historical observations.
 
 No production policy or workflow changes in this planning increment. E0 is completed as read-only inspection; E1 native diagnosis and owner decisions are outstanding.
+
+
+## E2: evaluator work admission and integration clearance
+
+Executed source census at main `ebfb8d94ffa3aff4d3ec25e93ca99a9d7570020c`. The two exact module blobs below account for all ten distinct blocked evaluator bodies and all fourteen construct incidences in the core summary. Four bodies are already translated, six remain residue. Thus solving these evaluator gaps must not be credited as ten additional translations.
+
+| Function path (impl span abbreviated) | Full kappa | Instantiation | Translation status | Blocker family |
+|---|---|---|---|---|
+| `core::ptr::const_ptr::<impl>::mask` | `0b37bc385f90826a7812f8ff70f731620a8184752f3606b3110d32226220c472` | T=u32 | residue | intrinsic ptr_mask |
+| `core::ptr::const_ptr::<impl>::offset_from` | `31dcd149cc53afd912f68d2e7fd4a761e3bc6156d4615a1b9d312f642e9a5416` | T=u32 | residue | intrinsic ptr_offset_from, ptr_offset_from_unsigned |
+| `core::ptr::const_ptr::<impl>::offset_from_unsigned` | `d1f5939bdc9df64a0ba5c2d0ce24141163fd70fa79be62020f4255eefff01931` | T=u32 | residue | intrinsic ptr_offset_from, ptr_offset_from_unsigned |
+| `core::ptr::metadata::DynMetadata::align_of` | `f54c3b566015ee69cb1b98c2025962e3010d9b57047e3634431d0c1e68dee4b4` | Dyn=u32 | residue | intrinsic vtable_size, vtable_align |
+| `core::ptr::metadata::DynMetadata::size_of` | `04ef8bf211127385fd173a041940eff44f621e75723943482156a2c4e9ee2a26` | Dyn=u32 | residue | intrinsic vtable_size, vtable_align |
+| `core::ptr::metadata::from_raw_parts` | `0ce2f769c53aec76c80a2f8d708b34106e0af03c9ff6d9bc190cc914551a66c9` | T=u32 | translated | intrinsic aggregate_raw_ptr; intrinsic aggregate_raw_ptr |
+| `core::ptr::metadata::from_raw_parts_mut` | `ded4570080f5b7cf8bb0b8a683d82a3ded26625e8a23b1bc8d91c981d0f8b5a6` | T=u32 | translated | intrinsic aggregate_raw_ptr; intrinsic aggregate_raw_ptr |
+| `core::ptr::mut_ptr::<impl>::mask` | `93a850e0bd414413ff363c839d9860f9fe21d9088e139b6a66945e77268d248c` | T=u32 | residue | intrinsic ptr_mask |
+| `core::get_offset_len_mut_noubcheck` | `1ed6a0cdc9e46d476e0dc6997517cb555e2b8ad26fb593d9ae172f4d835606f6` | T=u32 | translated | intrinsic aggregate_raw_ptr; intrinsic aggregate_raw_ptr |
+| `core::get_offset_len_noubcheck` | `53bde296971560038d6348e2ec93ecb951d6b307aad39c09bc42daf25da4983c` | T=u32 | translated | intrinsic aggregate_raw_ptr; intrinsic aggregate_raw_ptr |
+
+Sources: core/ptr.toml `6ceb02852ed3d5d52fe9b4f788cdc8a1ce320805`; core/slice.toml `b716639907602a621a9520625d19e2a4bf3e8b32`; full paths and individual causes are retained in those immutable blobs. Four aggregate_raw_ptr rows each carry both subrange and metadata blockers. No claim that these records cover every generic instance or every execution.
+
+### Dependency and collision clearance
+
+Direct comparison of complete definitions in Mir.lex.tex at main, maintainer PR #11 `e7d21759a6836473861189fe51fd1212460fdcb3` and maintainer PR #45 `d0b3fca8124e82de858ca8d3b07469113406bbf9`: Value and maskPointer are text-identical across all three; pointerOffset, sliceFromParts and vtableEntry differ from main in both candidates. Both PRs also change embed.rs, certify.rs, model/ids.toml and engine.feature. These are source overlaps, not proof that the candidates fix any of the ten blockers. No active lane/ branches were returned by search; search is not a reliable assertion that no other writer exists.
+
+**First delivery action:** ask the accountable owner to choose the authoritative integration order or nominate a single evaluator writer, and coordinate with the contributors to #11/#45. Do not fork a third production implementation. Native evidence preparation and model/contract review can proceed independently. Re-read integrated source, regenerate the exact blocker census via the approved lane, and retain all surviving kappa identities before implementation. Do not depend on merging both old PRs wholesale if the owner approves a smaller compatible slice.
+
+### E2 acceptance packages (proposed, existing UE-19 / UE-17 obligations)
+
+| Package | Test before implementation | Positive and negative evidence |
+|---|---|---|
+| E2a raw pointer metadata and slices | Use existing MIR fixtures plus compiler-derived layout/provenance. Show a legitimate non-full subrange currently refuses. Establish fat pointer representation, metadata kind, allocation identity, offset, extent and permitted construction vs permitted dereference. | Empty/full/interior and one-past cases as Rust permits; const/mut parity; invalid metadata kind, overflow and out-of-allocation dereference; preserve provenance; distinguish undefined/unsupported from UB. No invented addresses or blanket metadata acceptance. |
+| E2b pointer masking | Prove pinned intrinsic semantics, including mask all-ones and address-changing masks; Value.pointer currently carries frame/base/place steps, not a concrete allocation address. | Native oracle only for defined operations; address-independent identity and known alignment where evidence supports it; refuse unknown address bits, never forge provenance or assume arbitrary alignment. |
+| E2c pointer difference | Use same allocation with known element size and offsets, including signed/unsigned result. | Positive and negative distance, same pointer, one-past where permitted; distinct allocation, ZST, misaligned distance, width/overflow and unsigned backward cases with typed refusal or UB as specified. |
+| E2d vtable metadata | Derive concrete vtable identity and layout from pinned compiler evidence, rather than interpreting arbitrary metadata as a vtable. | Native trait-object size/alignment with matched concrete types, ZST and alignment cases; unknown or mismatched metadata and unsupported compiler layout refuse. |
+
+Do not implement these as four independent competing changes to Value or layout machinery. Start with one accepted bounded representation and fixture contract, then extend in dependency order after inspection of #11/#45. Capture source, target/ABI, instantiation, compiler and exact evaluator identity. Run positive and negative LexLean controls, native differential on defined inputs only, regenerate core/std evidence through LANES.md, retain same-kappa nonregression and full pinned-SDK acceptance. A smaller first slice (maskPointer all-ones/known-bit reasoning) is only viable after collision and semantic review; no promise of coverage gain from masking alone.
+
+E2 census complete; integration decision and native implementation not yet admitted.
