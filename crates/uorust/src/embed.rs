@@ -3016,17 +3016,69 @@ impl Cx<'_> {
             IrRvalue::Cast(k, o, ty) => {
                 e.uses.insert(k.path().to_string());
                 gap(k.path(), e);
-                let ty = self.ty(ty);
-                if *k == spec::MirCastKind::IntToInt && ty.contains("Ty.other") {
-                    gap("CastKind::IntToInt to a type that is not an integer", e);
+                // A pointer to an array or a slice cast to a pointer to its
+                // element type addresses the array's element 0, one level
+                // per array the pointee nests, so an offset of it moves
+                // along the array (I2); the types are the ones the body
+                // prints.
+                let mut depth = 0usize;
+                if *k == spec::MirCastKind::PtrToPtr {
+                    let from = self.operand_ty(o).unwrap_or_default();
+                    if let (Some(mut element), Some(to)) = (pointee(from.trim()), pointee(ty.trim())) {
+                        let mut levels = 0usize;
+                        loop {
+                            let p = element.trim();
+                            if levels > 0 && p == to {
+                                depth = levels;
+                                break;
+                            }
+                            let Some(inner) = p.strip_prefix('[') else {
+                                break;
+                            };
+                            let Some(inner) = inner.strip_suffix(']') else {
+                                break;
+                            };
+                            // An array's element is before its last `;` at
+                            // the top level; a slice's is the whole.
+                            let mut nest = 0i64;
+                            let mut split = None;
+                            for (i, c) in inner.char_indices() {
+                                match c {
+                                    '[' | '(' | '<' => nest += 1,
+                                    ']' | ')' | '>' => nest -= 1,
+                                    ';' if nest == 0 => split = Some(i),
+                                    _ => {}
+                                }
+                            }
+                            element = match split {
+                                Some(i) => &inner[..i],
+                                None => inner,
+                            };
+                            levels += 1;
+                        }
+                    }
                 }
-                (
-                    R::Cast,
-                    mir_ctor(
-                        "Rvalue.cast",
-                        &[mir_ctor(&kind_ctor(k.path()), &[]), self.operand(o, e), ty],
-                    ),
-                )
+                if depth > 0 {
+                    (
+                        R::Cast,
+                        mir_ctor(
+                            "Rvalue.elementPointer",
+                            &[depth.to_string(), self.operand(o, e)],
+                        ),
+                    )
+                } else {
+                    let ty = self.ty(ty);
+                    if *k == spec::MirCastKind::IntToInt && ty.contains("Ty.other") {
+                        gap("CastKind::IntToInt to a type that is not an integer", e);
+                    }
+                    (
+                        R::Cast,
+                        mir_ctor(
+                            "Rvalue.cast",
+                            &[mir_ctor(&kind_ctor(k.path()), &[]), self.operand(o, e), ty],
+                        ),
+                    )
+                }
             }
             IrRvalue::RawPtr(_, p) | IrRvalue::MetadataPtr(p) => {
                 (R::RawPtr, mir_ctor("Rvalue.rawPtr", &[self.place(p, e)]))

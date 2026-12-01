@@ -250,6 +250,7 @@ inductive{
     {name: floatNeg, fields: [Nat, Nat, Operand]},
     {name: numeric, fields: [Ty, Ty, Operand]},
     {name: transmute, fields: [Generic, Generic, Operand]},
+    {name: elementPointer, fields: [Nat, Operand]},
     {name: other, fields: [String, String]}
   ]
 }
@@ -1256,6 +1257,36 @@ definition{
 }
 
 definition{
+  name: elementSteps,
+  parameters: [depth : Nat, steps : (List Nat)],
+  result: (List Nat),
+  body: (match depth
+    | Nat.zero => steps
+    | Nat.succ rest => (elementSteps rest (snoc steps 0))),
+  recursive_argument: depth
+}
+
+definition{
+  name: firstElement,
+  parameters: [depth : Nat, pointer : Value],
+  result: Value,
+  body: (match pointer
+    | Value.pointer frame base steps => (ctor Value.pointer frame base (elementSteps depth steps))
+    | Value.reference target => (match (readSteps (elementSteps depth (nil Nat)) target)
+      | Option.none => pointer
+      | Option.some element => (ctor Value.reference element))
+    | Value.int p q r => pointer
+    | Value.boolean p => pointer
+    | Value.character p => pointer
+    | Value.unit => pointer
+    | Value.tuple p => pointer
+    | Value.adt p q r => pointer
+    | Value.function p => pointer
+    | Value.text p => pointer
+    | Value.uninit => pointer)
+}
+
+definition{
   name: takeValues,
   parameters: [count : Nat, values : (List Value)],
   result: (List Value),
@@ -1612,6 +1643,9 @@ definition{
         | Evaluated.stop outcome => (ctor Evaluated.stop outcome)
         | Evaluated.found a => (ctor Evaluated.found (ctor Value.tuple (repeatValue count a)))))
     | Rvalue.transmute source target inner => (ctor Evaluated.stop (ctor Outcome.ub "a transmute outside an assignment"))
+    | Rvalue.elementPointer depth inner => (match (evalOperand program frames inner)
+      | Evaluated.stop outcome => (ctor Evaluated.stop outcome)
+      | Evaluated.found a => (ctor Evaluated.found (firstElement depth a)))
     | Rvalue.other kind text => (ctor Evaluated.stop (ctor Outcome.undefined kind)))
 }
 
@@ -2051,24 +2085,6 @@ definition{
 }
 
 definition{
-  name: offsetPointer,
-  parameters: [pointer : Value, count : Value],
-  result: Evaluated,
-  body: (match pointer
-    | Value.int p q r => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place"))
-    | Value.boolean p => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place"))
-    | Value.character p => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place"))
-    | Value.unit => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place"))
-    | Value.tuple p => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place"))
-    | Value.adt p q r => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place"))
-    | Value.pointer frame base steps => (match (scalarOf count) | Option.none => (ctor Evaluated.stop (ctor Outcome.ub "a pointer offset by a value that is not an integer")) | Option.some by => (match (lastStep steps) | Option.none => (if ((project by magnitude) =? 0) then (ctor Evaluated.found pointer) else (ctor Evaluated.stop (ctor Outcome.ub "a pointer offset outside its allocation"))) | Option.some step => (if ((project by negative) && ((step + 1) <=? (project by magnitude))) then (ctor Evaluated.stop (ctor Outcome.ub "a pointer offset outside its allocation")) else (ctor Evaluated.found (ctor Value.pointer frame base (replaceLast steps (if (project by negative) then (prim subtract step (project by magnitude) : Nat) else (step + (project by magnitude)))))))))
-    | Value.reference p => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place"))
-    | Value.function p => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place"))
-    | Value.text p => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place"))
-    | Value.uninit => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place")))
-}
-
-definition{
   name: maskPointer,
   parameters: [pointer : Value, mask : Value],
   result: Evaluated,
@@ -2103,9 +2119,9 @@ definition{
   result: (Option Evaluated),
   body: (match (intrinsicBinOp name)
     | Option.some op => (ctor Option.some [Evaluated] (evalBinary op a b))
-    | Option.none => (if ((prim equal name "offset" : Bool) || (prim equal name "arith_offset" : Bool)) then (ctor Option.some [Evaluated] (offsetPointer a b)) else (if (prim equal name "ptr_mask" : Bool) then (ctor Option.some [Evaluated] (maskPointer a b)) else (if (prim equal name "exact_div" : Bool) then (match (evalBinary (ctor BinOp.rem) a b)
+    | Option.none => (if (prim equal name "ptr_mask" : Bool) then (ctor Option.some [Evaluated] (maskPointer a b)) else (if (prim equal name "exact_div" : Bool) then (match (evalBinary (ctor BinOp.rem) a b)
       | Evaluated.stop outcome => (ctor Option.some [Evaluated] (ctor Evaluated.stop outcome))
-      | Evaluated.found left => (if ((reprOfValue left) =? 0) then (ctor Option.some [Evaluated] (evalBinary (ctor BinOp.div) a b)) else (ctor Option.some [Evaluated] (ctor Evaluated.stop (ctor Outcome.ub "an exact division with a remainder"))))) else (saturatingIntrinsic name a b)))))
+      | Evaluated.found left => (if ((reprOfValue left) =? 0) then (ctor Option.some [Evaluated] (evalBinary (ctor BinOp.div) a b)) else (ctor Option.some [Evaluated] (ctor Evaluated.stop (ctor Outcome.ub "an exact division with a remainder"))))) else (saturatingIntrinsic name a b))))
 }
 
 definition{
@@ -2396,6 +2412,74 @@ definition{
 }
 
 definition{
+  name: arrayLength,
+  parameters: [frames : (List Frame), loc : Location],
+  result: (Option Nat),
+  body: (match (readAt frames loc)
+    | Option.none => (ctor Option.none [Nat])
+    | Option.some value => (match value
+      | Value.tuple items => (ctor Option.some [Nat] (countValues items))
+      | Value.int p q r => (ctor Option.none [Nat])
+      | Value.boolean p => (ctor Option.none [Nat])
+      | Value.character p => (ctor Option.none [Nat])
+      | Value.unit => (ctor Option.none [Nat])
+      | Value.adt p q r => (ctor Option.none [Nat])
+      | Value.pointer p q r => (ctor Option.none [Nat])
+      | Value.reference p => (ctor Option.none [Nat])
+      | Value.function p => (ctor Option.none [Nat])
+      | Value.text p => (ctor Option.none [Nat])
+      | Value.uninit => (ctor Option.none [Nat])))
+}
+
+definition{
+  name: offsetWithin,
+  parameters: [frames : (List Frame), wrapping : Bool, frame : Nat, base : Nat, steps : (List Nat), step : Nat, by : Signed],
+  result: Evaluated,
+  body: (if (project by negative) then (if ((step + 1) <=? (project by magnitude)) then (if wrapping then (ctor Evaluated.stop (ctor Outcome.undefined "a wrapping offset outside its allocation, which the memory model does not place")) else (ctor Evaluated.stop (ctor Outcome.ub "a pointer offset outside its allocation"))) else (ctor Evaluated.found (ctor Value.pointer frame base (replaceLast steps (prim subtract step (project by magnitude) : Nat))))) else (match (arrayLength frames (locationOf frame base (leadingSteps steps)))
+    | Option.none => (ctor Evaluated.found (ctor Value.pointer frame base (replaceLast steps (step + (project by magnitude)))))
+    | Option.some length => (if ((step + (project by magnitude)) <=? length) then (ctor Evaluated.found (ctor Value.pointer frame base (replaceLast steps (step + (project by magnitude))))) else (match (leadingSteps steps)
+      | List.nil => (if wrapping then (ctor Evaluated.stop (ctor Outcome.undefined "a wrapping offset outside its allocation, which the memory model does not place")) else (ctor Evaluated.stop (ctor Outcome.ub "a pointer offset outside its allocation")))
+      | List.cons head rest => (ctor Evaluated.stop (ctor Outcome.undefined "an offset past the end of an array inside its allocation, which the memory model does not place"))))))
+}
+
+definition{
+  name: offsetPointer,
+  parameters: [frames : (List Frame), wrapping : Bool, pointer : Value, count : Value],
+  result: Evaluated,
+  body: (match pointer
+    | Value.int p q r => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place"))
+    | Value.boolean p => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place"))
+    | Value.character p => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place"))
+    | Value.unit => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place"))
+    | Value.tuple p => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place"))
+    | Value.adt p q r => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place"))
+    | Value.pointer frame base steps => (match (scalarOf count)
+      | Option.none => (ctor Evaluated.stop (ctor Outcome.ub "a pointer offset by a value that is not an integer"))
+      | Option.some by => (if ((project by magnitude) =? 0) then (ctor Evaluated.found pointer) else (match (lastStep steps)
+        | Option.none => (if ((not (project by negative)) && ((project by magnitude) =? 1)) then (ctor Evaluated.stop (ctor Outcome.undefined "a pointer one past its allocation, which the memory model does not place")) else (if wrapping then (ctor Evaluated.stop (ctor Outcome.undefined "a wrapping offset outside its allocation, which the memory model does not place")) else (ctor Evaluated.stop (ctor Outcome.ub "a pointer offset outside its allocation"))))
+        | Option.some step => (offsetWithin frames wrapping frame base steps step by))))
+    | Value.reference p => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place"))
+    | Value.function p => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place"))
+    | Value.text p => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place"))
+    | Value.uninit => (ctor Evaluated.stop (ctor Outcome.undefined "an offset of a pointer the memory model does not place")))
+}
+
+definition{
+  name: offsetCall,
+  parameters: [frames : (List Frame), name : String, values : (List Value), destination : Place, target : (Option Nat)],
+  result: Outcome,
+  body: (match values
+    | List.nil => (ctor Outcome.unlinked name)
+    | List.cons pointer rest => (match rest
+      | List.nil => (ctor Outcome.unlinked name)
+      | List.cons count more => (match more
+        | List.cons extra others => (ctor Outcome.unlinked name)
+        | List.nil => (match (offsetPointer frames (prim equal name "arith_offset" : Bool) pointer count)
+          | Evaluated.stop outcome => outcome
+          | Evaluated.found value => (finishCall frames destination target value)))))
+}
+
+definition{
   name: runsOverlap,
   parameters: [a : Location, b : Location, count : Nat],
   result: Bool,
@@ -2478,10 +2562,34 @@ definition{
 }
 
 definition{
+  name: arrayOfFirst,
+  parameters: [frames : (List Frame), data : Value, length : Nat],
+  result: (Option Value),
+  body: (match data
+    | Value.pointer frame base steps => (match (lastStep steps)
+      | Option.none => (ctor Option.none [Value])
+      | Option.some step => (if (step =? 0) then (match (arrayLength frames (locationOf frame base (leadingSteps steps)))
+        | Option.none => (ctor Option.none [Value])
+        | Option.some count => (if (count =? length) then (ctor Option.some [Value] (ctor Value.pointer frame base (leadingSteps steps))) else (ctor Option.none [Value]))) else (ctor Option.none [Value])))
+    | Value.int p q r => (ctor Option.none [Value])
+    | Value.boolean p => (ctor Option.none [Value])
+    | Value.character p => (ctor Option.none [Value])
+    | Value.unit => (ctor Option.none [Value])
+    | Value.tuple p => (ctor Option.none [Value])
+    | Value.adt p q r => (ctor Option.none [Value])
+    | Value.reference p => (ctor Option.none [Value])
+    | Value.function p => (ctor Option.none [Value])
+    | Value.text p => (ctor Option.none [Value])
+    | Value.uninit => (ctor Option.none [Value]))
+}
+
+definition{
   name: wholeArrayPointer,
   parameters: [frames : (List Frame), data : Value, length : Nat, destination : Place, target : (Option Nat)],
   result: Outcome,
-  body: (match (placeOfPointer data)
+  body: (match (arrayOfFirst frames data length)
+    | Option.some whole => (finishCall frames destination target whole)
+    | Option.none => (match (placeOfPointer data)
     | Option.none => (ctor Outcome.undefined "intrinsic aggregate_raw_ptr: a subrange the memory model does not place")
     | Option.some loc => (match (readAt frames loc)
       | Option.none => (ctor Outcome.undefined "intrinsic aggregate_raw_ptr: a subrange the memory model does not place")
@@ -2496,7 +2604,7 @@ definition{
         | Value.function p => (ctor Outcome.undefined "intrinsic aggregate_raw_ptr: a subrange the memory model does not place")
         | Value.text p => (ctor Outcome.undefined "intrinsic aggregate_raw_ptr: a subrange the memory model does not place")
         | Value.uninit => (ctor Outcome.undefined "intrinsic aggregate_raw_ptr: a subrange the memory model does not place")
-        | Value.tuple items => (if ((countValues items) =? length) then (finishCall frames destination target data) else (ctor Outcome.undefined "intrinsic aggregate_raw_ptr: a subrange the memory model does not place")))))
+        | Value.tuple items => (if ((countValues items) =? length) then (finishCall frames destination target data) else (ctor Outcome.undefined "intrinsic aggregate_raw_ptr: a subrange the memory model does not place"))))))
 }
 
 definition{
@@ -2553,11 +2661,11 @@ definition{
   result: Outcome,
   body: (if (prim equal name "unreachable" : Bool) then (ctor Outcome.ub "an unreachable intrinsic reached") else (if (prim equal name "abort" : Bool) then (ctor Outcome.aborted) else (match (evalOperands program frames args)
     | EvaluatedList.stop outcome => outcome
-    | EvaluatedList.found values => (if (prim equal name "copy" : Bool) then (copyElements frames values destination target) else (if (prim equal name "copy_nonoverlapping" : Bool) then (copyApart frames values destination target) else (if (prim equal name "vtable_size" : Bool) then (vtableEntry frames values 1 destination target) else (if (prim equal name "vtable_align" : Bool) then (vtableEntry frames values 2 destination target) else (if (prim equal name "aggregate_raw_ptr" : Bool) then (sliceFromParts frames values destination target) else (if (prim equal name "compare_bytes" : Bool) then (compareBytes frames values destination target) else (if (prim equal name "ptr_offset_from" : Bool) then (pointerOffset program frames values false destination target) else (if (prim equal name "ptr_offset_from_unsigned" : Bool) then (pointerOffset program frames values true destination target) else (if (prim equal name "const_eval_select" : Bool) then (selectRuntime program frames values destination target caller) else (if (prim equal name "slice_get_unchecked" : Bool) then (sliceElement frames values destination target) else (if ((prim equal name "read_via_copy" : Bool) || ((prim equal name "volatile_load" : Bool) || ((prim equal name "volatile_store" : Bool) || ((prim equal name "atomic_load" : Bool) || ((prim equal name "atomic_store" : Bool) || ((prim equal name "atomic_xchg" : Bool) || ((prim equal name "atomic_xadd" : Bool) || ((prim equal name "atomic_xsub" : Bool) || ((prim equal name "atomic_and" : Bool) || ((prim equal name "atomic_or" : Bool) || ((prim equal name "atomic_xor" : Bool) || ((prim equal name "atomic_nand" : Bool) || ((prim equal name "atomic_max" : Bool) || ((prim equal name "atomic_min" : Bool) || ((prim equal name "atomic_umax" : Bool) || ((prim equal name "atomic_umin" : Bool) || ((prim equal name "atomic_cxchg" : Bool) || ((prim equal name "atomic_cxchgweak" : Bool) || ((prim equal name "atomic_fence" : Bool) || (prim equal name "atomic_singlethreadfence" : Bool)))))))))))))))))))) then (evalAtomic frames name values destination target) else (match (if (prim equal name "discriminant_value" : Bool) then (ctor Option.some [Evaluated] (discriminantValue frames values)) else (intrinsicValue name values))
+    | EvaluatedList.found values => (if ((prim equal name "offset" : Bool) || (prim equal name "arith_offset" : Bool)) then (offsetCall frames name values destination target) else (if (prim equal name "copy" : Bool) then (copyElements frames values destination target) else (if (prim equal name "copy_nonoverlapping" : Bool) then (copyApart frames values destination target) else (if (prim equal name "vtable_size" : Bool) then (vtableEntry frames values 1 destination target) else (if (prim equal name "vtable_align" : Bool) then (vtableEntry frames values 2 destination target) else (if (prim equal name "aggregate_raw_ptr" : Bool) then (sliceFromParts frames values destination target) else (if (prim equal name "compare_bytes" : Bool) then (compareBytes frames values destination target) else (if (prim equal name "ptr_offset_from" : Bool) then (pointerOffset program frames values false destination target) else (if (prim equal name "ptr_offset_from_unsigned" : Bool) then (pointerOffset program frames values true destination target) else (if (prim equal name "const_eval_select" : Bool) then (selectRuntime program frames values destination target caller) else (if (prim equal name "slice_get_unchecked" : Bool) then (sliceElement frames values destination target) else (if ((prim equal name "read_via_copy" : Bool) || ((prim equal name "volatile_load" : Bool) || ((prim equal name "volatile_store" : Bool) || ((prim equal name "atomic_load" : Bool) || ((prim equal name "atomic_store" : Bool) || ((prim equal name "atomic_xchg" : Bool) || ((prim equal name "atomic_xadd" : Bool) || ((prim equal name "atomic_xsub" : Bool) || ((prim equal name "atomic_and" : Bool) || ((prim equal name "atomic_or" : Bool) || ((prim equal name "atomic_xor" : Bool) || ((prim equal name "atomic_nand" : Bool) || ((prim equal name "atomic_max" : Bool) || ((prim equal name "atomic_min" : Bool) || ((prim equal name "atomic_umax" : Bool) || ((prim equal name "atomic_umin" : Bool) || ((prim equal name "atomic_cxchg" : Bool) || ((prim equal name "atomic_cxchgweak" : Bool) || ((prim equal name "atomic_fence" : Bool) || (prim equal name "atomic_singlethreadfence" : Bool)))))))))))))))))))) then (evalAtomic frames name values destination target) else (match (if (prim equal name "discriminant_value" : Bool) then (ctor Option.some [Evaluated] (discriminantValue frames values)) else (intrinsicValue name values))
       | Option.none => (ctor Outcome.unlinked name)
       | Option.some result => (match result
         | Evaluated.stop outcome => outcome
-        | Evaluated.found value => (finishCall frames destination target value)))))))))))))))))
+        | Evaluated.found value => (finishCall frames destination target value))))))))))))))))))
 }
 
 definition{
@@ -3611,6 +3719,7 @@ definition{
         | Option.some layout => (match (evalOperand program frames inner)
           | Evaluated.stop outcome => outcome
           | Evaluated.found a => (assignEvaluated frames target (transmuteValue fuel (project program bigEndian) source layout a)))))
+    | Rvalue.elementPointer a b => (assignEvaluated frames target (evalRvalue program frames value))
     | Rvalue.other a b => (assignEvaluated frames target (evalRvalue program frames value)))
 }
 
