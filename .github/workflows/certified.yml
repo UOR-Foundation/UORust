@@ -17,7 +17,7 @@
 # branch (scripts/ci/push-branch.sh), never to main, then dispatches
 # generate.yml on the branch, which regenerates and gates it.
 #
-# A pull request into main (CI-06) runs one job only, `pr-ratchet`: the
+# A pull request into main (CI-07) runs one job only, `pr-ratchet`: the
 # ratchet before merge, of GitHub's prospective merge commit against the
 # event's base (scripts/ci/pr_ratchet.py binds the three commits and the
 # toolchain boundary; `just ratchet <base> strict` fails closed without the
@@ -354,7 +354,7 @@ jobs:
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
 
-  # CI-06: the ratchet before merge. The checkout is GitHub's prospective
+  # CI-07: the ratchet before merge. The checkout is GitHub's prospective
   # merge commit (refs/pull/N/merge, github.sha); the binding refuses it
   # unless its parents are the event's base and head and the base selects
   # the same SDK image and toolchain, and the ratchet measures that tree

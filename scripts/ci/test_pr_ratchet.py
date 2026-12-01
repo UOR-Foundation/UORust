@@ -1,4 +1,4 @@
-"""CI-06: certified.yml's pull-request ratchet binds the event's base, head and
+"""CI-07: certified.yml's pull-request ratchet binds the event's base, head and
 prospective merge, fails closed without the base's evidence or across a
 changed toolchain boundary, measures the merge against the base and never
 the head's fork point, and runs read-only while every other job of the
@@ -624,7 +624,7 @@ class Inventory(unittest.TestCase):
         clean.testsRun += 1
         for field in ("skipped", "expectedFailures", "unexpectedSuccesses", "failures", "errors"):
             with self.subTest(field):
-                getattr(clean, field).append(("CI-06 planted control", "refused"))
+                getattr(clean, field).append(("CI-07 planted control", "refused"))
                 self.assertFalse(complete_result(clean, REQUIRED_NAMES))
                 getattr(clean, field).clear()
 
@@ -635,7 +635,7 @@ def main():
     if complete_result(result, names):
         return 0
     missing, unexpected = sorted(set(REQUIRED_NAMES) - set(names)), sorted(set(names) - set(REQUIRED_NAMES))
-    print(f"CI-06: controls incomplete: missing {missing}, unexpected {unexpected}, ran {result.testsRun} of "
+    print(f"CI-07: controls incomplete: missing {missing}, unexpected {unexpected}, ran {result.testsRun} of "
           f"{len(REQUIRED_NAMES)}, skipped {len(result.skipped)}", file=sys.stderr)
     return 1
 

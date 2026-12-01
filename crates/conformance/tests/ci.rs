@@ -193,9 +193,9 @@ impl Kind {
 /// `test_pr_stage.py`'s nested check, and `test_pages_identity.py` through
 /// its own `complete_result`, which PG-01 runs, as `test_obligation_plan.py`
 /// does under CI-02 and `test_admit_crates.py` and `test_regeneration_shadow.py`
-/// do under CI-03 and CI-05, and `test_pr_ratchet.py` under CI-06.
+/// do under CI-03 and CI-05, and `test_pr_ratchet.py` under CI-07.
 const ELSEWHERE: [(&str, &str); 7] = [
-    ("scripts/ci/test_pr_ratchet.py", "run by CI-06 (ci_ci_06)"),
+    ("scripts/ci/test_pr_ratchet.py", "run by CI-07 (ci_ci_07)"),
     (
         "scripts/ci/test_regeneration_shadow.py",
         "run by CI-05 (ci_ci_05)",
@@ -497,17 +497,17 @@ fn ci_ci_05() {
     }
 }
 
-/// `CI-06`: certified.yml's pull-request ratchet (scripts/ci/pr_ratchet.py,
+/// `CI-07`: certified.yml's pull-request ratchet (scripts/ci/pr_ratchet.py,
 /// the Justfile's strict `ratchet` and the workflow's guards), judged by
 /// `verdict`.
 #[test]
-fn ci_ci_06() {
+fn ci_ci_07() {
     let suite = "scripts/ci/test_pr_ratchet.py";
     let output = Command::new("python3")
         .args(["-I", suite])
         .current_dir(root())
         .output()
-        .expect("CI-06 fixture suite is executable");
+        .expect("CI-07 fixture suite is executable");
     let (out, err) = (
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
@@ -536,7 +536,7 @@ fn translator(functions: &[&str]) -> Register {
     Register { rows }
 }
 
-/// Why CI-06 measures GitHub's merge against the event's base: main dropped
+/// Why CI-07 measures GitHub's merge against the event's base: main dropped
 /// `u` after the pull request forked, and the pull request swapped `u` for
 /// `p`. Each side passes against its own parent, the fork point, yet the
 /// merge holds one more uncertified translator function than the base it

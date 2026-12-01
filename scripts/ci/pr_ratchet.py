@@ -1,4 +1,4 @@
-"""CI-06: the revisions certified.yml's pull-request ratchet compares, bound
+"""CI-07: the revisions certified.yml's pull-request ratchet compares, bound
 before anything is built.
 
 A pull_request run checks out GitHub's prospective merge commit

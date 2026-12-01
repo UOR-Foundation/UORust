@@ -1196,7 +1196,7 @@ provider's latest run, so it refuses the same receipt.
   visible to the API), and the kernel makes every non-schedule event `FULL`.
   So until schedules resume, every hosted prediction is `FULL` by event.
 
-## The translator ratchet before merge (CI-06, #67)
+## The translator ratchet before merge (CI-07, #67)
 
 **The question.** The translator ratchet (UE-18's growth refusal on
 registers generated from source, `just ratchet`) ran only in certified.yml's
@@ -1261,7 +1261,7 @@ no more than `contents: read` and reads no secret, and its checkout of
 a fork as for a branch. The repository's approval setting for first-time
 contributors' workflows still applies.
 
-**Tests.** `scripts/ci/test_pr_ratchet.py` (25 tests) is run by `ci_ci_06`.
+**Tests.** `scripts/ci/test_pr_ratchet.py` (25 tests) is run by `ci_ci_07`.
 `verdict` judges it, and the suite checks its own exact control inventory,
 as CI-03's and CI-05's do. It covers:
 
@@ -1291,8 +1291,8 @@ as CI-03's and CI-05's do. It covers:
 | Export matrix unguarded in the committed workflow | `test_pr_ratchet.py` | exit 1: FAIL `Workflow.test_each_planted_defect_is_refused`; FAIL `Workflow.test_the_committed_workflow_passes` | `OK` |
 | `pr-ratchet` inherits the workflow's permissions | `test_pr_ratchet.py` | exit 1: FAIL `Workflow.test_each_planted_defect_is_refused`; FAIL `Workflow.test_the_committed_workflow_passes` | `OK` |
 | Superseded PR runs not cancelled | `test_pr_ratchet.py` | exit 1: FAIL `Workflow.test_each_planted_defect_is_refused`; FAIL `Workflow.test_the_committed_workflow_passes` | `OK` |
-| A control renamed out of discovery | `test_pr_ratchet.py` | exit 1: `CI-06: controls incomplete: missing ['Binding.test_a_changed_checkout_is_refused'], unexpected [], ran 24 of 25, skipped 0` | `OK` |
-| A control conditionally skipped | `test_pr_ratchet.py` | exit 1: `CI-06: controls incomplete: missing [], unexpected [], ran 25 of 25, skipped 1` | `OK` |
+| A control renamed out of discovery | `test_pr_ratchet.py` | exit 1: `CI-07: controls incomplete: missing ['Binding.test_a_changed_checkout_is_refused'], unexpected [], ran 24 of 25, skipped 0` | `OK` |
+| A control conditionally skipped | `test_pr_ratchet.py` | exit 1: `CI-07: controls incomplete: missing [], unexpected [], ran 25 of 25, skipped 1` | `OK` |
 | The inventory gate always passes | `test_pr_ratchet.py` | exit 0: `FAILED (failures=5)`, which `verdict` refuses; FAIL `Inventory.test_incomplete_results_are_refused` | `OK` |
 | A merge measured against the fork point (`&fork` for `&base`) | `a_merge_is_measured_against_its_base_not_its_fork_point` | panicked: `the merge grows the translator past its base: 2` | passes |
 
@@ -1340,7 +1340,7 @@ pull request's first run gives the real binding (whether GitHub's
 `refs/pull/N/merge` parents equal the event's base and head) and the real
 runner seconds. Fork behaviour is reasoned, not observed. Coordination with
 #65: VR-01 measures the whole register's lifted, residue and unlifted counts
-against the committed parent register under `just vv`. CI-06 is the
+against the committed parent register under `just vv`. CI-07 is the
 translator-scope count, generated from the sources of both commits, before
 merge. Neither replaces the other, and their files overlap only in appended
 rows and sections.
