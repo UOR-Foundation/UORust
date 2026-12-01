@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {decide, GENERATE_OUTPUTS, CEILINGS} from './validator.mjs';
-import {inspectProvider, fixture as providerFixture, CEILINGS as PROVIDER_CEILINGS} from './provider_metadata.mjs';
+import {inspectProvider, matchesObservation, fixture as providerFixture, CEILINGS as PROVIDER_CEILINGS} from './provider_metadata.mjs';
 const adapter = fileURLToPath(new URL('./tree_evidence.py', import.meta.url));
 const bytesAdapter = fileURLToPath(new URL('./artifact_bytes.py', import.meta.url));
 // Python runs isolated (-I) with bytecode writes disabled (-B, PYTHONDONTWRITEBYTECODE) and finite time/output ceilings.
@@ -65,7 +65,7 @@ export function assessJoined(repo, policy, providerPolicy, providerObs, archive,
     if (!Array.isArray(policy.paths) || !policy.paths.every(x => GENERATE_OUTPUTS.includes(x))) return refuse('policy outside generate allowlist');
     const meta = inspectProvider(providerPolicy, providerObs);
     if (meta.state !== 'METADATA_ELIGIBLE_BYTES_UNVERIFIED') return refuse('provider metadata: ' + meta.reason);
-    if (providerPolicy.repo!==policy.repo || providerPolicy.workflow!==policy.workflow || meta.repo!==observed.repo || meta.run!==observed.run || meta.attempt!==observed.attempt || meta.base!==observed.base || providerObs.currentMain!==observed.main || meta.artifact!==observed.artifact || meta.artifactDigest!=='sha256:'+observed.artifactDigest) return refuse('cross-adapter identity');
+    if (!matchesObservation(policy, providerPolicy, meta, observed) || providerObs.currentMain!==observed.main) return refuse('cross-adapter identity');
     let e, b;
     try { e = derive(repo, observed.base, observed.candidate, policy.paths); } catch (err) { return refuse('committed evidence: ' + pyReason(err)); }
     if (e.base!==observed.base || e.candidate!==observed.candidate || e.outputDigest!==observed.outputDigest) return refuse('derived evidence binding');
@@ -89,13 +89,13 @@ const zip = (rows, comment=Buffer.alloc(0), method=8, year=1980) => Buffer.from(
 const sha256 = b => createHash('sha256').update(b).digest('hex');
 function joinedSelftest(repo, git, commit, file, base, check) {
   const test=(name,got,want,why='')=>{if(why&&!String(got.reason).includes(why))throw Error(name+': wrong reason '+JSON.stringify(got));check(name,got,want)};
-  const A='a'.repeat(40),D='d'.repeat(64),next=Buffer.from([2,0,254]);
+  const A='b'.repeat(40),D='d'.repeat(64),next=Buffer.from([2,0,254]);
   git('reset','--hard',base);file('frontier.toml',next);const candidate=commit();
-  const p={id:'joined-fixture-only',repo:1,workflow:2,revision:A,sdk:D,maxAge:100,maxFiles:2,maxBytes:100,paths:['frontier.toml']};
+  const p={id:'joined-fixture-only',repo:1,workflow:2,revision:A,sdk:D,maxAge:600,maxFiles:2,maxBytes:100,paths:['frontier.toml']};
   const e=derive(repo,base,candidate,p.paths), noop=derive(repo,base,base,p.paths);
   const good=zip([['frontier.toml',next]]), empty=zip([]);
   const prov=(archive,mut=()=>{},head=base)=>{const {p:pp,o}=providerFixture();for(const x of [o.run,o.attempt,o.jobs.jobs[0],o.artifacts.artifacts[0].workflow_run])x.head_sha=head;o.currentMain=head;o.tree.commit=head;const a=o.artifacts.artifacts[0];a.digest='sha256:'+sha256(archive);a.size_in_bytes=archive.length;mut(o,pp);return {pp,o}};
-  const obs=(archive,patch={})=>({repo:1,workflow:2,revision:A,event:'schedule',ref:'refs/heads/main',base,candidate,run:3,attempt:1,sdk:D,brand:A,artifact:5,artifactDigest:sha256(archive),outputDigest:e.outputDigest,issued:100,now:150,main:base,brandVerified:true,...patch});
+  const obs=(archive,patch={})=>({repo:1,workflow:2,revision:A,event:'schedule',ref:'refs/heads/main',base,candidate,run:3,attempt:1,sdk:D,brand:A,artifact:5,artifactDigest:sha256(archive),outputDigest:e.outputDigest,issued:Date.parse('2026-01-01T00:04:00Z')/1000,now:Date.parse('2026-01-01T00:10:00Z')/1000,main:base,brandVerified:true,...patch});
   const env=o=>({candidate:o.candidate,manifest:{...Object.fromEntries(keys.map(k=>[k,o[k]])),files:o.candidate===base?[]:e.files}});
   const J=(archive,{o=obs(archive),pv=prov(archive),pol=p,envelope=env(o),prior=[]}={})=>assessJoined(repo,pol,pv.pp,pv.o,archive,o,envelope,prior);
   test('joined positive: git-derived inventory, provider digest and size, bytes',J(good),'CANDIDATE_PLAN');
@@ -115,6 +115,10 @@ function joinedSelftest(repo, git, commit, file, base, check) {
   test('joined artifact substitution: provider artifact id differs',J(good,{pv:prov(good,o=>{o.artifacts.artifacts[0].id=6})}),'REFUSED','cross-adapter identity');
   test('joined artifact substitution: artifact from another run',J(good,{pv:prov(good,o=>{o.artifacts.artifacts[0].workflow_run.id=9})}),'REFUSED');
   test('joined repo identity mismatch',J(good,{pv:prov(good,(o,pp)=>{pp.repo=7;for(const x of [o.run,o.attempt]){x.repository.id=7;x.head_repository.id=7}const w=o.artifacts.artifacts[0].workflow_run;w.repository_id=w.head_repository_id=7})}),'REFUSED');
+  test('joined wrong event',J(good,{o:obs(good,{event:'push'})}),'REFUSED','cross-adapter identity');
+  test('joined wrong workflow revision',J(good,{pol:{...p,revision:'f'.repeat(40)},o:obs(good,{revision:'f'.repeat(40)})}),'REFUSED','cross-adapter identity');
+  test('joined wrong issuance time',J(good,{o:obs(good,{issued:obs(good).issued-1})}),'REFUSED','cross-adapter identity');
+  test('joined wrong acquisition time',J(good,{o:obs(good,{now:obs(good).now+1})}),'REFUSED','cross-adapter identity');
   test('joined run identity mismatch',J(good,{o:obs(good,{run:9})}),'REFUSED');
   test('joined attempt identity mismatch',J(good,{o:obs(good,{attempt:2})}),'REFUSED');
   test('joined base identity mismatch',J(good,{pv:prov(good,()=>{},candidate),o:obs(good,{main:candidate})}),'REFUSED');
