@@ -2,8 +2,13 @@
 # translator calls (crates/uorust/spec/*.rs), in the SDK image prismpm.lock
 # pins, so no machine of the author's runs the image. Each export is the
 # `src/lib.rs` of the package `lexlean production build` renders for one
-# production root of app/. The run uploads the packages, the targets and the
-# request as the artifact `model-export-<sha>`; it writes nothing back.
+# production root of app/. The build must publish exactly one bundle, which
+# `lexlean production verify-artifact` replays and scripts/ci/check_model_export.py
+# requires to hold exactly the two requested root packages; only then is the
+# whole bundle (packages, provenance, evidence and result) uploaded with the
+# targets, the request and the logs as the artifact `model-export-<sha>`. A run
+# that fails keeps its logs as `model-export-diagnostics-<sha>`, never as an
+# export. It writes nothing back.
 name: model-export
 
 on:
@@ -71,22 +76,69 @@ jobs:
           }
           json.dump(request, open("app/production-request.json", "w"), indent=2)
           PY
-          sdk 'lexlean production build --request production-request.json --diagnostic-format human --color never' 2>&1 | tee app/production-build.log
+          # One bundle, published by a successful build: the last line the
+          # build writes is its JSON result.
+          sdk 'lexlean production build --request production-request.json --diagnostic-format json' \
+            > app/production-build.json 2> app/production-build.log
+          bundle=$(python3 -I - <<'PY'
+          import json, pathlib, sys
+          lines = pathlib.Path("app/production-build.json").read_text(encoding="utf-8").splitlines()
+          result = json.loads(lines[-1]) if lines else {}
+          artifacts = result.get("artifacts") or []
+          if result.get("success") is not True or len(artifacts) != 1:
+              sys.exit(f"lexlean production build published no single bundle: {artifacts}")
+          print(artifacts[0])
+          PY
+          )
+          # The bundle replays without the source, Lean or the network.
+          sdk "lexlean production verify-artifact '$bundle' --diagnostic-format json" \
+            > app/verify-artifact.json 2> app/verify-artifact.log
+          python3 -I - <<'PY'
+          import json, pathlib, sys
+          lines = pathlib.Path("app/verify-artifact.json").read_text(encoding="utf-8").splitlines()
+          if not lines or json.loads(lines[-1]).get("success") is not True:
+              sys.exit("lexlean production verify-artifact did not replay the bundle")
+          PY
           # The theorems of the model, each checked by Lean in this run.
           sdk 'lexlean verify --all' 2>&1 | tee app/verify.log
+          # Exactly the two requested roots, each a nonempty source beside its
+          # manifest: an empty, partial or duplicated export stops here.
+          python3 -I scripts/ci/check_model_export.py "app/$bundle/packages" > app/export-inventory.json
           mkdir -p export
-          cp app/production-targets.json app/production-request.json app/production-build.log app/verify.log export/
-          find app/.lexlean/production -path '*/src/lib.rs' | while read -r lib; do
-            dest="export/packages/${lib#app/.lexlean/production/}"
-            mkdir -p "$(dirname "$dest")"
-            cp "$lib" "$dest"
-            cp "$(dirname "$(dirname "$lib")")/Cargo.toml" "$(dirname "$(dirname "$dest")")/" 2>/dev/null || true
+          cp -R "app/$bundle" export/bundle
+          cp app/production-targets.json app/production-request.json app/production-build.json \
+            app/production-build.log app/verify-artifact.json app/verify.log app/export-inventory.json export/
+          # Whether the committed exports equal this one (UE-28); reported, not
+          # gated, since this run is what a stale one is regenerated from.
+          for name in foreign_model place_write; do
+            source=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["source"])' \
+              app/export-inventory.json "$name")
+            if cmp -s "export/bundle/packages/$source" "crates/uorust/spec/$name.rs"; then
+              printf '%s: equals crates/uorust/spec/%s.rs\n' "$name" "$name"
+            else
+              printf '%s: differs from crates/uorust/spec/%s.rs\n' "$name" "$name"
+            fi
           done
           find export -type f | sort
-      - name: Keep the packages
-        if: always()
+      - name: Keep the verified export
+        if: success()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: model-export-${{ github.sha }}
           path: export
+          if-no-files-found: error
+      - name: Keep the diagnostics of a failed export
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: model-export-diagnostics-${{ github.sha }}
+          path: |
+            app/production-targets.json
+            app/production-request.json
+            app/production-build.json
+            app/production-build.log
+            app/verify-artifact.json
+            app/verify-artifact.log
+            app/verify.log
+            app/export-inventory.json
           if-no-files-found: warn
