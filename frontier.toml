@@ -5,7 +5,7 @@
 # stops the functions it counts (the detail their rows state, under its
 # cause), the one that stops the most first: the work queue.
 
-# Honesty report: 349 of 1535 functions of product code are lifted; 901
+# Honesty report: 351 of 1537 functions of product code are lifted; 901
 # are residue, 95 foreign and 190 effect rows.
 # Residue by cause:
 #   arithmetic: 1
@@ -489,8 +489,8 @@
 spec = "uorust/register/1"
 
 [lift]
-functions = 1535
-lifted = 349
+functions = 1537
+lifted = 351
 residue = 901
 foreign = 95
 effect = 190
@@ -9527,7 +9527,7 @@ function = "uorust::registry::lib_name"
 effect = "calls uorust::embed::read_text, which performs a Fs effect: std::fs::read_to_string"
 
 [[effect]]
-kappa = "a6fd2c38253c8fdd2a96f9d6afb0b4c7f6d95a3d6c4a0a62fb3ff8de50e0b408"
+kappa = "48b4a92978c30fdbca64f63da192e5d445bbfac7be9666f3f63d4e1354b21fa6"
 function = "uorust::registry::lift_crate"
 effect = "Env effect: std::env::temp_dir"
 
@@ -9547,7 +9547,7 @@ function = "uorust::registry::verify_differential"
 effect = "Fs effect: Path::is_file"
 
 [[effect]]
-kappa = "f6bd8647b87af085a327f4130b60209a302a4c7cf489c0ea4c08f6262b8f0c03"
+kappa = "9472f95560566ed2082b097862b016f1eadb23f895cbbc64f6e14aac04d2aac2"
 function = "uorust::run"
 effect = "calls uorust::bridge::verify, which performs a Process effect: std::process::Command::new"
 
@@ -11285,6 +11285,16 @@ definition = "Behavior::dumpItem"
 kappa = "e3aa42170a7dac42717ac5dac8ed4b17f76c5745329a305f22084c7e3777fa1c"
 function = "uorust::registry::dump_module"
 definition = "Behavior::dumpModule"
+
+[[lifted]]
+kappa = "e17193555dacb13ccb7655b2c13e63c496523fca9750a003e34c81eadf997a2b"
+function = "uorust::registry::embedding_supported"
+definition = "Behavior::embeddingSupported"
+
+[[lifted]]
+kappa = "bafddcef88a5a2c1f847bea91dd86844e211204a73b5ea1e6b8fdfb9723634fa"
+function = "uorust::registry::host_links"
+definition = "Behavior::uorustHostLinks"
 
 [[lifted]]
 kappa = "9d814fb0efc2849af878f17543c0938b637ae4ec10f4f1cd0bb820232f777904"
