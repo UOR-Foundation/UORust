@@ -56,7 +56,12 @@ mod tests {
     #[test] fn padded_ue_19() { assert_eq!(padded(), (16, 16, 37)); }
     #[test] fn empty_ue_19() { assert_eq!(empty(), (0, 1, 17)); }
     #[test] fn aligned_empty_ue_19() { assert_eq!(aligned_empty(), (0, 32, 23)); }
-    #[test] fn pair_ue_19() { assert_eq!(pair(), (size_of::<Pair>(), align_of::<Pair>(), 19)); }
+    // Literal ABI reference for the qualified x86_64-unknown-linux-gnu target.
+    // Keep static and dynamic observations independent of the expected layout.
+    #[test] fn pair_ue_19() {
+        assert_eq!((size_of::<Pair>(), align_of::<Pair>()), (4, 2));
+        assert_eq!(pair(), (4, 2, 19));
+    }
     #[test] fn dynamic_selection_ue_19() {
         assert_eq!(dynamic_selection(std::hint::black_box(true)), (1, 1, 11));
         assert_eq!(dynamic_selection(std::hint::black_box(false)), (16, 16, 37));
