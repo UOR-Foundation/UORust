@@ -155,8 +155,11 @@ def stopped_at(causes):
         return None
     rows = 0
     observed = False
-    for register in sorted((ROOT / "crates" / "uorust").glob("*/*.toml")):
-        if register.name == "frontier.toml":
+    base = ROOT / "crates" / "uorust"
+    registers = sorted((*base.glob("core/*.toml"), *base.glob("std/*.toml"),
+                        *base.glob("crates/*/*.toml")))
+    for register in registers:
+        if register.name in ("frontier.toml", "retracted.toml"):
             continue
         try:
             doc = tomllib.loads(register.read_text(encoding="utf-8"))
