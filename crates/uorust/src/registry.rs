@@ -40,6 +40,28 @@ fn tool(what: &str, reason: impl std::fmt::Display) -> UorustError {
     UorustError::Tool(format!("{what}: {reason}"))
 }
 
+/// Names `target`, a directory, at `link`. The registry's library roots are
+/// links to source directories, so the files a dump reads are the sources
+/// themselves, never a copy that could differ from them. A host without
+/// Unix symbolic links refuses with a typed error instead (#85); `project`
+/// and `check` need no links and build everywhere.
+fn link_dir(target: &Path, link: &Path, what: &str) -> Result<(), UorustError> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).map_err(|e| tool(what, e))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (target, link);
+        Err(tool(what, NO_UNIX_LINKS))
+    }
+}
+
+/// The refusal of a registry command on a host without Unix symbolic links.
+#[cfg_attr(unix, allow(dead_code))]
+const NO_UNIX_LINKS: &str =
+    "the std, core and crate registry commands link source directories, which needs a Unix host; run them on Linux, macOS or WSL";
+
 fn run(what: &str, command: &mut Command) -> Result<Vec<u8>, UorustError> {
     let out = command.output().map_err(|e| tool(what, e))?;
     if !out.status.success() {
@@ -396,16 +418,15 @@ fn embed_crate(
     let library = std::fs::canonicalize(library).map_err(|e| tool("library", e))?;
     let dir = std::fs::canonicalize(dir).map_err(|e| tool("library", e))?;
     for krate in ["core", "alloc", "std"] {
-        std::os::unix::fs::symlink(library.join(krate), root.join(krate))
-            .map_err(|e| tool("library", e))?;
+        link_dir(&library.join(krate), &root.join(krate), "library")?;
     }
-    std::os::unix::fs::symlink(&dir, root.join(name)).map_err(|e| tool("library", e))?;
+    link_dir(&dir, &root.join(name), "library")?;
     // The crates it builds on, beside it by their names, whose enums and
     // structs its bodies make values of.
     let mut builds_on = Vec::new();
     for (lib, source) in dependencies(&dir, &toolchain)? {
         if lib != name && !root.join(&lib).exists() {
-            std::os::unix::fs::symlink(&source, root.join(&lib)).map_err(|e| tool("library", e))?;
+            link_dir(&source, &root.join(&lib), "library")?;
             builds_on.push(lib);
         }
     }
@@ -917,8 +938,7 @@ fn layouts(
     let copy = work.join("layouts").join("library");
     std::fs::create_dir_all(&copy).map_err(|e| tool("layouts", e))?;
     for krate in ["core", "alloc", "std"] {
-        std::os::unix::fs::symlink(library.join(krate), copy.join(krate))
-            .map_err(|e| tool("layouts", e))?;
+        link_dir(&library.join(krate), &copy.join(krate), "layouts")?;
     }
     let own = copy.join(name);
     copy_tree(dir, &own)?;
@@ -954,6 +974,44 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), UorustError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A registry library root names each source directory by a link, not
+    /// a copy (#85): on Unix the link resolves to the directory itself.
+    #[cfg(unix)]
+    #[test]
+    fn library_roots_link_the_sources_themselves() {
+        let work = std::env::temp_dir().join(format!("uorust-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(work.join("src")).expect("source");
+        std::fs::write(work.join("src").join("lib.rs"), "").expect("file");
+        link_dir(&work.join("src"), &work.join("linked"), "library").expect("linked");
+        let meta = std::fs::symlink_metadata(work.join("linked")).expect("link");
+        assert!(meta.file_type().is_symlink());
+        assert_eq!(
+            std::fs::read_link(work.join("linked")).expect("target"),
+            work.join("src")
+        );
+        assert_eq!(
+            link_dir(&work.join("src"), &work.join("linked"), "library")
+                .map_err(|e| matches!(e, UorustError::Tool(_))),
+            Err(true),
+            "an existing link is refused, never replaced"
+        );
+        std::fs::remove_dir_all(&work).expect("cleaned");
+    }
+
+    /// Without Unix links the registry commands refuse, typed, and name
+    /// where to run them; nothing is copied in their place (#85).
+    #[cfg(not(unix))]
+    #[test]
+    fn registry_links_refuse_without_unix() {
+        let dir = std::env::temp_dir();
+        assert_eq!(
+            link_dir(&dir, &dir.join("never"), "library"),
+            Err(UorustError::Tool(format!("library: {NO_UNIX_LINKS}")))
+        );
+        assert!(!dir.join("never").exists());
+    }
 
     #[test]
     fn a_dump_is_filed_under_its_module() {
