@@ -2196,11 +2196,6 @@ const PERCENT: &str = "a string with a percent sign, which LexLean source cannot
 const NOT_NFC: &str =
     "a string that is not Unicode NFC, which LexLean source cannot write without changing its characters";
 
-/// Why `text` has no LexLean literal ([`exact_string`]).
-fn unwritable(text: &str) -> Residue {
-    Residue::Form(if text.contains('%') { PERCENT } else { NOT_NFC }.to_string())
-}
-
 fn literal_of(lit: &rs::Lit, want: Option<&Ty>, negative: bool) -> Lift<(Expr, Ty)> {
     let flat = |s: String, t: Ty| Ok((Expr::Flat(s), t));
     match lit {
@@ -2246,11 +2241,18 @@ fn literal_of(lit: &rs::Lit, want: Option<&Ty>, negative: bool) -> Lift<(Expr, T
         }
         rs::Lit::Str(s) if !negative => match exact_string(s) {
             Some(text) => flat(text, Ty::Str),
-            None => Err(unwritable(s)),
+            // Why it has no literal: a percent sign, or a text NFC would
+            // change. Written here, not in a helper of its own: a helper
+            // would be one more translator function residue (UE-18).
+            None => Err(Residue::Form(
+                if s.contains('%') { PERCENT } else { NOT_NFC }.to_string(),
+            )),
         },
         rs::Lit::Char(c) if !negative => match exact_string(&c.to_string()) {
             Some(text) => flat(text, Ty::Char),
-            None => Err(unwritable(&c.to_string())),
+            None => Err(Residue::Form(
+                if *c == '%' { PERCENT } else { NOT_NFC }.to_string(),
+            )),
         },
         rs::Lit::Byte(b) if !negative => flat(b.to_string(), Ty::Nat(Some(8))),
         rs::Lit::ByteStr(b) if !negative => {
@@ -11760,7 +11762,6 @@ mod tests {
                 assert_eq!(exact_string(text), None, "{text:?}");
             }
         }
-        assert_eq!(unwritable("a%"), Residue::Form(PERCENT.to_string()));
     }
 
     #[test]
