@@ -28,8 +28,13 @@ def count(value):
 
 
 def measure(summary, modules):
-    errors, missing, seen, blocked = [], [], set(), Counter()
-    totals = Counter({k: 0 for k in ("bodies", "translated", "residue", "embedded", "evaluable", "blocked")})
+    """Translation counts are by row; embedding counts are by kappa, as the
+    generator writes them (crates/uorust/src/mir/core.rs summarize_register):
+    rows sharing a kappa are one body, blocked by the union of their rows'
+    constructs. Shared kappas are reported, not errors; a kappa whose rows
+    carry different embedding digests is an inconsistency."""
+    errors, rows_of, digests, census = [], {}, {}, {}
+    totals = Counter({k: 0 for k in ("bodies", "translated", "residue")})
     expected = summary["module"]
     for name in sorted(set(modules) - set(expected)):
         errors.append(f"unexpected register module: {name}")
@@ -46,25 +51,20 @@ def measure(summary, modules):
             k, path, status = row["kappa"], row["path"], row["status"]
             if not HEX.fullmatch(k) or not isinstance(path, str) or not path or status not in ("translated", "residue"):
                 raise ValueError(f"{name}: invalid row identity/status")
-            if k in seen:
-                errors.append(f"duplicate kappa: {name}:{k}")
-            seen.add(k)
+            rows_of.setdefault(k, []).append({"module": name, "path": path, "status": status, "cause": row.get("cause"), "at": row.get("at")})
             local["bodies"] += 1
             local[status] += 1
-            has_stamp = "embedded" in row
             causes = row.get("blocked", [])
             if not isinstance(causes, list) or not all(isinstance(c, str) and c for c in causes) or len(set(causes)) != len(causes):
                 raise ValueError(f"{name}:{k}: invalid blockers")
-            if not has_stamp:
+            if "embedded" not in row:
                 if causes:
                     errors.append(f"blockers without embedding: {name}:{k}")
-                missing.append({"module": name, "path": path, "kappa": k, "at": row.get("at"), "status": status, "cause": row.get("cause")})
                 continue
             if not isinstance(row["embedded"], str) or not HEX.fullmatch(row["embedded"]):
                 raise ValueError(f"{name}:{k}: invalid embedding digest")
-            local["embedded"] += 1
-            local["blocked" if causes else "evaluable"] += 1
-            blocked.update(causes)
+            digests.setdefault(k, set()).add(row["embedded"])
+            census.setdefault(k, set()).update(causes)
         for key in ("bodies", "translated", "residue"):
             if local[key] != count(spec[key]):
                 errors.append(f"{name}.{key}: rows={local[key]} summary={spec[key]}")
@@ -72,12 +72,21 @@ def measure(summary, modules):
     for key in ("bodies", "translated", "residue"):
         if totals[key] != count(summary[key]):
             errors.append(f"{key}: rows={totals[key]} summary={summary[key]}")
-    for key in ("bodies", "embedded", "evaluable", "blocked"):
-        actual = totals["embedded" if key == "bodies" else key]
+    for k, ds in sorted(digests.items()):
+        if len(ds) > 1:
+            errors.append(f"conflicting embedding digests: {k}")
+    evaluable = sum(1 for b in census.values() if not b)
+    kappas = {"bodies": len(rows_of), "embedded": len(census), "evaluable": evaluable, "blocked": len(census) - evaluable}
+    for key, actual in kappas.items():
         declared = count(summary["embedding"][key])
         if actual != declared:
-            errors.append(f"embedding.{key}: stamped rows={actual} summary={declared}")
-    return {"totals": dict(totals), "without_embedding_stamp": missing,
+            errors.append(f"embedding.{key}: kappas={actual} summary={declared}")
+    missing = [{"kappa": k, **r} for k, rs in sorted(rows_of.items()) if k not in census for r in rs]
+    duplicates = [{"kappa": k, "extra_rows": len(rs) - 1, "rows": rs} for k, rs in sorted(rows_of.items(), key=lambda i: (i[1][0]["module"], i[1][0]["path"])) if len(rs) > 1]
+    blocked = Counter(c for b in census.values() for c in b)
+    return {"totals": dict(totals), "kappas": kappas, "duplicate_kappas": duplicates,
+            "duplicate_extra_rows": sum(d["extra_rows"] for d in duplicates),
+            "without_embedding_stamp": missing,
             "blocker_incidences": dict(sorted(blocked.items())), "errors": errors}
 
 
@@ -91,7 +100,8 @@ def inventory(repo, rev, scope):
         return tomllib.loads(git(repo, "show", obj).decode("utf-8"))
     summary = read("frontier.toml")
     modules = {}
-    for name in sorted(n for n in files if n.endswith(".toml") and n != "frontier.toml"):
+    # The generator skips frontier.toml and retracted.toml (crate::queue::RETRACTED).
+    for name in sorted(n for n in files if n.endswith(".toml") and n not in ("frontier.toml", "retracted.toml")):
         doc = read(name)
         if "fn" in doc or name[:-5] in summary["module"]:
             modules[name[:-5]] = doc.get("fn", [])
