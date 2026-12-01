@@ -1,5 +1,5 @@
 //! The engine against its fixture, against this workspace, and against planted
-//! defects (`UE-01` .. `UE-21`).
+//! defects (`UE-01` .. `UE-29`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -322,7 +322,7 @@ fn cfg_variant_rows(frontier: &str) -> Vec<&str> {
 }
 
 #[test]
-fn cfg_variants_follow_the_stated_target_ue_21() {
+fn cfg_variants_follow_the_stated_target_ue_29() {
     let dir = cfg_pair();
     // No target: neither variant is decided, both stay, and the path keeps
     // one row, the effect's, instead of one row per table.

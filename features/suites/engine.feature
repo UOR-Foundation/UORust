@@ -121,7 +121,7 @@ Feature: engine
     When the suite exercises UE-19
     Then every body is a value of the MIR datatype whose kinds are rustc's, a long list nests no deeper than its root, the constructs the evaluator does not define are read from its source, each register row records its embedding and what blocks it, and each sampled case is a theorem that the evaluator returns what rustc's build returned
 
-  @UE-21 @build
+  @UE-29 @build
   Scenario: A path that two cfg variants define keeps one register row even where one variant performs an effect and the other does not, a projection with a stated target keeps the variant that target compiles and refuses the other as cfg-variant, and the frontier records the stated target
     Given a workspace that defines tidy under cfg(unix), where it removes a file, and under cfg(not(unix)), where it is pure
     When the suite projects it with no target, with x86_64-unknown-linux-gnu and with x86_64-pc-windows-msvc
