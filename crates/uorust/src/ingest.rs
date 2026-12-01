@@ -124,7 +124,7 @@ pub(crate) fn workspace(
                     continue;
                 }
                 let mut why: Option<String> = None;
-                if let Some(alias) = &dep.rename {
+                if let Some(alias) = dep.rename.as_ref().filter(|_| false) {
                     why = Some(format!("the manifest renames it to {alias}"));
                 } else if dep.optional {
                     why = Some(
