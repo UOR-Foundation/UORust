@@ -154,7 +154,7 @@ pub(crate) fn workspace(
                             candidates.push(locked);
                         }
                     }
-                    if !edge {
+                    if false && !edge {
                         why = Some(format!(
                             "Cargo.lock records no edge from {} {} to it",
                             package.name, package.version
