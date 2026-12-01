@@ -6,7 +6,8 @@ function classify(policy, observed) {
   const oid = x=>typeof x==="string"&&/^[0-9a-f]{40}$/.test(x);
   const digest=x=>typeof x==="string"&&/^[0-9a-f]{64}$/.test(x);
   const positive=x=>Number.isSafeInteger(x)&&x>0;
-  if(!policy||!observed||observed.metadataVerified!==true||observed.repo!==policy.repo||observed.workflow!==policy.workflow||!policy.crates.includes(observed.crate)||!positive(observed.run)||!positive(observed.attempt)||!oid(observed.measured)||!oid(observed.base)||!digest(observed.measuredKey)||!digest(observed.baseKey))return unknown("invalid or unverified producer identity");
+  if(!policy||typeof policy!=="object"||Array.isArray(policy)||Object.keys(policy).sort().join("|")!=="crates|maxAttempts|repo|workflow"||![policy.repo,policy.workflow,policy.maxAttempts].every(positive)||!Array.isArray(policy.crates)||!policy.crates.length||!policy.crates.every(x=>typeof x==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(x))||new Set(policy.crates).size!==policy.crates.length)return unknown("invalid policy");
+  if(!observed||observed.metadataVerified!==true||observed.repo!==policy.repo||observed.workflow!==policy.workflow||!policy.crates.includes(observed.crate)||!positive(observed.run)||!positive(observed.attempt)||!oid(observed.measured)||!oid(observed.base)||!digest(observed.measuredKey)||!digest(observed.baseKey))return unknown("invalid or unverified producer identity");
   if(!Number.isSafeInteger(observed.sdkExit)||observed.sdkExit<0||observed.sdkExit>255)return unknown("missing SDK disposition");
   if(observed.sdkExit!==0)return bad("SDK failed: "+observed.sdkExit);
   const receipt=(outcome,reason,censusAccepted=false,deliveryVerified=false,followupRequired=true)=>({outcome,reason,censusAccepted,deliveryVerified,followupRequired,identity:{repo:observed.repo,workflow:observed.workflow,crate:observed.crate,run:observed.run,attempt:observed.attempt,measured:observed.measured,base:observed.base,measuredKey:observed.measuredKey,baseKey:observed.baseKey}});
@@ -61,6 +62,10 @@ function selftest(){
  test("retry",{stop:"RETRY_LIMIT",attempts:5,raceVerified:true},"DEFERRED_RETRY_LIMIT");
  test("premature retry",{stop:"RETRY_LIMIT",attempts:4,raceVerified:true},"UNKNOWN");
  for(const [k,v] of Object.entries({repo:9,workflow:9,crate:"wrong",run:0,attempt:0,metadataVerified:false,measured:"HEAD",base:"HEAD",measuredKey:"fake",baseKey:e,sdkExit:undefined,remoteVerified:false,remote:a,censusVerified:false,remoteDigest:d,lineageVerified:false,deliveryAttempted:false,stop:"other",delivery:"other"}))test("bad "+k,{[k]:v},"UNKNOWN");
+ for(const patch of [{crates:"core,std"},{crates:[]},{crates:["core","core"]},{crates:[null]},{maxAttempts:undefined},{maxAttempts:0},{repo:NaN},{extra:true}]){
+  const r=classify({...p,...patch},o);if(r.outcome!=="UNKNOWN"||r.censusAccepted||r.deliveryVerified||!r.followupRequired)throw Error("bad policy "+JSON.stringify(patch));n++;
+ }
+ const partial=classify({...p,crates:"core,std"},{...o,crate:"cor"});if(partial.outcome!=="UNKNOWN"||partial.censusAccepted)throw Error("substring policy");n++;
  return n;
 }
 console.log(`${selftest()} synthetic receipt controls passed`);
