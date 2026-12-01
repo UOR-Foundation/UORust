@@ -2409,7 +2409,7 @@ fn a_foreign_model_binds_only_its_pinned_package_ue_28() {
          solana-pubkey = {{ git = \"https://example.invalid/solana-pubkey\", rev = \"0\" }}\n"
     );
     let git_locked = format!("{GIT}#0000000000000000000000000000000000000000");
-    let cases: Vec<(&str, String, Option<String>, &str)> = vec![
+    let cases: [(&str, String, Option<String>, &str); 8] = [
         (
             "ue28-wrong-source",
             git,
