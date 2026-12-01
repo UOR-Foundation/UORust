@@ -768,11 +768,17 @@ pending, so `render_parts` of a part with blocks is not in the golden.
 
 ## Registry links refuse without Unix symbolic links (UE-29, #85)
 
-The `std`, `core` and `crate` registry commands build their library roots from links to source directories. `link_dir` takes the host's capability as an argument, and every call site passes `cfg!(unix)`. Without the capability it refuses with a typed `UorustError::Tool` naming Linux, macOS or WSL, and creates nothing. Because the capability is an argument, the refusal is tested on every host, including the Linux `just vv` host, not only when compiling for Windows.
+Only embedding a registry crate (`uorust crate --library`, `lift_crate` with a library) links source directories. That is `embed_crate` and its `layouts`. The census without `--library`, `core`, `std`, `project` and `check` use no links.
+
+- `lift_crate` takes the host's capability (`main.rs` passes `cfg!(unix)`).
+- Without it, embedding is refused as a typed `UorustError::Tool` naming Linux, macOS or WSL. The refusal comes right after the crate name and version are validated, so it happens **before** a work directory is made, anything is fetched, or the register is touched.
+- `link_dir` refuses the same way as a second line of defence.
+- Because the capability is an argument, both refusals are tested on every host, including the Linux `just vv` host.
 
 | Plant | Check | Result with the plant | Restored |
 | --- | --- | --- | --- |
 | The capability check removed (Unix links attempted regardless) | `registry::tests::registry_links_refuse_without_unix_ue_29` | `FAILED` (panicked at the typed-refusal assertion) | passes |
+| The early check in `lift_crate` removed (the refusal deferred to `link_dir`, after the fetch) | `registry::tests::embedding_refuses_without_unix_before_touching_the_register_ue_29` | `FAILED`: `left: Some(Tool("crates.io: curl: (22) … 404"))`. The public operation reached external work before refusing | passes |
 | Unconditional `std::os::unix::fs::symlink` (the #85 report) | `cargo check -p uorust --target x86_64-pc-windows-gnu` | 4 × `E0433 cannot find unix in os` (on `main` `ebfb8d94`) | compiles |
 
 Native Windows runtime is not established here: the Windows-only branch is compiled, not run.

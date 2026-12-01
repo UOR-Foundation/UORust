@@ -673,6 +673,7 @@ fn run(cli: Cli) -> Result<(), UorustError> {
                             })
                     })
                     .collect::<Result<Vec<_>, UorustError>>()?,
+                cfg!(unix),
             )?;
             println!(
                 "{name}@{version}: {} of {} bodies translated in {} modules; register in {}",

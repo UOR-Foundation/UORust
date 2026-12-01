@@ -63,7 +63,7 @@ fn link_dir(target: &Path, link: &Path, what: &str, unix: bool) -> Result<(), Uo
 
 /// The refusal of a registry command on a host without Unix symbolic links.
 const NO_UNIX_LINKS: &str =
-    "the std, core and crate registry commands link source directories, which needs a Unix host; run them on Linux, macOS or WSL";
+    "embedding a registry crate (crate --library) links its source directories, which needs a Unix host; run it on Linux, macOS or WSL, or omit --library for the census alone";
 
 fn run(what: &str, command: &mut Command) -> Result<Vec<u8>, UorustError> {
     let out = command.output().map_err(|e| tool(what, e))?;
@@ -280,6 +280,11 @@ fn dump(dir: &Path, work: &Path, shards: &Path) -> Result<(), UorustError> {
 /// Fetch, dump and translate `name@version` and write its register to
 /// `register`, refusing it when a body the register records as translated
 /// is now residue. A module file the crate no longer has is removed.
+///
+/// Embedding (`library`) links the crate's sources beside the library's,
+/// which needs Unix symbolic links (`unix`; the caller passes `cfg!(unix)`).
+/// Without them the embedding is refused before anything is fetched or the
+/// register is touched (UE-29), and the census alone stays supported.
 pub fn lift_crate(
     name: &str,
     version: &str,
@@ -287,8 +292,12 @@ pub fn lift_crate(
     library: Option<&Path>,
     differential: bool,
     link: &[(String, PathBuf)],
+    unix: bool,
 ) -> Result<Lifted, UorustError> {
     crate_component(name, version)?;
+    if library.is_some() && !unix {
+        return Err(tool("library", NO_UNIX_LINKS));
+    }
     // Under the temporary directory, named by validated components only.
     let work = std::env::temp_dir().join(format!("uorust-crate-{name}-{version}"));
     let _ = std::fs::remove_dir_all(&work);
@@ -1014,9 +1023,52 @@ mod tests {
         std::fs::remove_dir_all(&work).expect("cleaned");
     }
 
-    /// Without Unix links the registry commands refuse, typed, naming where
-    /// to run them, and nothing is copied or created in their place (UE-29).
-    /// The host's capability is the argument, so this runs on every host.
+    /// Without Unix links the public embedding refuses before any external
+    /// work or change to the register: a seeded register is byte for byte
+    /// as it was, and no work directory is made (UE-29). The host's
+    /// capability is the argument, so this runs on every host.
+    #[test]
+    fn embedding_refuses_without_unix_before_touching_the_register_ue_29() {
+        let seed = std::env::temp_dir().join(format!("uorust-seeded-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&seed);
+        let register = seed.join("register");
+        std::fs::create_dir_all(&register).expect("register");
+        std::fs::write(register.join("frontier.toml"), "seeded = true\n").expect("frontier");
+        std::fs::write(register.join("obsolete.toml"), "kept = true\n").expect("module");
+        let listing = |dir: &Path| -> Vec<(String, Vec<u8>)> {
+            let mut files: Vec<_> = std::fs::read_dir(dir)
+                .expect("listed")
+                .map(|e| {
+                    let p = e.expect("entry").path();
+                    (p.display().to_string(), std::fs::read(&p).expect("read"))
+                })
+                .collect();
+            files.sort();
+            files
+        };
+        let before = listing(&register);
+        let work = std::env::temp_dir().join("uorust-crate-nolinkprobe-1.0.0");
+        let _ = std::fs::remove_dir_all(&work);
+        let refused = lift_crate(
+            "nolinkprobe",
+            "1.0.0",
+            &register,
+            Some(&seed),
+            false,
+            &[],
+            false,
+        );
+        assert_eq!(
+            refused.err(),
+            Some(UorustError::Tool(format!("library: {NO_UNIX_LINKS}")))
+        );
+        assert_eq!(listing(&register), before, "the register is untouched");
+        assert!(!work.exists(), "no work directory, so nothing was fetched");
+        std::fs::remove_dir_all(&seed).expect("cleaned");
+    }
+
+    /// The link helper refuses the same way, a second line behind the
+    /// public boundary (UE-29).
     #[test]
     fn registry_links_refuse_without_unix_ue_29() {
         let work = std::env::temp_dir().join(format!("uorust-nolink-{}", std::process::id()));

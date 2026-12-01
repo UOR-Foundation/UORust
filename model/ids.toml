@@ -236,4 +236,4 @@ statement = "Generate's regeneration decision is observed in shadow while every 
 id = "UE-29"
 level = "build"
 suite = "engine"
-statement = "On a host without Unix symbolic links, the std, core and crate registry commands refuse, as a typed tool error that names where to run them (Linux, macOS or WSL), and never copy a source directory in place of the link their library root needs, so a registry never reads files that can differ from the sources; project and check use no links and build on such a host"
+statement = "On a host without Unix symbolic links, embedding a registry crate (`uorust crate --library`) is refused as a typed tool error naming Linux, macOS or WSL before anything is fetched or its register is touched, and never copies a source directory in place of the link its library root needs, so it never reads files that can differ from the sources; the crate census without `--library`, core, std, project and check use no links and build on such a host"
