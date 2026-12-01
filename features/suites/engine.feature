@@ -120,3 +120,9 @@ Feature: engine
     Given core's MIR dumps, rust-src at the pinned toolchain and the MIR semantics module
     When the suite exercises UE-19
     Then every body is a value of the MIR datatype whose kinds are rustc's, a long list nests no deeper than its root, the constructs the evaluator does not define are read from its source, each register row records its embedding and what blocks it, and each sampled case is a theorem that the evaluator returns what rustc's build returned
+
+  @UE-29 @build
+  Scenario: On a host without Unix symbolic links, the std, core and crate registry commands refuse, as a typed tool error that names where to run them (Linux, macOS or WSL), and never copy a source directory in place of the link their library root needs, so a registry never reads files that can differ from the sources; project and check use no links and build on such a host
+    Given a source directory and a host without Unix symbolic links
+    When the suite exercises UE-29
+    Then every registry link refuses as a typed tool error naming Linux, macOS or WSL, and nothing is copied or created in its place

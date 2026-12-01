@@ -766,6 +766,17 @@ Lean and so needs the SDK's tools on PATH; it stays open in GAP-TEST-04. The
 core fixture's bridge project has no theorem part, since both its bodies are
 pending, so `render_parts` of a part with blocks is not in the golden.
 
+## Registry links refuse without Unix symbolic links (UE-29, #85)
+
+The `std`, `core` and `crate` registry commands build their library roots from links to source directories. `link_dir` takes the host's capability as an argument, and every call site passes `cfg!(unix)`. Without the capability it refuses with a typed `UorustError::Tool` naming Linux, macOS or WSL, and creates nothing. Because the capability is an argument, the refusal is tested on every host, including the Linux `just vv` host, not only when compiling for Windows.
+
+| Plant | Check | Result with the plant | Restored |
+| --- | --- | --- | --- |
+| The capability check removed (Unix links attempted regardless) | `registry::tests::registry_links_refuse_without_unix_ue_29` | `FAILED` (panicked at the typed-refusal assertion) | passes |
+| Unconditional `std::os::unix::fs::symlink` (the #85 report) | `cargo check -p uorust --target x86_64-pc-windows-gnu` | 4 × `E0433 cannot find unix in os` (on `main` `ebfb8d94`) | compiles |
+
+Native Windows runtime is not established here: the Windows-only branch is compiled, not run.
+
 ## Rejected pushes fail visibly (C3, #66)
 
 Hosted generate jobs [140963108244](https://github.com/UOR-Foundation/UORust/actions/runs/46136567545/job/140963108244)
