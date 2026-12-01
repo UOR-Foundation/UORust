@@ -21,7 +21,7 @@ function reconcile(expected, receipt) {
     if(!Array.isArray(expected.harnesses)||!Array.isArray(receipt.harnesses)||expected.harnesses.length===0||expected.harnesses.length>256||receipt.harnesses.length!==expected.harnesses.length)return fail("harness inventory");
     const wanted=new Map(),seen=new Set();let total=0,passed=0,ignored=0,unknown=0,failed=0;
     for(const h of expected.harnesses){
-      if(!exact(h,["id","binaryDigest","kind","cases"])||!name(h.id)||!sha(h.binaryDigest)||!["libtest","doctest","custom"].includes(h.kind)||wanted.has(h.id)||!Array.isArray(h.cases)||h.cases.length>10000)return fail("expected harness");
+      if(!exact(h,["id","binaryDigest","kind","cases"])||!name(h.id)||!["libtest","doctest","custom"].includes(h.kind)||(h.kind==="libtest"?!sha(h.binaryDigest):h.binaryDigest!==null)||wanted.has(h.id)||!Array.isArray(h.cases)||h.cases.length>10000)return fail("expected harness");
       if(h.kind!=="libtest"&&h.cases.length!==0)return fail("unsupported inventory");
       const cases=new Map();
       for(const c of h.cases){
@@ -40,6 +40,7 @@ function reconcile(expected, receipt) {
         unknown++;continue;
       }
       if(!Number.isSafeInteger(h.exit)||h.exit<0||h.exit>255)return fail("exit status");
+      if(e.cases.size===0)unknown++;
       const seenCases=new Set();let harnessFailed=false;
       for(const c of h.cases){
         if(!exact(c,["name","status","outputDigest"])||!name(c.name)||seenCases.has(c.name)||!e.cases.has(c.name)||!sha(c.outputDigest))return fail("case binding");
@@ -84,10 +85,12 @@ function tests(){
   test("failed case",(x,y)=>y.harnesses[0].cases[0].status="FAIL","FAILED_OBSERVATION");
   test("nonzero exit",(x,y)=>y.harnesses[0].exit=1,"FAILED_OBSERVATION");
   test("no tests",(x,y)=>{x.harnesses[0].cases=[];y.harnesses[0].cases=[]},"INCOMPLETE_OBSERVATION");
-  test("doctest unknown",(x,y)=>{x.harnesses.push({id:"docs",binaryDigest:d,kind:"doctest",cases:[]});y.harnesses.push({...x.harnesses[1],exit:null})},"INCOMPLETE_OBSERVATION");
-  test("custom false success",(x,y)=>{x.harnesses.push({id:"custom",binaryDigest:d,kind:"custom",cases:[]});y.harnesses.push({...x.harnesses[1],exit:0})});
+  test("doctest unknown",(x,y)=>{x.harnesses.push({id:"docs",binaryDigest:null,kind:"doctest",cases:[]});y.harnesses.push({...x.harnesses[1],exit:null})},"INCOMPLETE_OBSERVATION");
+  test("custom false success",(x,y)=>{x.harnesses.push({id:"custom",binaryDigest:null,kind:"custom",cases:[]});y.harnesses.push({...x.harnesses[1],exit:0})});
   test("ordering",(x,y)=>y.harnesses[0].cases.reverse(),"MATCHED_OBSERVATION_UNAUTHENTICATED");
   test("same test different harness",(x,y)=>{x.harnesses.push({...x.harnesses[0],id:"crate-b/lib"});y.harnesses.push({...y.harnesses[0],id:"crate-b/lib"})},"MATCHED_OBSERVATION_UNAUTHENTICATED");
+  test("empty second harness",(x,y)=>{x.harnesses.push({id:"empty",binaryDigest:d,kind:"libtest",cases:[]});y.harnesses.push({...x.harnesses[1],exit:0})},"INCOMPLETE_OBSERVATION");
+  test("unsupported invented binary",(x,y)=>{x.harnesses.push({id:"docs",binaryDigest:d,kind:"doctest",cases:[]});y.harnesses.push({...x.harnesses[1],exit:null})});
   return n;
 }
 console.log(`${tests()} synthetic controls passed`);
