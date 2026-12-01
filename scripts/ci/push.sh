@@ -45,9 +45,34 @@ read -r -a paths <<<"$2"
 shift 2
 : "${GH_TOKEN:?GH_TOKEN is required}"
 base=$(git rev-parse HEAD)
+# The typed outcome of this delivery (#22), written beside the exit status,
+# which it never changes: a `uor-delivery-outcome` annotation on the step and
+# a step-summary line, for a reader that collects runs. It is this script's
+# own claim about what it did, not authenticated evidence that anything
+# landed; a consumer verifies main itself.
+outcome() {
+  local json
+  json=$(printf '{"outcome":"%s","subject":"%s","base":"%s","head":"%s","remote":"%s","run":"%s","attempt":"%s","claim":"producer"}' \
+    "$1" "$(outcome_text "$subject")" "$base" "$(git rev-parse HEAD)" "${2:-}" \
+    "$(outcome_text "${GITHUB_RUN_ID:-}")" "$(outcome_text "${GITHUB_RUN_ATTEMPT:-}")")
+  # The workflow-command escapes, so no value can end the line or start
+  # another command.
+  json=${json//%/%25}
+  json=${json//$'\r'/%0D}
+  json=${json//$'\n'/%0A}
+  echo "::notice title=uor-delivery-outcome::$json" >&2
+  printf 'delivery outcome (producer claim): %s\n' "$1" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+}
+# A value as JSON string content: quotes, backslashes and controls escaped.
+outcome_text() {
+  local s=${1//\\/\\\\}
+  s=${s//\"/\\\"}
+  printf '%s' "$s" | tr -d '\000-\037'
+}
 git add -- "${paths[@]}"
 if git diff --cached --quiet; then
   echo "push: nothing changed under ${paths[*]}"
+  outcome NO_CHANGE
   exit 0
 fi
 git diff --cached --stat
@@ -59,6 +84,7 @@ remote="https://github.com/${GITHUB_REPOSITORY:?}.git"
 refused() {
   echo "::error::push: $1; nothing landed" >&2
   printf '## %s\n\npush refused: %s; nothing landed\n' "$subject" "$1" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+  outcome REFUSED "${head:-}"
   exit 4
 }
 remote_main() {
@@ -94,10 +120,12 @@ head=$(remote_main) || exit 4
 if [[ ${REBASE:-0} != 1 && ${REBASE:-0} != any ]]; then
   if [[ $head != "$base" ]]; then
     echo "push: main moved from $base to $head; its own run regenerates"
+    outcome DEFERRED_MOVED "$head"
     exit 0
   fi
   if ! push_main; then
     echo "push: main moved while pushing; its own run regenerates"
+    outcome DEFERRED_MOVED "$head"
     exit 0
   fi
 else
@@ -118,13 +146,16 @@ else
       if [[ ${REBASE} != any && -n $moved ]]; then
         echo "push: main moved from $base past more than workflow files; its own run regenerates"
         # A caller that can take its census again on the new head asks for
-        # this case by its own exit status (land-register.sh).
+        # this case by its own exit status (land-register.sh), and states
+        # the outcome itself when it stops.
+        [[ -n ${MOVED_EXIT:-} ]] || outcome DEFERRED_MOVED "$(git rev-parse upstream/main)"
         exit "${MOVED_EXIT:-0}"
       fi
       if ! git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
         rebase -q upstream/main; then
         git rebase --abort
         echo "push: the rebase onto main conflicts; nothing pushed"
+        outcome DEFERRED_CONFLICT "$(git rev-parse upstream/main)"
         exit 0
       fi
       echo "push: main moved from $base; rebased onto $(git rev-parse upstream/main)"
@@ -135,10 +166,12 @@ else
     fi
     if [[ $attempt == 5 ]]; then
       echo "push: main kept moving; nothing pushed"
+      outcome DEFERRED_RETRY_LIMIT "${head:-}"
       exit 0
     fi
   done
 fi
+outcome LANDED "$(git rev-parse HEAD)"
 for workflow in "$@"; do
   gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref main
   # A gate dispatched with the workflow token starts no workflow_run, so

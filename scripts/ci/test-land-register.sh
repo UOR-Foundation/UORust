@@ -40,7 +40,7 @@ printf 'channel = "1.97.1"\n' >"$WORK/rust-toolchain.toml"
 printf 'sample = 1\n' >"$WORK/crates/uorust/demo/a.toml"
 pass=0
 case_test(){
-  local name=$1 script=$2 sdk_exit=$3 key_moved=$4 expected=$5 deadline=$6 push_exit=${7:-0}
+  local name=$1 script=$2 sdk_exit=$3 key_moved=$4 expected=$5 deadline=$6 push_exit=${7:-0} said=${8:-none}
   rm -rf "$WORK/target"; rm -f "$WORK/.key-counter" "$WORK/.push-counter" "$WORK/.recorded" "$WORK/.sdk-log"
   cp "$SOURCE" "$WORK/scripts/ci/land-register.sh"
   if [[ $script == original ]]; then
@@ -62,14 +62,24 @@ case_test(){
   elif [[ $sdk_exit == 0 ]]; then
     [[ -e "$WORK/.recorded" ]] || { echo 'FAIL did not retain a valid census'; exit 1; }
   fi
+  # #22: the outcome land-register.sh states itself, exactly one, or none
+  # where push.sh (stubbed here) states it.
+  local lines
+  lines=$(grep -c '^::notice title=uor-delivery-outcome::' <<<"$output" || true)
+  if [[ $said == none ]]; then
+    [[ $lines == 0 ]] || { printf 'FAIL %s stated %s outcomes, expected none\n' "$name" "$lines"; exit 1; }
+  else
+    [[ $lines == 1 && $output == *'uor-delivery-outcome::{"outcome":"'"$said"'","crate":"demo","measured":"aaaaaaaa"'* && $output == *'"claim":"producer"}'* ]] ||
+      { printf 'FAIL %s did not state %s: %s\n' "$name" "$said" "$output"; exit 1; }
+  fi
   pass=$((pass+1))
   printf 'PASS %-34s exit %s\n' "$name" "$status"
 }
-case_test 'negative control: old failure swallowed' original 42 0 0 9999999999
-case_test 'new failure propagates exact status' repaired 42 0 42 9999999999
+case_test 'negative control: old failure swallowed' original 42 0 0 9999999999 0 FAILED
+case_test 'new failure propagates exact status' repaired 42 0 42 9999999999 0 FAILED
 case_test 'new positive census records' repaired 0 0 0 9999999999
-case_test 'new moved key remains benign deferral' repaired 0 1 0 9999999999
-case_test 'new deadline remains benign deferral' repaired 0 0 0 0
+case_test 'new moved key remains benign deferral' repaired 0 1 0 9999999999 0 DEFERRED_STALE_KEY
+case_test 'new deadline remains benign deferral' repaired 0 0 0 0 0 DEFERRED_DEADLINE
 # #66: a push refused after the census (push.sh's 4) fails the job.
 case_test 'refused push after census fails' repaired 0 0 4 9999999999 4
 printf '%s isolated shell scenarios passed\n' "$pass"

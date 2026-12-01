@@ -135,10 +135,24 @@ loop() {
 count() { wc -l <"$1" | tr -d ' '; }
 expect() { [ "$status" = "$1" ] || fail "$2: exit $status, expected $1: $out"; }
 modes=("" "REBASE=1" "REBASE=any" "REBASE=1 INPUTS=out MOVED_EXIT=3")
+# outcome_is TYPE LABEL: the run states exactly one delivery outcome, TYPE
+# (#22); with TYPE "none", it states none (a caller's MOVED_EXIT retry).
+outcome_is() {
+  local lines
+  lines=$(grep -c '^::notice title=uor-delivery-outcome::' <<<"$out" || true)
+  if [ "$1" = none ]; then
+    [ "$lines" = 0 ] || fail "$2: stated $lines outcomes, expected none: $out"
+  else
+    [ "$lines" = 1 ] || fail "$2: stated $lines outcomes, expected one: $out"
+    grep -q "^::notice title=uor-delivery-outcome::{\"outcome\":\"$1\"," <<<"$out" || fail "$2: outcome is not $1: $out"
+    grep -q '"claim":"producer"}$' <<<"$out" || fail "$2: outcome is not marked a producer claim"
+  fi
+}
 
 # 1. A change lands on main and its workflow is dispatched.
 setup; write one; run
 expect 0 1
+outcome_is LANDED 1
 [ "$(remote_main)" = "$(git -C "$WORK/repo" rev-parse HEAD)" ] || fail "1: main is not the commit"
 grep -q "workflow run generate.yml" "$GH_LOG" || fail "1: generate.yml was not dispatched"
 passed=$((passed + 1))
@@ -146,6 +160,7 @@ passed=$((passed + 1))
 # 2. Nothing changed: nothing is pushed and the run succeeds.
 setup; main0=$(remote_main); run
 expect 0 2
+outcome_is NO_CHANGE 2
 grep -q "^push: nothing changed" <<<"$out" || fail "2: no nothing-changed message"
 [ "$(remote_main)" = "$main0" ] && [ ! -s "$GH_LOG" ] || fail "2: something was pushed or dispatched"
 passed=$((passed + 1))
@@ -157,6 +172,7 @@ for mode in "${modes[@]}"; do
   # shellcheck disable=SC2086
   run $mode
   expect 4 "refused ($mode)"
+outcome_is REFUSED "refused ($mode)"
   grep -q "::error::push: the push of .* failed without losing a race" <<<"$out" || fail "refused ($mode): no error annotation"
   [ "$(remote_main)" = "$main0" ] || fail "refused ($mode): main moved"
   [ "$(count "$WORK/received")" = 1 ] || fail "refused ($mode): refused $(count "$WORK/received") times"
@@ -171,6 +187,7 @@ for mode in "${modes[@]}"; do
   # shellcheck disable=SC2086
   run $mode
   expect 4 "refused while moving ($mode)"
+outcome_is REFUSED "refused while moving ($mode)"
   [ "$(count "$WORK/received")" = 1 ] || fail "refused while moving ($mode): refused $(count "$WORK/received") times"
   [ "$(subject_at main)" = other ] && [ ! -s "$GH_LOG" ] || fail "refused while moving ($mode): landed or dispatched"
   passed=$((passed + 1))
@@ -179,6 +196,7 @@ done
 # 11. Main moved before the push: nothing is pushed, the newer run regenerates.
 setup; land notes; moved=$(remote_main); write stale; run
 expect 0 11
+outcome_is DEFERRED_MOVED 11
 grep -q "^push: main moved from" <<<"$out" || fail "11: no moved message"
 [ "$(remote_main)" = "$moved" ] && [ ! -s "$GH_LOG" ] || fail "11: a stale commit was pushed or dispatched"
 passed=$((passed + 1))
@@ -187,6 +205,7 @@ passed=$((passed + 1))
 # behind; superseded, exit 0, nothing pushed.
 setup; race notes; write racing; run
 expect 0 12
+outcome_is DEFERRED_MOVED 12
 grep -q "^push: main moved while pushing" <<<"$out" || fail "12: no moved-while-pushing message"
 [ "$(subject_at main)" = other ] && [ ! -s "$GH_LOG" ] || fail "12: landed or dispatched"
 passed=$((passed + 1))
@@ -194,24 +213,28 @@ passed=$((passed + 1))
 # 13. With REBASE=1, a race in workflow files only is rebased over and lands.
 setup; race .github/workflows/ci.yml; write rebased; run REBASE=1
 expect 0 13
+outcome_is LANDED 13
 [ "$(subject_at main)" = Regenerate ] && [ "$(subject_at main~1)" = other ] || fail "13: not rebased onto the race and landed"
 passed=$((passed + 1))
 
 # 14. With REBASE=any, a race over any commit is rebased over and lands.
 setup; race notes; write any; run REBASE=any
 expect 0 14
+outcome_is LANDED 14
 [ "$(subject_at main)" = Regenerate ] && [ "$(subject_at main~1)" = other ] || fail "14: not rebased onto the race and landed"
 passed=$((passed + 1))
 
 # 15. A move under INPUTS asks the caller to retake its census: MOVED_EXIT.
 setup; land out/other.txt; write census; run REBASE=1 INPUTS=out MOVED_EXIT=3
 expect 3 15
+outcome_is none 15
 [ "$(subject_at main)" = other ] || fail "15: a stale census landed"
 passed=$((passed + 1))
 
 # 16. A rebase that conflicts pushes nothing and leaves it to the next run.
 setup; land out/gen.txt; write conflict; run REBASE=any
 expect 0 16
+outcome_is DEFERRED_CONFLICT 16
 grep -q "^push: the rebase onto main conflicts" <<<"$out" || fail "16: no conflict message"
 [ "$(subject_at main)" = other ] || fail "16: something landed"
 passed=$((passed + 1))
@@ -219,6 +242,7 @@ passed=$((passed + 1))
 # 17. A refusal after a successful rebase compares against the new base.
 setup; land .github/workflows/ci.yml; refuse; write rebased-refused; run REBASE=1
 expect 4 17
+outcome_is REFUSED 17
 grep -q "rebased onto" <<<"$out" || fail "17: did not rebase first"
 [ "$(subject_at main)" = other ] || fail "17: something landed"
 passed=$((passed + 1))
@@ -226,6 +250,7 @@ passed=$((passed + 1))
 # 18. A push that lands but reports failure is landed: dispatched, exit 0.
 setup; touch "$WORK/fail-after"; write flaky; run
 expect 0 18
+outcome_is LANDED 18
 [ "$(remote_main)" = "$(git -C "$WORK/repo" rev-parse HEAD)" ] || fail "18: did not land"
 grep -q "workflow run generate.yml" "$GH_LOG" || fail "18: a landed commit was not dispatched"
 passed=$((passed + 1))
@@ -234,15 +259,18 @@ passed=$((passed + 1))
 # superseded push.
 setup; write orphan; git --git-dir="$origin" update-ref -d refs/heads/main; run
 expect 4 "19 (no main)"
+outcome_is REFUSED "19 (no main)"
 grep -q "has no main" <<<"$out" || fail "19: no missing-main message"
 setup; write unreadable; run GITHUB_REPOSITORY=example/gone
 expect 4 "19 (unreadable)"
+outcome_is REFUSED "19 (unreadable)"
 grep -q "cannot be read" <<<"$out" || fail "19: no unreadable-main message"
 passed=$((passed + 1))
 
 # 23. A race lost on the server (no rebase) is superseded, exit 0.
 setup; lock_race notes; write server-race; run
 expect 0 23
+outcome_is DEFERRED_MOVED 23
 grep -q "failed to update ref" <<<"$out" || fail "23: not a server-side race"
 grep -q "^push: main moved while pushing" <<<"$out" || fail "23: not read as superseded"
 [ "$(subject_at main)" = other ] && [ ! -s "$GH_LOG" ] || fail "23: landed or dispatched"
@@ -252,6 +280,7 @@ passed=$((passed + 1))
 # over and lands.
 setup; lock_race .github/workflows/ci.yml; write server-rebase; run REBASE=1
 expect 0 24
+outcome_is LANDED 24
 [ "$(subject_at main)" = Regenerate ] && [ "$(subject_at main~1)" = other ] || fail "24: not rebased onto the race and landed"
 passed=$((passed + 1))
 
@@ -275,6 +304,17 @@ setup; race notes; loop
 expect 0 22
 [ "$(count "$WORK/writer.log")" = 2 ] || fail "22: the writers ran $(count "$WORK/writer.log") times, expected 2"
 [ "$(subject_at main)" = Regenerate ] && [ "$(subject_at main~1)" = other ] || fail "22: not computed on the moved main"
+passed=$((passed + 1))
+
+# 25. A subject is the caller's text: escaped, it cannot end the outcome's
+# line or start another workflow command (#22).
+setup; write injected
+status=0
+out=$(cd "$WORK/repo" && scripts/ci/push.sh $'Regen%0A::error::forged\n::warning::x "q"' "out" generate.yml 2>&1) || status=$?
+expect 0 25
+outcome_is LANDED 25
+! grep -q '^::error::forged' <<<"$out" && ! grep -q '^::warning::x' <<<"$out" || fail "25: the subject started a workflow command"
+grep -q 'Regen%250A::error::forged' <<<"$out" || fail "25: the subject's percent sign is not escaped"
 passed=$((passed + 1))
 
 echo "$passed isolated shell scenarios passed"

@@ -25,6 +25,14 @@ deadline=$2
 register="crates/uorust/$crate"
 measured=$(git rev-parse HEAD)
 key=$(python3 -I scripts/mir/ledger.py mir-key)
+# The typed outcome of a landing push.sh did not state (#22): the same
+# producer claim as push.sh's, never authenticated evidence, beside an exit
+# status it does not change. Every value is a fixed word, a commit, a crate
+# name or a key, so none can end the annotation's line.
+outcome() {
+  echo "::notice title=uor-delivery-outcome::{\"outcome\":\"$1\",\"crate\":\"$crate\",\"measured\":\"$measured\",\"head\":\"$(git rev-parse HEAD)\",\"key\":\"$key\",\"run\":\"${GITHUB_RUN_ID:-}\",\"attempt\":\"${GITHUB_RUN_ATTEMPT:-}\",\"claim\":\"producer\"}" >&2
+  printf 'delivery outcome (producer claim): %s\n' "$1" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+}
 rm -rf target/measured && mkdir -p target/measured && cp "$register"/*.toml target/measured/
 push() {
   MOVED_EXIT=3 scripts/ci/push.sh "Regenerate the $crate register" "$register crates/uorust/ledger" generate.yml
@@ -38,6 +46,7 @@ for attempt in $(seq 1 1000000); do
   fi
   if (( $(date +%s) + took > deadline )); then
     echo "land: another census would outrun the job; the next run regenerates"
+    outcome DEFERRED_DEADLINE
     exit 0
   fi
   started=$(date +%s)
@@ -45,6 +54,7 @@ for attempt in $(seq 1 1000000); do
   git checkout -q --detach upstream/main
   if [[ $(python3 -I scripts/mir/ledger.py mir-key) != "$key" ]]; then
     echo "land: the MIR's key moved at $(git rev-parse HEAD); its own run regenerates"
+    outcome DEFERRED_STALE_KEY
     exit 0
   fi
   echo "land: attempt $attempt takes the census again on $(git rev-parse HEAD)"
@@ -58,6 +68,7 @@ for attempt in $(seq 1 1000000); do
   scripts/ci/sdk.sh "cargo build --locked -p uorust && scripts/mir/dump-lib.sh $crate --modules >/dev/null && target/debug/uorust $crate --mir target/mir --library $library --register $register && target/debug/uorust embed --crate $crate --mir target/mir --library $library --out target/embed-head --register $register && target/debug/uorust carry --from target/measured --register $register --measured $measured && target/debug/uorust merge --crate $crate --shards target/no-shards --register $register" || census_status=$?
   if (( census_status != 0 )); then
     echo "land: refreshed census on $(git rev-parse HEAD) failed with exit $census_status; no acceptance can be claimed" >&2
+    outcome FAILED
     exit "$census_status"
   fi
   python3 -I scripts/mir/ledger.py record "$register" target/shards

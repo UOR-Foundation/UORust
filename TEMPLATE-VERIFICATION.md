@@ -842,6 +842,43 @@ refusal fails the step without the annotation), and the semantics of a
 reusable workflow. The hosted proof of a refused delivery is the next
 generate run on main, which must end red at its first refusal.
 
+## Typed delivery outcomes, a producer claim (#22)
+
+**The gap.** `push.sh` exits 0 for five different deliveries:
+- nothing changed;
+- `main` moved before or during the push;
+- a rebase conflict;
+- `main` kept moving;
+- a landing.
+
+`land-register.sh` adds two more exit-0 deferrals (the deadline, a moved MIR key). So the exit status, which stays the acceptance contract, cannot tell a reader which happened.
+
+**Change.** Each exit point also states its outcome, without changing the exit status. It writes a `::notice title=uor-delivery-outcome::{json}` annotation to stderr, so it survives the `remote_main` command substitution, and a step-summary line.
+- **`push.sh` outcomes:** `LANDED`, `NO_CHANGE`, `REFUSED`, `DEFERRED_MOVED`, `DEFERRED_CONFLICT`, `DEFERRED_RETRY_LIMIT`.
+- **`land-register.sh` outcomes:** `DEFERRED_DEADLINE`, `DEFERRED_STALE_KEY`, `FAILED`.
+- **Fields:** the outcome, subject or crate, base or measured commit, local head, remote head or MIR key, run and attempt, and `"claim":"producer"`. The record is the script's own claim, never authenticated evidence that anything landed: a consumer still verifies `main`.
+- **A `MOVED_EXIT` retry is not an outcome.** The caller states the final one.
+- **Escaping:** the subject is caller text, escaped for JSON and for workflow commands (`%`, CR, LF), so it cannot start another command.
+
+**Tests.**
+- `test-push.sh`: 25 scenarios. Each of the existing 24 now asserts exactly one outcome of the right type, or none for the `MOVED_EXIT` retry. Scenario 25 is the injection case.
+- `test-land-register.sh`: 6 cases, each asserting its outcome.
+
+| Plant | Check | Result with the plant | Restored |
+| --- | --- | --- | --- |
+| `NO_CHANGE` outcome dropped | `test-push.sh` | `FAIL: 2: stated 0 outcomes, expected one` | 25 passed |
+| Percent-sign escape removed | `test-push.sh` | `FAIL: 25: the subject's percent sign is not escaped` | 25 passed |
+| Outcome stated despite `MOVED_EXIT` | `test-push.sh` | `FAIL: 15: stated 1 outcomes, expected none` | 25 passed |
+| Outcome on stdout, lost inside `$(remote_main)` | `test-push.sh` | `FAIL: 19 (no main): stated 0 outcomes, expected one` | 25 passed |
+| A conflict reported as moved | `test-push.sh` | `FAIL: 16: outcome is not DEFERRED_CONFLICT` | 25 passed |
+| Deadline outcome dropped | `test-land-register.sh` | `FAIL new deadline remains benign deferral did not state DEFERRED_DEADLINE` | 6 passed |
+| Stale key reported as deadline | `test-land-register.sh` | `FAIL new moved key remains benign deferral did not state DEFERRED_STALE_KEY` | 6 passed |
+| `FAILED` outcome dropped | `test-land-register.sh` | `FAIL negative control: old failure swallowed did not state FAILED` | 6 passed |
+
+**Equivalent mutant.** The plant that removes the line-feed escape survives. `outcome_text` already deletes every control character from caller text, and the remaining values are fixed words or commits, so no line feed reaches that escape. It stays as a second line of defence.
+
+**Not covered.** `DEFERRED_RETRY_LIMIT` needs five consecutive races and has no scenario. No consumer reads these outcomes yet; establishing that contract comes before any change to exit semantics.
+
 ## Crate shard artifacts admitted only for their own crate (CI-03, #28)
 
 **The gap.** A crates shard runs `uorust crate`, which builds a crate from
