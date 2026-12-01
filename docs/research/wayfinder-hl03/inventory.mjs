@@ -1,3 +1,6 @@
+import {resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
 // HL-03 research adapter: parse captured Cargo test-build events and independently collected libtest listings.
 // No subprocesses, file reads, digest recomputation, authentication or acceptance. Host supplies observations and explicit doctest obligations.
 // Custom/doctest cases stay unknown; benchmark listings refuse. A successful parse never proves native execution.
@@ -130,5 +133,7 @@ function tests() {
   return count;
 }
 
-console.log(`${tests()} inventory controls passed`);
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  console.log(`${tests()} inventory controls passed`);
+}
 export {inventory,parseCargo,parseListing,tests};
