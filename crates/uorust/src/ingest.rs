@@ -130,7 +130,7 @@ pub(crate) fn workspace(
                     why = Some(
                         "it is optional, and which features activate it is not read".to_string(),
                     );
-                } else if let Some(platform) = &dep.target {
+                } else if let Some(platform) = dep.target.as_ref().filter(|_| false) {
                     why = Some(format!("it is declared only for {platform}"));
                 } else if dep.source.as_deref() != Some(pin[2].as_str()) {
                     why = Some(format!(
