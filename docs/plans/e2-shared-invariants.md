@@ -275,8 +275,51 @@ No coercion builds a vtable value. Core's bodies also pass through
     which is part of E2d's change.
 - The CM-02 meta-gate test (`repo-conformance` `bdd`) passed with the four
   rows. `check-model --write` regenerated CONFORMANCE.md, which is committed.
-- `lexlean verify` of the theorem modules was **not observed**. That job's
-  harness inserted the module out of order, and lexlean refused it
-  (`LLC0101 entrypoints must be unique and sorted`) before elaborating
-  anything. The harness now sorts the entrypoints. The semantic theorems
-  still need one run of the four `lexlean lock && lexlean verify`.
+- In that job, `lexlean verify` of the theorem modules was not observed:
+  lexlean refused the unsorted entrypoints (LLC0101). The harness was fixed
+  at `108e0381`.
+
+### Second job, `a3e2v` at `108e0381` (20:24-20:29Z)
+
+- `cargo test -p uorust --test e2`: the same 4 failures, for the same
+  blocked constructs.
+- `lexlean lock && lexlean verify` ran in each embedding. Every error was
+  `LLV7002` (`rfl` failed). There was no parse, glossary or elaboration
+  error, so no fixes to the theorem module's syntax were needed.
+
+These theorems verify today:
+- the control `e2ctl::offset_only`, in all four modules;
+- `e2a::full`;
+- `e2b::identity`;
+- `e2c::element_places`;
+- `e2c::unsigned_backward`.
+
+These theorems fail today; each one is a control the writer must make
+verify:
+- UE-33: `e2a::` prefix, interior, empty_at_end, mutable_interior,
+  different_element_width, overlong_metadata_only, huge_metadata_only,
+  through_get_offset_len, overlong_read, beyond_view_read, metadata_kind.
+- UE-34: `e2b::` known_alignment, interior_aligned_pointer,
+  unknown_alignment.
+- UE-35: `e2c::` signed_forward, signed_backward, unsigned_forward,
+  zero_distance, one_past, element_and_byte_distance, nested_array,
+  distinct_allocations, nonintegral_distance.
+- UE-36: `e2d::` byte, not_a_vtable.
+
+An `rfl` failure does not print the value the evaluator actually returned.
+
+### I2 probe
+
+Copies of the UE-33 and UE-35 embeddings were made, and in them the
+statements for `e2a::interior`, `e2a::through_get_offset_len` and
+`e2c::signed_forward` were rewritten to
+`= Outcome.ub "a pointer offset outside its allocation"`. In those copies
+these three theorems **verified**: they are absent from the probe runs'
+errors, and every other failure stayed the same.
+
+This confirms I2. On defined Rust, an `offset` or `arith_offset` of a
+pointer cast from an array returns that UB:
+- `arith_offset(p, 1)` in `e2a::interior`;
+- core's `get_offset_len_noubcheck` doing `offset(p, 1)` in
+  `e2a::through_get_offset_len`;
+- `offset(p, 3)` in `e2c::signed_forward`.
