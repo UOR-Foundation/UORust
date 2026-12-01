@@ -40,6 +40,82 @@ pub(crate) enum Cfg {
 /// One `cfg` option: its name and, for `name = "value"`, its value.
 type CfgOption = (String, Option<String>);
 
+/// The target a projection states, as `rustc --print cfg --target <triple>`
+/// prints its options. Every option printed holds; any other value of a name
+/// printed does not, and neither does the other family of `unix` and
+/// `windows`, which rustc prints bare. The build's own switches are left to
+/// [`Config::dump`], which decides them from the MIR dump's flags.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    triple: String,
+    set: BTreeSet<CfgOption>,
+    names: BTreeSet<String>,
+}
+
+/// Names `rustc --print cfg` prints that are the build's, not the target's.
+const BUILD_OPTIONS: [&str; 6] = [
+    "debug_assertions",
+    "overflow_checks",
+    "test",
+    "feature",
+    "panic",
+    "fmt_debug",
+];
+
+impl Target {
+    /// The target `triple` from the lines `rustc --print cfg --target
+    /// <triple>` printed for it.
+    pub fn from_printed(triple: &str, printed: &str) -> Target {
+        let mut target = Target {
+            triple: triple.to_string(),
+            set: BTreeSet::new(),
+            names: ["unix", "windows"].map(str::to_string).into(),
+        };
+        for line in printed.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let (name, value) = match line.split_once('=') {
+                Some((n, v)) => (n.to_string(), Some(v.trim_matches('"').to_string())),
+                None => (line.to_string(), None),
+            };
+            if BUILD_OPTIONS.contains(&name.as_str()) {
+                continue;
+            }
+            target.names.insert(name.clone());
+            target.set.insert((name, value));
+        }
+        target
+    }
+
+    /// The target `triple`, as the `rustc` on the path prints it.
+    pub fn from_rustc(triple: &str) -> Result<Target, UorustError> {
+        let out = std::process::Command::new("rustc")
+            .args(["--print", "cfg", "--target", triple])
+            .output()
+            .map_err(|e| UorustError::Tool(format!("rustc --print cfg: {e}")))?;
+        if !out.status.success() {
+            return Err(UorustError::Tool(format!(
+                "rustc --print cfg --target {triple}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+        Ok(Target::from_printed(
+            triple,
+            &String::from_utf8_lossy(&out.stdout),
+        ))
+    }
+
+    /// The triple the target was stated by.
+    pub fn triple(&self) -> &str {
+        &self.triple
+    }
+
+    fn says(&self, name: &str, value: Option<&str>) -> Option<bool> {
+        self.names.contains(name).then(|| {
+            self.set
+                .contains(&(name.to_string(), value.map(str::to_string)))
+        })
+    }
+}
+
 /// What a build decides of `cfg` options.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Config {
@@ -47,6 +123,8 @@ pub(crate) struct Config {
     decided: BTreeMap<CfgOption, bool>,
     /// The features it enables, when it says which: every other is off.
     features: Option<BTreeSet<String>>,
+    /// The target it is built for, when the projection states one.
+    target: Option<Target>,
 }
 
 /// rustc's codegen switches that are `cfg` options too, each with the option
@@ -59,9 +137,10 @@ const CODEGEN_OPTIONS: [(&str, &str); 2] = [
 impl Config {
     /// The configuration the lift's MIR dump compiles, which a projection
     /// states: the package's default features, no `test`, and what
-    /// [`crate::mir::FLAGS`] pass to rustc. The target is the host's, which
-    /// no file of the workspace declares: no `target_*` option is decided.
-    fn dump(features: BTreeSet<String>) -> Config {
+    /// [`crate::mir::FLAGS`] pass to rustc. No file of the workspace declares
+    /// the target, so its options are decided only when the projection
+    /// states one.
+    fn dump(features: BTreeSet<String>, target: Option<&Target>) -> Config {
         let mut decided = BTreeMap::new();
         decided.insert(("test".to_string(), None), false);
         for flag in crate::mir::FLAGS {
@@ -84,6 +163,7 @@ impl Config {
         Config {
             decided,
             features: Some(features),
+            target: target.cloned(),
         }
     }
 
@@ -91,6 +171,9 @@ impl Config {
         let key = (name.to_string(), value.map(str::to_string));
         if let Some(held) = self.decided.get(&key) {
             return Some(*held);
+        }
+        if let Some(held) = self.target.as_ref().and_then(|t| t.says(name, value)) {
+            return Some(held);
         }
         match (name, value, &self.features) {
             ("feature", Some(v), Some(on)) => Some(on.contains(v)),
@@ -1513,7 +1596,11 @@ fn compare(arg: &Ty, param: &Ty) -> Match {
 }
 
 impl<'a> Resolver<'a> {
-    pub(crate) fn new(ws: &'a Workspace, syntax: &'a Syntax) -> Resolver<'a> {
+    pub(crate) fn new(
+        ws: &'a Workspace,
+        syntax: &'a Syntax,
+        target: Option<&Target>,
+    ) -> Resolver<'a> {
         let mut resolver = Resolver {
             ws,
             syntax,
@@ -1535,7 +1622,7 @@ impl<'a> Resolver<'a> {
                 .get(&package.dir)
                 .cloned()
                 .unwrap_or_default();
-            resolver.configs.push(Config::dump(features));
+            resolver.configs.push(Config::dump(features, target));
             for (t, target) in package.targets.iter().enumerate() {
                 if target.kind == TargetKind::Lib {
                     resolver
@@ -2561,8 +2648,13 @@ fn unwraps(id: &TypeId) -> bool {
 /// with two variants, not two facts: where the configuration compiles one
 /// in and every other out, the projection states that one, and each other
 /// is an open claim. Where the configuration does not decide (a predicate
-/// on the target), both stay, and admission refuses the name they share.
-pub(crate) fn stated(ws: &Workspace, syntax: &Syntax) -> (Workspace, Syntax, Vec<Refusal>) {
+/// on a target the projection does not state), both stay, and admission
+/// refuses the name they share.
+pub(crate) fn stated(
+    ws: &Workspace,
+    syntax: &Syntax,
+    target: Option<&Target>,
+) -> (Workspace, Syntax, Vec<Refusal>) {
     let mut ws = ws.clone();
     let mut syntax = syntax.clone();
     let mut refusals = Vec::new();
@@ -2573,7 +2665,7 @@ pub(crate) fn stated(ws: &Workspace, syntax: &Syntax) -> (Workspace, Syntax, Vec
             .get(&package.dir)
             .cloned()
             .unwrap_or_default();
-        let config = Config::dump(features);
+        let config = Config::dump(features, target);
         // The items of one path: where each stands, and under what.
         type Variant = (usize, usize, Vec<Cfg>);
         // A function's path: target, module, owner, trait, whether a
@@ -2760,7 +2852,7 @@ mod tests {
 
     #[test]
     fn the_projected_configuration_is_the_dumps() {
-        let config = Config::dump(["x".to_string()].into_iter().collect());
+        let config = Config::dump(["x".to_string()].into_iter().collect(), None);
         let holds = |text: &str| hold(&cfg(text), &config);
         assert_eq!(holds("feature = \"x\""), Some(true));
         assert_eq!(holds("feature = \"y\""), Some(false));
@@ -2861,7 +2953,7 @@ mod tests {
         let (ws, syntax) = crate::ingest::workspace(&dir, None).expect("a workspace");
         let syntax = read(&dir, &ws, syntax).expect("its names");
         let _ = std::fs::remove_dir_all(&dir);
-        let resolver = Resolver::new(&ws, &syntax);
+        let resolver = Resolver::new(&ws, &syntax, None);
         let named = |g: &FnId| {
             let f = &ws.packages[g.0].files[g.1].fns[g.2];
             match &f.owner {

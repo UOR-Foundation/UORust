@@ -40,6 +40,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 pub use error::UorustError;
+pub use names::Target;
 pub use project::Options;
 pub use route::{classify, respond, Route, Routing, REQUEST_LIMIT, ROUTES};
 

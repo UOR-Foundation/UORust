@@ -518,6 +518,11 @@ struct Args {
     /// is admitted only on a proved verdict.
     #[arg(long, requires = "mir")]
     verdicts: Option<PathBuf>,
+    /// The target triple whose `cfg` options the projection decides, as
+    /// `rustc --print cfg --target <TARGET>` prints them; the frontier
+    /// records it, so `check` needs the same one.
+    #[arg(long)]
+    target: Option<String>,
 }
 
 fn options(args: &Args) -> Result<Options, UorustError> {
@@ -541,11 +546,16 @@ fn options(args: &Args) -> Result<Options, UorustError> {
         }),
         None => None,
     };
+    let target = match &args.target {
+        Some(triple) => Some(uorust::Target::from_rustc(triple)?),
+        None => None,
+    };
     Ok(Options {
         name,
         last_modified,
         advisories: args.advisories.clone(),
         mir,
+        target,
     })
 }
 

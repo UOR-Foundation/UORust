@@ -1,5 +1,5 @@
 //! The engine against its fixture, against this workspace, and against planted
-//! defects (`UE-01` .. `UE-17`).
+//! defects (`UE-01` .. `UE-21`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -30,6 +30,7 @@ fn options(name: &str) -> Options {
         last_modified: STAMP.to_string(),
         advisories: None,
         mir: None,
+        target: None,
     }
 }
 
@@ -282,6 +283,97 @@ fn a_call_admission_resolves_lifts_as_the_function_it_resolves_to() {
     assert!(run.contains("body: (aGo)}"), "run calls another go:\n{run}");
 }
 
+/// A workspace that defines one function once per side of `cfg(unix)`, as
+/// block/buzz's `set_owner_only` does: the Unix variant performs an effect,
+/// the other is pure.
+fn cfg_pair() -> PathBuf {
+    scratch(
+        "ue21",
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"cfgpair\"\nversion = \"0.1.0\"\nedition = \"2021\"\nrust-version = \"1.70\"\n\n[workspace]\n",
+            ),
+            (
+                "src/lib.rs",
+                "//! One function per side of a cfg.\n\n/// Removes the file on Unix.\n#[cfg(unix)]\npub fn tidy(path: &str) -> bool {\n    std::fs::remove_file(path).is_ok()\n}\n\n/// Does nothing elsewhere.\n#[cfg(not(unix))]\npub fn tidy(path: &str) -> bool {\n    path.is_empty()\n}\n",
+            ),
+        ],
+    )
+}
+
+/// The tables of the frontier rows naming `function`.
+fn row_tables<'a>(frontier: &'a str, function: &str) -> Vec<&'a str> {
+    let line = format!("function = \"{function}\"");
+    frontier
+        .split("\n[[")
+        .filter(|row| row.lines().any(|l| l == line))
+        .filter_map(|row| row.split_once("]]\n").map(|(table, _)| table))
+        .collect()
+}
+
+/// The refusal rows of a frontier whose reason is `cfg-variant`.
+fn cfg_variant_rows(frontier: &str) -> Vec<&str> {
+    frontier
+        .split("\n[[")
+        .filter_map(|row| row.strip_prefix("refusal]]\n"))
+        .filter(|row| row.lines().any(|l| l == "reason = \"cfg-variant\""))
+        .collect()
+}
+
+#[test]
+fn cfg_variants_follow_the_stated_target_ue_21() {
+    let dir = cfg_pair();
+    // No target: neither variant is decided, both stay, and the path keeps
+    // one row, the effect's, instead of one row per table.
+    let files = uorust::project_workspace(&dir, &options("cfgpair")).expect("projects");
+    let frontier = text(&files, "frontier.toml");
+    assert_eq!(
+        row_tables(&frontier, "cfgpair::tidy"),
+        ["effect"],
+        "{frontier}"
+    );
+    assert!(cfg_variant_rows(&frontier).is_empty(), "{frontier}");
+    assert!(!frontier.contains("\ntarget = "), "{frontier}");
+
+    for (triple, printed, table, refused) in [
+        (
+            "x86_64-unknown-linux-gnu",
+            "debug_assertions\npanic=\"unwind\"\ntarget_arch=\"x86_64\"\ntarget_family=\"unix\"\ntarget_os=\"linux\"\nunix\n",
+            "effect",
+            "not(unix)",
+        ),
+        (
+            "x86_64-pc-windows-msvc",
+            "debug_assertions\npanic=\"unwind\"\ntarget_arch=\"x86_64\"\ntarget_family=\"windows\"\ntarget_os=\"windows\"\nwindows\n",
+            "lifted",
+            "unix",
+        ),
+    ] {
+        let mut stated = options("cfgpair");
+        stated.target = Some(uorust::Target::from_printed(triple, printed));
+        let files = uorust::project_workspace(&dir, &stated).expect("projects");
+        let again = uorust::project_workspace(&dir, &stated).expect("projects");
+        assert_eq!(files, again, "{triple} projects differently twice");
+        let frontier = text(&files, "frontier.toml");
+        assert_eq!(row_tables(&frontier, "cfgpair::tidy"), [table], "{triple}:\n{frontier}");
+        let rows = cfg_variant_rows(&frontier);
+        assert_eq!(rows.len(), 1, "{triple}:\n{frontier}");
+        assert!(
+            rows[0].contains(&format!("cfg({refused})")),
+            "{triple} refused another variant:\n{}",
+            rows[0]
+        );
+        // The target is part of what the projection states, so a check run
+        // without it, or with another, sees a different projection.
+        assert!(
+            frontier.contains(&format!("\ntarget = \"{triple}\"\n")),
+            "{triple} is not recorded:\n{frontier}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn the_floor_lifts_and_the_rest_is_typed_residue_ue_04() {
     let files = project(&fixture(), "thermostat");
@@ -379,6 +471,7 @@ fn every_failure_is_a_typed_variant_ue_06() {
         last_modified: "yesterday".into(),
         advisories: None,
         mir: None,
+        target: None,
     };
     assert!(matches!(
         uorust::project_workspace(&fixture(), &bad_stamp),

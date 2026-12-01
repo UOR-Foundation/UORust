@@ -25,6 +25,9 @@ pub struct Options {
     pub advisories: Option<std::path::PathBuf>,
     /// The MIR path of the lift, when it runs: see [`crate::mir`].
     pub mir: Option<crate::mir::MirOptions>,
+    /// The target whose `cfg` options the projection decides; without one,
+    /// no target option is decided. The frontier records it.
+    pub target: Option<crate::names::Target>,
 }
 
 /// The largest source file the projection's LexLean project admits.
@@ -173,6 +176,9 @@ impl Model {
     /// stopped it is a type of a registry dependency.
     fn record_residue(&self, notes: &mut Notes, r: FnRef, span: Span, reason: Residue) {
         let package = &self.ws.packages[r.pkg];
+        if notes.effects.contains_key(&self.path(r)) {
+            return;
+        }
         if let Residue::Type(ty) = &reason {
             if let Some(dep) = foreign_crate(package, ty).or_else(|| self.bound_crate(r, ty)) {
                 let detail = format!(
@@ -202,7 +208,13 @@ impl Model {
         let span = self.func(r).span.clone();
         match effectful.get(&r) {
             Some(effect) => {
-                notes.effects.insert(self.path(r), (span, effect.clone()));
+                // A path two functions project to keeps one row; where one of
+                // them performs an effect, the row is the effect, which names
+                // the capability the path may use.
+                let path = self.path(r);
+                notes.residue.remove(&path);
+                notes.foreign.remove(&path);
+                notes.effects.insert(path, (span, effect.clone()));
             }
             None => self.record_residue(notes, r, span, reason),
         }
@@ -275,10 +287,10 @@ pub(crate) fn project(
     let mut notes = Notes::default();
     // Items under `cfg` predicates no build holds together are one fact:
     // the projection states the variant its configuration compiles.
-    let (ws, syntax, variants) = crate::names::stated(ws, syntax);
+    let (ws, syntax, variants) = crate::names::stated(ws, syntax, options.target.as_ref());
     let (ws, syntax) = (&ws, &syntax);
     notes.refusals.extend(variants);
-    let resolver = crate::names::Resolver::new(ws, syntax);
+    let resolver = crate::names::Resolver::new(ws, syntax, options.target.as_ref());
     for package in &ws.packages {
         for file in &package.files {
             if let Some(reason) = &file.parse_error {
@@ -405,7 +417,10 @@ pub(crate) fn project(
     if let Some(listing) = candidates {
         files.insert(crate::mir::CANDIDATES.into(), listing.into_bytes());
     }
-    files.insert(FRONTIER.into(), frontier(&notes, &lift, &rows).into_bytes());
+    files.insert(
+        FRONTIER.into(),
+        frontier(&notes, &lift, &rows, options.target.as_ref()).into_bytes(),
+    );
     let cited = |id: &str| {
         files
             .values()
@@ -5769,7 +5784,12 @@ const REFUSALS: &str = "refusals";
 /// The projection's `frontier.toml`: the counts and the ranked queues, then
 /// every refusal and every function row. `lift` is the register of `rows`,
 /// the function rows ([`function_rows`]).
-fn frontier(notes: &Notes, lift: &Register, rows: &str) -> String {
+fn frontier(
+    notes: &Notes,
+    lift: &Register,
+    rows: &str,
+    target: Option<&crate::names::Target>,
+) -> String {
     let mut out = String::from(
         "# frontier.toml: what uorust did not admit or lift, each with a typed reason.\n\
          # A refusal is an open claim: the router proposed it and admission would\n\
@@ -5790,6 +5810,9 @@ fn frontier(notes: &Notes, lift: &Register, rows: &str) -> String {
          # Both queues are ranked, what stops the most first.\n\n\
          spec = \"uorust/frontier/1\"\n",
     );
+    if let Some(target) = target {
+        out.push_str(&format!("target = {}\n", toml_string(target.triple())));
+    }
     out.push_str(&refusal_queue(&notes.refusals));
     out.push_str(&lift.queue_text());
     for r in &notes.refusals {
@@ -6279,6 +6302,7 @@ mod tests {
             last_modified: "2026-11-11T00:00:00Z".to_string(),
             advisories: None,
             mir: None,
+            target: None,
         };
         let projected = crate::project_workspace(&dir, &options).expect("a projection");
         let _ = std::fs::remove_dir_all(&dir);
@@ -6459,6 +6483,7 @@ mod tests {
             last_modified: "2026-11-11T00:00:00Z".to_string(),
             advisories: None,
             mir: None,
+            target: None,
         };
         let out = crate::project_workspace(&dir, &options).expect("projects");
         let _ = std::fs::remove_dir_all(&dir);
@@ -6949,6 +6974,7 @@ mod tests {
             last_modified: "2026-11-11T00:00:00Z".into(),
             advisories: None,
             mir: None,
+            target: None,
         };
         let files = crate::project_workspace(&dir, &options).expect("projects");
         let _ = std::fs::remove_dir_all(dir);
@@ -7072,7 +7098,7 @@ mod tests {
             .collect();
         let rows = function_rows(&notes, &kappas);
         let lift = Register::parse(Path::new(FRONTIER), &rows).expect("the rows are a register");
-        let text = frontier(&notes, &lift, &rows);
+        let text = frontier(&notes, &lift, &rows, None);
         let doc: toml::Value = toml::from_str(&text).expect("the frontier is TOML");
         let totals: Vec<usize> = ["functions", "lifted", "residue", "foreign", "effect"]
             .iter()
@@ -7421,6 +7447,7 @@ mod tests {
             last_modified: "2026-11-15T00:00:00Z".to_string(),
             advisories: None,
             mir: None,
+            target: None,
         };
         let files = crate::project_workspace(&dir, &options).expect("a projection");
         let _ = std::fs::remove_dir_all(&dir);
