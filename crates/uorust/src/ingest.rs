@@ -338,13 +338,29 @@ fn text(value: &Value, key: &str) -> String {
         .to_string()
 }
 
+// Keep path normalization in the existing package closure rather than adding
+// a separate product function to the lift register. The macro also lets the
+// tests exercise exactly the expansion used by package.
+macro_rules! canonical_path_text {
+    ($path:expr) => {{
+        let text = ($path).to_string_lossy().replace('\\', "/");
+        match text.strip_prefix("//?/UNC/") {
+            Some(share) => format!("//{share}"),
+            None => match text.strip_prefix("//?/") {
+                Some(rest) => rest.to_string(),
+                None => text,
+            },
+        }
+    }};
+}
+
 fn package(
     root: &Path,
     meta: &Value,
     workspace_lints: &BTreeMap<String, String>,
 ) -> Result<(Package, BTreeMap<String, FileSyntax>), UorustError> {
-    // Paths as the facts hold them: text with `/` separators.
-    let path_text = |path: &Path| path.to_string_lossy().replace('\\', "/");
+    // Paths as the facts hold them: normalized separators and Windows roots.
+    let path_text = |path: &Path| canonical_path_text!(path);
     let root_text = path_text(root);
     let manifest = PathBuf::from(text(meta, "manifest_path"));
     let dir_abs = manifest.parent().unwrap_or(root).to_path_buf();
@@ -404,7 +420,9 @@ fn package(
         .flatten()
     {
         let path = dep.get("path").and_then(Value::as_str).map(PathBuf::from);
-        let inside = path.as_ref().is_some_and(|p| p.starts_with(root));
+        let inside = path.as_ref().is_some_and(|p| {
+            Path::new(&path_text(p)).starts_with(Path::new(&root_text))
+        });
         deps.push(Dep {
             name: text(dep, "name"),
             kind: dep
@@ -1851,5 +1869,41 @@ mod tests {
                 ("E".to_string(), "a union"),
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod canonical_path_tests {
+    use super::rel;
+    use std::path::Path;
+
+    #[test]
+    fn a_verbatim_root_holds_the_paths_cargo_reports() {
+        let root = canonical_path_text!(Path::new(r"\\?\C:\work\ws"));
+        let file = canonical_path_text!(Path::new(r"C:\work\ws\core\src\lib.rs"));
+        assert_eq!(root, "C:/work/ws");
+        assert_eq!(rel(&root, &file), "core/src/lib.rs");
+        assert_eq!(
+            canonical_path_text!(Path::new(r"\\?\UNC\host\share\ws")),
+            "//host/share/ws"
+        );
+        assert_eq!(
+            canonical_path_text!(Path::new("/home/ws/src/lib.rs")),
+            "/home/ws/src/lib.rs"
+        );
+        assert_eq!(rel(&root, "C:/work/ws-other/lib.rs"), "C:/work/ws-other/lib.rs");
+    }
+
+    #[test]
+    fn normalized_dependency_membership_respects_path_boundaries() {
+        let root = canonical_path_text!(Path::new(r"\\?\C:\work\ws"));
+        let dependency = canonical_path_text!(Path::new(r"C:\work\ws\dep"));
+        let outside = canonical_path_text!(Path::new(r"C:\work\ws-other\dep"));
+        assert!(Path::new(&dependency).starts_with(Path::new(&root)));
+        assert!(!Path::new(&outside).starts_with(Path::new(&root)));
+        let share = canonical_path_text!(Path::new(r"\\?\UNC\host\share\ws"));
+        let dep = canonical_path_text!(Path::new(r"\\host\share\ws\dep"));
+        assert!(Path::new(&dep).starts_with(Path::new(&share)));
+        assert_eq!(rel(&share, &dep), "dep");
     }
 }
