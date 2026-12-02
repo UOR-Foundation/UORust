@@ -5,7 +5,7 @@
 # stops the functions it counts (the detail their rows state, under its
 # cause), the one that stops the most first: the work queue.
 
-# Honesty report: 348 of 1534 functions of product code are lifted; 901
+# Honesty report: 350 of 1534 functions of product code are lifted; 899
 # are residue, 95 foreign and 190 effect rows.
 # Residue by cause:
 #   arithmetic: 1
@@ -358,9 +358,9 @@
 #     1 uorust_certified::types_accessor::Str
 #     1 uorust_certified::unicode_property::Str
 #     1 uorust_certified::uninhabited::Str
-#   mir::Verdict: 5
+#   mir::Verdict: 3
+#     1 LLT4001: phase link: Boolean comparison left operand has type Int64, expected Nat
 #     2 LLV7002: Lean rejected `Uorust.Behavior` (error): omega could not prove the goal:
-#     3 a translation the verifier has not decided yet
 #   signature: 3
 #   statements: 3
 #   type: 134
@@ -489,8 +489,8 @@ spec = "uorust/register/1"
 
 [lift]
 functions = 1534
-lifted = 348
-residue = 901
+lifted = 350
+residue = 899
 foreign = 95
 effect = 190
 
@@ -877,11 +877,6 @@ functions = 3
 [[construct]]
 construct = "mir::Ty: std::slice::Iter<'_, lex::Decl>"
 cause = "mir::Ty"
-functions = 3
-
-[[construct]]
-construct = "mir::Verdict: a translation the verifier has not decided yet"
-cause = "mir::Verdict"
 functions = 3
 
 [[construct]]
@@ -2832,6 +2827,11 @@ functions = 1
 [[construct]]
 construct = "mir::Ty: uorust_certified::uninhabited::Str"
 cause = "mir::Ty"
+functions = 1
+
+[[construct]]
+construct = "mir::Verdict: LLT4001: phase link: Boolean comparison left operand has type Int64, expected Nat"
+cause = "mir::Verdict"
 functions = 1
 
 [[construct]]
@@ -7721,12 +7721,6 @@ reason = "mir"
 detail = "mir::TerminatorKind::Goto: a loop nested in a loop, whose helpers would call each other"
 
 [[residue]]
-kappa = "5aac8762f5147ad5909a640b69df20e968a078b6ade8e59fc89990209af98b28"
-function = "uorust::project::compiler_semantics"
-reason = "mir"
-detail = "mir::Verdict: a translation the verifier has not decided yet"
-
-[[residue]]
 kappa = "0aad2e8a91a4a0ab47424a2d95f3d80d7d1254fc39f84ee2a9e3fbdf707535e0"
 function = "uorust::project::components"
 reason = "mir"
@@ -8168,7 +8162,7 @@ detail = "mir::Ty: audit::Scan<'_>"
 kappa = "41446ba2a55750fec6fb1679d32967cd3c557acc2f935c1c7d254a61bbaee227"
 function = "xtask::audit::TestItem::step"
 reason = "mir"
-detail = "mir::Verdict: a translation the verifier has not decided yet"
+detail = "mir::Verdict: LLT4001: phase link: Boolean comparison left operand has type Int64, expected Nat"
 
 [[residue]]
 kappa = "202dc501f184617101ed5dbda1ab387ebcc0a1d04a49c6b21b0450c82389bb1d"
@@ -8247,12 +8241,6 @@ kappa = "235fbf54261e97de8a8518c32de15e77c522ed4e36a2490225247d1eccd3b19c"
 function = "xtask::scaffold::Capability::parse"
 reason = "mir"
 detail = "mir::Ty: dyn std::error::Error"
-
-[[residue]]
-kappa = "555d440d164f287a06826e1909b3cb8497463dc459dd3cc131455a98580f3928"
-function = "xtask::scaffold::id_is_well_formed"
-reason = "mir"
-detail = "mir::Verdict: a translation the verifier has not decided yet"
 
 [[residue]]
 kappa = "0761a008dd9aa083f6a933802b3cba2d1cbd08640b1e8e119af99498380843d5"
@@ -11171,6 +11159,11 @@ function = "uorust::project::capability_threat"
 definition = "Behavior::capabilityThreat"
 
 [[lifted]]
+kappa = "5aac8762f5147ad5909a640b69df20e968a078b6ade8e59fc89990209af98b28"
+function = "uorust::project::compiler_semantics"
+definition = "Behavior::uorustCompilerSemantics"
+
+[[lifted]]
 kappa = "c6951291ecff4927d2b9505a29ccc11dea40f935c633cd4a889d4a9d6da200d9"
 function = "uorust::project::effect_phrase"
 definition = "Behavior::effectPhrase"
@@ -11406,6 +11399,11 @@ kappa = "8c7cbbe7dd415ab59419adbf4d2e52a4d8bffd0fa5df54960e958cc8d0aad8d8"
 function = "xtask::scaffold::Capability::test_name"
 definition = "Behavior::xtaskCapabilityTestName"
 divergence = "to_lowercase lowers every letter the Unicode case table maps; the lift lowers the ASCII letters only, since no Unicode case table is bound in LexLean or the SDK, so the two differ on text holding a non-ASCII letter that has a lowercase form"
+
+[[lifted]]
+kappa = "555d440d164f287a06826e1909b3cb8497463dc459dd3cc131455a98580f3928"
+function = "xtask::scaffold::id_is_well_formed"
+definition = "Behavior::idIsWellFormed"
 
 [[lifted]]
 kappa = "d10d4766daa531c71faf902d093a4e0422b081630bcd3c97dd11318f57c3665b"
