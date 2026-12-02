@@ -131,8 +131,9 @@ who = []
 for u, journey, outcome in goal_rows:
     sname, stext = stakeholders[group_refs[u]]
     steps = [words(f, "feature") for g, f in task_rows if goal_rows[g][1] == journey]
-    who.append(f'<li><div class="dc-home-card"><div class="dc-card-body"><em class="fd-mono">{esc(sname)}</em>'
-               f'<strong>{esc(outcome)}</strong><span>{esc(stext)}</span><ul>'
+    who.append(f'<li><div class="dc-home-card"><div class="dc-card-body dc-persona-body">'
+               f'<p class="fd-mono"><em>{esc(sname)}</em></p>'
+               f'<p><strong>{esc(outcome)}</strong></p><p>{esc(stext)}</p><ul>'
                + "".join(f'<li>{i + 1}. {esc(s)}</li>' for i, s in enumerate(steps)) + "</ul></div></div></li>")
 
 # The first user group's tasks, in order: what the product is for, at a glance.
@@ -190,7 +191,7 @@ body = f"""<header class="dc-header"><div class="dc-topbar"><a class="dc-brand" 
 <p class="dc-foot-note">Every line of this page is read from {esc(name)}'s Prism model in app/src, which the Lean kernel checks, by scripts/experience/site.py.</p></footer>"""
 
 page = f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><meta name="theme-color" content="{esc(dict((t[0], t[3]) for t in tokens)['fd-bg'])}"><title>{esc(name)} · {esc(element['name'])}</title><meta name="description" content="{esc(lead)}"><link rel="icon" href="../favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="{esc(LINKS['stylesheet'])}"><link rel="stylesheet" href="foundation.css"><style>.swatch{{height:72px;border-bottom:1px solid hsl(var(--fd-line))}} .dc-home section{{margin-top:72px}} .dc-card-body code{{display:block;font:15px/1.5 "JetBrains Mono",monospace;overflow-wrap:anywhere}}</style></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><meta name="theme-color" content="{esc(dict((t[0], t[3]) for t in tokens)['fd-bg'])}"><title>{esc(name)} · {esc(element['name'])}</title><meta name="description" content="{esc(lead)}"><link rel="icon" href="../favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="{esc(LINKS['stylesheet'])}"><link rel="stylesheet" href="foundation.css"><style>.swatch{{height:72px;border-bottom:1px solid hsl(var(--fd-line))}} .dc-home section{{margin-top:72px}} .dc-persona-body > p{{display:block;margin:0}} .dc-card-body code{{display:block;font:15px/1.5 "JetBrains Mono",monospace;overflow-wrap:anywhere}}</style></head>
 <body class="foundation dc-root"><a class="skip" href="#main">Skip to content</a>{body}</body></html>
 """
 (SITE / "docs").mkdir(parents=True, exist_ok=True)
