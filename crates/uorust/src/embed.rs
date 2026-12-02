@@ -427,6 +427,44 @@ pub(crate) fn generic_parts(ty: &str) -> (&str, Vec<String>) {
 
 /// The pointee of a pointer or reference type, with its lifetime dropped:
 /// `&'a mut T` is `T`.
+/// How many array or slice levels `outer` nests before its element is
+/// `inner` (`[[T; 2]; 3]` over `T` is 2), or 0 when `inner` is not its
+/// element at any level. The types are the ones a body prints.
+fn array_levels(outer: &str, inner: &str) -> usize {
+    let inner = inner.trim();
+    let mut element = outer;
+    let mut levels = 0usize;
+    loop {
+        let p = element.trim();
+        if levels > 0 && p == inner {
+            return levels;
+        }
+        let Some(rest) = p.strip_prefix('[') else {
+            return 0;
+        };
+        let Some(rest) = rest.strip_suffix(']') else {
+            return 0;
+        };
+        // An array's element is before its last `;` at the top level; a
+        // slice's is the whole.
+        let mut nest = 0i64;
+        let mut split = None;
+        for (i, c) in rest.char_indices() {
+            match c {
+                '[' | '(' | '<' => nest += 1,
+                ']' | ')' | '>' => nest -= 1,
+                ';' if nest == 0 => split = Some(i),
+                _ => {}
+            }
+        }
+        element = match split {
+            Some(i) => &rest[..i],
+            None => rest,
+        };
+        levels += 1;
+    }
+}
+
 pub(crate) fn pointee(ty: &str) -> Option<&str> {
     // The source's types as `quote` prints them space a raw pointer's star.
     let rest = ty
@@ -3021,42 +3059,17 @@ impl Cx<'_> {
                 // per array the pointee nests, so an offset of it moves
                 // along the array (I2); the types are the ones the body
                 // prints.
+                // And a pointer to an element cast back to a pointer to its
+                // array or slice addresses that whole array again (review
+                // of #97), so a read through it indexes the array.
                 let mut depth = 0usize;
+                let mut back = 0usize;
                 if *k == spec::MirCastKind::PtrToPtr {
                     let from = self.operand_ty(o).unwrap_or_default();
-                    if let (Some(mut element), Some(to)) =
-                        (pointee(from.trim()), pointee(ty.trim()))
-                    {
-                        let mut levels = 0usize;
-                        loop {
-                            let p = element.trim();
-                            if levels > 0 && p == to {
-                                depth = levels;
-                                break;
-                            }
-                            let Some(inner) = p.strip_prefix('[') else {
-                                break;
-                            };
-                            let Some(inner) = inner.strip_suffix(']') else {
-                                break;
-                            };
-                            // An array's element is before its last `;` at
-                            // the top level; a slice's is the whole.
-                            let mut nest = 0i64;
-                            let mut split = None;
-                            for (i, c) in inner.char_indices() {
-                                match c {
-                                    '[' | '(' | '<' => nest += 1,
-                                    ']' | ')' | '>' => nest -= 1,
-                                    ';' if nest == 0 => split = Some(i),
-                                    _ => {}
-                                }
-                            }
-                            element = match split {
-                                Some(i) => &inner[..i],
-                                None => inner,
-                            };
-                            levels += 1;
+                    if let (Some(from), Some(to)) = (pointee(from.trim()), pointee(ty.trim())) {
+                        depth = array_levels(from, to);
+                        if depth == 0 {
+                            back = array_levels(to, from);
                         }
                     }
                 }
@@ -3066,6 +3079,14 @@ impl Cx<'_> {
                         mir_ctor(
                             "Rvalue.elementPointer",
                             &[depth.to_string(), self.operand(o, e)],
+                        ),
+                    )
+                } else if back > 0 {
+                    (
+                        R::Cast,
+                        mir_ctor(
+                            "Rvalue.arrayPointer",
+                            &[back.to_string(), self.operand(o, e)],
                         ),
                     )
                 } else {
@@ -6922,7 +6943,7 @@ mod platform_tests {
         ),
         (
             "src/Mir.lex.tex",
-            "f56d4480a9b3ac539af65d3beb73d992d848ee3f2d845191cb5092098d408031",
+            "208192af2ba7574c79d5974dec46625765ee6e2e26c7c3a4ead668ba5372c549",
         ),
         (
             "src/Prelude.lex.tex",

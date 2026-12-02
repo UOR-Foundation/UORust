@@ -126,3 +126,4 @@ Feature: engine
     Given synthetic core MIR that casts array and slice pointers to element pointers and offsets them, with wrappers stating the native outcomes
     When the suite exercises UE-37
     Then each defined offset, one past the end included, reads what the native build reads, an offset outside the array or a read one past the end is undefined behavior, and a wrapping offset outside the array is a model limit, never undefined behavior
+    And a cast back to the array pointer reads the whole array, a cast back from an interior element is a model limit, and an offset of a zero-sized element keeps its address

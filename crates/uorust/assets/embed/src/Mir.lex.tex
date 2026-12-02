@@ -251,6 +251,7 @@ inductive{
     {name: numeric, fields: [Ty, Ty, Operand]},
     {name: transmute, fields: [Generic, Generic, Operand]},
     {name: elementPointer, fields: [Nat, Operand]},
+    {name: arrayPointer, fields: [Nat, Operand]},
     {name: other, fields: [String, String]}
   ]
 }
@@ -1287,6 +1288,46 @@ definition{
 }
 
 definition{
+  name: trailingZeros,
+  parameters: [depth : Nat, steps : (List Nat)],
+  result: Bool,
+  body: (match depth
+    | Nat.zero => true
+    | Nat.succ rest => (match (lastStep steps)
+      | Option.none => true
+      | Option.some step => ((step =? 0) && (trailingZeros rest (leadingSteps steps))))),
+  recursive_argument: depth
+}
+
+definition{
+  name: dropSteps,
+  parameters: [depth : Nat, steps : (List Nat)],
+  result: (List Nat),
+  body: (match depth
+    | Nat.zero => steps
+    | Nat.succ rest => (dropSteps rest (leadingSteps steps))),
+  recursive_argument: depth
+}
+
+definition{
+  name: wholeArrayOf,
+  parameters: [depth : Nat, pointer : Value],
+  result: Evaluated,
+  body: (match pointer
+    | Value.pointer frame base steps => (if (trailingZeros depth steps) then (ctor Evaluated.found (ctor Value.pointer frame base (dropSteps depth steps))) else (ctor Evaluated.stop (ctor Outcome.undefined "an array pointer cast from an interior element, which the memory model does not place")))
+    | Value.reference target => (ctor Evaluated.stop (ctor Outcome.undefined "an array pointer cast from an element reference, which the memory model does not place"))
+    | Value.int p q r => (ctor Evaluated.found pointer)
+    | Value.boolean p => (ctor Evaluated.found pointer)
+    | Value.character p => (ctor Evaluated.found pointer)
+    | Value.unit => (ctor Evaluated.found pointer)
+    | Value.tuple p => (ctor Evaluated.found pointer)
+    | Value.adt p q r => (ctor Evaluated.found pointer)
+    | Value.function p => (ctor Evaluated.found pointer)
+    | Value.text p => (ctor Evaluated.found pointer)
+    | Value.uninit => (ctor Evaluated.found pointer))
+}
+
+definition{
   name: takeValues,
   parameters: [count : Nat, values : (List Value)],
   result: (List Value),
@@ -1646,6 +1687,9 @@ definition{
     | Rvalue.elementPointer depth inner => (match (evalOperand program frames inner)
       | Evaluated.stop outcome => (ctor Evaluated.stop outcome)
       | Evaluated.found a => (ctor Evaluated.found (firstElement depth a)))
+    | Rvalue.arrayPointer depth inner => (match (evalOperand program frames inner)
+      | Evaluated.stop outcome => (ctor Evaluated.stop outcome)
+      | Evaluated.found a => (wholeArrayOf depth a))
     | Rvalue.other kind text => (ctor Evaluated.stop (ctor Outcome.undefined kind)))
 }
 
@@ -2432,14 +2476,56 @@ definition{
 }
 
 definition{
+  name: zeroSizedValue,
+  parameters: [value : Value],
+  result: Bool,
+  body: (match value
+    | Value.unit => true
+    | Value.tuple items => (match items
+      | List.nil => true
+      | List.cons head rest => false)
+    | Value.int p q r => false
+    | Value.boolean p => false
+    | Value.character p => false
+    | Value.adt p q r => false
+    | Value.pointer p q r => false
+    | Value.reference p => false
+    | Value.function p => false
+    | Value.text p => false
+    | Value.uninit => false)
+}
+
+definition{
+  name: zeroSizedElements,
+  parameters: [frames : (List Frame), loc : Location],
+  result: Bool,
+  body: (match (readAt frames loc)
+    | Option.none => false
+    | Option.some value => (match value
+      | Value.tuple items => (match items
+        | List.nil => false
+        | List.cons head rest => (zeroSizedValue head))
+      | Value.int p q r => false
+      | Value.boolean p => false
+      | Value.character p => false
+      | Value.unit => false
+      | Value.adt p q r => false
+      | Value.pointer p q r => false
+      | Value.reference p => false
+      | Value.function p => false
+      | Value.text p => false
+      | Value.uninit => false))
+}
+
+definition{
   name: offsetWithin,
   parameters: [frames : (List Frame), wrapping : Bool, frame : Nat, base : Nat, steps : (List Nat), step : Nat, by : Signed],
   result: Evaluated,
-  body: (if (project by negative) then (if ((step + 1) <=? (project by magnitude)) then (if wrapping then (ctor Evaluated.stop (ctor Outcome.undefined "a wrapping offset outside its allocation, which the memory model does not place")) else (ctor Evaluated.stop (ctor Outcome.ub "a pointer offset outside its allocation"))) else (ctor Evaluated.found (ctor Value.pointer frame base (replaceLast steps (prim subtract step (project by magnitude) : Nat))))) else (match (arrayLength frames (locationOf frame base (leadingSteps steps)))
+  body: (if (zeroSizedElements frames (locationOf frame base (leadingSteps steps))) then (ctor Evaluated.found (ctor Value.pointer frame base steps)) else (if (project by negative) then (if ((step + 1) <=? (project by magnitude)) then (if wrapping then (ctor Evaluated.stop (ctor Outcome.undefined "a wrapping offset outside its allocation, which the memory model does not place")) else (ctor Evaluated.stop (ctor Outcome.ub "a pointer offset outside its allocation"))) else (ctor Evaluated.found (ctor Value.pointer frame base (replaceLast steps (prim subtract step (project by magnitude) : Nat))))) else (match (arrayLength frames (locationOf frame base (leadingSteps steps)))
     | Option.none => (ctor Evaluated.found (ctor Value.pointer frame base (replaceLast steps (step + (project by magnitude)))))
     | Option.some length => (if ((step + (project by magnitude)) <=? length) then (ctor Evaluated.found (ctor Value.pointer frame base (replaceLast steps (step + (project by magnitude))))) else (match (leadingSteps steps)
       | List.nil => (if wrapping then (ctor Evaluated.stop (ctor Outcome.undefined "a wrapping offset outside its allocation, which the memory model does not place")) else (ctor Evaluated.stop (ctor Outcome.ub "a pointer offset outside its allocation")))
-      | List.cons head rest => (ctor Evaluated.stop (ctor Outcome.undefined "an offset past the end of an array inside its allocation, which the memory model does not place"))))))
+      | List.cons head rest => (ctor Evaluated.stop (ctor Outcome.undefined "an offset past the end of an array inside its allocation, which the memory model does not place")))))))
 }
 
 definition{
@@ -3720,6 +3806,7 @@ definition{
           | Evaluated.stop outcome => outcome
           | Evaluated.found a => (assignEvaluated frames target (transmuteValue fuel (project program bigEndian) source layout a)))))
     | Rvalue.elementPointer a b => (assignEvaluated frames target (evalRvalue program frames value))
+    | Rvalue.arrayPointer a b => (assignEvaluated frames target (evalRvalue program frames value))
     | Rvalue.other a b => (assignEvaluated frames target (evalRvalue program frames value)))
 }
 
