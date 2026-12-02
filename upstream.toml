@@ -72,15 +72,6 @@ pull = 640
 release = { kind = "npm", package = "prism-code" }
 repin = "issue"
 
-[[patch]]
-id = "template-frame-live-controls"
-what = "frame.lock pins the frame to UOR-Foundation/template PR #62's branch: the page's input and example buttons work while the holo verifies (c7cb216), on top of the patched SDK pin."
-pinned = "frame.lock, site/app.mjs and the other frame files"
-repository = "UOR-Foundation/template"
-pull = 62
-release = { kind = "branch" }
-repin = "frame"
-
 # Gaps: an upstream limit that residue stops at and that no patch carries
 # yet, with the plan for the patch. upstream.py counts, per gap, the rows of
 # the MIR registers (crates/uorust/core, std, crates) whose cause starts with

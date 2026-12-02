@@ -239,6 +239,12 @@ suite = "engine"
 statement = "A string or character literal whose scalar sequence Unicode NFC would change has no LexLean spelling (LexLean source is NFC, LLL1003, and its canonical form writes characters raw), so its function is residue with the stated reason that it is not NFC, and no scalar is normalized or escaped; an NFC literal of any plane still lifts character for character"
 
 [[id]]
+id = "CI-06"
+level = "build"
+suite = "ci"
+statement = "Each delivery that scripts/ci/push.sh and scripts/ci/land-register.sh perform states one typed outcome as a producer claim, beside an unchanged exit status: a uor-delivery-outcome notice whose JSON names, in order, the outcome, then push.sh's subject, base, head, remote, run and attempt or land-register.sh's crate, measured commit, head, MIR key, run and attempt, then claim producer, push.sh escaping every value so no subject or branch injects a workflow command and land-register.sh stating only fixed words, commits, a crate name and a key; and the step-summary line delivery outcome (producer claim) followed by the outcome; the outcomes are modeled in model/ci-delivery-outcomes.toml, and a refused or failed delivery, including a failed refreshed MIR key lookup, is stated as modeled REFUSED or FAILED"
+
+[[id]]
 id = "CI-07"
 level = "build"
 suite = "ci"
