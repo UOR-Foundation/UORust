@@ -126,3 +126,9 @@ Feature: engine
     Given a seeded register and a host without Unix symbolic links
     When the suite exercises UE-29
     Then the embedding refuses as a typed tool error naming Linux, macOS or WSL before any work, the register is byte for byte as it was, and nothing is copied or created
+
+  @UE-30 @build
+  Scenario: A projection writes a facet module beyond the SDK's max_file_bytes as ordered parts, each a module of whole separate records within the limit, cited by the part that holds each record, with the same records, identities and refusals as the module whole; a module that cannot be parted, such as a single record beyond the limit, is refused with the typed ModuleTooLarge naming the module and its size
+    Given a projected facet module of separate records beyond the stated max_file_bytes
+    When the suite exercises UE-30
+    Then the module is written as parts within the limit with every record once and cited by its own part, and a single record beyond the limit is refused with ModuleTooLarge naming the module and its size
