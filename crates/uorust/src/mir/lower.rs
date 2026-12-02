@@ -9215,6 +9215,50 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         has(&text, &["MutU8U8"]);
     }
 
+    /// `pins`'s `pub fn rebind<'a>(mut r: &'a mut u32, s: &'a mut u32) {
+    /// r = s; *r += 1; }`, dumped as above (host rustc 1.97.1, commit
+    /// 8bab26f4f).
+    const REBIND: &str = "// MIR for `rebind` before ElaborateBoxDerefs
+
+fn rebind(_1: &mut u32, _2: &mut u32) -> () {
+    debug r => _1;
+    debug s => _2;
+    let mut _0: ();
+    let mut _3: &mut u32;
+    let mut _4: (u32, bool);
+
+    bb0: {
+        StorageLive(_3);
+        _3 = &mut (*_2);
+        _1 = move _3;
+        StorageDead(_3);
+        _4 = AddWithOverflow(copy (*_1), const 1_u32);
+        assert(!move (_4.1: bool), \"attempt to compute `{} + {}`, which would overflow\", copy (*_1), const 1_u32) -> [success: bb1, unwind continue];
+    }
+
+    bb1: {
+        (*_1) = move (_4.0: u32);
+        _0 = const ();
+        return;
+    }
+}
+";
+
+    /// A `&mut` parameter rebound to another borrow stays residue, in the
+    /// workspace's scope and in core's beside the link the macro's impls
+    /// are read through: reading a `mut T` instance name as its type admits
+    /// no body whose borrow no longer reaches the place its caller lent.
+    #[test]
+    fn a_mut_parameter_rebound_to_another_borrow_stays_residue_ue_17() {
+        let rebound = Err(kind(
+            spec::MirStatementKind::Assign.path(),
+            "a `&mut` parameter rebound to another borrow",
+        ));
+        assert_eq!(lowered(REBIND), rebound);
+        let (link, _) = mut_borrow_link();
+        assert_eq!(lowered_in(REBIND, "core", Some(&link)), rebound);
+    }
+
     #[test]
     fn checked_add_sub_and_mul_lower_with_their_overflow_theorems() {
         has(
