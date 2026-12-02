@@ -272,7 +272,7 @@ statement = "`Self` and the impl's associated types name what the impl binds: `S
 id = "UE-27"
 level = "build"
 suite = "engine"
-statement = "An integer read as a fieldless enum is its variant: in `match x { p => .. unsafe { transmute::<uN, E>(x) } .. }`, an arm whose pattern is literals, ranges and `|` of `x` lifts as one arm per value it admits, each with the variant whose discriminant is that value, the discriminants those the source writes or the variants' indices; where a value names no variant the arm is not read so and the function stays a residue row naming the `unsafe`"
+statement = "An integer read as a fieldless enum is its variant: in `match x { p => .. unsafe { transmute::<uN, E>(x) } .. }`, an arm whose pattern is literals, ranges and `|` of `x` lifts as one arm per value it admits, each with the variant whose discriminant is that value, the discriminants those the source writes or the variants' indices; where a value names no variant the arm is not read so and the function stays a residue row naming the `unsafe`; the call is read as the intrinsic only when its identity is established: written `core::mem::transmute` or `std::mem::transmute` with both type arguments, in a crate whose sources bind no `core` or `std` (no module, item, `use` or `extern crate` of that name), invoke no macro outside the standard formatting, assertion and collection macros, and carry no attribute or derive outside the built-in ones and the standard derives, and `E` carries exactly `#[repr(uN)]` of the source's width; any other call, a same-named function included, is not read and the function stays a residue row"
 
 [[id]]
 id = "UE-28"

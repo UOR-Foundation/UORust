@@ -160,8 +160,10 @@ Feature: engine
   @UE-27 @build
   Scenario: An integer read as a fieldless enum is its variant
     Given a planted crate whose enum sets discriminants 5 and 9 and leaves the next unset, a function transmuting a byte matched by 5 or 9..=10 into it, another transmuting a byte matched by 5..=6, and a cast of the enum to a byte
+    And planted crates that bind a local core, rename a crate to core, use a crate as std, invoke an item macro or carry a foreign attribute, and enums with no repr, repr(u16) or repr(C, u8)
     When the suite exercises UE-27
     Then the first transmuting function and the cast lift, the cast giving each variant its discriminant, and the second transmuting function is a residue row naming the unsafe block
+    And a same-named transmute and every planted crate and enum leave the transmuting function unlifted
 
   @UE-28 @build
   Scenario: Account metas and branch hints lift by their models

@@ -2280,6 +2280,65 @@ fn an_integer_read_as_a_fieldless_enum_is_its_variant_ue_27() {
         residue_detail(&files, "codes::shadowed").is_some(),
         "shadowed is a residue row"
     );
+    // The intrinsic's identity is established, or the arm is not read: a
+    // crate that can make `core` or `std` name something else, or that
+    // holds code a macro or an attribute writes, lifts no transmute, nor
+    // does a transmute into an enum without a `#[repr(uN)]` of the source's
+    // width.
+    let code =
+        "/// The code of a byte.\npub fn code(v: u8) -> Option<Code> {\n    match v {\n        \
+                5 | 9..=10 => Some(unsafe { core::mem::transmute::<u8, Code>(v) }),\n        \
+                _ => None,\n    }\n}\n";
+    let unread = |name: &str, head: &str, enum_repr: &str| {
+        let src = format!(
+            "//! Codes.\n{head}\n/// A code whose source sets its values.\n{enum_repr}pub enum Code {{\n    \
+             /// Five.\n    A = 5,\n    /// Nine.\n    B = 9,\n    /// Ten.\n    C,\n}}\n\n{code}"
+        );
+        let planted = scratch(
+            name,
+            &[
+                (
+                    "Cargo.toml",
+                    "[package]\nname = \"codes\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+                ),
+                ("src/lib.rs", src.as_str()),
+            ],
+        );
+        let files = project(&planted, "codes");
+        let lifted = lifted_functions(&files);
+        assert!(
+            !lifted.iter().any(|l| l == "codes::code"),
+            "{name}: code lifts: {lifted:?}"
+        );
+    };
+    let shadow = "/// Not core.\npub mod core {\n    /// Not mem.\n    pub mod mem {\n        \
+                  /// Always the default.\n        \
+                  pub unsafe fn transmute<A, B: Default>(_a: A) -> B {\n            B::default()\n        }\n    }\n}\n\
+                  impl Default for Code {\n    fn default() -> Code {\n        Code::A\n    }\n}\n";
+    unread("ue27-local-core", shadow, "#[repr(u8)]\n");
+    unread(
+        "ue27-renamed-core",
+        "extern crate alloc as core;\n",
+        "#[repr(u8)]\n",
+    );
+    unread(
+        "ue27-use-as-std",
+        "use alloc_shim as std;\n",
+        "#[repr(u8)]\n",
+    );
+    unread(
+        "ue27-macro",
+        "macro_rules! made {\n    () => {};\n}\nmade!();\n",
+        "#[repr(u8)]\n",
+    );
+    unread(
+        "ue27-attribute",
+        "",
+        "#[repr(u8)]\n#[some_crate::rewrite]\n",
+    );
+    unread("ue27-no-repr", "", "");
+    unread("ue27-other-width", "", "#[repr(u16)]\n");
+    unread("ue27-c-repr", "", "#[repr(C, u8)]\n");
 }
 
 #[test]
