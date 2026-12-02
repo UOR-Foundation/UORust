@@ -653,6 +653,25 @@ fn cases() -> Vec<Case> {
             ],
             outcome: returned(UNIT.to_string()),
         },
+        // Review of #97 (Codex, 6c869074): zero size is the pointee's, not
+        // the first field's. In `t = ((), 123_u32)`, `&raw const t.1`
+        // points to a `u32`, so `p.offset(-2)` leaves the allocation:
+        // undefined behavior, never a kept pointer.
+        Case {
+            path: "offsets::heterogeneous_tuple_is_not_zero_sized",
+            params: &[],
+            ret: "u32",
+            locals: &["((), u32)", "*const u32", "*const u32"],
+            blocks: &[
+                &[
+                    "_1 = (const (), const 123_u32);",
+                    "_2 = &raw const (_1.1: u32);",
+                    "_3 = intrinsics::offset::<*const u32, isize>(copy _2, const -2_isize) -> [return: bb1, unwind unreachable];",
+                ],
+                &["_0 = copy (*_3);", "return;"],
+            ],
+            outcome: ub(OUTSIDE),
+        },
         // And backward from element 0: `p.offset(-1)` keeps the address.
         Case {
             path: "offsets::zero_sized_backward",
