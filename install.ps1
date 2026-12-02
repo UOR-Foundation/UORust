@@ -1,4 +1,4 @@
-# Install the uorust CLI on Windows from a GitHub release of afflom/UORust.
+# Install the uorust CLI on Windows from a GitHub release of UOR-Foundation/UORust.
 #
 #   powershell -ExecutionPolicy Bypass -c "irm https://afflom.github.io/UORust/install.ps1 | iex"
 #
@@ -8,13 +8,14 @@
 #   $env:UORUST_VERSION      the release to install, e.g. 0.4.0 (default: the latest)
 #   $env:UORUST_INSTALL_DIR  where uorust.exe goes (default: %LOCALAPPDATA%\Programs\uorust\bin),
 #                            added to the user PATH when it is not on it
-#   $env:UORUST_REPOSITORY   the GitHub repository (default: afflom/UORust)
+#   $env:UORUST_REPOSITORY   the GitHub repository (default: UOR-Foundation/UORust)
 #   $env:UORUST_ATTESTATION  1 to also verify the archive's build provenance with
-#                            `gh attestation verify` (requires the GitHub CLI)
+#                            `gh attestation verify` (requires the GitHub CLI).
+#                            Default: checksum verification only, not provenance.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$repository = if ($env:UORUST_REPOSITORY) { $env:UORUST_REPOSITORY } else { 'afflom/UORust' }
+$repository = if ($env:UORUST_REPOSITORY) { $env:UORUST_REPOSITORY } else { 'UOR-Foundation/UORust' }
 $installDir = if ($env:UORUST_INSTALL_DIR) { $env:UORUST_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\uorust\bin' }
 $version = if ($env:UORUST_VERSION) { $env:UORUST_VERSION.TrimStart('v') } else { '' }
 
@@ -49,9 +50,11 @@ try {
 
   if ($env:UORUST_ATTESTATION -eq '1') {
     if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw 'uorust-install: UORUST_ATTESTATION=1 needs the GitHub CLI (gh)' }
-    & gh attestation verify $zip --repo $repository | Out-Null
+    & gh attestation verify $zip --repo $repository --signer-workflow "$repository/.github/workflows/release.yml" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "uorust-install: build provenance of $archive does not verify" }
     Write-Host "uorust-install: build provenance verified: signed by ${repository}'s release workflow"
+  } else {
+    Write-Host "uorust-install: checksum verified only; build provenance was not checked (set UORUST_ATTESTATION=1 to require it)"
   }
 
   Expand-Archive -Path $zip -DestinationPath $work -Force
