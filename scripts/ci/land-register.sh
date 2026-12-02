@@ -52,7 +52,16 @@ for attempt in $(seq 1 1000000); do
   started=$(date +%s)
   # push.sh fetched main's head into upstream/main.
   git checkout -q --detach upstream/main
-  if [[ $(python3 -I scripts/mir/ledger.py mir-key) != "$key" ]]; then
+  # A failed lookup is a prerequisite failure, not a moved key (#22): a
+  # command substitution inside the comparison would read it as empty.
+  key_status=0
+  current_key=$(python3 -I scripts/mir/ledger.py mir-key) || key_status=$?
+  if (( key_status != 0 )); then
+    echo "land: refreshed MIR key lookup on $(git rev-parse HEAD) failed with exit $key_status; no acceptance can be claimed" >&2
+    outcome FAILED
+    exit "$key_status"
+  fi
+  if [[ $current_key != "$key" ]]; then
     echo "land: the MIR's key moved at $(git rev-parse HEAD); its own run regenerates"
     outcome DEFERRED_STALE_KEY
     exit 0
