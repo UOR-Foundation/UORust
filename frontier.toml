@@ -5,7 +5,7 @@
 # stops the functions it counts (the detail their rows state, under its
 # cause), the one that stops the most first: the work queue.
 
-# Honesty report: 350 of 1534 functions of product code are lifted; 899
+# Honesty report: 352 of 1537 functions of product code are lifted; 900
 # are residue, 95 foreign and 190 effect rows.
 # Residue by cause:
 #   arithmetic: 1
@@ -217,7 +217,7 @@
 #     59 a loop nested in a loop, whose helpers would call each other
 #   mir::TerminatorKind::SwitchInt: 1
 #     1 a loop whose header does not exit on an order of naturals, so no measure is derived
-#   mir::Ty: 353
+#   mir::Ty: 354
 #     1 A0
 #     1 K
 #     2 audit::Scan<'_>
@@ -301,7 +301,7 @@
 #     1 std::ops::RangeInclusive<u32>
 #     7 std::ops::RangeTo<usize>
 #     1 std::option::IntoIter<&std::vec::Vec<std::string::String>>
-#     15 std::path::Path
+#     16 std::path::Path
 #     1 std::process::Command
 #     3 std::slice::Iter<'_, &ast::RustExpr>
 #     1 std::slice::Iter<'_, (&ast::Pat, lift::Body<'_>)>
@@ -488,9 +488,9 @@
 spec = "uorust/register/1"
 
 [lift]
-functions = 1534
-lifted = 350
-residue = 899
+functions = 1537
+lifted = 352
+residue = 900
 foreign = 95
 effect = 190
 
@@ -537,7 +537,7 @@ functions = 17
 [[construct]]
 construct = "mir::Ty: std::path::Path"
 cause = "mir::Ty"
-functions = 15
+functions = 16
 
 [[construct]]
 construct = "mir::Ty: std::str::Lines<'_>"
@@ -8039,6 +8039,12 @@ reason = "mir"
 detail = "mir::AggregateKind::Closure: registry::crate_component::{closure#0}: mir::TerminatorKind::Call: std::char::methods::<impl char>::is_ascii_alphabetic"
 
 [[residue]]
+kappa = "833b4a5f4cf16cdd926efd86050fbef7f10c417eb9252901eb1180078514a1cd"
+function = "uorust::registry::link_dir"
+reason = "mir"
+detail = "mir::Ty: std::path::Path"
+
+[[residue]]
 kappa = "f46fac89586481f7415274fde68138362726c1bca1d84078d42163abf7bc5c01"
 function = "uorust::registry::parse_spec"
 reason = "mir"
@@ -9489,7 +9495,7 @@ function = "uorust::registry::dump"
 effect = "Fs effect: std::fs::create_dir_all"
 
 [[effect]]
-kappa = "3e4477305ecf4e3e0bddd0ef38ec8af37fbd889e8c0a250d6fc2abec8ff6f3a4"
+kappa = "5259cc884a37111caa512bc627c0f13ad22fc5e37c85d0f6a09cdcb4384dc117"
 function = "uorust::registry::embed_crate"
 effect = "Process effect: Command::new"
 
@@ -9499,7 +9505,7 @@ function = "uorust::registry::fetch"
 effect = "Process effect: Command::new"
 
 [[effect]]
-kappa = "62dfcceb48e727614a13e5bd67cb23d6ff4a5a56267518c16ed5c6cd40579efb"
+kappa = "ebc122299bd61e82a0b517e1753947eb059cfd340a6a7b9e9a6a05a9f3e52434"
 function = "uorust::registry::layouts"
 effect = "Fs effect: std::fs::create_dir_all"
 
@@ -9509,7 +9515,7 @@ function = "uorust::registry::lib_name"
 effect = "calls uorust::embed::read_text, which performs a Fs effect: std::fs::read_to_string"
 
 [[effect]]
-kappa = "28ac475b0f4458f8385f8157a84397a2bfc7777b6e4439b3f94cd789e3d61e6e"
+kappa = "48b4a92978c30fdbca64f63da192e5d445bbfac7be9666f3f63d4e1354b21fa6"
 function = "uorust::registry::lift_crate"
 effect = "Env effect: std::env::temp_dir"
 
@@ -11272,6 +11278,16 @@ definition = "Behavior::dumpItem"
 kappa = "e3aa42170a7dac42717ac5dac8ed4b17f76c5745329a305f22084c7e3777fa1c"
 function = "uorust::registry::dump_module"
 definition = "Behavior::dumpModule"
+
+[[lifted]]
+kappa = "e17193555dacb13ccb7655b2c13e63c496523fca9750a003e34c81eadf997a2b"
+function = "uorust::registry::embedding_supported"
+definition = "Behavior::embeddingSupported"
+
+[[lifted]]
+kappa = "bafddcef88a5a2c1f847bea91dd86844e211204a73b5ea1e6b8fdfb9723634fa"
+function = "uorust::registry::host_links"
+definition = "Behavior::uorustHostLinks"
 
 [[lifted]]
 kappa = "9d814fb0efc2849af878f17543c0938b637ae4ec10f4f1cd0bb820232f777904"
