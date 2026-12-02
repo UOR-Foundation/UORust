@@ -21,7 +21,7 @@
 #     1 bridge::<impl at crates/uorust/src/bridge.rs:150:1: 150:17>::parse::{closure#2}: type outside the lift: std::num::ParseIntError
 #     1 bridge::bound_type::{closure#0}: mir::Operand::Constant: the constant item std::string::String::as_str
 #     1 bridge::row_field::{closure#0}: mir::Operand::Constant: the constant item <str as std::string::ToString>::to_string
-#     1 certify::<impl at crates/uorust/src/certify.rs:3445:1: 3445:13>::cargo_manifest::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>
+#     1 certify::<impl at crates/uorust/src/certify.rs:3479:1: 3479:13>::cargo_manifest::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>
 #     1 certify::<impl at crates/uorust/src/certify.rs:525:1: 525:13>::descriptor::{closure#0}: type outside the lift: std::path::PathBuf
 #     1 certify::<impl at crates/uorust/src/certify.rs:525:1: 525:13>::descriptor_text::{closure#0}: type outside the lift: std::path::PathBuf
 #     1 certify::plan_keyed::{closure#0}: mir::TerminatorKind::Call: <std::collections::BTreeMap as std::ops::Index>::index
@@ -288,7 +288,7 @@
 #     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:2305:54: 2305:57}>
 #     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:3658:55: 3658:58}>
 #     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:5854:53: 5854:56}>
-#     1 std::iter::Map<std::slice::Iter<'_, certify::Root>, {closure@crates/uorust/src/certify.rs:1879:14: 1879:17}>
+#     1 std::iter::Map<std::slice::Iter<'_, certify::Root>, {closure@crates/uorust/src/certify.rs:1883:14: 1883:17}>
 #     1 std::iter::Map<std::slice::Iter<'_, std::string::String>, {closure@crates/uorust/src/lex.rs:573:48: 573:54}>
 #     1 std::iter::Once<&str>
 #     1 std::iter::Rev<std::slice::Iter<'_, names::Bindings>>
@@ -1585,7 +1585,7 @@ cause = "mir::AggregateKind::Closure"
 functions = 1
 
 [[construct]]
-construct = "mir::AggregateKind::Closure: certify::<impl at crates/uorust/src/certify.rs:3445:1: 3445:13>::cargo_manifest::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>"
+construct = "mir::AggregateKind::Closure: certify::<impl at crates/uorust/src/certify.rs:3479:1: 3479:13>::cargo_manifest::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>"
 cause = "mir::AggregateKind::Closure"
 functions = 1
 
@@ -2570,7 +2570,7 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, certify::Root>, {closure@crates/uorust/src/certify.rs:1879:14: 1879:17}>"
+construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, certify::Root>, {closure@crates/uorust/src/certify.rs:1883:14: 1883:17}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -3305,13 +3305,13 @@ reason = "mir"
 detail = "mir::TerminatorKind::Goto: a loop nested in a loop, whose helpers would call each other"
 
 [[residue]]
-kappa = "acdf50719543bc23d97c9ae236394ec6075707c8b6f8daac0c1735ef3bc1d426"
+kappa = "ccdf4a523ba0abed2c2e0476bffb477331de5ac21c91b631b197a874810880d8"
 function = "uorust::certify::Manifest::parse"
 reason = "mir"
 detail = "mir::Ty: std::path::Path"
 
 [[residue]]
-kappa = "b2ff000013592eb6a3bdeddd91f40c7ef42006ded37e4a66e8e5a671541c164a"
+kappa = "8d7c7d18e3bf24335de7b1b75c0fd7a63b5a780443a463c7ca23395a8489225b"
 function = "uorust::certify::Manifest::text"
 reason = "mir"
 detail = "mir::TerminatorKind::Call: <certify::profile::Profile as std::cmp::PartialEq>::eq"
@@ -3332,7 +3332,7 @@ detail = "mir::Ty: mir::ir::IrBody"
 kappa = "a6f0acd7875848fae482fd78593f32df889beb11c75c8554e97a0d49d4c4f89f"
 function = "uorust::certify::Profile::cargo_manifest"
 reason = "mir"
-detail = "mir::AggregateKind::Closure: certify::<impl at crates/uorust/src/certify.rs:3445:1: 3445:13>::cargo_manifest::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>"
+detail = "mir::AggregateKind::Closure: certify::<impl at crates/uorust/src/certify.rs:3479:1: 3479:13>::cargo_manifest::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>"
 
 [[residue]]
 kappa = "4524f44ab3599fff8c711259814066946be6a7ec0eff85d1aad10ce449999e4c"
@@ -3503,10 +3503,10 @@ reason = "mir"
 detail = "mir::TerminatorKind::Call: uorust::certify::plan_keyed, whose translation is not admitted"
 
 [[residue]]
-kappa = "96ff8494a504d9c4d198b6b14ea7bc5f12bd08ca4d419f75306782c623b92cd1"
+kappa = "40d77794472e296904a354d3ea24b26cb534928cc8943093839d3aaa8d58b46d"
 function = "uorust::certify::prior_refusals"
 reason = "mir"
-detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, certify::Root>, {closure@crates/uorust/src/certify.rs:1879:14: 1879:17}>"
+detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, certify::Root>, {closure@crates/uorust/src/certify.rs:1883:14: 1883:17}>"
 
 [[residue]]
 kappa = "ec590593c7df28918a514e8102fd0184fbc94616a4697679452ea48a31fa7677"
@@ -8884,7 +8884,7 @@ function = "uorust::certify::carried"
 effect = "Fs effect: std::fs::read"
 
 [[effect]]
-kappa = "774d882ca3e2c46966601468f09dca3a05d9bbfd84c6e17919167a86dc002dac"
+kappa = "1976be791984a316099c8c7f3c5c8f02a6e89bd7a3e48bc27372b5d23c53eaee"
 function = "uorust::certify::carry"
 effect = "calls uorust::certify::modules, which performs a Fs effect: std::fs::read_to_string"
 
@@ -9034,7 +9034,7 @@ function = "uorust::certify::source_roots"
 effect = "Fs effect: std::fs::read_to_string"
 
 [[effect]]
-kappa = "c15c8dae66a6cd6cd794f557b450d70103ac562bb3324e5de0b403dd7aa4edd3"
+kappa = "692b2ffc1dba3528606c46a098cf62e32acf3450b216a43a79ca094a1fd2ed2c"
 function = "uorust::certify::sync"
 effect = "Env effect: std::env::current_dir"
 
