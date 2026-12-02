@@ -70,15 +70,22 @@ outcome_text() {
   printf '%s' "$s" | tr -d '\000-\037'
 }
 git add -- "${paths[@]}"
+unchanged=0
 if git diff --cached --quiet; then
-  echo "push: nothing changed under ${paths[*]}"
-  outcome NO_CHANGE
-  exit 0
+  # A census caller must not treat equality at an old checkout as equality
+  # at current main. Ordinary writers retain their existing local no-op.
+  if [[ -z ${MOVED_EXIT:-} ]]; then
+    echo "push: nothing changed under ${paths[*]}"
+    outcome NO_CHANGE
+    exit 0
+  fi
+  unchanged=1
+else
+  git diff --cached --stat
+  git -c user.name='github-actions[bot]' \
+    -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+    commit -q -m "$subject" -m "Written by the ${GITHUB_WORKFLOW:-local} workflow from ${base}."
 fi
-git diff --cached --stat
-git -c user.name='github-actions[bot]' \
-  -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-  commit -q -m "$subject" -m "Written by the ${GITHUB_WORKFLOW:-local} workflow from ${base}."
 auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
 remote="https://github.com/${GITHUB_REPOSITORY:?}.git"
 refused() {
@@ -95,6 +102,21 @@ remote_main() {
   [[ $line =~ ^[0-9a-f]{40}$ ]] || refused "$remote has no main"
   printf '%s\n' "$line"
 }
+# A no-op census is current only at the remote head we actually read. If
+# main moved, give land-register.sh the fetched head to refresh against;
+# do not emit a terminal NO_CHANGE claim for the stale checkout.
+if (( unchanged )); then
+  head=$(remote_main) || exit 4
+  if [[ $head != "$base" ]]; then
+    git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch -q "$remote" "+refs/heads/main:refs/remotes/upstream/main" ||
+      refused "main on $remote could not be fetched for a refreshed census"
+    echo "push: no local change, but main moved from $base to $(git rev-parse upstream/main); a refreshed census is required"
+    exit "$MOVED_EXIT"
+  fi
+  echo "push: nothing changed under ${paths[*]}"
+  outcome NO_CHANGE
+  exit 0
+fi
 # Push HEAD to main: 0 when it landed, 1 when git rejected it as behind a
 # main that moved (head is then main's new commit); any other failure exits 4.
 push_main() {
