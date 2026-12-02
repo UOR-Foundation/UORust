@@ -61,7 +61,9 @@ PY
   fi
   chmod +x "$WORK/scripts/ci/land-register.sh"
   local status=0 output=""
+  : >"$WORK/summary"
   output=$(cd "$WORK" && PATH="$WORK/bin:$PATH" SDK_EXIT="$sdk_exit" KEY_MOVED="$key_moved" PUSH_EXIT="$push_exit" \
+    GITHUB_STEP_SUMMARY="$WORK/summary" GITHUB_RUN_ID=77 GITHUB_RUN_ATTEMPT=2 \
     bash scripts/ci/land-register.sh demo "$deadline" 2>&1) || status=$?
   if [[ $status != "$expected" ]]; then
     printf 'FAIL %-34s expected exit %s; got %s; output=%s\n' "$name" "$expected" "$status" "$output"
@@ -85,9 +87,14 @@ PY
   lines=$(grep -c '^::notice title=uor-delivery-outcome::' <<<"$output" || true)
   if [[ $said == none ]]; then
     [[ $lines == 0 ]] || { printf 'FAIL %s stated %s outcomes, expected none\n' "$name" "$lines"; exit 1; }
+    ! grep -q '^delivery outcome (producer claim): ' "$WORK/summary" ||
+      { printf 'FAIL %s summarized an outcome, expected none\n' "$name"; exit 1; }
   else
-    [[ $lines == 1 && $output == *'uor-delivery-outcome::{"outcome":"'"$said"'","crate":"demo","measured":"aaaaaaaa"'* && $output == *'"claim":"producer"}'* ]] ||
-      { printf 'FAIL %s did not state %s: %s\n' "$name" "$said" "$output"; exit 1; }
+    # CI-06: land-register.sh's record, exactly, and its summary line.
+    [[ $lines == 1 && $output == *'::notice title=uor-delivery-outcome::{"outcome":"'"$said"'","crate":"demo","measured":"aaaaaaaa","head":"aaaaaaaa","key":"OLD","run":"77","attempt":"2","claim":"producer"}'* ]] ||
+      { printf 'FAIL %s did not state %s as the modeled record: %s\n' "$name" "$said" "$output"; exit 1; }
+    grep -qx "delivery outcome (producer claim): $said" "$WORK/summary" ||
+      { printf 'FAIL %s step summary does not state %s\n' "$name" "$said"; exit 1; }
   fi
   pass=$((pass+1))
   printf 'PASS %-34s exit %s\n' "$name" "$status"

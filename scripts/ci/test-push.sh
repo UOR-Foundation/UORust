@@ -132,12 +132,14 @@ write() { echo "$1" >"$WORK/repo/out/gen.txt"; }
 # run [VAR=value ...]: push.sh in the clone; sets out and status.
 run() {
   status=0
-  out=$(cd "$WORK/repo" && env "$@" scripts/ci/push.sh "Regenerate" "out" generate.yml 2>&1) || status=$?
+  : >"$WORK/summary"
+  out=$(cd "$WORK/repo" && env GITHUB_STEP_SUMMARY="$WORK/summary" "$@" scripts/ci/push.sh "Regenerate" "out" generate.yml 2>&1) || status=$?
 }
 loop() {
   status=0
+  : >"$WORK/summary"
   # A short budget, so a loop that repeats the writers fails here, not hangs.
-  out=$(cd "$WORK/repo" && GENERATE_BUDGET=5 scripts/ci/generate-loop.sh "Regenerate" "out" generate.yml 2>&1) || status=$?
+  out=$(cd "$WORK/repo" && GITHUB_STEP_SUMMARY="$WORK/summary" GENERATE_BUDGET=5 scripts/ci/generate-loop.sh "Regenerate" "out" generate.yml 2>&1) || status=$?
 }
 count() { wc -l <"$1" | tr -d ' '; }
 expect() { [ "$status" = "$1" ] || fail "$2: exit $status, expected $1: $out"; }
@@ -149,8 +151,15 @@ outcome_is() {
   lines=$(grep -c '^::notice title=uor-delivery-outcome::' <<<"$out" || true)
   if [ "$1" = none ]; then
     [ "$lines" = 0 ] || fail "$2: stated $lines outcomes, expected none: $out"
+    ! grep -q '^delivery outcome (producer claim): ' "$WORK/summary" 2>/dev/null ||
+      fail "$2: summarized an outcome, expected none"
   else
     [ "$lines" = 1 ] || fail "$2: stated $lines outcomes, expected one: $out"
+    # CI-06: push.sh's record, its fields in order, and its summary line.
+    grep -qE "^::notice title=uor-delivery-outcome::\\{\"outcome\":\"$1\",\"subject\":\"([^\"\\\\]|\\\\.)*\",\"base\":\"[0-9a-f]{40}\",\"head\":\"[0-9a-f]{40}\",\"remote\":\"([^\"\\\\]|\\\\.)*\",\"run\":\"([^\"\\\\]|\\\\.)*\",\"attempt\":\"([^\"\\\\]|\\\\.)*\",\"claim\":\"producer\"\\}$" <<<"$out" ||
+      fail "$2: the record is not push.sh's modeled CI-06 record: $out"
+    grep -qx "delivery outcome (producer claim): $1" "$WORK/summary" ||
+      fail "$2: the step summary does not state $1: $(cat "$WORK/summary" 2>/dev/null)"
     grep -q "^::notice title=uor-delivery-outcome::{\"outcome\":\"$1\"," <<<"$out" || fail "$2: outcome is not $1: $out"
     grep -q '"claim":"producer"}$' <<<"$out" || fail "$2: outcome is not marked a producer claim"
     grep -qx "code = \"$1\"" "$OUTCOMES" || fail "$2: outcome $1 is not modeled in model/ci-delivery-outcomes.toml (CI-06)"
@@ -323,7 +332,7 @@ passed=$((passed + 1))
 # line or start another workflow command (#22).
 setup; write injected
 status=0
-out=$(cd "$WORK/repo" && scripts/ci/push.sh $'Regen%0A::error::forged\n::warning::x "q"' "out" generate.yml 2>&1) || status=$?
+out=$(cd "$WORK/repo" && : >"$WORK/summary" && GITHUB_STEP_SUMMARY="$WORK/summary" scripts/ci/push.sh $'Regen%0A::error::forged\n::warning::x "q"' "out" generate.yml 2>&1) || status=$?
 expect 0 25
 outcome_is LANDED 25
 ! grep -q '^::error::forged' <<<"$out" && ! grep -q '^::warning::x' <<<"$out" || fail "25: the subject started a workflow command"
