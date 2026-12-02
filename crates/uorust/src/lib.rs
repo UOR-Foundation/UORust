@@ -83,7 +83,13 @@ fn project_workspace_here(
         Some(m) => Some(mir::load(root, &m.dumps)?),
         None => None,
     };
-    let mut files = project::project(&workspace, &syntax, options, dumps.as_ref())?;
+    let mut files = project::project(
+        &workspace,
+        &syntax,
+        options,
+        dumps.as_ref(),
+        project::MAX_FILE_BYTES,
+    )?;
     let manifest: String = files
         .iter()
         .map(|(path, bytes)| format!("{}  {path}\n", project::sha(bytes)))
