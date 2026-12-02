@@ -3487,7 +3487,33 @@ impl Cx<'_> {
                                 e.blocked.insert(gap);
                             }
                             typed = Some(p.clone());
-                            mir_ctor("Callee.intrinsic", &[mir_string(&p)])
+                            // An offset's step is its pointee's size, read
+                            // from the type argument the call prints, never
+                            // from the value in memory, which a cast does not
+                            // change (review of #97): a zero-sized pointee
+                            // keeps its address, an unknown size cannot
+                            // claim undefined behavior.
+                            let callee_name = if p == "offset" || p == "arith_offset" {
+                                let pointee_ty = type_argument(callee).and_then(|t| {
+                                    if p == "offset" {
+                                        pointee(t.trim()).map(str::to_string)
+                                    } else {
+                                        Some(t.trim().to_string())
+                                    }
+                                });
+                                let size = pointee_ty
+                                    .and_then(|t| self.layout(&t, layout_depth(self.structs)))
+                                    .filter(|l| l.assumed.is_none())
+                                    .map(|l| l.size);
+                                match size {
+                                    Some(0) => format!("{p}_zero_sized"),
+                                    Some(_) => p.clone(),
+                                    None => format!("{p}_unknown_size"),
+                                }
+                            } else {
+                                p.clone()
+                            };
+                            mir_ctor("Callee.intrinsic", &[mir_string(&callee_name)])
                         }
                         Callee::Bound(n) => {
                             e.bound.insert(n.clone());
@@ -6966,7 +6992,7 @@ mod platform_tests {
         ),
         (
             "src/Mir.lex.tex",
-            "a2787d283b7d0838bab69ff86795fce165993a15177f187d55d8a4f8886fd738",
+            "7b66fd400a07ad9afff1da1268e8ed0d20536b7bef406180fe03db9f04abf96a",
         ),
         (
             "src/Prelude.lex.tex",

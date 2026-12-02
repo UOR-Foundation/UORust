@@ -2488,55 +2488,16 @@ definition{
 }
 
 definition{
-  name: zeroSizedAll,
-  parameters: [fuel : Nat, work : (List Value)],
-  result: Bool,
-  body: (match fuel
-    | Nat.zero => false
-    | Nat.succ rest => (match work
-      | List.nil => true
-      | List.cons head more => (match head
-        | Value.unit => (zeroSizedAll rest more)
-        | Value.tuple items => (zeroSizedAll rest (appendValues items more))
-        | Value.int p q r => false
-        | Value.boolean p => false
-        | Value.character p => false
-        | Value.adt p q r => false
-        | Value.pointer p q r => false
-        | Value.reference p => false
-        | Value.function p => false
-        | Value.text p => false
-        | Value.uninit => false))),
-  recursive_argument: fuel
-}
-
-definition{
-  name: zeroSizedValue,
-  parameters: [value : Value],
-  result: Bool,
-  body: (zeroSizedAll 4096 (cons value (nil Value)))
-}
-
-definition{
-  name: zeroSizedPointee,
-  parameters: [frames : (List Frame), loc : Location],
-  result: Bool,
-  body: (match (readAt frames loc)
-    | Option.none => false
-    | Option.some value => (zeroSizedValue value))
-}
-
-definition{
   name: offsetWithin,
   parameters: [frames : (List Frame), wrapping : Bool, frame : Nat, base : Nat, steps : (List Nat), step : Nat, by : Signed],
   result: Evaluated,
-  body: (if (zeroSizedPointee frames (locationOf frame base steps)) then (ctor Evaluated.found (ctor Value.pointer frame base steps)) else (if (project by negative) then (if ((step + 1) <=? (project by magnitude)) then (match (leadingSteps steps)
+  body: (if (project by negative) then (if ((step + 1) <=? (project by magnitude)) then (match (leadingSteps steps)
       | List.nil => (if wrapping then (ctor Evaluated.stop (ctor Outcome.undefined "a wrapping offset outside its allocation, which the memory model does not place")) else (ctor Evaluated.stop (ctor Outcome.ub "a pointer offset outside its allocation")))
       | List.cons head rest => (ctor Evaluated.stop (ctor Outcome.undefined "an offset before the start of an array inside its allocation, which the memory model does not place"))) else (ctor Evaluated.found (ctor Value.pointer frame base (replaceLast steps (prim subtract step (project by magnitude) : Nat))))) else (match (arrayLength frames (locationOf frame base (leadingSteps steps)))
     | Option.none => (ctor Evaluated.found (ctor Value.pointer frame base (replaceLast steps (step + (project by magnitude)))))
     | Option.some length => (if ((step + (project by magnitude)) <=? length) then (ctor Evaluated.found (ctor Value.pointer frame base (replaceLast steps (step + (project by magnitude))))) else (match (leadingSteps steps)
       | List.nil => (if wrapping then (ctor Evaluated.stop (ctor Outcome.undefined "a wrapping offset outside its allocation, which the memory model does not place")) else (ctor Evaluated.stop (ctor Outcome.ub "a pointer offset outside its allocation")))
-      | List.cons head rest => (ctor Evaluated.stop (ctor Outcome.undefined "an offset past the end of an array inside its allocation, which the memory model does not place")))))))
+      | List.cons head rest => (ctor Evaluated.stop (ctor Outcome.undefined "an offset past the end of an array inside its allocation, which the memory model does not place"))))))
 }
 
 definition{
@@ -2562,6 +2523,21 @@ definition{
 }
 
 definition{
+  name: sizeUnknownOutcome,
+  parameters: [outcome : Outcome],
+  result: Outcome,
+  body: (match outcome
+    | Outcome.ub cause => (ctor Outcome.undefined "an offset of a pointer whose pointee size the memory model does not hold")
+    | Outcome.running p => outcome
+    | Outcome.returned p => outcome
+    | Outcome.panicked p => outcome
+    | Outcome.undefined p => outcome
+    | Outcome.unlinked p => outcome
+    | Outcome.aborted => outcome
+    | Outcome.exhausted => outcome)
+}
+
+definition{
   name: offsetCall,
   parameters: [frames : (List Frame), name : String, values : (List Value), destination : Place, target : (Option Nat)],
   result: Outcome,
@@ -2571,9 +2547,11 @@ definition{
       | List.nil => (ctor Outcome.unlinked name)
       | List.cons count more => (match more
         | List.cons extra others => (ctor Outcome.unlinked name)
-        | List.nil => (match (offsetPointer frames (prim equal name "arith_offset" : Bool) pointer count)
-          | Evaluated.stop outcome => outcome
-          | Evaluated.found value => (finishCall frames destination target value)))))
+        | List.nil => (if ((prim equal name "offset_zero_sized" : Bool) || (prim equal name "arith_offset_zero_sized" : Bool)) then (match (scalarOf count)
+          | Option.none => (ctor Outcome.ub "a pointer offset by a value that is not an integer")
+          | Option.some by => (finishCall frames destination target pointer)) else (match (offsetPointer frames ((prim equal name "arith_offset" : Bool) || (prim equal name "arith_offset_unknown_size" : Bool)) pointer count)
+          | Evaluated.stop outcome => (if ((prim equal name "offset_unknown_size" : Bool) || (prim equal name "arith_offset_unknown_size" : Bool)) then (sizeUnknownOutcome outcome) else outcome)
+          | Evaluated.found value => (finishCall frames destination target value))))))
 }
 
 definition{
@@ -2758,7 +2736,7 @@ definition{
   result: Outcome,
   body: (if (prim equal name "unreachable" : Bool) then (ctor Outcome.ub "an unreachable intrinsic reached") else (if (prim equal name "abort" : Bool) then (ctor Outcome.aborted) else (match (evalOperands program frames args)
     | EvaluatedList.stop outcome => outcome
-    | EvaluatedList.found values => (if ((prim equal name "offset" : Bool) || (prim equal name "arith_offset" : Bool)) then (offsetCall frames name values destination target) else (if (prim equal name "copy" : Bool) then (copyElements frames values destination target) else (if (prim equal name "copy_nonoverlapping" : Bool) then (copyApart frames values destination target) else (if (prim equal name "vtable_size" : Bool) then (vtableEntry frames values 1 destination target) else (if (prim equal name "vtable_align" : Bool) then (vtableEntry frames values 2 destination target) else (if (prim equal name "aggregate_raw_ptr" : Bool) then (sliceFromParts frames values destination target) else (if (prim equal name "compare_bytes" : Bool) then (compareBytes frames values destination target) else (if (prim equal name "ptr_offset_from" : Bool) then (pointerOffset program frames values false destination target) else (if (prim equal name "ptr_offset_from_unsigned" : Bool) then (pointerOffset program frames values true destination target) else (if (prim equal name "const_eval_select" : Bool) then (selectRuntime program frames values destination target caller) else (if (prim equal name "slice_get_unchecked" : Bool) then (sliceElement frames values destination target) else (if ((prim equal name "read_via_copy" : Bool) || ((prim equal name "volatile_load" : Bool) || ((prim equal name "volatile_store" : Bool) || ((prim equal name "atomic_load" : Bool) || ((prim equal name "atomic_store" : Bool) || ((prim equal name "atomic_xchg" : Bool) || ((prim equal name "atomic_xadd" : Bool) || ((prim equal name "atomic_xsub" : Bool) || ((prim equal name "atomic_and" : Bool) || ((prim equal name "atomic_or" : Bool) || ((prim equal name "atomic_xor" : Bool) || ((prim equal name "atomic_nand" : Bool) || ((prim equal name "atomic_max" : Bool) || ((prim equal name "atomic_min" : Bool) || ((prim equal name "atomic_umax" : Bool) || ((prim equal name "atomic_umin" : Bool) || ((prim equal name "atomic_cxchg" : Bool) || ((prim equal name "atomic_cxchgweak" : Bool) || ((prim equal name "atomic_fence" : Bool) || (prim equal name "atomic_singlethreadfence" : Bool)))))))))))))))))))) then (evalAtomic frames name values destination target) else (match (if (prim equal name "discriminant_value" : Bool) then (ctor Option.some [Evaluated] (discriminantValue frames values)) else (intrinsicValue name values))
+    | EvaluatedList.found values => (if ((prim equal name "offset" : Bool) || ((prim equal name "arith_offset" : Bool) || ((prim equal name "offset_zero_sized" : Bool) || ((prim equal name "arith_offset_zero_sized" : Bool) || ((prim equal name "offset_unknown_size" : Bool) || (prim equal name "arith_offset_unknown_size" : Bool)))))) then (offsetCall frames name values destination target) else (if (prim equal name "copy" : Bool) then (copyElements frames values destination target) else (if (prim equal name "copy_nonoverlapping" : Bool) then (copyApart frames values destination target) else (if (prim equal name "vtable_size" : Bool) then (vtableEntry frames values 1 destination target) else (if (prim equal name "vtable_align" : Bool) then (vtableEntry frames values 2 destination target) else (if (prim equal name "aggregate_raw_ptr" : Bool) then (sliceFromParts frames values destination target) else (if (prim equal name "compare_bytes" : Bool) then (compareBytes frames values destination target) else (if (prim equal name "ptr_offset_from" : Bool) then (pointerOffset program frames values false destination target) else (if (prim equal name "ptr_offset_from_unsigned" : Bool) then (pointerOffset program frames values true destination target) else (if (prim equal name "const_eval_select" : Bool) then (selectRuntime program frames values destination target caller) else (if (prim equal name "slice_get_unchecked" : Bool) then (sliceElement frames values destination target) else (if ((prim equal name "read_via_copy" : Bool) || ((prim equal name "volatile_load" : Bool) || ((prim equal name "volatile_store" : Bool) || ((prim equal name "atomic_load" : Bool) || ((prim equal name "atomic_store" : Bool) || ((prim equal name "atomic_xchg" : Bool) || ((prim equal name "atomic_xadd" : Bool) || ((prim equal name "atomic_xsub" : Bool) || ((prim equal name "atomic_and" : Bool) || ((prim equal name "atomic_or" : Bool) || ((prim equal name "atomic_xor" : Bool) || ((prim equal name "atomic_nand" : Bool) || ((prim equal name "atomic_max" : Bool) || ((prim equal name "atomic_min" : Bool) || ((prim equal name "atomic_umax" : Bool) || ((prim equal name "atomic_umin" : Bool) || ((prim equal name "atomic_cxchg" : Bool) || ((prim equal name "atomic_cxchgweak" : Bool) || ((prim equal name "atomic_fence" : Bool) || (prim equal name "atomic_singlethreadfence" : Bool)))))))))))))))))))) then (evalAtomic frames name values destination target) else (match (if (prim equal name "discriminant_value" : Bool) then (ctor Option.some [Evaluated] (discriminantValue frames values)) else (intrinsicValue name values))
       | Option.none => (ctor Outcome.unlinked name)
       | Option.some result => (match result
         | Evaluated.stop outcome => outcome

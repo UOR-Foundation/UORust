@@ -2125,7 +2125,7 @@ mod tests {
         ),
         (
             "src/Mir.lex.tex",
-            "a2787d283b7d0838bab69ff86795fce165993a15177f187d55d8a4f8886fd738",
+            "7b66fd400a07ad9afff1da1268e8ed0d20536b7bef406180fe03db9f04abf96a",
         ),
         (
             "src/Prelude.lex.tex",
