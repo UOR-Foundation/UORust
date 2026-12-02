@@ -57,6 +57,10 @@ const SUBRANGE: &str = "intrinsic aggregate_raw_ptr: a subrange the memory model
 /// limit (review of #97).
 const INTERIOR: &str =
     "an array pointer cast from an interior element, which the memory model does not place";
+/// An element pointer cast to an array whose shape differs from the array
+/// it is in (review of #97).
+const SUBARRAY_VIEW: &str =
+    "an array pointer cast to a shape other than its array's, which the memory model does not place";
 /// The unit value a zero-sized read returns.
 const UNIT: &str = "(ctor Mir::Value.unit)";
 
@@ -671,6 +675,49 @@ fn cases() -> Vec<Case> {
                 &["_0 = copy (*_3);", "return;"],
             ],
             outcome: ub(OUTSIDE),
+        },
+        // Review of #97 (Codex, 5f5afefb): zero size is recursive. The
+        // pointee `[(); 1]` of `&raw const z[0]` in `z = [[(); 1]; 1]` is
+        // zero-sized, so `p.add(2)` is defined and keeps the address.
+        Case {
+            path: "offsets::composite_zero_sized_offset",
+            params: &[],
+            ret: "u32",
+            locals: &["[[(); 1]; 1]", "[(); 1]", "usize", "*const [(); 1]", "*const [(); 1]"],
+            blocks: &[
+                &[
+                    "_2 = [const ()];",
+                    "_1 = [move _2];",
+                    "_3 = const 0_usize;",
+                    "_4 = &raw const _1[_3];",
+                    "_5 = intrinsics::offset::<*const [(); 1], usize>(copy _4, const 2_usize) -> [return: bb1, unwind unreachable];",
+                ],
+                &["_0 = const 7_u32;", "return;"],
+            ],
+            outcome: returned(u32_(7)),
+        },
+        // Review of #97 (Codex, 5f5afefb): an element pointer cast to an
+        // array shorter than the one it is in is a subarray view. It must
+        // never address the whole parent: a write through it would replace
+        // all of `a`. The memory model does not place the view, so this is a
+        // model limit, never undefined behavior.
+        Case {
+            path: "offsets::subarray_view_is_a_model_limit",
+            params: &[],
+            ret: "u32",
+            locals: &["[u32; 4]", "usize", "*mut u32", "*mut [u32; 1]", "[u32; 1]", "usize"],
+            blocks: &[&[
+                ARRAY,
+                "_2 = const 0_usize;",
+                "_3 = &raw mut _1[_2];",
+                "_4 = copy _3 as *mut [u32; 1] (PtrToPtr);",
+                "_5 = [const 99_u32];",
+                "(*_4) = move _5;",
+                "_6 = const 1_usize;",
+                "_0 = copy _1[_6];",
+                "return;",
+            ]],
+            outcome: undefined(SUBARRAY_VIEW),
         },
         // And backward from element 0: `p.offset(-1)` keeps the address.
         Case {
