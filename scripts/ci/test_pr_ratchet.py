@@ -339,7 +339,9 @@ class StrictRecipe(unittest.TestCase):
         target = pathlib.Path(fx.dir) / "target/ratchet"
         self.assertEqual((target / "base.toml").read_text(), tree()["frontier.toml"])
         self.assertIn("uorust::mir::head", (target / "head.toml").read_text())
-        last = self.calls()[-1]
+        calls = self.calls()
+        self.assertEqual(calls[-1], "test --locked -p repo-conformance --test ratchet the_workspace_frontier_only_improves_vr_01 -- --exact")
+        last = calls[-2]
         self.assertIn("certify ratchet --register target/ratchet/head.toml", last)
         self.assertIn("--base-register target/ratchet/base.toml --base-manifest target/ratchet-base/crates/certified/manifest.toml", last)
 
