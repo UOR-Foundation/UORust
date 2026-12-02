@@ -1982,3 +1982,189 @@ fn every_core_body_is_embedded_ue_19() {
     assert!(!harness.exists());
     let _ = std::fs::remove_dir_all(&work);
 }
+
+/// UE-17, T5 of the `&mut` slice: the translation of core's
+/// `impl AddAssign<&u8> for u8` (`forward_ref_op_assign!`, whose body passes
+/// its `&mut self` on) agrees with the translation of the by-value
+/// `impl AddAssign for u8` it calls, on concrete inputs, as `lexlean verify`
+/// decides. Both come from the census of the `core-mut-borrow` fixture (real
+/// dumps of the pinned toolchain), as `uorust core` translates them, and are
+/// checked in the project the bridge writes for those dumps (its `Mir` and
+/// `Prelude`), with one module of their declarations and a theorem per
+/// input, proved by reduction.
+///
+/// Core builds these bodies with overflow checks on, so `u8 += u8` panics
+/// past 255 and the by-value translation carries that as its overflow
+/// theorem: the inputs stay within `u8` (0+0, 1+2, 255+0, 200+55), and a
+/// forwarded sum equals the by-value result of the same sum (1+2 as 3+0).
+/// A planted false theorem, 1+2 as 4+0, must make the same project fail,
+/// so the agreement is not vacuous. With the slice's fix reverted the
+/// forwarder is residue (`mir::Ty: mut u8`) and this test fails there.
+#[test]
+fn a_translated_mut_forwarder_agrees_with_the_by_value_impl_ue_17() {
+    use uorust::mir::core;
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/core-mut-borrow");
+    let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mut-forwarder-agrees");
+    let _ = std::fs::remove_dir_all(&work);
+    let dumps = work.join("mir");
+    std::fs::create_dir_all(dumps.join("ops")).expect("the dumps");
+    for entry in std::fs::read_dir(fixture.join("mir/ops")).expect("the fixture") {
+        let entry = entry.expect("a dump");
+        std::fs::copy(entry.path(), dumps.join("ops").join(entry.file_name())).expect("copied");
+    }
+    std::fs::write(
+        dumps.join("target.toml"),
+        "triple = \"x86_64-unknown-linux-gnu\"\npointer_width = 64\n",
+    )
+    .expect("the target");
+    let scope = core::Scope::library("core", uorust::mir::TOOLCHAIN);
+    let shards = core::census(&scope, &fixture, &dumps, &[]).expect("the census");
+    let rows: Vec<&core::CoreRow> = shards.iter().flat_map(|s| s.rows.iter()).collect();
+    // The forwarder translates: with the fix reverted its row is residue at
+    // the instance name `mut u8`.
+    let forwarder = rows
+        .iter()
+        .find(|r| {
+            r.path
+                .contains("internal_macros.rs:61:9: 61:36>::add_assign")
+        })
+        .expect("the forwarder's row");
+    let forwarded = forwarder.shallow.as_ref().unwrap_or_else(|| {
+        panic!(
+            "the forwarder does not translate: {:?}",
+            forwarder.cause.as_deref()
+        )
+    });
+    // The by-value impl of `u8`: of the two bodies at its path, the one whose
+    // overflow theorem bounds a `u8`.
+    let by_value = rows
+        .iter()
+        .filter(|r| r.path.contains("ops/arith.rs:786:9: 786:36>::add_assign"))
+        .filter_map(|r| r.shallow.as_ref())
+        .find(|s| s.decls.iter().any(|(_, d)| d.contains("(255 <? ")))
+        .expect("the by-value impl of u8 translates, with its overflow theorem");
+    for s in [forwarded, by_value] {
+        let types: Vec<&str> = s.parameters.iter().map(|(_, t)| t.as_str()).collect();
+        assert_eq!(types, ["Nat", "Nat"], "{}'s parameters", s.function);
+    }
+    assert_eq!(forwarded.result, by_value.result, "one result type");
+    // Their definitions, each after those it names; theorems (the overflow
+    // obligations) are left out: the inputs below are within them.
+    let mut decls: Vec<(String, String)> = Vec::new();
+    for (n, d) in forwarded.decls.iter().chain(&by_value.decls) {
+        if !d.trim_start().starts_with("theorem{") && !decls.iter().any(|(m, _)| m == n) {
+            decls.push((n.clone(), d.clone()));
+        }
+    }
+    let names: Vec<String> = decls.iter().map(|(n, _)| n.clone()).collect();
+    let mentions = |text: &str, name: &str| {
+        text.match_indices(name).any(|(i, _)| {
+            let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+            !word(text[..i].chars().next_back()) && !word(text[i + name.len()..].chars().next())
+        })
+    };
+    let mut ordered: Vec<(String, String)> = Vec::new();
+    while ordered.len() < decls.len() {
+        let next = decls
+            .iter()
+            .find(|(n, d)| {
+                !ordered.iter().any(|(m, _)| m == n)
+                    && names
+                        .iter()
+                        .all(|m| m == n || !mentions(d, m) || ordered.iter().any(|(o, _)| o == m))
+            })
+            .unwrap_or_else(|| panic!("a cycle among {names:?}"))
+            .clone();
+        ordered.push(next);
+    }
+    // The bridge's project of the dumps: the evaluator and the prelude the
+    // shallow translations are written against.
+    let (shallow, project) = (work.join("shallow"), work.join("bridge"));
+    uorust::bridge::write_shallow(&shallow, &shards).expect("the shallow translations");
+    uorust::embed::embed(
+        "core",
+        &fixture.join("library"),
+        &dumps,
+        &work.join("embedding"),
+        &[],
+        &uorust::embed::Outputs {
+            bridge: Some((&shallow, &project)),
+            ..Default::default()
+        },
+    )
+    .expect("the embedding and its bridge project");
+    let (f, g) = (&forwarded.function, &by_value.function);
+    let theorem = |name: &str, statement: String| {
+        format!("theorem{{\n  name: {name},\n  parameters: [],\n  statement: {statement},\n  proof: reflexivity{{}}\n}}")
+    };
+    let agreements = [
+        theorem("t5AgreeZero", format!("(({f} 0 0) = ({g} 0 0))")),
+        theorem("t5AgreeOneTwo", format!("(({f} 1 2) = ({g} 1 2))")),
+        theorem("t5AgreeMax", format!("(({f} 255 0) = ({g} 255 0))")),
+        theorem("t5AgreeToMax", format!("(({f} 200 55) = ({g} 200 55))")),
+        theorem("t5SumOneTwo", format!("(({f} 1 2) = ({g} 3 0))")),
+        theorem("t5SumToMax", format!("(({f} 200 55) = ({g} 255 0))")),
+    ];
+    let module = "BridgePart900000";
+    let write = |theorems: &[String]| {
+        let mut text = format!(
+            "\\begin{{lexlean}}{{{module}}}\n\\useglossary{{lexlean.std.bool@1.2.0}}\n\
+             \\useglossary{{lexlean.std.nat@1.2.0}}\n\\useglossary{{uorust.mir@1.0.0}}\n\
+             \\importmodule{{Mir}}\n\\importmodule{{Prelude}}\n\\title{{Embedded MIR checks}}\n\\begin{{semanticmodule}}\n"
+        );
+        for (_, d) in &ordered {
+            text.push_str(d);
+            text.push_str("\n\n");
+        }
+        for t in theorems {
+            text.push_str(t);
+            text.push_str("\n\n");
+        }
+        text.push_str("\\end{semanticmodule}\n\\end{lexlean}\n");
+        std::fs::write(project.join(format!("src/{module}.lex.tex")), text).expect("the module");
+    };
+    let config = project.join("lexlean.toml");
+    let toml_text = std::fs::read_to_string(&config).expect("the project's config");
+    let entry = format!("src/{module}.lex.tex");
+    let toml_text: String = toml_text
+        .lines()
+        .map(|l| match l.strip_prefix("entrypoints = [") {
+            Some(rest) if !l.contains(&entry) => format!("entrypoints = [\"{entry}\", {rest}\n"),
+            _ => format!("{l}\n"),
+        })
+        .collect();
+    std::fs::write(&config, toml_text).expect("the config");
+    let lexlean = |args: &[&str]| {
+        std::process::Command::new("lexlean")
+            .args(args)
+            .current_dir(&project)
+            .output()
+            .expect("lexlean runs (the pinned SDK puts it on PATH)")
+    };
+    write(&agreements);
+    let lock = lexlean(&["lock"]);
+    assert!(
+        lock.status.success(),
+        "lexlean lock: {}",
+        String::from_utf8_lossy(&lock.stderr)
+    );
+    let agreed = lexlean(&["verify", "--diagnostic-format", "json"]);
+    assert!(
+        agreed.status.success(),
+        "the forwarder disagrees with the by-value impl: {}{}",
+        String::from_utf8_lossy(&agreed.stdout),
+        String::from_utf8_lossy(&agreed.stderr)
+    );
+    // The planted false theorem: the same project refuses it.
+    let mut planted = agreements.to_vec();
+    planted.push(theorem("t5Refuted", format!("(({f} 1 2) = ({g} 4 0))")));
+    write(&planted);
+    let refuted = lexlean(&["verify", "--diagnostic-format", "json"]);
+    assert!(!refuted.status.success(), "a false agreement verified");
+    assert!(
+        String::from_utf8_lossy(&refuted.stdout).contains(module),
+        "the refusal is not the module's: {}",
+        String::from_utf8_lossy(&refuted.stdout)
+    );
+    let _ = std::fs::remove_dir_all(&work);
+}

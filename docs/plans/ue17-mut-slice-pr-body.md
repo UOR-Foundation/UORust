@@ -40,6 +40,7 @@ The core census was run with `--only ops num fmt hash net` (9,010 of 15,993 bodi
 | --- | --- | --- |
 | `mir::lower::tests::a_call_passing_a_mut_borrow_to_a_macros_impl_lowers_ue_17` (real core dumps in `tests/fixtures/core-mut-borrow`) | **fails**: `the instance's name read as a type: mut u8` | passes, twice |
 | `mir::lower::tests::a_mut_parameter_rebound_to_another_borrow_stays_residue_ue_17` (negative control) | _to be recorded by the qualification job_ | _to be recorded by the qualification job_ |
+| `a_translated_mut_forwarder_agrees_with_the_by_value_impl_ue_17` (T5, `tests/engine.rs`). `lexlean verify` proves that the translated forwarder equals the translated by-value `AddAssign for u8` at 0+0, 1+2, 255+0 and 200+55, and that 1+2 equals 3+0 and 200+55 equals 255+0. A planted false theorem (1+2 as 4+0) is refused by the same project. The inputs stay within `u8`: core panics past 255, which the by-value translation carries as its overflow theorem | fails: the forwarder is residue (`mir::Ty: mut u8`) | _to be recorded by the qualification job_ |
 | `cargo test -p uorust --lib mir::` | — | 79 passed |
 | `cargo clippy -p uorust --all-targets -- -D warnings` | — | clean |
 | 5-module core census | 7,173 | 7,992; 0 regressions |
@@ -50,7 +51,6 @@ The core census was run with `--only ops num fmt hash net` (9,010 of 15,993 bodi
 - `CoreLink::instance`'s naming is unchanged, as are certified roots and the certified manifest.
 - Generated registers (`crates/uorust/core`, `frontier.toml`, `CONFORMANCE.md`) are not changed; they come from their generators after merge.
 - **`std_instance` is not changed.** `stdlib::instance` binds names by `unify`, which strips `&` and `&mut` together (`stdlib.rs:937-943`), so no std bound begins `mut `. The defensive edit to it was removed because no test can reach it.
-- **T5** (the translated forwarder agrees with the by-value impl on concrete inputs) is required by the qualification job and is reported in its receipt.
 - **The census counts come from a local pinned-SDK MIR dump.** See `docs/plans/ue17-mut-slice-qualification.md`. They are not canonical admission evidence until the owner authorizes that path or CI's artifacts reproduce them.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
