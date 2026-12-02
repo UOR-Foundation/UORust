@@ -190,7 +190,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
   binstall:
-    name: cargo binstall
+    name: cargo binstall (local release metadata only)
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -198,8 +198,8 @@ jobs:
       CHANNEL: cargo-binstall
       CHANNEL_KIND: cargo-binstall
       CHANNEL_SOURCE: publish
-      CHANNEL_COMMAND: cargo binstall uorust
-      CHANNEL_VERIFY: the archive release.yml attests, named by [package.metadata.binstall]
+      CHANNEL_COMMAND: cargo binstall --manifest-path crates/uorust uorust
+      CHANNEL_VERIFY: local manifest release metadata and binary smoke test; not registry ownership or provenance
     steps:
       - name: Check out the revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -230,18 +230,6 @@ jobs:
           cargo binstall --no-confirm --disable-strategies quick-install,compile \
             --manifest-path crates/uorust --install-path "$RUNNER_TEMP/bin" uorust
           "$RUNNER_TEMP/bin/uorust" --version
-      - name: Install from crates.io, once uorust is published there
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! curl -fsS -o /dev/null -A "afflom/UORust install workflow" https://crates.io/api/v1/crates/uorust; then
-            echo "::notice title=binstall::uorust is not on crates.io yet; cargo binstall uorust needs it there"
-            exit 0
-          fi
-          cd "$RUNNER_TEMP"
-          cargo binstall --no-confirm --disable-strategies quick-install,compile --install-path "$RUNNER_TEMP/registry" uorust
-          "$RUNNER_TEMP/registry/uorust" --version
-
   cargo-install:
     name: cargo install
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
@@ -249,12 +237,12 @@ jobs:
     timeout-minutes: 45
     env:
       CHANNEL: cargo-install
-      CHANNEL_KIND: crates-io
-      CHANNEL_SOURCE: crates
-      CHANNEL_COMMAND: cargo install --locked uorust
-      CHANNEL_VERIFY: crates.io checksums in Cargo.lock; the build is local
+      CHANNEL_KIND: git-source
+      CHANNEL_SOURCE: none
+      CHANNEL_COMMAND: cargo install --locked --git https://github.com/UOR-Foundation/UORust --tag v<VERSION> uorust
+      CHANNEL_VERIFY: tagged Git source and locked dependency checksums; local build
     steps:
-      - name: Build and install the newest release from its tag, and from crates.io once published
+      - name: Build and install the newest release from its tag
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -265,12 +253,7 @@ jobs:
           latest=$(gh api "repos/$REPOSITORY/releases/latest" --jq .tag_name)
           cargo install --locked --root "$RUNNER_TEMP/git" --git "https://github.com/$REPOSITORY" --tag "$latest" uorust
           "$RUNNER_TEMP/git/bin/uorust" --version
-          if curl -fsS -o /dev/null -A "afflom/UORust install workflow" https://crates.io/api/v1/crates/uorust; then
-            cargo install --locked --root "$RUNNER_TEMP/registry" uorust
-            "$RUNNER_TEMP/registry/bin/uorust" --version
-          else
-            echo "::notice title=crates.io::uorust is not on crates.io yet (release.yml publishes it once CARGO_REGISTRY_TOKEN is set)"
-          fi
+          echo '::notice title=registry installation::Not enabled: package ownership and publication are not established.'
 
   homebrew:
     name: Homebrew (${{ matrix.runner }})
