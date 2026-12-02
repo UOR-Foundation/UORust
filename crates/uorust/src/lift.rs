@@ -8522,10 +8522,11 @@ fn updated(
                     (Place::Field(member), Ty::Named(name)) if !env.types.boxed(name) => {
                         let fields = env.types.structs.get(name).ok_or_else(outside)?;
                         let target = local_name(member);
-                        let (_, fty) = fields
-                            .iter()
-                            .find(|(f, _)| *f == target)
-                            .ok_or_else(outside)?;
+                        // A field the struct does not have: the residue
+                        // main's arms state for it (TEST-02).
+                        let Some((_, fty)) = fields.iter().find(|(f, _)| *f == target) else {
+                            return Err(Residue::Form(format!("a field update of {name}")));
+                        };
                         let names = fields.iter().map(|(f, _)| f.clone()).collect();
                         steps.push((name.clone(), names, target));
                         fty.clone()
@@ -14179,13 +14180,19 @@ mod tests {
             lift("fn f(a: u32) -> u32 { let mut x = a; x += 1; x }", &plain()),
             Err(Residue::Arithmetic("+=".to_string()))
         );
-        // A field of a field is not a local's update.
+        // A field of a field threads by `Threading::placeWrite` (UE-22),
+        // which supersedes the residue this arm was pinned to before.
         let nested = types_of(
             "struct Inner { items: Vec<u32>, n: u32 } struct Outer { inner: Inner, k: u32 }",
         );
-        assert_eq!(
-            lift("fn f(mut o: Outer) -> Outer { o.inner.n = 2; o }", &nested),
-            Err(Residue::Statements)
+        let out = lift("fn f(mut o: Outer) -> Outer { o.inner.n = 2; o }", &nested)
+            .expect("a nested write lifts");
+        assert!(
+            out.contains(
+                "(let o1 : Outer := (record Outer {inner := (record Inner {items := \
+                 (project (project o inner) items), n := 2}), k := (project o k)}); o1)"
+            ),
+            "{out}"
         );
     }
 
