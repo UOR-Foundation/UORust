@@ -14,7 +14,7 @@
 
 use std::path::Path;
 
-use super::{EFFECTS, ENTRY, PACKAGE, SCOPE, TARGET};
+use super::{toml_quoted, EFFECTS, ENTRY, PACKAGE, SCOPE, TARGET};
 use crate::error::io;
 use crate::UorustError;
 
@@ -239,17 +239,17 @@ impl Profile {
     /// reads back whatever its base.
     pub fn rows(&self) -> String {
         let list = |items: &[String]| {
-            let quoted: Vec<String> = items.iter().map(|i| quoted(i)).collect();
+            let quoted: Vec<String> = items.iter().map(|i| toml_quoted(i)).collect();
             format!("[{}]", quoted.join(", "))
         };
         format!(
             "scope = {}\nentry = {}\npackage = {}\neffects = {}\ntarget = {}\nroots = {}\n",
             list(&self.scope),
-            quoted(self.entry.as_deref().unwrap_or_default()),
-            quoted(&self.package),
+            toml_quoted(self.entry.as_deref().unwrap_or_default()),
+            toml_quoted(&self.package),
             list(&self.effects),
-            quoted(&self.target),
-            quoted(self.kind.word())
+            toml_quoted(&self.target),
+            toml_quoted(self.kind.word())
         )
     }
 
@@ -301,10 +301,6 @@ impl Profile {
             .cloned()
             .collect()
     }
-}
-
-fn quoted(text: &str) -> String {
-    toml::Value::String(text.to_string()).to_string()
 }
 
 /// A name as a crate's: lower case, every character outside a crate name's
