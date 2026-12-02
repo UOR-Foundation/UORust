@@ -5,7 +5,7 @@
 # stops the functions it counts (the detail their rows state, under its
 # cause), the one that stops the most first: the work queue.
 
-# Honesty report: 348 of 1534 functions of product code are lifted; 901
+# Honesty report: 350 of 1534 functions of product code are lifted; 899
 # are residue, 95 foreign and 190 effect rows.
 # Residue by cause:
 #   arithmetic: 1
@@ -21,7 +21,7 @@
 #     1 bridge::<impl at crates/uorust/src/bridge.rs:150:1: 150:17>::parse::{closure#2}: type outside the lift: std::num::ParseIntError
 #     1 bridge::bound_type::{closure#0}: mir::Operand::Constant: the constant item std::string::String::as_str
 #     1 bridge::row_field::{closure#0}: mir::Operand::Constant: the constant item <str as std::string::ToString>::to_string
-#     1 certify::<impl at crates/uorust/src/certify.rs:3445:1: 3445:13>::cargo_manifest::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>
+#     1 certify::<impl at crates/uorust/src/certify.rs:3479:1: 3479:13>::cargo_manifest::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>
 #     1 certify::<impl at crates/uorust/src/certify.rs:525:1: 525:13>::descriptor::{closure#0}: type outside the lift: std::path::PathBuf
 #     1 certify::<impl at crates/uorust/src/certify.rs:525:1: 525:13>::descriptor_text::{closure#0}: type outside the lift: std::path::PathBuf
 #     1 certify::plan_keyed::{closure#0}: mir::TerminatorKind::Call: <std::collections::BTreeMap as std::ops::Index>::index
@@ -84,7 +84,7 @@
 #     1 proof::binds::{closure#0}: type outside the lift: serde_json::Value
 #     1 registry::crate_component::{closure#0}: mir::TerminatorKind::Call: std::char::methods::<impl char>::is_ascii_alphabetic
 #     1 wf::mentions_any::{closure#0}: mir::TerminatorKind::Call: wf::mentions
-#   mir::Operand::Constant: 35
+#   mir::Operand::Constant: 34
 #     1 a string LexLean source cannot write
 #     1 certify::<impl certify::profile::Profile>::ratchet_from::promoted[0]
 #     1 embed::Sampled::of::promoted[0]
@@ -107,7 +107,6 @@
 #     1 the constant item order::ORDERING
 #     1 the constant item order::PROOF_COLUMN
 #     1 the constant item project::LEXLEAN_TOML
-#     1 the constant item project::compiler_semantics::SELF_LOCK
 #     1 the constant item std::string::String::as_str
 #     1 the constant item wf::Node::word
 #     1 {alloc1167: &std::sync::OnceLock<mir::stdlib::StdTable>}
@@ -278,7 +277,7 @@
 #     1 std::iter::Enumerate<std::slice::Iter<'_, (std::string::String, std::string::String)>>
 #     1 std::iter::Enumerate<std::slice::Iter<'_, project::Component>>
 #     2 std::iter::Enumerate<std::slice::Iter<'_, std::vec::Vec<char>>>
-#     1 std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:5746:17: 5746:20}>
+#     1 std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:5741:17: 5741:20}>
 #     1 std::iter::Filter<std::slice::Iter<'_, facts::FnFact>, {closure@crates/uorust/src/ingest.rs:746:32: 746:35}>
 #     1 std::iter::FlatMap<std::collections::btree_set::Iter<'_, std::string::String>, std::vec::Vec<lift::Ty>, {closure@crates/uorust/src/lift.rs:1099:54: 1099:57}>
 #     1 std::iter::Map<std::collections::btree_set::Iter<'_, std::string::String>, {closure@crates/uorust/src/order.rs:182:37: 182:40}>
@@ -289,7 +288,7 @@
 #     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:2305:54: 2305:57}>
 #     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:3658:55: 3658:58}>
 #     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:5854:53: 5854:56}>
-#     1 std::iter::Map<std::slice::Iter<'_, certify::Root>, {closure@crates/uorust/src/certify.rs:1879:14: 1879:17}>
+#     1 std::iter::Map<std::slice::Iter<'_, certify::Root>, {closure@crates/uorust/src/certify.rs:1883:14: 1883:17}>
 #     1 std::iter::Map<std::slice::Iter<'_, std::string::String>, {closure@crates/uorust/src/lex.rs:573:48: 573:54}>
 #     1 std::iter::Once<&str>
 #     1 std::iter::Rev<std::slice::Iter<'_, names::Bindings>>
@@ -327,7 +326,7 @@
 #     1 std::str::Split<'_, &str>
 #     1 std::str::Split<'_, [char; 2]>
 #     1 std::str::Split<'_, char>
-#     1 std::str::Split<'_, {closure@crates/uorust/src/project.rs:6086:16: 6086:30}>
+#     1 std::str::Split<'_, {closure@crates/uorust/src/project.rs:6081:16: 6081:30}>
 #     1 std::str::SplitWhitespace<'_>
 #     1 std::str::Utf8Error
 #     1 syn::Generics
@@ -359,9 +358,9 @@
 #     1 uorust_certified::types_accessor::Str
 #     1 uorust_certified::unicode_property::Str
 #     1 uorust_certified::uninhabited::Str
-#   mir::Verdict: 4
+#   mir::Verdict: 3
+#     1 LLT4001: phase link: Boolean comparison left operand has type Int64, expected Nat
 #     2 LLV7002: Lean rejected `Uorust.Behavior` (error): omega could not prove the goal:
-#     2 a translation the verifier has not decided yet
 #   signature: 3
 #   statements: 3
 #   type: 134
@@ -490,8 +489,8 @@ spec = "uorust/register/1"
 
 [lift]
 functions = 1534
-lifted = 348
-residue = 901
+lifted = 350
+residue = 899
 foreign = 95
 effect = 190
 
@@ -1141,11 +1140,6 @@ cause = "mir::Verdict"
 functions = 2
 
 [[construct]]
-construct = "mir::Verdict: a translation the verifier has not decided yet"
-cause = "mir::Verdict"
-functions = 2
-
-[[construct]]
 construct = "signature outside the lift: takes &mut self of Instances: the lift reads self and &self as the value, and threads no other receiver"
 cause = "signature"
 functions = 2
@@ -1591,7 +1585,7 @@ cause = "mir::AggregateKind::Closure"
 functions = 1
 
 [[construct]]
-construct = "mir::AggregateKind::Closure: certify::<impl at crates/uorust/src/certify.rs:3445:1: 3445:13>::cargo_manifest::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>"
+construct = "mir::AggregateKind::Closure: certify::<impl at crates/uorust/src/certify.rs:3479:1: 3479:13>::cargo_manifest::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>"
 cause = "mir::AggregateKind::Closure"
 functions = 1
 
@@ -1997,11 +1991,6 @@ functions = 1
 
 [[construct]]
 construct = "mir::Operand::Constant: the constant item project::LEXLEAN_TOML"
-cause = "mir::Operand::Constant"
-functions = 1
-
-[[construct]]
-construct = "mir::Operand::Constant: the constant item project::compiler_semantics::SELF_LOCK"
 cause = "mir::Operand::Constant"
 functions = 1
 
@@ -2526,7 +2515,7 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:5746:17: 5746:20}>"
+construct = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:5741:17: 5741:20}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -2581,7 +2570,7 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, certify::Root>, {closure@crates/uorust/src/certify.rs:1879:14: 1879:17}>"
+construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, certify::Root>, {closure@crates/uorust/src/certify.rs:1883:14: 1883:17}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -2686,7 +2675,7 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::str::Split<'_, {closure@crates/uorust/src/project.rs:6086:16: 6086:30}>"
+construct = "mir::Ty: std::str::Split<'_, {closure@crates/uorust/src/project.rs:6081:16: 6081:30}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -2838,6 +2827,11 @@ functions = 1
 [[construct]]
 construct = "mir::Ty: uorust_certified::uninhabited::Str"
 cause = "mir::Ty"
+functions = 1
+
+[[construct]]
+construct = "mir::Verdict: LLT4001: phase link: Boolean comparison left operand has type Int64, expected Nat"
+cause = "mir::Verdict"
 functions = 1
 
 [[construct]]
@@ -3311,13 +3305,13 @@ reason = "mir"
 detail = "mir::TerminatorKind::Goto: a loop nested in a loop, whose helpers would call each other"
 
 [[residue]]
-kappa = "acdf50719543bc23d97c9ae236394ec6075707c8b6f8daac0c1735ef3bc1d426"
+kappa = "ccdf4a523ba0abed2c2e0476bffb477331de5ac21c91b631b197a874810880d8"
 function = "uorust::certify::Manifest::parse"
 reason = "mir"
 detail = "mir::Ty: std::path::Path"
 
 [[residue]]
-kappa = "b2ff000013592eb6a3bdeddd91f40c7ef42006ded37e4a66e8e5a671541c164a"
+kappa = "8d7c7d18e3bf24335de7b1b75c0fd7a63b5a780443a463c7ca23395a8489225b"
 function = "uorust::certify::Manifest::text"
 reason = "mir"
 detail = "mir::TerminatorKind::Call: <certify::profile::Profile as std::cmp::PartialEq>::eq"
@@ -3338,7 +3332,7 @@ detail = "mir::Ty: mir::ir::IrBody"
 kappa = "a6f0acd7875848fae482fd78593f32df889beb11c75c8554e97a0d49d4c4f89f"
 function = "uorust::certify::Profile::cargo_manifest"
 reason = "mir"
-detail = "mir::AggregateKind::Closure: certify::<impl at crates/uorust/src/certify.rs:3445:1: 3445:13>::cargo_manifest::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>"
+detail = "mir::AggregateKind::Closure: certify::<impl at crates/uorust/src/certify.rs:3479:1: 3479:13>::cargo_manifest::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>"
 
 [[residue]]
 kappa = "4524f44ab3599fff8c711259814066946be6a7ec0eff85d1aad10ce449999e4c"
@@ -3509,10 +3503,10 @@ reason = "mir"
 detail = "mir::TerminatorKind::Call: uorust::certify::plan_keyed, whose translation is not admitted"
 
 [[residue]]
-kappa = "96ff8494a504d9c4d198b6b14ea7bc5f12bd08ca4d419f75306782c623b92cd1"
+kappa = "40d77794472e296904a354d3ea24b26cb534928cc8943093839d3aaa8d58b46d"
 function = "uorust::certify::prior_refusals"
 reason = "mir"
-detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, certify::Root>, {closure@crates/uorust/src/certify.rs:1879:14: 1879:17}>"
+detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, certify::Root>, {closure@crates/uorust/src/certify.rs:1883:14: 1883:17}>"
 
 [[residue]]
 kappa = "ec590593c7df28918a514e8102fd0184fbc94616a4697679452ea48a31fa7677"
@@ -7727,12 +7721,6 @@ reason = "mir"
 detail = "mir::TerminatorKind::Goto: a loop nested in a loop, whose helpers would call each other"
 
 [[residue]]
-kappa = "e1e7f993a8237789b897327ae2b42798d69394213d30b9fa240996dd0e57a150"
-function = "uorust::project::compiler_semantics"
-reason = "mir"
-detail = "mir::Operand::Constant: the constant item project::compiler_semantics::SELF_LOCK"
-
-[[residue]]
 kappa = "0aad2e8a91a4a0ab47424a2d95f3d80d7d1254fc39f84ee2a9e3fbdf707535e0"
 function = "uorust::project::components"
 reason = "mir"
@@ -7778,7 +7766,7 @@ detail = "mir::Ty: std::collections::BTreeSet<lift::Ty>"
 kappa = "dfc0d7cab9d26456c3716f11b6f77193223b923bb050d34e875d8a1b9e8c9a22"
 function = "uorust::project::foreign_crate"
 reason = "mir"
-detail = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:5746:17: 5746:20}>"
+detail = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:5741:17: 5741:20}>"
 
 [[residue]]
 kappa = "36a3cc676d83c1654cfdeb0f07b8c8b4855ca1f5ff4fa460024152569937291d"
@@ -7958,7 +7946,7 @@ detail = "mir::Operand::Constant: the constant item project::LEXLEAN_TOML"
 kappa = "8dc88bd771106676e5f7cbff4fe0272c5aabb6ba15e27545959fdb18979e67cd"
 function = "uorust::project::words"
 reason = "mir"
-detail = "mir::Ty: std::str::Split<'_, {closure@crates/uorust/src/project.rs:6086:16: 6086:30}>"
+detail = "mir::Ty: std::str::Split<'_, {closure@crates/uorust/src/project.rs:6081:16: 6081:30}>"
 
 [[residue]]
 kappa = "32f540e330344f10efa97e8456914778545d4d73323f8cfafcd1ed7cf348c830"
@@ -8174,7 +8162,7 @@ detail = "mir::Ty: audit::Scan<'_>"
 kappa = "41446ba2a55750fec6fb1679d32967cd3c557acc2f935c1c7d254a61bbaee227"
 function = "xtask::audit::TestItem::step"
 reason = "mir"
-detail = "mir::Verdict: a translation the verifier has not decided yet"
+detail = "mir::Verdict: LLT4001: phase link: Boolean comparison left operand has type Int64, expected Nat"
 
 [[residue]]
 kappa = "202dc501f184617101ed5dbda1ab387ebcc0a1d04a49c6b21b0450c82389bb1d"
@@ -8253,12 +8241,6 @@ kappa = "235fbf54261e97de8a8518c32de15e77c522ed4e36a2490225247d1eccd3b19c"
 function = "xtask::scaffold::Capability::parse"
 reason = "mir"
 detail = "mir::Ty: dyn std::error::Error"
-
-[[residue]]
-kappa = "555d440d164f287a06826e1909b3cb8497463dc459dd3cc131455a98580f3928"
-function = "xtask::scaffold::id_is_well_formed"
-reason = "mir"
-detail = "mir::Verdict: a translation the verifier has not decided yet"
 
 [[residue]]
 kappa = "0761a008dd9aa083f6a933802b3cba2d1cbd08640b1e8e119af99498380843d5"
@@ -8902,7 +8884,7 @@ function = "uorust::certify::carried"
 effect = "Fs effect: std::fs::read"
 
 [[effect]]
-kappa = "774d882ca3e2c46966601468f09dca3a05d9bbfd84c6e17919167a86dc002dac"
+kappa = "1976be791984a316099c8c7f3c5c8f02a6e89bd7a3e48bc27372b5d23c53eaee"
 function = "uorust::certify::carry"
 effect = "calls uorust::certify::modules, which performs a Fs effect: std::fs::read_to_string"
 
@@ -9052,7 +9034,7 @@ function = "uorust::certify::source_roots"
 effect = "Fs effect: std::fs::read_to_string"
 
 [[effect]]
-kappa = "c15c8dae66a6cd6cd794f557b450d70103ac562bb3324e5de0b403dd7aa4edd3"
+kappa = "692b2ffc1dba3528606c46a098cf62e32acf3450b216a43a79ca094a1fd2ed2c"
 function = "uorust::certify::sync"
 effect = "Env effect: std::env::current_dir"
 
@@ -11177,6 +11159,11 @@ function = "uorust::project::capability_threat"
 definition = "Behavior::capabilityThreat"
 
 [[lifted]]
+kappa = "5aac8762f5147ad5909a640b69df20e968a078b6ade8e59fc89990209af98b28"
+function = "uorust::project::compiler_semantics"
+definition = "Behavior::uorustCompilerSemantics"
+
+[[lifted]]
 kappa = "c6951291ecff4927d2b9505a29ccc11dea40f935c633cd4a889d4a9d6da200d9"
 function = "uorust::project::effect_phrase"
 definition = "Behavior::effectPhrase"
@@ -11412,6 +11399,11 @@ kappa = "8c7cbbe7dd415ab59419adbf4d2e52a4d8bffd0fa5df54960e958cc8d0aad8d8"
 function = "xtask::scaffold::Capability::test_name"
 definition = "Behavior::xtaskCapabilityTestName"
 divergence = "to_lowercase lowers every letter the Unicode case table maps; the lift lowers the ASCII letters only, since no Unicode case table is bound in LexLean or the SDK, so the two differ on text holding a non-ASCII letter that has a lowercase form"
+
+[[lifted]]
+kappa = "555d440d164f287a06826e1909b3cb8497463dc459dd3cc131455a98580f3928"
+function = "xtask::scaffold::id_is_well_formed"
+definition = "Behavior::idIsWellFormed"
 
 [[lifted]]
 kappa = "d10d4766daa531c71faf902d093a4e0422b081630bcd3c97dd11318f57c3665b"

@@ -27,3 +27,12 @@ Feature: ci
     Given the fixture CI-05 needs
     When the suite exercises CI-05
     Then Generate's regeneration decision is observed in shadow while every writer still runs: before the writers the CI Guard kernel's prediction is recorded from the checkout's commit and tree, the brand authority checked against the website's main by exact ref, the committed outputs, the SDK image and platform and the recipe, and a prior receipt verified against that run's provider metadata; after them the actual outcome and any false eligible prediction are recorded, and no step reads the prediction
+
+  @CI-07 @build
+  Scenario: A pull request into main runs the translator ratchet before merge in one read-only job of certified.yml: the checkout is bound as GitHub's prospective merge commit whose first parent is the event's base and second the event's head, each a full commit id in the history, a changed SDK image or Rust toolchain between base and merge is refused with modeled CI_RATCHET_BOUNDARY_REFUSED, any other binding failure with CI_RATCHET_BINDING_REFUSED, and a base or merge without a readable register or manifest with CI_RATCHET_EVIDENCE_REFUSED before anything is built; the merge's source-generated register is measured against the base's, never the head's own or its fork point's, and every export, diagnosis, land and gate job refuses the pull_request event
+    Given a fixture history whose main moved after the pull request forked, GitHub's test merge of it, certified.yml and the Justfile's ratchet recipe
+    When the suite exercises CI-07
+    Then a revision not named by its full id, a checkout other than the merge, swapped or fork-point parents, a changed checkout, a changed SDK image or toolchain, and a missing or unreadable register or manifest are each refused with their modeled code
+    And the strict ratchet refuses a base without its evidence before it builds anything, compares the base's own register otherwise, and main's ratchet keeps its fallback
+    And a merge whose sides each pass against their own parents is refused when it grows the translator past the base
+    And every job other than pr-ratchet refuses the pull_request event and pr-ratchet holds contents: read alone with no persisted credential

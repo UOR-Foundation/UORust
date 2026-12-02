@@ -1,0 +1,16 @@
+schema = "uor/ci-ratchet-diagnostics/1"
+
+[[refusal]]
+code = "CI_RATCHET_BINDING_REFUSED"
+kind = "unverified-evidence"
+message = "The pull-request ratchet refused its revisions: the checkout is not the event's prospective merge commit whose parents are the event's base and head, each a full commit id"
+
+[[refusal]]
+code = "CI_RATCHET_BOUNDARY_REFUSED"
+kind = "incompatible-evidence"
+message = "The pull-request ratchet refused to compare across a changed toolchain boundary: the base and the merge select different SDK images or Rust toolchains"
+
+[[refusal]]
+code = "CI_RATCHET_EVIDENCE_REFUSED"
+kind = "unverified-evidence"
+message = "The pull-request ratchet refused a comparison without its evidence: a revision lacks a readable frontier.toml or crates/certified/manifest.toml"
