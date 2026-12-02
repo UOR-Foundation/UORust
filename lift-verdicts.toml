@@ -48,6 +48,13 @@ status = "proved"
 axioms = { idIsWellFormed = ["Classical.choice", "Quot.sound", "propext"] }
 
 [[verdict]]
+kappa = "5aac8762f5147ad5909a640b69df20e968a078b6ade8e59fc89990209af98b28"
+function = "uorust::project::compiler_semantics"
+digest = "6f9f68853c76e9aa176628735a26ca85d30fb568e2f26081fc9e8c51874ecc1c"
+status = "proved"
+axioms = { uorustCompilerSemantics = ["Classical.choice", "Quot.sound", "propext"] }
+
+[[verdict]]
 kappa = "63b7e9d754ee076b4ed01248d171da96c40faff40e18013f91a7ae48e14cbd6c"
 function = "uorust::embed::Sampled::bits"
 digest = "2acce0072eca7327cdfd5fcf7bece1c75def6ee185041c5e9852d11d200bff89"
