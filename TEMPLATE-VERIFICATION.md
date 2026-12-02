@@ -1196,6 +1196,155 @@ provider's latest run, so it refuses the same receipt.
   visible to the API), and the kernel makes every non-schedule event `FULL`.
   So until schedules resume, every hosted prediction is `FULL` by event.
 
+## The translator ratchet before merge (CI-07, #67)
+
+**The question.** The translator ratchet (UE-18's growth refusal on
+registers generated from source, `just ratchet`) ran only in certified.yml's
+gate, after a change reached `main`. A pull request that grew the
+hand-written translator was refused once it had merged. The owner approved
+option (b) on #67: a read-only `pull_request` job in `certified.yml`.
+
+**The job.** `pr-ratchet` runs on `pull_request` into `main` with the push
+trigger's paths. It holds `contents: read` alone. Its only action is the
+pinned checkout, at full depth with `persist-credentials: false`. No step is
+given `GH_TOKEN`, `github.token` or a secret, and none uploads an artifact.
+There is no `pull_request_target`. It runs once, on amd64, through
+`scripts/ci/sdk.sh`; main's gate still runs the ratchet on both
+architectures.
+
+**Identities.** The checkout is GitHub's prospective merge commit
+(`refs/pull/N/merge`, `github.sha`). `scripts/ci/pr_ratchet.py bind` takes the
+event's `pull_request.base.sha`, `pull_request.head.sha` and `github.sha`
+through the environment, never interpolated into the script. It refuses
+with `CI_RATCHET_BINDING_REFUSED` (`model/ci-ratchet-diagnostics.toml`)
+unless:
+
+- each is a full 40-hex id that resolves to itself as a commit in the
+  history (an annotated tag's id, a ref name, `HEAD~1` or an abbreviation
+  is refused);
+- `HEAD` is the merge, its first parent the base and its second the head;
+- no tracked file differs from the merge.
+
+It refuses with `CI_RATCHET_BOUNDARY_REFUSED` when the base and the merge
+select different SDK images in `prismpm.lock` (or a mutable or missing one),
+or differ in `rust-toolchain.toml`: their registers would come from
+different compilers. It refuses with `CI_RATCHET_EVIDENCE_REFUSED` when
+either side lacks a readable `frontier.toml` or
+`crates/certified/manifest.toml`. It prints the bound base, head, merge,
+merge tree, SDK image, toolchain digest and the evidence digests to the step
+summary.
+
+**The comparison.** The job then runs `just ratchet <base sha> strict`. The
+strict mode runs `pr_ratchet.py evidence` on the base before it removes,
+builds or dumps anything, so a base without its register or manifest, or a
+base not named by its full id, fails closed. The old fallback, which
+compared the head with itself when the base had no register, is refused in
+strict mode. Without `strict`, main's `just ratchet HEAD~1` is the recipe it
+was. The merge is measured against the base it lands on, not the head's fork
+point: `a_merge_is_measured_against_its_base_not_its_fork_point` (ci.rs) has
+a merge whose two sides each pass against the fork point and which the
+ratchet refuses against the base.
+
+**Guards.** `plan`, the `export` matrix, the `diagnose` matrix, `land`, the
+`gate` matrix and `agree` each begin their condition with
+`github.event_name != 'pull_request'`, with no top-level `||` after it.
+Main-push and dispatch behaviour is unchanged: an added condition without a
+status function keeps GitHub's implicit `success()`. Concurrency keeps the
+group `certified-${{ github.ref }}`. A pull request's ref is its own, and
+`cancel-in-progress` is true only for `pull_request`, so a newer push
+supersedes its run while main's queue is never cancelled.
+
+**Forks.** This is reasoned and statically checked, not observed. A fork's
+`pull_request` run gets a read-only token and no secrets. The job asks for
+no more than `contents: read` and reads no secret, and its checkout of
+`refs/pull/N/merge` is in the base repository. So it should run the same for
+a fork as for a branch. The repository's approval setting for first-time
+contributors' workflows still applies.
+
+**Tests.** `scripts/ci/test_pr_ratchet.py` (25 tests) is run by `ci_ci_07`.
+`verdict` judges it, and the suite checks its own exact control inventory,
+as CI-03's and CI-05's do. It covers:
+
+- binding and boundary cases, in real git histories where main moved after
+  the head forked;
+- the Justfile's `ratchet` body run as just runs it, with a cargo that
+  records its arguments;
+- an audit of `certified.yml`, with 22 in-test plants of the workflow.
+
+| Plant | Check | Result with the plant | Restored |
+| --- | --- | --- | --- |
+| Second-parent check removed | `test_pr_ratchet.py` | exit 1: FAIL `Binding.test_parents_other_than_the_base_and_head_are_refused` | `OK` |
+| First-parent check removed | `test_pr_ratchet.py` | exit 1: FAIL `Cli.test_bind_prints_the_record_or_a_modeled_refusal`; FAIL `Binding.test_parents_other_than_the_base_and_head_are_refused`; FAIL `Binding.test_the_fork_point_never_stands_in_for_the_base` | `OK` |
+| Full-id check removed | `test_pr_ratchet.py` | exit 1: FAIL `Binding.test_a_revision_not_named_by_its_full_id_is_refused` | `OK` |
+| Resolved id not compared | `test_pr_ratchet.py` | exit 1: FAIL `Binding.test_an_annotated_tags_id_is_not_a_commit_id` | `OK` |
+| HEAD not compared with the merge | `test_pr_ratchet.py` | exit 1: FAIL `Binding.test_a_checkout_other_than_the_merge_is_refused` | `OK` |
+| Parent count unchecked | `test_pr_ratchet.py` | exit 1: ERROR `Binding.test_a_commit_that_is_not_a_merge_is_refused` | `OK` |
+| Changed checkout taken as the merge | `test_pr_ratchet.py` | exit 1: FAIL `Binding.test_a_changed_checkout_is_refused` | `OK` |
+| SDK images not compared | `test_pr_ratchet.py` | exit 1: FAIL `Boundary.test_a_changed_sdk_image_is_refused` | `OK` |
+| Toolchains not compared | `test_pr_ratchet.py` | exit 1: FAIL `Boundary.test_a_changed_toolchain_is_refused` | `OK` |
+| Evidence presence only, not parsed | `test_pr_ratchet.py` | exit 1: FAIL `Boundary.test_missing_or_unreadable_evidence_is_refused` | `OK` |
+| Merge evidence not checked | `test_pr_ratchet.py` | exit 1: ERROR `Binding.test_the_exact_merge_is_bound`; FAIL `Boundary.test_missing_or_unreadable_evidence_is_refused` | `OK` |
+| Mutable SDK image accepted | `test_pr_ratchet.py` | exit 1: FAIL `Boundary.test_an_unestablished_boundary_is_refused` | `OK` |
+| Strict ratchet without the evidence check | `test_pr_ratchet.py` | exit 1: ERROR `StrictRecipe.test_a_base_without_its_register_fails_closed`; ERROR `StrictRecipe.test_the_strict_check_precedes_every_build`; FAIL `StrictRecipe.test_a_base_not_named_by_its_full_id_fails_closed`; FAIL `StrictRecipe.test_a_base_without_its_manifest_fails_closed` | `OK` |
+| Evidence check on the wrong mode | `test_pr_ratchet.py` | exit 1: ERROR `StrictRecipe.test_a_base_without_its_register_fails_closed`; FAIL `StrictRecipe.test_a_base_not_named_by_its_full_id_fails_closed`; FAIL `StrictRecipe.test_a_base_without_its_manifest_fails_closed`; FAIL `StrictRecipe.test_mains_unstrict_ratchet_is_unchanged` | `OK` |
+| Land unguarded in the committed workflow | `test_pr_ratchet.py` | exit 1: FAIL `Workflow.test_each_planted_defect_is_refused`; FAIL `Workflow.test_the_committed_workflow_passes` | `OK` |
+| Export matrix unguarded in the committed workflow | `test_pr_ratchet.py` | exit 1: FAIL `Workflow.test_each_planted_defect_is_refused`; FAIL `Workflow.test_the_committed_workflow_passes` | `OK` |
+| `pr-ratchet` inherits the workflow's permissions | `test_pr_ratchet.py` | exit 1: FAIL `Workflow.test_each_planted_defect_is_refused`; FAIL `Workflow.test_the_committed_workflow_passes` | `OK` |
+| Superseded PR runs not cancelled | `test_pr_ratchet.py` | exit 1: FAIL `Workflow.test_each_planted_defect_is_refused`; FAIL `Workflow.test_the_committed_workflow_passes` | `OK` |
+| A control renamed out of discovery | `test_pr_ratchet.py` | exit 1: `CI-07: controls incomplete: missing ['Binding.test_a_changed_checkout_is_refused'], unexpected [], ran 24 of 25, skipped 0` | `OK` |
+| A control conditionally skipped | `test_pr_ratchet.py` | exit 1: `CI-07: controls incomplete: missing [], unexpected [], ran 25 of 25, skipped 1` | `OK` |
+| The inventory gate always passes | `test_pr_ratchet.py` | exit 0: `FAILED (failures=5)`, which `verdict` refuses; FAIL `Inventory.test_incomplete_results_are_refused` | `OK` |
+| A merge measured against the fork point (`&fork` for `&base`) | `a_merge_is_measured_against_its_base_not_its_fork_point` | panicked: `the merge grows the translator past its base: 2` | passes |
+
+The strict fallback refusal in the recipe (`elif [[ -n $strict ]]`) survives
+its removal: the evidence check before it already refuses every base it
+could catch. It is kept as a second refusal.
+
+**In the pinned SDK.** `qualify.sh` staged `77ab9ea` in the pinned SDK image. Its log is
+`bench/logs/c9plants-77ab9eab.log`, sha256
+`3310b4110d9f01cd8cb4b87c2c01572cc182c940cfde19e96e161d4ffa6c0665`. The run
+built GitHub-shaped test merges onto `main` (`ebfb8d9`) with `git merge
+--no-ff`, which gives parents base then head:
+
+| Case | Command | Result |
+| --- | --- | --- |
+| Suite | `test_pr_ratchet.py` | `Ran 25 tests`, `OK` |
+| Bound merge `758ee5d` | `bind` | exit 0 |
+| Incorrect head | `bind --head <main>` | exit 1 `CI_RATCHET_BINDING_REFUSED`: second parent is `77ab9ea`, not the event's head |
+| Incorrect merge | `bind --merge <head>` | exit 1 `CI_RATCHET_BINDING_REFUSED`: the checkout is not the event's merge commit |
+| `HEAD~1` or `main` as the base | `bind`, and `just ratchet HEAD~1 strict` | exit 1 `CI_RATCHET_BINDING_REFUSED`: not a full 40-hex commit id |
+| Base without `frontier.toml` | `just ratchet <base> strict` | exit 1 `CI_RATCHET_EVIDENCE_REFUSED` in 0 s, no `target/ratchet` made |
+| Base without the manifest | `just ratchet <base> strict` | exit 1 `CI_RATCHET_EVIDENCE_REFUSED` |
+| Base with an unreadable register | `just ratchet <base> strict` | exit 1 `CI_RATCHET_EVIDENCE_REFUSED` (`TOMLDecodeError`) |
+| Head changes `rust-toolchain.toml` | `bind` | exit 1 `CI_RATCHET_BOUNDARY_REFUSED` |
+| Head changes the SDK image | `bind` | exit 1 `CI_RATCHET_BOUNDARY_REFUSED` |
+| Unchanged baseline (the candidate's merge) | `just ratchet <base> strict` | exit 0, `507 translator functions uncertified, none more than in the base`, 917 s |
+| main's gate, unchanged | `just ratchet HEAD~1` on `77ab9ea` | exit 0, the same 507, 919 s |
+| Plant: `pub fn planted_growth` in `lift.rs`, committed register not regenerated (stale) | `bind`, then `just ratchet <base> strict` | bind exit 0. Ratchet exit 1: `508 uncertified translator functions, 507 in the parent`, `uorust::lift::planted_growth: lifted as Behavior::plantedGrowth, not yet certified`, 898 s |
+
+**Runner cost.** The per-run cost is one amd64 job. Its ratchet step runs the same
+command main's gate runs, including the SDK pull. Source: `gh api
+.../actions/runs/<id>/jobs` for main's gate jobs in runs 44628934245,
+44641124245, 44655362640, 44860428228, 44868653642 and 44997524326, step
+"The ratchet against the parent commit". On `ubuntu-24.04` that step took
+673, 680, 677, 678, 691, 707, 926, 678, 660, 677, 686 and 796 s: median
+about 680 s, range 660 to 926 s. Checkout and setup added about 6 s. So
+one pull-request run costs roughly 11 to 16 runner minutes. It runs only
+when a push to the pull request touches the trigger paths, and superseded
+runs are cancelled. The repository is public, so standard runners carry no
+billed minutes, but they share the organization's concurrency. The pinned
+SDK here took 898 to 919 s, on a different machine.
+
+**What this is not.** It has not run on a hosted pull request. The draft
+pull request's first run gives the real binding (whether GitHub's
+`refs/pull/N/merge` parents equal the event's base and head) and the real
+runner seconds. Fork behaviour is reasoned, not observed. Coordination with
+#65: VR-01 measures the whole register's lifted, residue and unlifted counts
+against the committed parent register under `just vv`. CI-07 is the
+translator-scope count, generated from the sources of both commits, before
+merge. Neither replaces the other, and their files overlap only in appended
+rows and sections.
+
 ## The packaged compiler identity (PR #32)
 
 `crates/uorust/src/project.rs` read its compiler semantics with
