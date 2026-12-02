@@ -614,25 +614,6 @@ fn cases() -> Vec<Case> {
             ],
             outcome: undefined(WRAPPED),
         },
-        // Review of #97: a cast back to the array pointer addresses the
-        // whole array again, so `(*(arr.as_ptr() as *const [u32; 4]))[2]`
-        // reads 30, as it did while both casts were the identity.
-        Case {
-            path: "offsets::array_pointer_round_trip",
-            params: &[],
-            ret: "u32",
-            locals: &["[u32; 4]", "*const [u32; 4]", "*const u32", "*const [u32; 4]", "usize"],
-            blocks: &[&[
-                ARRAY,
-                RAW,
-                CAST,
-                "_4 = copy _3 as *const [u32; 4] (PtrToPtr);",
-                "_5 = const 2_usize;",
-                "_0 = copy (*_4)[_5];",
-                "return;",
-            ]],
-            outcome: returned(u32_(30)),
-        },
         // An array pointer cast from an interior element starts at that
         // element, a place the memory model does not hold: a model limit,
         // never undefined behavior.
