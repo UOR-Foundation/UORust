@@ -14,7 +14,7 @@ function inspectNotice(context, notices) {
   if(n.claim!=="producer"||n.run!==context.run||n.attempt!==context.attempt||!sha(n.head))return result("UNKNOWN","notice identity mismatch");
   const keys=Object.keys(n).sort().join("|");
   if(keys==="attempt|claim|crate|head|key|measured|outcome|run"){
-    if(n.crate!==context.crate||n.measured!==context.eventHead||typeof n.key!=="string"||!/^[0-9a-f]{64}$/.test(n.key)||!["DEFERRED_DEADLINE","DEFERRED_STALE_KEY","FAILED"].includes(n.outcome))return result("UNKNOWN","invalid landing claim");
+    if(n.crate!==context.crate||n.measured!==context.eventHead||typeof n.key!=="string"||!/^[0-9a-f]{16}-[0-9a-f]{16}$/.test(n.key)||!["DEFERRED_DEADLINE","DEFERRED_STALE_KEY","FAILED"].includes(n.outcome))return result("UNKNOWN","invalid landing claim");
   }else if(keys==="attempt|base|claim|head|outcome|remote|run|subject"){
     if(n.subject!==`Regenerate the ${context.crate} register`||!sha(n.base)||!(n.remote===""||sha(n.remote))||!["NO_CHANGE","LANDED","REFUSED","DEFERRED_MOVED","DEFERRED_CONFLICT","DEFERRED_RETRY_LIMIT"].includes(n.outcome))return result("UNKNOWN","invalid push claim");
     if(n.outcome==="LANDED"&&n.remote!==n.head)return result("UNKNOWN","inconsistent landed claim");
@@ -25,7 +25,7 @@ function inspectNotice(context, notices) {
   return result("COMPLETION_CLAIM","independent remote, census and follow-up verification required",n);
 }
 function selftest(){
- const a="a".repeat(40),b="b".repeat(40),k="c".repeat(64);
+ const a="a".repeat(40),b="b".repeat(40),k="c".repeat(16)+"-"+"d".repeat(16);
  const c={crate:"core",run:"123",attempt:"1",eventHead:a,conclusion:"success"};
  const p={outcome:"LANDED",subject:"Regenerate the core register",base:a,head:b,remote:b,run:"123",attempt:"1",claim:"producer"};
  const l={outcome:"DEFERRED_STALE_KEY",crate:"core",measured:a,head:b,key:k,run:"123",attempt:"1",claim:"producer"};
@@ -41,7 +41,7 @@ function selftest(){
  for(const conclusion of ["failure","timed_out"])check(conclusion,{...c,conclusion},q(p),"FAILED");
  for(const conclusion of ["cancelled","skipped","neutral","action_required","stale","startup_failure"])check(conclusion,{...c,conclusion},q(p),"UNKNOWN");
  for(const patch of [{run:"124"},{attempt:"2"},{head:"HEAD"},{base:"HEAD"},{remote:a},{subject:"Regenerate the std register"},{claim:"verified"},{extra:true},{outcome:"SUCCESS"},{outcome:"NO_CHANGE"}])check("bad push "+JSON.stringify(patch),c,q({...p,...patch}),"UNKNOWN");
- for(const patch of [{crate:"std"},{measured:b},{key:"bad"},{outcome:"LANDED"}])check("bad land "+JSON.stringify(patch),c,q({...l,...patch}),"UNKNOWN");
+ for(const patch of [{crate:"std"},{measured:b},{key:"bad"},{key:"c".repeat(64)},{key:"c".repeat(32)},{outcome:"LANDED"}])check("bad land "+JSON.stringify(patch),c,q({...l,...patch}),"UNKNOWN");
  for(const msgs of [[],[JSON.stringify(p),JSON.stringify(p)],[JSON.stringify(p),JSON.stringify(l)],["null"],["[]"],["{"],[" "+JSON.stringify(p)],[JSON.stringify(p).replace('"claim":"producer"','"claim":"verified","claim":"producer"')],["x".repeat(2049)]])check("bad message "+String(msgs).slice(0,60),c,msgs,"UNKNOWN");
  check("std",{...c,crate:"std"},q({...p,subject:"Regenerate the std register"}),"COMPLETION_CLAIM");
  check("bad event head",{...c,eventHead:"main"},q(p),"UNKNOWN");
