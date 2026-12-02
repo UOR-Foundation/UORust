@@ -2289,7 +2289,7 @@ fn an_integer_read_as_a_fieldless_enum_is_its_variant_ue_27() {
         "/// The code of a byte.\npub fn code(v: u8) -> Option<Code> {\n    match v {\n        \
                 5 | 9..=10 => Some(unsafe { core::mem::transmute::<u8, Code>(v) }),\n        \
                 _ => None,\n    }\n}\n";
-    let unread = |name: &str, head: &str, enum_repr: &str| {
+    let unread_with = |name: &str, head: &str, enum_repr: &str, code: &str| {
         let src = format!(
             "//! Codes.\n{head}\n/// A code whose source sets its values.\n{enum_repr}pub enum Code {{\n    \
              /// Five.\n    A = 5,\n    /// Nine.\n    B = 9,\n    /// Ten.\n    C,\n}}\n\n{code}"
@@ -2311,6 +2311,7 @@ fn an_integer_read_as_a_fieldless_enum_is_its_variant_ue_27() {
             "{name}: code lifts: {lifted:?}"
         );
     };
+    let unread = |name: &str, head: &str, enum_repr: &str| unread_with(name, head, enum_repr, code);
     let shadow = "/// Not core.\npub mod core {\n    /// Not mem.\n    pub mod mem {\n        \
                   /// Always the default.\n        \
                   pub unsafe fn transmute<A, B: Default>(_a: A) -> B {\n            B::default()\n        }\n    }\n}\n\
@@ -2339,6 +2340,18 @@ fn an_integer_read_as_a_fieldless_enum_is_its_variant_ue_27() {
     unread("ue27-no-repr", "", "");
     unread("ue27-other-width", "", "#[repr(u16)]\n");
     unread("ue27-c-repr", "", "#[repr(C, u8)]\n");
+    // A `use` inside the function's own block that makes `core` another
+    // module, which the crate's module scope does not show.
+    unread_with(
+        "ue27-block-core",
+        "/// Not core.\npub mod fake {\n    /// Not mem.\n    pub mod mem {\n        \
+         /// Always zero.\n        pub unsafe fn transmute<A, B>(_a: A) -> B {\n            \
+         unimplemented!()\n        }\n    }\n}\n",
+        "#[repr(u8)]\n",
+        "/// The code of a byte.\npub fn code(v: u8) -> Option<Code> {\n    use crate::fake as core;\n    \
+         match v {\n        5 | 9..=10 => Some(unsafe { core::mem::transmute::<u8, Code>(v) }),\n        \
+         _ => None,\n    }\n}\n",
+    );
 }
 
 #[test]
