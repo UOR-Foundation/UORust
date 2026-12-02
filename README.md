@@ -14,7 +14,7 @@
   <a href="https://github.com/UOR-Foundation/UORust/actions/workflows/bootstrap.yml"><img alt="Bootstrap acceptance" src="https://github.com/UOR-Foundation/UORust/actions/workflows/bootstrap.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/UOR-Foundation/UORust/actions/workflows/pages.yml"><img alt="Pages deployment" src="https://github.com/UOR-Foundation/UORust/actions/workflows/pages.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/UOR-Foundation/UORust/releases/latest"><img alt="Latest GitHub release" src="https://img.shields.io/github/v/release/UOR-Foundation/UORust?label=release"></a>
-  <a href="Cargo.toml"><img alt="Declared minimum Rust version 1.89" src="https://img.shields.io/badge/MSRV-1.89-3776ab"></a>
+  <a href="rust-toolchain.toml"><img alt="Pinned development Rust toolchain 1.97.1" src="https://img.shields.io/badge/Rust%20toolchain-1.97.1-3776ab"></a>
   <a href="LICENSE-MIT"><img alt="MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-667eea"></a>
 </p>
 
