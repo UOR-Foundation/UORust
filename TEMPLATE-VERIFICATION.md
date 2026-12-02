@@ -1301,6 +1301,47 @@ provider's latest run, so it refuses the same receipt.
   visible to the API), and the kernel makes every non-schedule event `FULL`.
   So until schedules resume, every hosted prediction is `FULL` by event.
 
+## A cited facet module written in parts (UE-30, #83)
+
+**Model (R3, R5).** Writing a module in parts is registered as `UE-30` (`model/ids.toml`, `features/suites/engine.feature`, `CONFORMANCE.md`). The refusal that remains, a module that cannot be parted, is the existing typed `ModuleTooLarge` (exit 8). `project::tests::a_module_of_separate_records_beyond_the_limit_is_written_in_parts_ue_30` and `a_record_alone_beyond_the_limit_is_the_typed_error_ue_30` carry the ID.
+
+`uorust project` on block/buzz at `712e890f` (35 crates) with #70's
+cfg-variant fix refused the whole run:
+`the module src/Interface.lex.tex is 5216774 bytes, beyond the
+max_file_bytes of 4194304`. `sized()` already wrote the Design module, which no
+file cites, in parts. It wrote Interface whole because `model/ids.toml` and
+the feature suites cite its records. Without #70, main `ebfb8d94` stops before
+this, at #37's `has more than one row`.
+
+`sized()` now parts any module of separate records, and reports each record a
+later part took (`Parted`). The register and the suites are written from that
+report, as is a refused collision in the frontier. `within_limit()` then
+refuses any file that still cites a moved record by its old ID
+(`Module::name`, not the tail of a longer module name), with `ModuleTooLarge`
+for the whole module. A module of exactly the limit stays whole. One byte over
+is parted. A record alone beyond the limit leaves its module whole for the
+existing typed error. Part names and boundaries follow declaration order, so
+the output does not depend on hash or filesystem order.
+
+On buzz (built on host with #70 merged), the run writes 111 files:
+`Interface` 4,164,088 bytes and `Interface2` 1,053,238 bytes;
+`Design` 4,100,130 and `Design2` 3,405,012. Total source is 14,678,990 bytes,
+against the 67,108,864 that `max_total_source_bytes` allows. A second run is
+byte-identical, and `uorust check` reports the projection current.
+`model/ids.toml` names 132 records in `Interface` and 315 in `Interface2`.
+The `lexlean verify` and `prismpm check` results for this projection are
+not established yet: see the PR.
+
+| Plant | Test that refused it | Diagnostic |
+| --- | --- | --- |
+| register rows not renamed | `a_parted_interface_is_cited_by_the_part_of_each_record`, `a_refused_collision_names_the_part_its_record_is_in` | `a projection: ModuleTooLarge { module: "src/Interface.lex.tex", bytes: 42681, limit: 14227 }` |
+| collision refusal not renamed | `a_refused_collision_names_the_part_its_record_is_in` | `ModuleTooLarge { module: "src/Interface.lex.tex", bytes: 5083, limit: 3318 }` |
+| stale-citation gate disabled | `a_stale_citation_of_a_moved_record_is_the_typed_error` | `left: Ok(())`, `right: Err(ModuleTooLarge { .. })` |
+| boundary dropped (`MyDesign::`, `X.Design::` counted) | `a_stale_citation_of_a_moved_record_is_the_typed_error` | `left: Err(ModuleTooLarge { .. })`, `right: Ok(())` |
+| a module at the limit parted (`>=`) | `a_module_at_the_limit_is_whole_and_one_byte_beyond_it_is_parted`, `a_module_of_separate_records_beyond_the_limit_is_written_in_parts_ue_30`, `a_parted_interface_is_cited_by_the_part_of_each_record` | assertion `left == right` failed |
+
+Each plant was restored, and `project::tests` passes 30 of 30.
+
 ## A literal NFC would change is residue, never rewritten (UE-31, #87)
 
 **The gap.** LexLean source must be Unicode NFC (LLL1003), and its canonical form writes every character raw. A Rust literal whose scalar sequence NFC would change, such as the CJK compatibility ideograph U+F900 in a char range, was written raw into the projection. The projection then failed `lexlean verify` and `prismpm check`.
