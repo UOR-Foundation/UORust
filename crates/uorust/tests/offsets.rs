@@ -315,6 +315,85 @@ fn cases() -> Vec<Case> {
                 "an offset past the end of an array inside its allocation, which the memory model does not place",
             ),
         },
+        // Review controls: array -> element -> original array type is an
+        // address-preserving round trip, not a pointer to a scalar.
+        Case {
+            path: "offsets::array_pointer_round_trip",
+            params: &[],
+            ret: "u32",
+            locals: &[
+                "[u32; 4]",
+                "*const [u32; 4]",
+                "*const u32",
+                "*const [u32; 4]",
+                "usize",
+            ],
+            blocks: &[&[
+                ARRAY,
+                RAW,
+                CAST,
+                "_4 = copy _3 as *const [u32; 4] (PtrToPtr);",
+                "_5 = const 2_usize;",
+                "_0 = copy (*_4)[_5];",
+                "return;",
+            ]],
+            outcome: returned(u32_(30)),
+        },
+        // A nonzero element count has zero byte displacement for ().
+        // The operation itself is defined even beyond the element count.
+        Case {
+            path: "offsets::zero_sized_offset",
+            params: &[],
+            ret: "u32",
+            locals: &["[(); 1]", "usize", "*const ()", "*const ()"],
+            blocks: &[
+                &[
+                    "_1 = [const (); 1];",
+                    "_2 = const 0_usize;",
+                    "_3 = &raw const _1[_2];",
+                    "_4 = intrinsics::offset::<*const (), usize>(copy _3, const 2_usize) -> [return: bb1, unwind unreachable];",
+                ],
+                &["_0 = const 7_u32;", "return;"],
+            ],
+            outcome: returned(u32_(7)),
+        },
+        // The pointer derives from the whole allocation. After selecting
+        // the second row, moving back one scalar reaches the first row.
+        // Like nested_across_rows, the bounded model may refuse this defined
+        // case, but must not classify it as Rust UB.
+        Case {
+            path: "offsets::nested_backward_across_rows",
+            params: &[],
+            ret: "u32",
+            locals: &[
+                "[[u32; 2]; 2]",
+                "[u32; 2]",
+                "[u32; 2]",
+                "*const [[u32; 2]; 2]",
+                "*const [u32; 2]",
+                "*const [u32; 2]",
+                "*const u32",
+                "*const u32",
+            ],
+            blocks: &[
+                &[
+                    "_2 = [const 1_u32, const 2_u32];",
+                    "_3 = [const 3_u32, const 4_u32];",
+                    "_1 = [move _2, move _3];",
+                    "_4 = &raw const _1;",
+                    "_5 = copy _4 as *const [u32; 2] (PtrToPtr);",
+                    "_6 = intrinsics::offset::<*const [u32; 2], usize>(copy _5, const 1_usize) -> [return: bb1, unwind unreachable];",
+                ],
+                &[
+                    "_7 = copy _6 as *const u32 (PtrToPtr);",
+                    "_8 = intrinsics::offset::<*const u32, isize>(copy _7, const -1_isize) -> [return: bb2, unwind unreachable];",
+                ],
+                &["_0 = copy (*_8);", "return;"],
+            ],
+            outcome: undefined(
+                "an offset before the start of an array inside its allocation, which the memory model does not place",
+            ),
+        },
         // A write through `arr.as_mut_ptr().add(2)`: [10, 20, 99, 40].
         Case {
             path: "offsets::mutable",
