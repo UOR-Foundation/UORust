@@ -55,7 +55,8 @@ const WRAPPED: &str =
 const SUBRANGE: &str = "intrinsic aggregate_raw_ptr: a subrange the memory model does not place";
 /// An array pointer cast from an element other than element 0: a model
 /// limit (review of #97).
-const INTERIOR: &str = "an array pointer cast from an interior element, which the memory model does not place";
+const INTERIOR: &str =
+    "an array pointer cast from an interior element, which the memory model does not place";
 /// The unit value a zero-sized read returns.
 const UNIT: &str = "(ctor Mir::Value.unit)";
 

@@ -427,44 +427,6 @@ pub(crate) fn generic_parts(ty: &str) -> (&str, Vec<String>) {
 
 /// The pointee of a pointer or reference type, with its lifetime dropped:
 /// `&'a mut T` is `T`.
-/// How many array or slice levels `outer` nests before its element is
-/// `inner` (`[[T; 2]; 3]` over `T` is 2), or 0 when `inner` is not its
-/// element at any level. The types are the ones a body prints.
-fn array_levels(outer: &str, inner: &str) -> usize {
-    let inner = inner.trim();
-    let mut element = outer;
-    let mut levels = 0usize;
-    loop {
-        let p = element.trim();
-        if levels > 0 && p == inner {
-            return levels;
-        }
-        let Some(rest) = p.strip_prefix('[') else {
-            return 0;
-        };
-        let Some(rest) = rest.strip_suffix(']') else {
-            return 0;
-        };
-        // An array's element is before its last `;` at the top level; a
-        // slice's is the whole.
-        let mut nest = 0i64;
-        let mut split = None;
-        for (i, c) in rest.char_indices() {
-            match c {
-                '[' | '(' | '<' => nest += 1,
-                ']' | ')' | '>' => nest -= 1,
-                ';' if nest == 0 => split = Some(i),
-                _ => {}
-            }
-        }
-        element = match split {
-            Some(i) => &rest[..i],
-            None => rest,
-        };
-        levels += 1;
-    }
-}
-
 pub(crate) fn pointee(ty: &str) -> Option<&str> {
     // The source's types as `quote` prints them space a raw pointer's star.
     let rest = ty
@@ -3062,17 +3024,50 @@ impl Cx<'_> {
                 // And a pointer to an element cast back to a pointer to its
                 // array or slice addresses that whole array again (review
                 // of #97), so a read through it indexes the array.
-                let mut depth = 0usize;
-                let mut back = 0usize;
+                // levels[0]: the arrays `from` nests over `to`; levels[1]:
+                // those `to` nests over `from`.
+                let mut levels = [0usize; 2];
                 if *k == spec::MirCastKind::PtrToPtr {
                     let from = self.operand_ty(o).unwrap_or_default();
                     if let (Some(from), Some(to)) = (pointee(from.trim()), pointee(ty.trim())) {
-                        depth = array_levels(from, to);
-                        if depth == 0 {
-                            back = array_levels(to, from);
+                        for (slot, (outer, inner)) in [(from, to), (to, from)].into_iter().enumerate() {
+                            let inner = inner.trim();
+                            let mut element = outer;
+                            let mut nested = 0usize;
+                            loop {
+                                let p = element.trim();
+                                if nested > 0 && p == inner {
+                                    levels[slot] = nested;
+                                    break;
+                                }
+                                let Some(rest) = p.strip_prefix('[') else {
+                                    break;
+                                };
+                                let Some(rest) = rest.strip_suffix(']') else {
+                                    break;
+                                };
+                                // An array's element is before its last `;`
+                                // at the top level; a slice's is the whole.
+                                let mut nest = 0i64;
+                                let mut split = None;
+                                for (i, c) in rest.char_indices() {
+                                    match c {
+                                        '[' | '(' | '<' => nest += 1,
+                                        ']' | ')' | '>' => nest -= 1,
+                                        ';' if nest == 0 => split = Some(i),
+                                        _ => {}
+                                    }
+                                }
+                                element = match split {
+                                    Some(i) => &rest[..i],
+                                    None => rest,
+                                };
+                                nested += 1;
+                            }
                         }
                     }
                 }
+                let (depth, back) = (levels[0], levels[1]);
                 if depth > 0 {
                     (
                         R::Cast,
