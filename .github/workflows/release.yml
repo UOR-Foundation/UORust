@@ -205,8 +205,9 @@ jobs:
           windows_note=$(python3 -I scripts/release/platforms.py dist "$TAG" --windows-note)
           notes="Install: curl -fsSL https://github.com/$REPOSITORY/raw/$TAG/install.sh | UORUST_VERSION=$TAG sh
           $windows_note
-          Other installation routes: cargo binstall uorust, brew install afflom/uorust/uorust, nix run github:$REPOSITORY/$TAG,
+          Other installation routes: brew install afflom/uorust/uorust, nix run github:$REPOSITORY/$TAG,
           or from source: cargo install --locked --git https://github.com/$REPOSITORY --tag $TAG uorust
+          Registry installation by package name is not an established distribution channel. Use the tagged source or verified release assets.
 
           Or download the archive for your platform, check it with SHA256SUMS, and verify its provenance:
           gh attestation verify uorust-<target>.tar.gz --repo $REPOSITORY"
