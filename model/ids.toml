@@ -245,6 +245,12 @@ suite = "engine"
 statement = "A projection writes a facet module beyond the SDK's max_file_bytes as ordered parts, each a module of whole separate records within the limit, cited by the part that holds each record, with the same records, identities and refusals as the module whole; a module that cannot be parted, such as a single record beyond the limit, is refused with the typed ModuleTooLarge naming the module and its size"
 
 [[id]]
+id = "UE-31"
+level = "build"
+suite = "engine"
+statement = "A string or character literal whose scalar sequence Unicode NFC would change has no LexLean spelling (LexLean source is NFC, LLL1003, and its canonical form writes characters raw), so its function is residue with the stated reason that it is not NFC, and no scalar is normalized or escaped; an NFC literal of any plane still lifts character for character"
+
+[[id]]
 id = "CI-06"
 level = "build"
 suite = "ci"
