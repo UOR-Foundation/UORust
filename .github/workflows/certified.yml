@@ -11,15 +11,38 @@
 #
 # On a branch, generate.yml dispatches this with land_branch only when it was
 # itself dispatched there with `export` and the branch's translator has more
-# uncertified functions than main's (no push to a pull request starts it):
+# uncertified functions than main's (no push to a pull request starts the export):
 # the export runs on the branch's head, the land takes it onto the branch
 # merged onto main (scripts/ci/merge-main.sh) and pushes that merge to the
 # branch (scripts/ci/push-branch.sh), never to main, then dispatches
 # generate.yml on the branch, which regenerates and gates it.
+#
+# A pull request into main (CI-07) runs one job only, `pr-ratchet`: the
+# ratchet before merge, of GitHub's prospective merge commit against the
+# event's base (scripts/ci/pr_ratchet.py binds the three commits and the
+# toolchain boundary; `just ratchet <base> strict` fails closed without the
+# base's register or manifest). Its token can only read contents, checkout
+# fetches with it and does not keep it, and no step reads a secret or writes
+# an artifact, so a fork's pull request, whose token is read-only and which
+# gets no secret, runs it exactly as a branch's does. Every other job refuses the pull_request event in its own
+# condition, so no export, diagnosis, land or gate runs for one.
 name: certified
 
 on:
   push:
+    branches: [main]
+    paths:
+      - 'crates/uorust/**'
+      - 'crates/certified/**'
+      - 'frontier.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'prismpm.lock'
+      - 'Justfile'
+      - '.github/workflows/certified.yml'
+  # The same paths as the push: a pull request that could move the ratchet on
+  # main is measured before it merges.
+  pull_request:
     branches: [main]
     paths:
       - 'crates/uorust/**'
@@ -46,10 +69,13 @@ permissions:
 # the newest waiting run; it runs next, on the newest main (as generate.yml).
 # Each branch is its own queue, so a branch's export (which lands nothing
 # unless it was dispatched with land_branch) is never replaced by main's
-# newer runs, nor holds them back.
+# newer runs, nor holds them back. A pull request's ref is its own
+# (refs/pull/N/merge), so its runs never join main's queue; a newer push to
+# it supersedes the run in progress, whose merge is no longer the one that
+# would land.
 concurrency:
   group: certified-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The plan: the shards that build every root the last export did not
@@ -58,6 +84,7 @@ jobs:
   # compiler itself refused, whose whole diagnostics the diagnose job keeps.
   plan:
     name: plan the export's shards
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -96,6 +123,7 @@ jobs:
   export:
     name: export shard ${{ matrix.shard }}
     needs: plan
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -141,7 +169,7 @@ jobs:
   diagnose:
     name: diagnose ${{ matrix.root }}
     needs: plan
-    if: needs.plan.outputs.diagnose != '[]'
+    if: github.event_name != 'pull_request' && needs.plan.outputs.diagnose != '[]'
     strategy:
       fail-fast: false
       matrix:
@@ -184,7 +212,7 @@ jobs:
     # a local `just certified-sync` of that branch and pushes nothing, unless
     # it was dispatched with land_branch: then it lands on that branch only
     # (never a tag, never main).
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (github.ref == 'refs/heads/main' || (inputs.land_branch && startsWith(github.ref, 'refs/heads/'))) }}
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.plan.result == 'success' && (github.ref == 'refs/heads/main' || (inputs.land_branch && startsWith(github.ref, 'refs/heads/'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -256,7 +284,7 @@ jobs:
     # A shard that failed fails only its roots: the gate runs on what landed.
     # main's only: a branch's land is gated by the bootstrap run generate.yml
     # dispatches on it, and its packages here when they land on main.
-    if: ${{ !cancelled() && needs.land.result == 'success' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.land.result == 'success' && github.ref == 'refs/heads/main' }}
     strategy:
       fail-fast: false
       matrix:
@@ -293,7 +321,7 @@ jobs:
   agree:
     name: every run on every architecture states the same κ
     needs: gate
-    if: ${{ !cancelled() && needs.gate.result == 'success' }}
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.gate.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -325,3 +353,45 @@ jobs:
             cat "${files[0]}"
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
+
+  # CI-07: the ratchet before merge. The checkout is GitHub's prospective
+  # merge commit (refs/pull/N/merge, github.sha); the binding refuses it
+  # unless its parents are the event's base and head and the base selects
+  # the same SDK image and toolchain, and the ratchet measures that tree
+  # against the event's base, never HEAD~1 or main. Read-only: contents: read
+  # alone, no step given GH_TOKEN or a secret, checkout's credential not
+  # persisted. One amd64 run: the count is the same on either architecture,
+  # which main's gate runs on both.
+  pr-ratchet:
+    name: ratchet of the merge against the pull request's base
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the prospective merge commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind the base, the head and the merge
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MERGE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          {
+            echo '## Translator ratchet before merge: bound revisions'
+            echo
+            echo '```json'
+            python3 -I scripts/ci/pr_ratchet.py bind --base "$BASE_SHA" --head "$HEAD_SHA" --merge "$MERGE_SHA"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: The ratchet of the merge against the bound base
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: scripts/ci/sdk.sh "just ratchet $BASE_SHA strict"
