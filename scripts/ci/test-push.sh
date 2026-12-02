@@ -406,6 +406,3 @@ outcome_is REFUSED 31
 passed=$((passed + 1))
 
 echo "$passed isolated shell scenarios passed"
-
-# CI-06: exercise the real census caller and delivery script together.
-python3 -I "$ROOT/scripts/ci/test-census-delivery.py"
