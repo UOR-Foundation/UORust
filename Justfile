@@ -245,9 +245,21 @@ certified-sync:
 # neither hide a growth nor fake one; each root is certified by the manifest of
 # its own commit. Refused, naming each new uncertified function and its cause,
 # when more translator functions are uncertified than at the base. No bypass.
-ratchet base="HEAD~1":
+#
+# `strict` (certified.yml's pull-request job, `just ratchet <base sha>
+# strict`) names the base by its full commit id and refuses, before anything
+# is built, a base without a readable register or manifest
+# (scripts/ci/pr_ratchet.py `evidence`): a pull request's base is the one
+# its merge is measured against, so comparing the head with itself instead
+# would pass every growth. Without it, a base before the register existed is
+# compared as the head's own, as main's gate always has.
+ratchet base="HEAD~1" strict="":
     #!/usr/bin/env bash
     set -euo pipefail
+    strict="{{strict}}"
+    if [[ -n $strict ]]; then
+      python3 -I scripts/ci/pr_ratchet.py evidence "{{base}}"
+    fi
     rm -rf target/ratchet && mkdir -p target/ratchet
     git worktree remove --force target/ratchet-base 2>/dev/null || true
     git worktree add --detach target/ratchet-base {{base}}
@@ -259,6 +271,9 @@ ratchet base="HEAD~1":
       (cd target/ratchet-base && CARGO_TARGET_DIR=../../target cargo run -q --locked -p uorust -- mir . --out ../ratchet/base-mir)
       cp target/ratchet-base/frontier.toml target/ratchet/base.toml
       (cd target/ratchet-base && CARGO_TARGET_DIR=../../target cargo run -q --locked -p uorust -- project . --out ../ratchet/base --name uorust --last-modified 2026-11-11T00:00:00Z --register ../ratchet/base.toml --mir ../ratchet/base-mir --verdicts lift-verdicts.toml)
+    elif [[ -n $strict ]]; then
+      printf '%s\n' "ratchet: the base {{base}} has no frontier.toml; a strict ratchet never compares the head with itself" >&2
+      exit 1
     else
       cp target/ratchet/head.toml target/ratchet/base.toml
     fi

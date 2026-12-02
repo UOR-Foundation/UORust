@@ -9,8 +9,12 @@
 //! and `identity/test.mjs` drive Chromium through Playwright, which the SDK
 //! image does not carry; they stay in `try-page.yml`.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Command;
+
+use uorust::certify::{ratchet, Manifest};
+use uorust::register::{kappa, Register, Row, Status};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -189,8 +193,9 @@ impl Kind {
 /// `test_pr_stage.py`'s nested check, and `test_pages_identity.py` through
 /// its own `complete_result`, which PG-01 runs, as `test_obligation_plan.py`
 /// does under CI-02 and `test_admit_crates.py` and `test_regeneration_shadow.py`
-/// do under CI-03 and CI-05.
-const ELSEWHERE: [(&str, &str); 6] = [
+/// do under CI-03 and CI-05, and `test_pr_ratchet.py` under CI-07.
+const ELSEWHERE: [(&str, &str); 7] = [
+    ("scripts/ci/test_pr_ratchet.py", "run by CI-07 (ci_ci_07)"),
     (
         "scripts/ci/test_regeneration_shadow.py",
         "run by CI-05 (ci_ci_05)",
@@ -490,4 +495,68 @@ fn ci_ci_05() {
     if let Err(why) = verdict(Kind::Python, output.status.success(), &out, &err) {
         panic!("{suite}: {why}\nstdout:\n{out}\nstderr:\n{err}");
     }
+}
+
+/// `CI-07`: certified.yml's pull-request ratchet (scripts/ci/pr_ratchet.py,
+/// the Justfile's strict `ratchet` and the workflow's guards), judged by
+/// `verdict`.
+#[test]
+fn ci_ci_07() {
+    let suite = "scripts/ci/test_pr_ratchet.py";
+    let output = Command::new("python3")
+        .args(["-I", suite])
+        .current_dir(root())
+        .output()
+        .expect("CI-07 fixture suite is executable");
+    let (out, err) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    if let Err(why) = verdict(Kind::Python, output.status.success(), &out, &err) {
+        panic!("{suite}: {why}\nstdout:\n{out}\nstderr:\n{err}");
+    }
+}
+
+/// A register of residue rows, one per translator function named.
+fn translator(functions: &[&str]) -> Register {
+    let rows: BTreeMap<String, Row> = functions
+        .iter()
+        .map(|name| {
+            let function = format!("uorust::mir::{name}");
+            (
+                kappa(&function, "fn planted() {}"),
+                Row {
+                    function,
+                    status: Status::Residue("mir".into(), "planted".into()),
+                    divergence: None,
+                },
+            )
+        })
+        .collect();
+    Register { rows }
+}
+
+/// Why CI-07 measures GitHub's merge against the event's base: main dropped
+/// `u` after the pull request forked, and the pull request swapped `u` for
+/// `p`. Each side passes against its own parent, the fork point, yet the
+/// merge holds one more uncertified translator function than the base it
+/// lands on, and only that comparison refuses it.
+#[test]
+fn a_merge_is_measured_against_its_base_not_its_fork_point() {
+    let none = Manifest::default();
+    let fork = translator(&["a", "u"]);
+    let base = translator(&["a"]);
+    let head = translator(&["a", "p"]);
+    let merge = translator(&["a", "p"]);
+    assert_eq!(ratchet(&base, &none, &fork, &none).ok(), Some(1));
+    assert_eq!(ratchet(&head, &none, &fork, &none).ok(), Some(2));
+    assert_eq!(ratchet(&merge, &none, &fork, &none).ok(), Some(2));
+    let refusal = ratchet(&merge, &none, &base, &none)
+        .expect_err("the merge grows the translator past its base")
+        .to_string();
+    assert!(
+        refusal.contains("uorust::mir::p: residue (mir): planted"),
+        "{refusal}"
+    );
+    assert_eq!(ratchet(&base, &none, &base, &none).ok(), Some(1));
 }
