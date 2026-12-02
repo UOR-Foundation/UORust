@@ -3024,7 +3024,9 @@ impl Cx<'_> {
                 let mut depth = 0usize;
                 if *k == spec::MirCastKind::PtrToPtr {
                     let from = self.operand_ty(o).unwrap_or_default();
-                    if let (Some(mut element), Some(to)) = (pointee(from.trim()), pointee(ty.trim())) {
+                    if let (Some(mut element), Some(to)) =
+                        (pointee(from.trim()), pointee(ty.trim()))
+                    {
                         let mut levels = 0usize;
                         loop {
                             let p = element.trim();

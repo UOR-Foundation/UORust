@@ -38,12 +38,19 @@ const CAST: &str = "_3 = copy _2 as *const u32 (PtrToPtr);";
 /// The locals of a control that offsets the cast pointer once and reads.
 const ONCE: &[&str] = &["[u32; 4]", "*const [u32; 4]", "*const u32", "*const u32"];
 /// The locals of a control that offsets it twice and reads.
-const TWICE: &[&str] = &["[u32; 4]", "*const [u32; 4]", "*const u32", "*const u32", "*const u32"];
+const TWICE: &[&str] = &[
+    "[u32; 4]",
+    "*const [u32; 4]",
+    "*const u32",
+    "*const u32",
+    "*const u32",
+];
 /// What an `offset` outside its allocation is: Rust's contract for it.
 const OUTSIDE: &str = "a pointer offset outside its allocation";
 /// What an `arith_offset` outside its allocation is: a pointer the memory
 /// model does not place, never undefined behavior.
-const WRAPPED: &str = "a wrapping offset outside its allocation, which the memory model does not place";
+const WRAPPED: &str =
+    "a wrapping offset outside its allocation, which the memory model does not place";
 /// The E2a gap a subrange of a slice reaches (`UE-33`).
 const SUBRANGE: &str = "intrinsic aggregate_raw_ptr: a subrange the memory model does not place";
 
