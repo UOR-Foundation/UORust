@@ -719,6 +719,46 @@ fn cases() -> Vec<Case> {
             ]],
             outcome: undefined(SUBARRAY_VIEW),
         },
+        // Review of #97 (Codex, 3c932abf): an offset's step is the pointer
+        // type's pointee, not the value in memory, which a cast does not
+        // change. `(&raw const a[0]) as *const ()` over `[7_u32]` has a
+        // zero-sized pointee, so `p.add(2)` is defined.
+        Case {
+            path: "offsets::cast_to_a_zero_sized_pointee",
+            params: &[],
+            ret: "u32",
+            locals: &["[u32; 1]", "usize", "*const u32", "*const ()", "*const ()"],
+            blocks: &[
+                &[
+                    "_1 = [const 7_u32];",
+                    "_2 = const 0_usize;",
+                    "_3 = &raw const _1[_2];",
+                    "_4 = copy _3 as *const () (PtrToPtr);",
+                    "_5 = intrinsics::offset::<*const (), usize>(copy _4, const 2_usize) -> [return: bb1, unwind unreachable];",
+                ],
+                &["_0 = const 7_u32;", "return;"],
+            ],
+            outcome: returned(u32_(7)),
+        },
+        // And the converse: an element of `[(); 1]` cast to `*const u32`
+        // steps four bytes, so `offset(-1)` leaves the allocation.
+        Case {
+            path: "offsets::cast_from_a_zero_sized_pointee",
+            params: &[],
+            ret: "u32",
+            locals: &["[(); 1]", "usize", "*const ()", "*const u32", "*const u32"],
+            blocks: &[
+                &[
+                    "_1 = [const ()];",
+                    "_2 = const 0_usize;",
+                    "_3 = &raw const _1[_2];",
+                    "_4 = copy _3 as *const u32 (PtrToPtr);",
+                    "_5 = intrinsics::offset::<*const u32, isize>(copy _4, const -1_isize) -> [return: bb1, unwind unreachable];",
+                ],
+                &["_0 = const 7_u32;", "return;"],
+            ],
+            outcome: ub(OUTSIDE),
+        },
         // And backward from element 0: `p.offset(-1)` keeps the address.
         Case {
             path: "offsets::zero_sized_backward",
