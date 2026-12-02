@@ -53,6 +53,11 @@ const WRAPPED: &str =
     "a wrapping offset outside its allocation, which the memory model does not place";
 /// The E2a gap a subrange of a slice reaches (`UE-33`).
 const SUBRANGE: &str = "intrinsic aggregate_raw_ptr: a subrange the memory model does not place";
+/// An array pointer cast from an element other than element 0: a model
+/// limit (review of #97).
+const INTERIOR: &str = "an array pointer cast from an interior element, which the memory model does not place";
+/// The unit value a zero-sized read returns.
+const UNIT: &str = "(ctor Mir::Value.unit)";
 
 /// One synthetic body: its path in `core`, its parameters, its return
 /// type, its other locals from `_{params + 1}`, its blocks, and, for a
@@ -528,6 +533,81 @@ fn cases() -> Vec<Case> {
                 &["_0 = const 7_u32;", "return;"],
             ],
             outcome: undefined(WRAPPED),
+        },
+        // Review of #97: a cast back to the array pointer addresses the
+        // whole array again, so `(*(arr.as_ptr() as *const [u32; 4]))[2]`
+        // reads 30, as it did while both casts were the identity.
+        Case {
+            path: "offsets::array_pointer_round_trip",
+            params: &[],
+            ret: "u32",
+            locals: &["[u32; 4]", "*const [u32; 4]", "*const u32", "*const [u32; 4]", "usize"],
+            blocks: &[&[
+                ARRAY,
+                RAW,
+                CAST,
+                "_4 = copy _3 as *const [u32; 4] (PtrToPtr);",
+                "_5 = const 2_usize;",
+                "_0 = copy (*_4)[_5];",
+                "return;",
+            ]],
+            outcome: returned(u32_(30)),
+        },
+        // An array pointer cast from an interior element starts at that
+        // element, a place the memory model does not hold: a model limit,
+        // never undefined behavior.
+        Case {
+            path: "offsets::array_pointer_from_an_interior_element",
+            params: &[],
+            ret: "u32",
+            locals: &["[u32; 4]", "*const [u32; 4]", "*const u32", "*const u32", "*const [u32; 4]"],
+            blocks: &[
+                &[
+                    ARRAY,
+                    RAW,
+                    CAST,
+                    "_4 = intrinsics::offset::<*const u32, usize>(copy _3, const 1_usize) -> [return: bb1, unwind unreachable];",
+                ],
+                &["_5 = copy _4 as *const [u32; 4] (PtrToPtr);", "_0 = const 7_u32;", "return;"],
+            ],
+            outcome: undefined(INTERIOR),
+        },
+        // Review of #97: an offset of a zero-sized element does not move
+        // the pointer and is not bounded by the element count, so
+        // `(&z[0] as *const ()).add(2)` on `z = [(); 1]` is defined and
+        // reads `()`.
+        Case {
+            path: "offsets::zero_sized_forward",
+            params: &[],
+            ret: "()",
+            locals: &["[(); 1]", "usize", "*const ()", "*const ()"],
+            blocks: &[
+                &[
+                    "_1 = [const ()];",
+                    "_2 = const 0_usize;",
+                    "_3 = &raw const _1[_2];",
+                    "_4 = intrinsics::offset::<*const (), usize>(copy _3, const 2_usize) -> [return: bb1, unwind unreachable];",
+                ],
+                &["_0 = copy (*_4);", "return;"],
+            ],
+            outcome: returned(UNIT.to_string()),
+        },
+        // And backward from element 0: `p.offset(-1)` keeps the address.
+        Case {
+            path: "offsets::zero_sized_backward",
+            params: &[],
+            ret: "()",
+            locals: &["[(); 1]", "usize", "*const ()", "*const ()"],
+            blocks: &[
+                &[
+                    "_1 = [const ()];",
+                    "_2 = const 0_usize;",
+                    "_3 = &raw const _1[_2];",
+                    "_4 = intrinsics::offset::<*const (), isize>(copy _3, const -1_isize) -> [return: bb1, unwind unreachable];",
+                ],
+                &["_0 = copy (*_4);", "return;"],
+            ],
+            outcome: returned(UNIT.to_string()),
         },
     ]
 }
