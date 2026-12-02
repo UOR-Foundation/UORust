@@ -22,6 +22,8 @@ sed -i "s/ty(b.strip_prefix(\"mut \").unwrap_or(b), self.cx.types)?;/ty(b, self.
 cargo test -q --locked -p uorust --lib -- "$T3" > $O/plant-t3.log 2>&1; st plant-t3-negative-control $?   # expect rc=0
 cargo test -q --locked -p uorust --lib -- "$T1" > $O/plant.log 2>&1; st plant $?   # expect rc=101
 grep -a "the instance's name read as a type: mut u8\|test result" $O/plant.log
+cargo test -q --locked -p uorust -- "$T5" > $O/plant-t5.log 2>&1; st plant-t5 $?   # expect rc=101: the forwarder does not translate (mut u8)
+grep -a "does not translate\|mut u8\|test result" $O/plant-t5.log
 cargo build -q --locked -p uorust; cp target/debug/uorust $O/uorust-before; st build-before $?
 git checkout -- crates/uorust/src/mir/lower.rs; st plant-reverted $?
 cargo build -q --locked -p uorust; cp target/debug/uorust $O/uorust-after; st build-after $?
