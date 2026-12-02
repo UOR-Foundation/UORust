@@ -127,6 +127,12 @@ Feature: engine
     When the suite exercises UE-30
     Then the module is written as parts within the limit with every record once and cited by its own part, and a single record beyond the limit is refused with ModuleTooLarge naming the module and its size
 
+  @UE-31 @build
+  Scenario: A string or character literal whose scalar sequence Unicode NFC would change has no LexLean spelling (LexLean source is NFC, LLL1003, and its canonical form writes characters raw), so its function is residue with the stated reason that it is not NFC, and no scalar is normalized or escaped; an NFC literal of any plane still lifts character for character
+    Given functions with a literal NFC would change, as a character, a string and a match-range bound, and functions with NFC literals of several planes
+    When the suite exercises UE-31
+    Then each literal NFC would change is residue stating it is not NFC, no scalar is altered, and every NFC literal lifts character for character
+
   @UE-37 @build
   Scenario: Offsets of an array's element pointer count its elements
     Given synthetic core MIR that casts array and slice pointers to element pointers and offsets them, with wrappers stating the native outcomes
