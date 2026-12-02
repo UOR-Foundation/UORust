@@ -3030,7 +3030,9 @@ impl Cx<'_> {
                 if *k == spec::MirCastKind::PtrToPtr {
                     let from = self.operand_ty(o).unwrap_or_default();
                     if let (Some(from), Some(to)) = (pointee(from.trim()), pointee(ty.trim())) {
-                        for (slot, (outer, inner)) in [(from, to), (to, from)].into_iter().enumerate() {
+                        for (slot, (outer, inner)) in
+                            [(from, to), (to, from)].into_iter().enumerate()
+                        {
                             let inner = inner.trim();
                             let mut element = outer;
                             let mut nested = 0usize;
