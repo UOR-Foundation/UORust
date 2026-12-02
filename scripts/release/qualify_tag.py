@@ -61,6 +61,32 @@ def get_api(endpoint, token):
         raise Refused("receipt API response is not an object")
     return obj
 
+def require_main_ancestry(repo, sha, token):
+    """Bind a release to a snapshot of the repository's main branch.
+
+    A green tag bootstrap is not evidence that its source reached main.
+    Read the branch (not a tag named main), then compare immutable commits.
+    Missing or inconsistent provider evidence refuses publication.
+    """
+    root = "repos/" + repo
+    ref = get_api(root + "/git/ref/heads/main", token)
+    obj = ref.get("object") if isinstance(ref, dict) else None
+    main = obj.get("sha") if isinstance(obj, dict) else None
+    if (not isinstance(ref, dict) or ref.get("ref") != "refs/heads/main" or
+        not isinstance(obj, dict) or obj.get("type") != "commit" or
+        not isinstance(main, str) or not SHA.fullmatch(main)):
+        raise Refused("missing or invalid main branch identity")
+    if main == sha:
+        return
+    comparison = get_api(root + "/compare/" + sha + "..." + main + "?per_page=1", token)
+    base = comparison.get("base_commit") if isinstance(comparison, dict) else None
+    merge_base = comparison.get("merge_base_commit") if isinstance(comparison, dict) else None
+    if (not isinstance(comparison, dict) or comparison.get("status") != "ahead" or
+        type(comparison.get("behind_by")) is not int or comparison["behind_by"] != 0 or
+        not isinstance(base, dict) or base.get("sha") != sha or
+        not isinstance(merge_base, dict) or merge_base.get("sha") != sha):
+        raise Refused("tagged commit is not established as an ancestor of main")
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", required=True)
@@ -77,6 +103,7 @@ def main():
     token = os.environ.get("GH_TOKEN")
     if not token:
         raise Refused("missing actions:read credential")
+    require_main_ancestry(args.repo, head, token)
     root = "repos/" + args.repo
     runs = get_api(root + "/actions/workflows/bootstrap.yml/runs?head_sha=" + head + "&per_page=100", token)
     receipt = select_receipt(runs, lambda run: get_api(root + "/actions/runs/" + str(run) +
