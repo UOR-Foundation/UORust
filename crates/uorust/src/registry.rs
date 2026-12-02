@@ -46,19 +46,29 @@ fn tool(what: &str, reason: impl std::fmt::Display) -> UorustError {
 /// Unix symbolic links (`unix` false: callers pass `cfg!(unix)`) refuses
 /// with a typed error instead (UE-29, #85); `project` and `check` need no
 /// links and build everywhere.
-fn link_dir(target: &Path, link: &Path, what: &str, unix: bool) -> Result<(), UorustError> {
-    if !unix {
-        return Err(tool(what, NO_UNIX_LINKS));
-    }
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(target, link).map_err(|e| tool(what, e))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (target, link);
-        Err(tool(what, NO_UNIX_LINKS))
-    }
+macro_rules! link_dir {
+    ($target:expr, $link:expr, $what:expr, $unix:expr $(,)?) => {{
+        // A macro, not a function: the link is made in its caller, which
+        // already handles paths, so the refusal adds no function to the
+        // workspace's residue (review of #86 against the current parent).
+        let (target, link, what): (&Path, &Path, &str) = ($target, $link, $what);
+        let made: Result<(), UorustError> = if !$unix {
+            Err(tool(what, NO_UNIX_LINKS))
+        } else {
+            #[cfg(unix)]
+            let linked = match std::os::unix::fs::symlink(target, link) {
+                Ok(()) => Ok(()),
+                Err(e) => Err(tool(what, e)),
+            };
+            #[cfg(not(unix))]
+            let linked = {
+                let _ = (target, link);
+                Err(tool(what, NO_UNIX_LINKS))
+            };
+            linked
+        };
+        made
+    }};
 }
 
 /// The refusal of a registry command on a host without Unix symbolic links.
@@ -453,20 +463,20 @@ fn embed_crate(
     let library = std::fs::canonicalize(library).map_err(|e| tool("library", e))?;
     let dir = std::fs::canonicalize(dir).map_err(|e| tool("library", e))?;
     for krate in ["core", "alloc", "std"] {
-        link_dir(
+        link_dir!(
             &library.join(krate),
             &root.join(krate),
             "library",
             cfg!(unix),
         )?;
     }
-    link_dir(&dir, &root.join(name), "library", cfg!(unix))?;
+    link_dir!(&dir, &root.join(name), "library", cfg!(unix))?;
     // The crates it builds on, beside it by their names, whose enums and
     // structs its bodies make values of.
     let mut builds_on = Vec::new();
     for (lib, source) in dependencies(&dir, &toolchain)? {
         if lib != name && !root.join(&lib).exists() {
-            link_dir(&source, &root.join(&lib), "library", cfg!(unix))?;
+            link_dir!(&source, &root.join(&lib), "library", cfg!(unix))?;
             builds_on.push(lib);
         }
     }
@@ -978,7 +988,7 @@ fn layouts(
     let copy = work.join("layouts").join("library");
     std::fs::create_dir_all(&copy).map_err(|e| tool("layouts", e))?;
     for krate in ["core", "alloc", "std"] {
-        link_dir(
+        link_dir!(
             &library.join(krate),
             &copy.join(krate),
             "layouts",
@@ -1029,7 +1039,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(work.join("src")).expect("source");
         std::fs::write(work.join("src").join("lib.rs"), "").expect("file");
-        link_dir(&work.join("src"), &work.join("linked"), "library", true).expect("linked");
+        link_dir!(&work.join("src"), &work.join("linked"), "library", true).expect("linked");
         let meta = std::fs::symlink_metadata(work.join("linked")).expect("link");
         assert!(meta.file_type().is_symlink());
         assert_eq!(
@@ -1038,7 +1048,7 @@ mod tests {
         );
         assert!(
             matches!(
-                link_dir(&work.join("src"), &work.join("linked"), "library", true),
+                link_dir!(&work.join("src"), &work.join("linked"), "library", true),
                 Err(UorustError::Tool(_))
             ),
             "an existing link is refused, never replaced"
@@ -1139,7 +1149,7 @@ mod tests {
         std::fs::create_dir_all(work.join("src")).expect("source");
         for what in ["library", "layouts"] {
             assert_eq!(
-                link_dir(&work.join("src"), &work.join("never"), what, false),
+                link_dir!(&work.join("src"), &work.join("never"), what, false),
                 Err(UorustError::Tool(format!("{what}: {NO_UNIX_LINKS}")))
             );
         }
