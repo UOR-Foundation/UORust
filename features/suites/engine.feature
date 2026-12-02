@@ -126,3 +126,9 @@ Feature: engine
     Given a projected facet module of separate records beyond the stated max_file_bytes
     When the suite exercises UE-30
     Then the module is written as parts within the limit with every record once and cited by its own part, and a single record beyond the limit is refused with ModuleTooLarge naming the module and its size
+
+  @VR-01 @build
+  Scenario: The workspace frontier can only improve
+    Given this workspace's generated lift register and the one from the parent commit
+    When the suite exercises VR-01
+    Then a lower lifted count, a higher residue count, a higher total unlifted count, and missing or inconsistent evidence are each refused even if another measure improves
