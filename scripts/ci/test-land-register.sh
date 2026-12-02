@@ -18,6 +18,8 @@ cat >"$WORK/bin/python3" <<'SH'
 if [[ "${3:-}" == mir-key ]]; then
   counter=0; [[ ! -e .key-counter ]] || read -r counter < .key-counter
   counter=$((counter+1)); echo "$counter" > .key-counter
+  # KEY_MOVED=2: the refreshed lookup itself fails (a prerequisite failure).
+  if [[ ${KEY_MOVED:-0} == 2 && $counter -gt 1 ]]; then echo 'mir-key: no ledger' >&2; exit 42; fi
   if [[ ${KEY_MOVED:-0} == 1 && $counter -gt 1 ]]; then echo NEW; else echo OLD; fi
   exit 0
 fi
@@ -46,6 +48,17 @@ case_test(){
   if [[ $script == original ]]; then
     sed -i 's/exit "\$census_status"/exit 0/' "$WORK/scripts/ci/land-register.sh"
   fi
+  if [[ $script == original-key ]]; then
+    # The pre-#22 lookup, a command substitution inside the comparison.
+    python3 -I - "$WORK/scripts/ci/land-register.sh" <<'PY'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+s, n = re.subn(r'  key_status=0\n.*?  if \[\[ \$current_key != "\$key" \]\]; then\n',
+               '  if [[ $(python3 -I scripts/mir/ledger.py mir-key) != "$key" ]]; then\n', s, flags=re.S)
+assert n == 1, "plant site not found"
+open(p, "w").write(s)
+PY
+  fi
   chmod +x "$WORK/scripts/ci/land-register.sh"
   local status=0 output=""
   output=$(cd "$WORK" && PATH="$WORK/bin:$PATH" SDK_EXIT="$sdk_exit" KEY_MOVED="$key_moved" PUSH_EXIT="$push_exit" \
@@ -54,10 +67,14 @@ case_test(){
     printf 'FAIL %-34s expected exit %s; got %s; output=%s\n' "$name" "$expected" "$status" "$output"
     exit 1
   fi
+  if [[ $key_moved == 2 ]]; then
+    [[ ! -e "$WORK/.sdk-log" ]] || { echo 'FAIL ran census after a failed key lookup'; exit 1; }
+    [[ ! -e "$WORK/.recorded" ]] || { echo 'FAIL recorded after a failed key lookup'; exit 1; }
+  fi
   if [[ $expected == 42 ]]; then
     [[ ! -e "$WORK/.recorded" ]] || { echo 'FAIL recorded a refused census'; exit 1; }
     [[ $output == *'failed with exit 42'* ]] || { echo 'FAIL missing intended error'; exit 1; }
-  elif [[ $key_moved == 1 || $deadline == 0 ]]; then
+  elif [[ $key_moved != 0 || $deadline == 0 ]]; then
     [[ ! -e "$WORK/.sdk-log" ]] || { echo 'FAIL ran census after deferral'; exit 1; }
   elif [[ $sdk_exit == 0 ]]; then
     [[ -e "$WORK/.recorded" ]] || { echo 'FAIL did not retain a valid census'; exit 1; }
@@ -80,6 +97,9 @@ case_test 'new failure propagates exact status' repaired 42 0 42 9999999999 0 FA
 case_test 'new positive census records' repaired 0 0 0 9999999999
 case_test 'new moved key remains benign deferral' repaired 0 1 0 9999999999 0 DEFERRED_STALE_KEY
 case_test 'new deadline remains benign deferral' repaired 0 0 0 0 0 DEFERRED_DEADLINE
+# #22: a failed refreshed key lookup is a prerequisite failure, never a deferral.
+case_test 'negative control: key failure as deferral' original-key 0 2 0 9999999999 0 DEFERRED_STALE_KEY
+case_test 'failed key lookup fails, exact status' repaired 0 2 42 9999999999 0 FAILED
 # #66: a push refused after the census (push.sh's 4) fails the job.
 case_test 'refused push after census fails' repaired 0 0 4 9999999999 4
 printf '%s isolated shell scenarios passed\n' "$pass"
