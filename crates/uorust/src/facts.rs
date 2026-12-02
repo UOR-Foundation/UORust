@@ -86,6 +86,9 @@ pub(crate) struct Package {
     /// the model's pinned package, each with why: the model of such a
     /// dependency is not read (UE-28).
     pub(crate) unbound_models: Vec<(String, String)>,
+    /// Whether `core` and `std` can name only the standard crates in every
+    /// file of the package (UE-27).
+    pub(crate) std_paths: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,6 +230,9 @@ pub(crate) struct ScopeFact {
 #[derive(Clone, Debug)]
 pub(crate) struct EnumFact {
     pub(crate) name: String,
+    /// The integer type of an enum's `#[repr(uN)]`, empty for any other
+    /// repr, none without one.
+    pub(crate) repr: Option<String>,
     pub(crate) span: Span,
     pub(crate) derives: Vec<String>,
     /// Whether a variant sets its discriminant (`A = 5`): the values MIR

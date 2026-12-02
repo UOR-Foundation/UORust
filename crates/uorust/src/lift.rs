@@ -416,6 +416,12 @@ pub(crate) struct Types {
     /// The enums whose source sets a discriminant (`A = 5`), by LexLean
     /// name: a cast of one is not its variant's index.
     pub(crate) explicit: BTreeSet<String>,
+    /// The integer type of each enum's `#[repr(uN)]`, by LexLean name,
+    /// empty for any other repr (UE-27).
+    pub(crate) reprs: BTreeMap<String, String>,
+    /// Whether `core` and `std` can name only the standard crates in the
+    /// crate's sources, so `core::mem::transmute` is the intrinsic (UE-27).
+    pub(crate) std_paths: bool,
     /// The workspace's structs and enums outside the lift, by LexLean name:
     /// the chain from each down to the leaf that keeps it out
     /// (`Mid.leaf: Leaf.x: f64`), so that a residue row states its cause
@@ -2831,10 +2837,20 @@ fn transmute_in(e: &rs::RustExpr, x: &str, env: &Env) -> Option<(rs::Path, Vec<(
                 return None;
             };
             unsigned_bits(&from.text)?;
+            // The path is the intrinsic only where nothing in the crate can
+            // make `core` or `std` name another item.
+            if !env.types.std_paths {
+                return None;
+            }
             let rs::TypeKind::Path { qself: false, path } = &to.kind else {
                 return None;
             };
             let lex = env.types.resolve(&to.text);
+            // The target's layout is the source's width: `#[repr(uN)]` of
+            // the transmuted integer exactly.
+            if env.types.reprs.get(&lex).map(String::as_str) != Some(from.text.as_str()) {
+                return None;
+            }
             let names = env.types.enums.get(&lex)?;
             let values: Vec<u128> = match env.types.discriminants.get(&lex) {
                 Some(ds) => ds

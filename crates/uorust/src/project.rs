@@ -3676,6 +3676,16 @@ fn behavior(
                         .collect::<Vec<_>>()
                 })
                 .collect();
+            // The integer reprs of the enums, by LexLean name (UE-27).
+            let mut reprs = BTreeMap::new();
+            for file in &package.files {
+                for e in &file.enums {
+                    let key = (file.target, file.module.clone(), e.name.clone());
+                    if let (Some(lex), Some(width)) = (named.get(&key), &e.repr) {
+                        reprs.insert(lex.clone(), width.clone());
+                    }
+                }
+            }
             Scope {
                 enums,
                 datas,
@@ -3684,6 +3694,7 @@ fn behavior(
                 derives,
                 explicit,
                 discriminants,
+                reprs,
             }
         })
         .collect();
@@ -3726,6 +3737,11 @@ fn behavior(
                         .entry(n.clone())
                         .or_insert_with(|| v.clone());
                 }
+                for (n, v) in &other.reprs {
+                    if lifted(n) {
+                        scope.reprs.entry(n.clone()).or_insert(v.clone());
+                    }
+                }
                 // A type of the library written by its full path:
                 // `iface::error::TokenError`.
                 let package = &ws.packages[dep];
@@ -3752,6 +3768,8 @@ fn behavior(
                 derives: scope.derives,
                 explicit: scope.explicit,
                 discriminants: scope.discriminants,
+                reprs: scope.reprs,
+                std_paths: ws.packages[pkg].std_paths,
                 ..Types::with_data(scope.enums, &scope.datas, &scope.structs, scope.aliases)
             }
         })
@@ -5897,6 +5915,7 @@ struct Scope {
     derives: BTreeMap<String, BTreeSet<String>>,
     explicit: BTreeSet<String>,
     discriminants: BTreeMap<String, Vec<i64>>,
+    reprs: BTreeMap<String, String>,
 }
 
 /// Each package's normal dependencies on other packages of the workspace,

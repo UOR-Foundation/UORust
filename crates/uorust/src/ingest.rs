@@ -29,6 +29,95 @@ mod foreign_model;
 /// directory: `<model of solana_pubkey>.rs`, which no Rust module path spells.
 const MODEL_OF: &str = "<model of ";
 
+/// The attributes that write no code of their own: the built-in ones and
+/// the inert tool attributes (`rustfmt::skip`, `clippy::...`) (UE-27).
+const BUILTIN_ATTRIBUTES: &[&str] = &[
+    "doc",
+    "allow",
+    "warn",
+    "deny",
+    "forbid",
+    "expect",
+    "cfg",
+    "repr",
+    "inline",
+    "cold",
+    "must_use",
+    "deprecated",
+    "non_exhaustive",
+    "test",
+    "ignore",
+    "should_panic",
+    "path",
+    "macro_export",
+    "macro_use",
+    "automatically_derived",
+    "track_caller",
+    "default",
+    "rustfmt",
+    "clippy",
+];
+
+/// The standard derives, which write only the trait they name (UE-27).
+const STD_DERIVES: &[&str] = &[
+    "Debug",
+    "Clone",
+    "Copy",
+    "PartialEq",
+    "Eq",
+    "PartialOrd",
+    "Ord",
+    "Hash",
+    "Default",
+];
+
+/// The standard macros, which write no item (UE-27).
+const STD_MACROS: &[&str] = &[
+    "println",
+    "print",
+    "eprintln",
+    "eprint",
+    "format",
+    "format_args",
+    "write",
+    "writeln",
+    "vec",
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "panic",
+    "unreachable",
+    "todo",
+    "unimplemented",
+    "matches",
+    "concat",
+    "stringify",
+    "line",
+    "column",
+    "file",
+    "cfg",
+    "dbg",
+    "include_str",
+    "include_bytes",
+    "env",
+    "option_env",
+    "module_path",
+];
+
+/// Keywords a `!` and a group can follow without a macro (`if !(a)`).
+const KEYWORDS: &[&str] = &[
+    "if", "while", "match", "return", "in", "else", "let", "break", "as", "mut", "move", "for",
+];
+
+/// The words before a name that bind it: `mod core`, `as std`, ... (UE-27).
+const BINDERS: &[&str] = &[
+    "mod", "fn", "struct", "enum", "union", "trait", "type", "const", "static", "crate", "as",
+    "let",
+];
+
 /// Whether `rel` is a dependency's model file rather than its crate's own.
 pub(crate) fn is_model(rel: &str) -> bool {
     rel.contains(MODEL_OF)
@@ -722,12 +811,97 @@ fn package(
     // Each file is read and parsed once, and the files that are test code
     // as a whole are found across them before any file's facts are read.
     let mut read = Vec::new();
+    // Whether `core` and `std` can name only the standard crates in every
+    // file of the package: no module, item, `use` or `extern crate` binds
+    // either, no macro outside the standard ones and no attribute or derive
+    // outside the built-in ones writes code the source does not show. The
+    // lift reads `core::mem::transmute` as the intrinsic only then (UE-27).
+    let mut std_paths = true;
     for path in paths {
         let rel_path = rel(&root_text, &path_text(&path));
         let Some((target, module)) = assign(&rel_path, &dir, &targets) else {
             continue;
         };
         let text = std::fs::read_to_string(&path).map_err(|e| io(&path, e))?;
+        match text.parse::<proc_macro2::TokenStream>() {
+            Ok(stream) => {
+                let mut stack: Vec<Vec<proc_macro2::TokenTree>> =
+                    vec![stream.into_iter().collect()];
+                while let Some(trees) = stack.pop() {
+                    for (i, tree) in trees.iter().enumerate() {
+                        match tree {
+                            proc_macro2::TokenTree::Group(group) => {
+                                let attribute = group.delimiter()
+                                    == proc_macro2::Delimiter::Bracket
+                                    && i >= 1
+                                    && (matches!(trees.get(i - 1), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '#')
+                                        || (i >= 2
+                                            && matches!(trees.get(i - 1), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '!')
+                                            && matches!(trees.get(i - 2), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '#')));
+                                if attribute {
+                                    let inner: Vec<proc_macro2::TokenTree> =
+                                        group.stream().into_iter().collect();
+                                    let head = match inner.first() {
+                                        Some(proc_macro2::TokenTree::Ident(id)) => id.to_string(),
+                                        _ => String::new(),
+                                    };
+                                    if head == "derive" {
+                                        let mut derived: Vec<String> = Vec::new();
+                                        if let Some(proc_macro2::TokenTree::Group(list)) =
+                                            inner.get(1)
+                                        {
+                                            for item in list.stream() {
+                                                match item {
+                                                    proc_macro2::TokenTree::Ident(id) => {
+                                                        derived.push(id.to_string());
+                                                    }
+                                                    proc_macro2::TokenTree::Punct(p)
+                                                        if p.as_char() == ',' => {}
+                                                    _ => derived.push(String::new()),
+                                                }
+                                            }
+                                        }
+                                        for name in derived {
+                                            if !STD_DERIVES.contains(&name.as_str()) {
+                                                std_paths = false;
+                                            }
+                                        }
+                                    } else if !BUILTIN_ATTRIBUTES.contains(&head.as_str()) {
+                                        std_paths = false;
+                                    }
+                                }
+                                stack.push(group.stream().into_iter().collect());
+                            }
+                            proc_macro2::TokenTree::Ident(id) => {
+                                let word = id.to_string();
+                                if word == "core" || word == "std" {
+                                    let path = matches!(trees.get(i + 1), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == ':' && p.spacing() == proc_macro2::Spacing::Joint)
+                                        && matches!(trees.get(i + 2), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == ':');
+                                    let binder = i >= 1
+                                        && matches!(&trees[i - 1], proc_macro2::TokenTree::Ident(b) if BINDERS.contains(&b.to_string().as_str()));
+                                    if !path || binder {
+                                        std_paths = false;
+                                    }
+                                }
+                                let invoked = matches!(trees.get(i + 1), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '!' && p.spacing() == proc_macro2::Spacing::Alone)
+                                    && matches!(
+                                        trees.get(i + 2),
+                                        Some(proc_macro2::TokenTree::Group(_))
+                                    );
+                                if invoked
+                                    && !STD_MACROS.contains(&word.as_str())
+                                    && !KEYWORDS.contains(&word.as_str())
+                                {
+                                    std_paths = false;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            Err(_) => std_paths = false,
+        }
         read.push((path, rel_path, target, module, syn::parse_file(&text)));
     }
     let roots: Vec<PathBuf> = targets.iter().map(|t| root.join(&t.src)).collect();
@@ -776,6 +950,7 @@ fn package(
         lints,
         files,
         unbound_models: Vec::new(),
+        std_paths,
     };
     Ok((package, syntax))
 }
@@ -1639,8 +1814,20 @@ fn items(
                 } else {
                     Vec::new()
                 });
+                // The integer `#[repr(uN)]` alone, or none: two reprs or a
+                // compound one (`repr(C, u8)`) read as no width (UE-27).
+                let mut repr: Option<String> = None;
+                for a in &e.attrs {
+                    if a.path().is_ident("repr") {
+                        repr = match (repr.is_none(), a.parse_args::<syn::Ident>()) {
+                            (true, Ok(width)) => Some(width.to_string()),
+                            _ => Some(String::new()),
+                        };
+                    }
+                }
                 file.enums.push(EnumFact {
                     name: e.ident.to_string(),
+                    repr,
                     span: Span {
                         file: rel.to_string(),
                         line: e.ident.span().start().line,
