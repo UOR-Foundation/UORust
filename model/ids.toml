@@ -237,3 +237,9 @@ id = "CI-06"
 level = "build"
 suite = "ci"
 statement = "Each delivery that scripts/ci/push.sh and scripts/ci/land-register.sh perform states one typed outcome as a producer claim, beside an unchanged exit status: a uor-delivery-outcome notice and a step-summary line whose JSON names the outcome, subject, base, head, remote, run, attempt and claim producer, every value escaped so no subject or branch injects a workflow command; the outcomes are modeled in model/ci-delivery-outcomes.toml, and a refused or failed delivery is stated as modeled REFUSED or FAILED"
+
+[[id]]
+id = "CI-07"
+level = "build"
+suite = "ci"
+statement = "A pull request into main runs the translator ratchet before merge in one read-only job of certified.yml: the checkout is bound as GitHub's prospective merge commit whose first parent is the event's base and second the event's head, each a full commit id in the history, a changed SDK image or Rust toolchain between base and merge is refused with modeled CI_RATCHET_BOUNDARY_REFUSED, any other binding failure with CI_RATCHET_BINDING_REFUSED, and a base or merge without a readable register or manifest with CI_RATCHET_EVIDENCE_REFUSED before anything is built; the merge's source-generated register is measured against the base's, never the head's own or its fork point's, and every export, diagnosis, land and gate job refuses the pull_request event"
