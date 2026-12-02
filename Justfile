@@ -279,6 +279,9 @@ ratchet base="HEAD~1" strict="":
     fi
     base_manifest=target/ratchet-base/crates/certified/manifest.toml
     cargo run -q --locked -p uorust -- certify ratchet --register target/ratchet/head.toml --manifest crates/certified/manifest.toml --base-register target/ratchet/base.toml --base-manifest "$base_manifest"
+    if [[ -n $strict ]]; then
+      VR01_SOURCE_BASE="{{base}}" cargo test --locked -p repo-conformance --test ratchet the_workspace_frontier_only_improves_vr_01 -- --exact
+    fi
 
 # The ratchet before a commit, on what is staged: the index's register and
 # manifest against HEAD's (scripts/hooks/ratchet-staged.sh, which the
