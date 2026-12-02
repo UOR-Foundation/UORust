@@ -20,12 +20,15 @@ authority, SDK re-pin or change of supported platform is authorized here.
 
 Entry requires (1) Chain 21 terminated with each of #93, #86 and #97
 admitted or explicitly dispositioned with an actionable blocker, (2)
-Pages, Bootstrap timeout and README health addressed in that order as
-already scheduled, including post-main validation, (3) exact main,
-template and SDK readback, open-item census and owner agreement on the
-finite batch scope. Do not interrupt existing jobs. Snapshot the actual
-post-chain base, not this planning base. Create the integration branch
-only then. Retain current policy while planning.
+exact main, template and SDK readback and an open-item census, and (3)
+a finite first batch under the owner's direction to start accelerated
+development immediately after the chain. Pages, Bootstrap timeout and
+README health are first-batch deliverables, not additional serial
+activation prerequisites. Prioritize the governed Bootstrap proposal;
+consolidate independent Pages and README work while it renders. Do not
+interrupt existing jobs. Snapshot the actual post-chain base, not this
+planning base. Create the integration branch only then. Retain current
+policy while planning.
 
 Exit when the agreed finite batch is admitted and its post-main evidence
 is verified, or when the owner stops the experiment. Archive the outcome
@@ -88,7 +91,7 @@ ratchet and delivery metrics are additional coordination measures.
 
 | Lane | Existing work | Required outcome |
 | --- | --- | --- |
-| H: health | Pages `43912e36b9b2fe058666ebf32f9ba2ac690f81d2`; template #109 revision `8d3a83b5c98874ed2bdf492637ab1f3668df0598`; README `557819784d06d0933bfdb78c9a3cad2ee6cff907` | Whole-site content/Lighthouse/responsive check and live Pages publication; governed 75-minute Bootstrap timeout with unchanged contract/SDK and actual post-main ARM result; README editorial and executed newcomer journey. Keep the existing scheduled order. |
+| H: health | Pages `43912e36b9b2fe058666ebf32f9ba2ac690f81d2`; template #109 revision `8d3a83b5c98874ed2bdf492637ab1f3668df0598`; README `557819784d06d0933bfdb78c9a3cad2ee6cff907` | Whole-site content/Lighthouse/responsive check and live Pages publication; governed 75-minute Bootstrap timeout with unchanged contract/SDK and actual post-main ARM result; README editorial and executed newcomer journey. Prioritize the governed Bootstrap proposal within the first consolidated batch. |
 | A: current chain | #93/#87, #86/#85, #97 | Existing single SDK chain; do not restart or combine its active work. Close only fulfilled issues. #83 requires actual buzz projection, lexlean verify and prismpm check. |
 | B: frontier and census | #65 prep `0a791719142b73a06317afdebce74165f3e008e4`; #22 prep `1fd210a32fd357d71ba4ee521c098afc8dc2b908` | All three independent workspace frontier measures on the source-generated pair; model/authority reconciliation; exact local/hosted census controls and independent terminal evidence. #65 is not a duplicate of CI-07. #22 may depend on #47 for actual delivery evidence. |
 | C: Windows | #90 prep `ffd1c34f84ca7fd88796dc86dfd1548bd926dff3`, after #86 | Native registry embedding and projection parity, platform-safe membership, seeded-register permission failure atomicity, native Windows/Linux and register acceptance. #49 distribution and signing need separate owner decision. |
@@ -97,8 +100,9 @@ ratchet and delivery metrics are additional coordination measures.
 | F: dependency boundaries | #4 prep `3dc4bcdd8fabbdcafafeb691b7ff81074a8c97cc`, LexLean #661; #84, #51 | Qualified compatible upstream SDK/authority; signed boundary proof and measurement, version compatibility, governed Qortara wording. No hand-edited locks or invented approval. |
 | G: policy proposal | #96, #68 | #96 is separate from this experiment: no docs-only reduced acceptance route is activated. Resolve its requested outcome through authorized review. #68 remains open until outstanding handoff obligations have actual dispositions. |
 
-Lanes are not instructions to start all simultaneously. Owner and integrator
-select a finite batch after the health/chain entry gates. Prefer B/C where
+Lanes are not instructions to start all simultaneously. The first finite
+batch is lane H, after the chain entry gates; owner and integrator select
+subsequent independent slices once capacity is established. Prefer B/C where
 available, then independent slices of D/E; avoid shared model files and
 generator ownership conflicts. F and G are blocked on external/policy
 inputs where applicable. Revalidate every listed source against actual
@@ -125,6 +129,7 @@ projected savings represented as measured results.
 Chain 21 remains the sole active SDK lane. #93 at
 `36e7a831b060912f8b00e9a51f8b9659feffcf81` has clean generate and exact-head
 Codex clear; hosted acceptance is not complete at this checkpoint.
-Preserve #86/#97 work. Continue the scheduled health work. Before
-activation, read this plan at its committed revision, reconcile the
-inventory and ask only for missing material scope or authority decisions.
+Preserve #86/#97 work. Before activation, read this plan at its committed
+revision, reconcile the inventory and ask only for missing material
+scope or authority decisions. Start lane H immediately after Chain 21;
+no additional planning cycle or serial health prerequisite.
