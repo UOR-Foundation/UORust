@@ -338,13 +338,55 @@ fn text(value: &Value, key: &str) -> String {
         .to_string()
 }
 
+// Normalize only Windows disk and UNC paths, not other device namespaces.
+// Keep the original non-Windows display convention; membership below must
+// still compare actual Path components, not lossy display strings.
+macro_rules! canonical_path_text {
+    ($path:expr) => {{
+        let text = ($path).to_string_lossy().replace('\\', "/");
+        if cfg!(windows) {
+            match text.strip_prefix("//?/UNC/") {
+                Some(share) => format!("//{share}"),
+                None => match text.strip_prefix("//?/") {
+                    Some(rest)
+                        if rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                            && rest.as_bytes().get(1..3) == Some(b":/") =>
+                    {
+                        rest.to_string()
+                    }
+                    _ => text,
+                },
+            }
+        } else {
+            text
+        }
+    }};
+}
+
+// Membership is a lexical component test, not a filesystem authorization
+// check. Do not collapse distinct Unix paths through display normalization.
+macro_rules! dependency_inside {
+    ($root:expr, $path:expr) => {{
+        let root: &Path = $root;
+        let path: &Path = $path;
+        if cfg!(windows) {
+            // Lossy conversions cannot establish that a dependency is inside.
+            root.to_str().is_some() && path.to_str().is_some()
+                && Path::new(&canonical_path_text!(path))
+                    .starts_with(Path::new(&canonical_path_text!(root)))
+        } else {
+            path.starts_with(root)
+        }
+    }};
+}
+
 fn package(
     root: &Path,
     meta: &Value,
     workspace_lints: &BTreeMap<String, String>,
 ) -> Result<(Package, BTreeMap<String, FileSyntax>), UorustError> {
-    // Paths as the facts hold them: text with `/` separators.
-    let path_text = |path: &Path| path.to_string_lossy().replace('\\', "/");
+    // Paths as the facts hold them: normalized separators and Windows roots.
+    let path_text = |path: &Path| canonical_path_text!(path);
     let root_text = path_text(root);
     let manifest = PathBuf::from(text(meta, "manifest_path"));
     let dir_abs = manifest.parent().unwrap_or(root).to_path_buf();
@@ -404,7 +446,7 @@ fn package(
         .flatten()
     {
         let path = dep.get("path").and_then(Value::as_str).map(PathBuf::from);
-        let inside = path.as_ref().is_some_and(|p| p.starts_with(root));
+        let inside = path.as_ref().is_some_and(|p| dependency_inside!(root, p));
         deps.push(Dep {
             name: text(dep, "name"),
             kind: dep
@@ -1850,6 +1892,59 @@ mod tests {
                 ("D".to_string(), "an enum with type parameters"),
                 ("E".to_string(), "a union"),
             ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod canonical_path_tests {
+    use std::path::Path;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_verbatim_root_holds_the_paths_cargo_reports() {
+        let root = canonical_path_text!(Path::new(r"\\?\C:\work\ws"));
+        let file = canonical_path_text!(Path::new(r"C:\work\ws\core\src\lib.rs"));
+        assert_eq!(root, "C:/work/ws");
+        assert_eq!(super::rel(&root, &file), "core/src/lib.rs");
+        assert_eq!(
+            canonical_path_text!(Path::new(r"\\?\UNC\host\share\ws")),
+            "//host/share/ws"
+        );
+        assert_eq!(
+            canonical_path_text!(Path::new(r"\\?\Volume{abc}\ws")),
+            "//?/Volume{abc}/ws"
+        );
+        assert_eq!(super::rel(&root, "C:/work/ws-other/lib.rs"), "C:/work/ws-other/lib.rs");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normalized_dependency_membership_respects_path_boundaries() {
+        let root = Path::new(r"\\?\C:\work\ws");
+        assert!(dependency_inside!(root, Path::new(r"C:\work\ws\dep")));
+        assert!(!dependency_inside!(root, Path::new(r"C:\work\ws-other\dep")));
+        let share = Path::new(r"\\?\UNC\host\share\ws");
+        assert!(dependency_inside!(share, Path::new(r"\\host\share\ws\dep")));
+        assert!(!dependency_inside!(share, Path::new(r"\\host\share\ws-other\dep")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_membership_preserves_literal_path_components() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = Path::new("/tmp/ws");
+        assert!(dependency_inside!(root, Path::new("/tmp/ws/dep")));
+        assert!(!dependency_inside!(root, Path::new(r"/tmp/ws\dep")));
+        assert!(!dependency_inside!(root, Path::new("/tmp/ws-other/dep")));
+        let root = Path::new(OsStr::from_bytes(b"/tmp/\xff"));
+        let distinct = Path::new(OsStr::from_bytes(b"/tmp/\xfe/dep"));
+        assert!(!dependency_inside!(root, distinct));
+        assert_eq!(
+            canonical_path_text!(Path::new("//?/C:/work/ws")),
+            "//?/C:/work/ws"
         );
     }
 }
