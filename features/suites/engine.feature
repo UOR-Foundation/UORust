@@ -121,6 +121,12 @@ Feature: engine
     When the suite exercises UE-19
     Then every body is a value of the MIR datatype whose kinds are rustc's, a long list nests no deeper than its root, the constructs the evaluator does not define are read from its source, each register row records its embedding and what blocks it, and each sampled case is a theorem that the evaluator returns what rustc's build returned
 
+  @UE-30 @build
+  Scenario: A projection writes a facet module beyond the SDK's max_file_bytes as ordered parts, each a module of whole separate records within the limit, cited by the part that holds each record, with the same records, identities and refusals as the module whole; a module that cannot be parted, such as a single record beyond the limit, is refused with the typed ModuleTooLarge naming the module and its size
+    Given a projected facet module of separate records beyond the stated max_file_bytes
+    When the suite exercises UE-30
+    Then the module is written as parts within the limit with every record once and cited by its own part, and a single record beyond the limit is refused with ModuleTooLarge naming the module and its size
+
   @UE-37 @build
   Scenario: Offsets of an array's element pointer count its elements
     Given synthetic core MIR that casts array and slice pointers to element pointers and offsets them, with wrappers stating the native outcomes
