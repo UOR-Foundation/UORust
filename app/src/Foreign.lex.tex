@@ -7,41 +7,33 @@ structure{
   name: ForeignModel,
   type_parameters: [],
   parameters: [],
-  fields: [{name: crateName, type: String}, {name: package, type: String}, {name: version, type: String}, {name: source, type: String}, {name: checksum, type: String}, {name: rust, type: String}]
+  fields: [{name: crateName, type: String}, {name: pin, type: String}, {name: rust, type: String}]
 }
 
 definition{
   name: foreignModels,
   parameters: [],
   result: (List ForeignModel),
-  body: (cons (record ForeignModel {crateName := "solana_pubkey", package := "solana-pubkey", version := "2.4.0", source := "registry+https://github.com/rust-lang/crates.io-index", checksum := "9b62adb9c3261a052ca1f999398c388f1daf558a1b492f60a6d9e64857db4ff1", rust := "pub struct Pubkey(pub [u8; 32]);"}) (cons (record ForeignModel {crateName := "solana_address", package := "solana-address", version := "2.0.0", source := "registry+https://github.com/rust-lang/crates.io-index", checksum := "e37320fd2945c5d654b2c6210624a52d66c3f1f73b653ed211ab91a703b35bdd", rust := "pub struct Address(pub [u8; 32]);"}) (cons (record ForeignModel {crateName := "solana_program_option", package := "solana-program-option", version := "2.1.21", source := "registry+https://github.com/rust-lang/crates.io-index", checksum := "21f8d02965a1f8382b55c834fc9388c95112e8b238625f5c1e6289f20573b91a", rust := "pub type COption<T> = Option<T>;"}) (cons (record ForeignModel {crateName := "solana_program_error", package := "solana-program-error", version := "2.2.2", source := "registry+https://github.com/rust-lang/crates.io-index", checksum := "9ee2e0217d642e2ea4bee237f37bd61bb02aec60da3647c48ff88f6556ade775", rust := "pub enum ProgramError { Custom(u32), InvalidArgument, InvalidInstructionData, InvalidAccountData, AccountDataTooSmall, InsufficientFunds, IncorrectProgramId, MissingRequiredSignature, AccountAlreadyInitialized, UninitializedAccount, NotEnoughAccountKeys, AccountBorrowFailed, MaxSeedLengthExceeded, InvalidSeeds, BorshIoError, AccountNotRentExempt, UnsupportedSysvar, IllegalOwner, MaxAccountsDataAllocationsExceeded, InvalidRealloc, MaxInstructionTraceLengthExceeded, BuiltinProgramsMustConsumeComputeUnits, InvalidAccountOwner, ArithmeticOverflow, Immutable, IncorrectAuthority } pub type ProgramResult = Result<(), ProgramError>;"}) (cons (record ForeignModel {crateName := "solana_instruction", package := "solana-instruction", version := "2.3.3", source := "registry+https://github.com/rust-lang/crates.io-index", checksum := "bab5682934bd1f65f8d2c16f21cb532526fcc1a09f796e2cacdb091eee5774ad", rust := "pub struct AccountMeta { pub pubkey: Pubkey, pub is_signer: bool, pub is_writable: bool } pub struct Instruction { pub program_id: Pubkey, pub accounts: Vec<AccountMeta>, pub data: Vec<u8> } impl AccountMeta { pub fn new(pubkey: Pubkey, is_signer: bool) -> Self { Self { pubkey, is_signer, is_writable: true } } pub fn new_readonly(pubkey: Pubkey, is_signer: bool) -> Self { Self { pubkey, is_signer, is_writable: false } } }"}) (cons (record ForeignModel {crateName := "pinocchio", package := "pinocchio", version := "0.9.3", source := "registry+https://github.com/rust-lang/crates.io-index", checksum := "b8afe4f39c0e25cc471b35b89963312791a5162d45a86578cbeaad9e5e7d1b3b", rust := "pub type Pubkey = [u8; 32]; pub enum ProgramError { Custom(u32), InvalidArgument, InvalidInstructionData, InvalidAccountData, AccountDataTooSmall, InsufficientFunds, IncorrectProgramId, MissingRequiredSignature, AccountAlreadyInitialized, UninitializedAccount, NotEnoughAccountKeys, AccountBorrowFailed, MaxSeedLengthExceeded, InvalidSeeds, BorshIoError, AccountNotRentExempt, UnsupportedSysvar, IllegalOwner, MaxAccountsDataAllocationsExceeded, InvalidRealloc, MaxInstructionTraceLengthExceeded, BuiltinProgramsMustConsumeComputeUnits, InvalidAccountOwner, ArithmeticOverflow, Immutable, IncorrectAuthority } pub type ProgramResult = Result<(), ProgramError>; pub mod account_info { use super::Pubkey; pub struct AccountInfo { key: Pubkey, owner: Pubkey, lamports: u64, data: Vec<u8>, is_signer: bool, is_writable: bool, executable: bool } impl AccountInfo { pub fn key(&self) -> &Pubkey { &self.key } pub fn owner(&self) -> &Pubkey { &self.owner } pub fn is_signer(&self) -> bool { self.is_signer } pub fn is_writable(&self) -> bool { self.is_writable } pub fn executable(&self) -> bool { self.executable } pub fn lamports(&self) -> u64 { self.lamports } pub fn data_len(&self) -> usize { self.data.len() } pub fn data_is_empty(&self) -> bool { self.data.len() == 0 } pub fn is_owned_by(&self, program: &Pubkey) -> bool { self.owner == *program } pub unsafe fn borrow_data_unchecked(&self) -> &[u8] { &self.data } } } pub mod hint { pub fn likely(b: bool) -> bool { b } pub fn unlikely(b: bool) -> bool { b } }"}) (nil ForeignModel))))))),
-  executable: true
-}
-
-definition{
-  name: fieldOf,
-  parameters: [field : String, model : ForeignModel],
-  result: String,
-  body: (if (prim equal field "package" : Bool) then (project model package) else (if (prim equal field "version" : Bool) then (project model version) else (if (prim equal field "source" : Bool) then (project model source) else (if (prim equal field "checksum" : Bool) then (project model checksum) else (if (prim equal field "rust" : Bool) then (project model rust) else ""))))),
+  body: (cons (record ForeignModel {crateName := "solana_pubkey", pin := "solana-pubkey 2.4.0 registry+https://github.com/rust-lang/crates.io-index 9b62adb9c3261a052ca1f999398c388f1daf558a1b492f60a6d9e64857db4ff1", rust := "pub struct Pubkey([u8; 32]);"}) (cons (record ForeignModel {crateName := "solana_address", pin := "solana-address 2.0.0 registry+https://github.com/rust-lang/crates.io-index e37320fd2945c5d654b2c6210624a52d66c3f1f73b653ed211ab91a703b35bdd", rust := "pub struct Address([u8; 32]);"}) (cons (record ForeignModel {crateName := "solana_program_option", pin := "solana-program-option 2.1.21 registry+https://github.com/rust-lang/crates.io-index 21f8d02965a1f8382b55c834fc9388c95112e8b238625f5c1e6289f20573b91a", rust := "pub enum COption<T> { None, Some(T) }"}) (cons (record ForeignModel {crateName := "solana_program_error", pin := "solana-program-error 2.2.2 registry+https://github.com/rust-lang/crates.io-index 9ee2e0217d642e2ea4bee237f37bd61bb02aec60da3647c48ff88f6556ade775", rust := "pub enum ProgramError { Custom(u32), InvalidArgument, InvalidInstructionData, InvalidAccountData, AccountDataTooSmall, InsufficientFunds, IncorrectProgramId, MissingRequiredSignature, AccountAlreadyInitialized, UninitializedAccount, NotEnoughAccountKeys, AccountBorrowFailed, MaxSeedLengthExceeded, InvalidSeeds, BorshIoError(String), AccountNotRentExempt, UnsupportedSysvar, IllegalOwner, MaxAccountsDataAllocationsExceeded, InvalidRealloc, MaxInstructionTraceLengthExceeded, BuiltinProgramsMustConsumeComputeUnits, InvalidAccountOwner, ArithmeticOverflow, Immutable, IncorrectAuthority } pub type ProgramResult = Result<(), ProgramError>;"}) (cons (record ForeignModel {crateName := "solana_instruction", pin := "solana-instruction 2.3.3 registry+https://github.com/rust-lang/crates.io-index bab5682934bd1f65f8d2c16f21cb532526fcc1a09f796e2cacdb091eee5774ad solana_pubkey", rust := "pub struct AccountMeta { pub pubkey: Pubkey, pub is_signer: bool, pub is_writable: bool } pub struct Instruction { pub program_id: Pubkey, pub accounts: Vec<AccountMeta>, pub data: Vec<u8> } impl AccountMeta { pub fn new(pubkey: Pubkey, is_signer: bool) -> Self { Self { pubkey, is_signer, is_writable: true } } pub fn new_readonly(pubkey: Pubkey, is_signer: bool) -> Self { Self { pubkey, is_signer, is_writable: false } } }"}) (cons (record ForeignModel {crateName := "pinocchio", pin := "pinocchio 0.9.3 registry+https://github.com/rust-lang/crates.io-index b8afe4f39c0e25cc471b35b89963312791a5162d45a86578cbeaad9e5e7d1b3b", rust := "pub mod pubkey { pub type Pubkey = [u8; 32]; } pub mod program_error { pub enum ProgramError { Custom(u32), InvalidArgument, InvalidInstructionData, InvalidAccountData, AccountDataTooSmall, InsufficientFunds, IncorrectProgramId, MissingRequiredSignature, AccountAlreadyInitialized, UninitializedAccount, NotEnoughAccountKeys, AccountBorrowFailed, MaxSeedLengthExceeded, InvalidSeeds, BorshIoError, AccountNotRentExempt, UnsupportedSysvar, IllegalOwner, MaxAccountsDataAllocationsExceeded, InvalidRealloc, MaxInstructionTraceLengthExceeded, BuiltinProgramsMustConsumeComputeUnits, InvalidAccountOwner, ArithmeticOverflow, Immutable, IncorrectAuthority } } pub type ProgramResult = Result<(), program_error::ProgramError>; pub mod hint { pub fn likely(b: bool) -> bool { b } pub fn unlikely(b: bool) -> bool { b } }"}) (nil ForeignModel))))))),
   executable: true
 }
 
 definition{
   name: modelIn,
-  parameters: [wanted : String, field : String, models : (List ForeignModel)],
+  parameters: [wanted : String, models : (List ForeignModel)],
   result: String,
   body: (match models
     | List.nil => ""
-    | List.cons head rest => (if (prim equal (project head crateName) wanted : Bool) then (fieldOf field head) else (modelIn wanted field rest))),
+    | List.cons head rest => (if (prim equal (project head crateName) wanted : Bool) then (project head pin) else (if (prim equal (project head pin) wanted : Bool) then (project head rust) else (modelIn wanted rest)))),
   executable: true,
   recursive_argument: models
 }
 
 definition{
   name: foreignModel,
-  parameters: [wanted : String, field : String],
+  parameters: [wanted : String],
   result: String,
-  body: (modelIn wanted field (foreignModels)),
+  body: (modelIn wanted (foreignModels)),
   executable: true,
   production: {effects: [allocation, recursion], targets: [rust-std]}
 }
@@ -52,7 +44,7 @@ definition{
   result: Bool,
   body: (match models
     | List.nil => true
-    | List.cons head rest => (if (prim equal (modelIn (project head crateName) "rust" rest) "" : Bool) then (cratesDistinct rest) else false)),
+    | List.cons head rest => (if (prim equal (modelIn (project head crateName) rest) "" : Bool) then (if (prim equal (modelIn (project head pin) rest) "" : Bool) then (cratesDistinct rest) else false) else false)),
   recursive_argument: models
 }
 
@@ -62,7 +54,7 @@ definition{
   result: Bool,
   body: (match models
     | List.nil => true
-    | List.cons head rest => (if (prim equal (project head rust) "" : Bool) then false else (if (prim equal (project head package) "" : Bool) then false else (if (prim equal (project head version) "" : Bool) then false else (if (prim equal (project head source) "" : Bool) then false else (if (prim equal (project head checksum) "" : Bool) then false else (everyModelDeclares rest))))))),
+    | List.cons head rest => (if (prim equal (project head rust) "" : Bool) then false else (if (prim equal (project head pin) "" : Bool) then false else (everyModelDeclares rest)))),
   recursive_argument: models
 }
 
@@ -83,42 +75,35 @@ theorem{
 theorem{
   name: unmodeledCrateHasNoModel,
   parameters: [],
-  statement: ((foreignModel "serde_json" "rust") = ""),
-  proof: decide{}
-}
-
-theorem{
-  name: solanaPubkeyIsThirtyTwoBytes,
-  parameters: [],
-  statement: ((foreignModel "solana_pubkey" "rust") = "pub struct Pubkey(pub [u8; 32]);"),
-  proof: decide{}
-}
-
-theorem{
-  name: pinocchioIsModeled,
-  parameters: [],
-  statement: ((prim equal (foreignModel "pinocchio" "rust") "" : Bool) = false),
-  proof: decide{}
-}
-
-theorem{
-  name: unmodeledCrateHasNoPin,
-  parameters: [],
-  statement: ((foreignModel "serde_json" "checksum") = ""),
+  statement: ((foreignModel "serde_json") = ""),
   proof: decide{}
 }
 
 theorem{
   name: solanaPubkeyIsPinned,
   parameters: [],
-  statement: (((prim equal (foreignModel "solana_pubkey" "package") "solana-pubkey" : Bool) && ((prim equal (foreignModel "solana_pubkey" "version") "2.4.0" : Bool) && ((prim equal (foreignModel "solana_pubkey" "source") "registry+https://github.com/rust-lang/crates.io-index" : Bool) && (prim equal (foreignModel "solana_pubkey" "checksum") "9b62adb9c3261a052ca1f999398c388f1daf558a1b492f60a6d9e64857db4ff1" : Bool)))) = true),
+  statement: ((foreignModel "solana_pubkey") = "solana-pubkey 2.4.0 registry+https://github.com/rust-lang/crates.io-index 9b62adb9c3261a052ca1f999398c388f1daf558a1b492f60a6d9e64857db4ff1"),
   proof: decide{}
 }
 
 theorem{
-  name: unknownFieldIsEmpty,
+  name: solanaPubkeyIsThirtyTwoBytes,
   parameters: [],
-  statement: ((foreignModel "solana_pubkey" "name") = ""),
+  statement: ((foreignModel "solana-pubkey 2.4.0 registry+https://github.com/rust-lang/crates.io-index 9b62adb9c3261a052ca1f999398c388f1daf558a1b492f60a6d9e64857db4ff1") = "pub struct Pubkey([u8; 32]);"),
+  proof: decide{}
+}
+
+theorem{
+  name: anotherReleaseHasNoModel,
+  parameters: [],
+  statement: ((foreignModel "solana-pubkey 2.1.21 registry+https://github.com/rust-lang/crates.io-index 16bcff57fc2a096f6c57851e22587a7a36b6fdaa567eab75bb0bcd06f449fcbc") = ""),
+  proof: decide{}
+}
+
+theorem{
+  name: pinocchioIsModeled,
+  parameters: [],
+  statement: ((prim equal (foreignModel (foreignModel "pinocchio")) "" : Bool) = false),
   proof: decide{}
 }
 \end{semanticmodule}

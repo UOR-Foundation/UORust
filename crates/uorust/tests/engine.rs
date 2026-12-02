@@ -2409,7 +2409,7 @@ fn a_foreign_model_binds_only_its_pinned_package_ue_28() {
          solana-pubkey = {{ git = \"https://example.invalid/solana-pubkey\", rev = \"0\" }}\n"
     );
     let git_locked = format!("{GIT}#0000000000000000000000000000000000000000");
-    let cases: [(&str, String, Option<String>, &str); 8] = [
+    let cases: [(&str, String, Option<String>, &str); 14] = [
         (
             "ue28-wrong-source",
             git,
@@ -2428,6 +2428,17 @@ fn a_foreign_model_binds_only_its_pinned_package_ue_28() {
         (
             "ue28-patched",
             patched,
+            Some(locked(
+                "\"solana-pubkey\"",
+                &[("2.4.0", git_locked.as_str(), "")],
+            )),
+            "is patched or replaced in the workspace manifest",
+        ),
+        (
+            // A patch the manifest does not show (a cargo configuration's):
+            // the locked package is not the pinned one.
+            "ue28-lock-patched",
+            plain.to_string(),
             Some(locked(
                 "\"solana-pubkey\"",
                 &[("2.4.0", git_locked.as_str(), "")],
@@ -2453,6 +2464,13 @@ fn a_foreign_model_binds_only_its_pinned_package_ue_28() {
             "declared only for cfg(any())",
         ),
         (
+            "ue28-no-default-features",
+            "[dependencies]\nsolana-pubkey = { version = \"2\", default-features = false }\n"
+                .to_string(),
+            Some(locked("\"solana-pubkey\"", &pinned)),
+            "disables its default features",
+        ),
+        (
             "ue28-ambiguous",
             plain.to_string(),
             Some(locked(
@@ -2465,7 +2483,39 @@ fn a_foreign_model_binds_only_its_pinned_package_ue_28() {
             "ue28-unlocked",
             plain.to_string(),
             None,
+            "has no record of keys 0.1.0",
+        ),
+        (
+            // The manifest changed after the lock was written: the lock
+            // records another version of the crate itself.
+            "ue28-stale-package",
+            plain.to_string(),
+            Some(locked("\"solana-pubkey\"", &pinned).replacen(
+                "version = \"0.1.0\"",
+                "version = \"0.0.9\"",
+                1,
+            )),
+            "has no record of keys 0.1.0",
+        ),
+        (
+            // The manifest's requirement changed after the lock was written:
+            // the locked release no longer satisfies it.
+            "ue28-stale-requirement",
+            "[dependencies]\nsolana-pubkey = \"3\"\n".to_string(),
+            Some(locked("\"solana-pubkey\"", &pinned)),
+            "does not satisfy the manifest's requirement ^3",
+        ),
+        (
+            "ue28-no-edge",
+            plain.to_string(),
+            Some(locked("", &pinned)),
             "records no edge from keys 0.1.0",
+        ),
+        (
+            "ue28-edge-mismatch",
+            plain.to_string(),
+            Some(locked("\"solana-pubkey 2.1.21\"", &pinned)),
+            "its edge names solana-pubkey 2.1.21",
         ),
     ];
     for (name, deps, lock, why) in cases {
@@ -2480,6 +2530,36 @@ fn a_foreign_model_binds_only_its_pinned_package_ue_28() {
         assert!(details[0].contains("solana-pubkey"), "{name}: {details:?}");
         assert!(details[0].contains(why), "{name}: {why}: {details:?}");
     }
+
+    // A model that names another model's type is bound only with it:
+    // solana-instruction's AccountMeta holds solana-pubkey's Pubkey.
+    let alone = scratch(
+        "ue28-requires",
+        &[
+            (
+                "Cargo.toml",
+                manifest("[dependencies]\nsolana-instruction = \"2\"\n").as_str(),
+            ),
+            (
+                "Cargo.lock",
+                "version = 4\n\n[[package]]\nname = \"keys\"\nversion = \"0.1.0\"\n\
+                 dependencies = [\"solana-instruction\"]\n\n\
+                 [[package]]\nname = \"solana-instruction\"\nversion = \"2.3.3\"\n\
+                 source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+                 checksum = \"bab5682934bd1f65f8d2c16f21cb532526fcc1a09f796e2cacdb091eee5774ad\"\n",
+            ),
+            (
+                "src/lib.rs",
+                "//! Keys.\nuse solana_instruction::AccountMeta;\n\n\
+                 /// A meta, unchanged.\npub fn meta(m: AccountMeta) -> AccountMeta {\n    m\n}\n",
+            ),
+        ],
+    );
+    let files = project(&alone, "keys");
+    let details = refusal_details(&files, UNBOUND);
+    assert_eq!(details.len(), 1, "{details:?}");
+    assert!(details[0].contains("solana-instruction"), "{details:?}");
+    assert!(details[0].contains("names solana_pubkey"), "{details:?}");
 
     // No model is attributed to a local type: a crate's own `Pubkey`, with
     // the model bound beside it or with no modeled dependency at all, keeps

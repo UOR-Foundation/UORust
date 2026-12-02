@@ -167,7 +167,8 @@ Feature: engine
   Scenario: Account metas and branch hints lift by their models
     Given a planted crate depending on solana-instruction, solana-pubkey and pinocchio, with a function pushing AccountMeta::new and AccountMeta::new_readonly onto a vector and another testing likely and unlikely
     And Cargo.lock locks the packages the models pin on the crate's own edges
-    And planted crates whose dependency on solana-pubkey has another source, another version, a patched package, a rename, an optional activation, an inactive cfg, two locked versions or no locked edge
+    And planted crates whose dependency on solana-pubkey has another source, another version, a manifest or lock patch, a rename, an optional activation, an inactive cfg, its default features off, two locked versions, no lock, a stale lock of the crate or of the requirement, no edge or a mismatched edge
+    And a planted crate depending on solana-instruction without solana-pubkey
     And a planted crate with a local Pubkey type, and one whose own source file's path spells a model
     When the suite exercises UE-28
     Then both functions lift, the metas writable and read-only as their constructors set them
