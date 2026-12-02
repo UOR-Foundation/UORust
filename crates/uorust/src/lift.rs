@@ -13334,6 +13334,7 @@ mod tests {
                     aliases: aliases.clone(),
                     homonyms: homonyms.clone(),
                     called: called.clone(),
+                    threads: false,
                     formatter: None,
                 }),
                 Err(r) => {
@@ -13380,6 +13381,7 @@ mod tests {
             aliases: BTreeMap::new(),
             homonyms: BTreeMap::new(),
             called: format!("{owner}::fmt"),
+            threads: false,
             formatter: Some("f".to_string()),
         };
         let out = lift_all(&[c], types, &pointer_widths(&[]), &BTreeSet::new());
