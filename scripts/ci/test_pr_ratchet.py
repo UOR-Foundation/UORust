@@ -274,7 +274,12 @@ class StrictRecipe(unittest.TestCase):
         self.fx = None
         self.bin = tempfile.mkdtemp(prefix="pr-ratchet-bin-")
         self.log = pathlib.Path(self.bin) / "cargo.log"
-        (pathlib.Path(self.bin) / "cargo").write_text(f'#!/bin/sh\necho "$@" >>{self.log}\n')
+        self.vr_base = pathlib.Path(self.bin) / "vr-base"
+        (pathlib.Path(self.bin) / "cargo").write_text(
+            f'#!/bin/sh\necho "$@" >>{self.log}\n'
+            f'if [ "$1" = test ]; then printf "%s\\n" "$VR01_SOURCE_BASE" >{self.vr_base}; '
+            'exit "${VR01_FIXTURE_EXIT:-0}"; fi\n'
+        )
         os.chmod(pathlib.Path(self.bin) / "cargo", 0o755)
 
     def tearDown(self):
@@ -291,10 +296,12 @@ class StrictRecipe(unittest.TestCase):
         (pathlib.Path(self.fx.dir) / ".git/info/exclude").write_text("target/\nscripts/\nmodel/\n")
         return self.fx
 
-    def ratchet(self, base, strict):
+    def ratchet(self, base, strict, vr_exit=0):
         script = pathlib.Path(self.bin) / "ratchet.sh"
         script.write_text(interpolate(recipe("ratchet"), base=base, strict=strict))
-        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}"}
+        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}",
+               "VR01_FIXTURE_EXIT": str(vr_exit)}
+        env.pop("VR01_SOURCE_BASE", None)
         return subprocess.run(["bash", str(script)], cwd=self.fx.dir, env=env, capture_output=True, text=True)
 
     def calls(self):
@@ -341,9 +348,16 @@ class StrictRecipe(unittest.TestCase):
         self.assertIn("uorust::mir::head", (target / "head.toml").read_text())
         calls = self.calls()
         self.assertEqual(calls[-1], "test --locked -p repo-conformance --test ratchet the_workspace_frontier_only_improves_vr_01 -- --exact")
+        self.assertEqual(self.vr_base.read_text().strip(), fx.base)
         last = calls[-2]
         self.assertIn("certify ratchet --register target/ratchet/head.toml", last)
         self.assertIn("--base-register target/ratchet/base.toml --base-manifest target/ratchet-base/crates/certified/manifest.toml", last)
+
+    def test_a_failed_frontier_comparison_fails_the_strict_recipe(self):
+        fx = self.fixture()
+        run = self.ratchet(fx.base, "strict", vr_exit=42)
+        self.assertEqual(run.returncode, 42, run.stderr)
+        self.assertEqual(self.vr_base.read_text().strip(), fx.base)
 
     def test_mains_unstrict_ratchet_is_unchanged(self):
         """main's gate (`just ratchet HEAD~1`) still compares a parent that
@@ -355,6 +369,7 @@ class StrictRecipe(unittest.TestCase):
         target = pathlib.Path(fx.dir) / "target/ratchet"
         self.assertEqual((target / "base.toml").read_text(), (target / "head.toml").read_text())
         self.assertIn("certify ratchet", self.calls()[-1])
+        self.assertFalse(self.vr_base.exists())
 
 
 # ------------------------------------------------ certified.yml
