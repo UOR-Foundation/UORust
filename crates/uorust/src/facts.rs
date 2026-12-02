@@ -124,6 +124,10 @@ pub(crate) struct Dep {
     /// The source the manifest names (`registry+...`, `git+...`); none for
     /// a path dependency.
     pub(crate) source: Option<String>,
+    /// The manifest's version requirement (`^2`), as cargo metadata states it.
+    pub(crate) req: String,
+    /// Whether the dependency keeps its default features.
+    pub(crate) default_features: bool,
 }
 
 /// What one source file holds.

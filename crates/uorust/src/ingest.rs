@@ -35,16 +35,15 @@ pub(crate) fn is_model(rel: &str) -> bool {
 }
 
 /// The text of the model file at `rel`: what `Foreign::foreignModel` of the
-/// model declares for the dependency it names, `None` for any other file or
-/// a dependency the model does not declare. Ingest writes a model file only
-/// for a dependency bound to the model's pinned package (UE-28).
+/// model declares for the pin of the dependency it names, `None` for any
+/// other file or a dependency the model does not declare. Ingest writes a
+/// model file only for a dependency bound to the model's pinned package
+/// (UE-28).
 pub(crate) fn model_source(rel: &str) -> Option<String> {
     let (_, tail) = rel.rsplit_once(MODEL_OF)?;
     let dep = tail.strip_suffix(">.rs")?;
-    let model = foreign_model::run(
-        foreign_model::Str::lit(dep),
-        foreign_model::Str::lit("rust"),
-    );
+    let pin = foreign_model::run(foreign_model::Str::lit(dep));
+    let model = foreign_model::run(pin);
     Some(model.text().to_string()).filter(|t| !t.is_empty())
 }
 
@@ -66,6 +65,27 @@ pub(crate) fn workspace(
     // The locked packages: a dependency's model is bound to the package
     // Cargo.lock resolves for it, never to its name alone (UE-28).
     let lock = lock(&root.join("Cargo.lock"))?;
+    // The packages the workspace manifest patches (`[patch.<source>]`) or
+    // replaces (`[replace]`, keyed `name:version`): no model is bound to one.
+    let mut patched: BTreeSet<String> = BTreeSet::new();
+    if let Some(sources) = root_manifest.get("patch").and_then(toml::Value::as_table) {
+        for table in sources.values() {
+            if let Some(entries) = table.as_table() {
+                for (key, entry) in entries {
+                    patched.insert(key.clone());
+                    if let Some(name) = entry.get("package").and_then(toml::Value::as_str) {
+                        patched.insert(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    if let Some(entries) = root_manifest.get("replace").and_then(toml::Value::as_table) {
+        for key in entries.keys() {
+            let name = key.split(':').next().unwrap_or(key);
+            patched.insert(name.to_string());
+        }
+    }
     let mut packages = Vec::new();
     let mut syntax = Syntax::default();
     for member in members {
@@ -85,9 +105,13 @@ pub(crate) fn workspace(
         // (`Foreign::foreignModel`), read as a source file of the crate's
         // library: the lift reads them as it reads the crate's own. A model
         // is read only for an unconditional, unrenamed, non-optional normal
-        // edge whose one locked package is the model's pinned package, name,
-        // version, source and checksum; any other edge to a modeled crate is
-        // recorded as unbound and its model is not read.
+        // edge that keeps its default features, which no workspace patch or
+        // replace names, and whose one locked package is the edge Cargo.lock
+        // records for the crate at its manifest version, satisfies the
+        // manifest's requirement and is the model's pinned package (name,
+        // version, source and checksum); every model its declarations name
+        // must be bound too. Any other edge to a modeled crate is recorded as
+        // unbound and its model is not read.
         if let Some(lib) = package
             .targets
             .iter()
@@ -103,28 +127,27 @@ pub(crate) fn workspace(
                     own = Some(locked);
                 }
             }
-            let mut bound: BTreeSet<String> = BTreeSet::new();
+            let mut bound: BTreeMap<String, Vec<String>> = BTreeMap::new();
             let mut unbound: Vec<(String, String)> = Vec::new();
             for dep in &package.deps {
                 if dep.path.is_some() || dep.kind != "normal" {
                     continue;
                 }
                 let krate = dep.name.replace('-', "_");
-                // The model's pin: package, version, source and checksum.
-                let mut pin: Vec<String> = Vec::new();
-                for field in ["package", "version", "source", "checksum"] {
-                    let value = foreign_model::run(
-                        foreign_model::Str::lit(&krate),
-                        foreign_model::Str::lit(field),
-                    );
-                    pin.push(value.text().to_string());
-                }
-                if pin[0].is_empty() {
+                // The model's pin line: package, version, source, checksum,
+                // then the crates whose models its declarations name.
+                let pin_line = foreign_model::run(foreign_model::Str::lit(&krate))
+                    .text()
+                    .to_string();
+                let pin: Vec<&str> = pin_line.split(' ').collect();
+                if pin_line.is_empty() {
                     // The model declares nothing for this crate.
                     continue;
                 }
                 let mut why: Option<String> = None;
-                if let Some(alias) = &dep.rename {
+                if pin.len() < 4 {
+                    why = Some(format!("the model's pin {pin_line} is malformed"));
+                } else if let Some(alias) = &dep.rename {
                     why = Some(format!("the manifest renames it to {alias}"));
                 } else if dep.optional {
                     why = Some(
@@ -132,19 +155,33 @@ pub(crate) fn workspace(
                     );
                 } else if let Some(platform) = &dep.target {
                     why = Some(format!("it is declared only for {platform}"));
-                } else if dep.source.as_deref() != Some(pin[2].as_str()) {
+                } else if !dep.default_features {
+                    why = Some(
+                        "the manifest disables its default features, which declare what the \
+                         model states"
+                            .to_string(),
+                    );
+                } else if dep.source.as_deref() != Some(pin[2]) {
                     why = Some(format!(
                         "the manifest names its source {}, not {}",
                         dep.source.as_deref().unwrap_or("none"),
                         pin[2]
                     ));
+                } else if patched.contains(&dep.name) {
+                    why = Some(format!(
+                        "{} is patched or replaced in the workspace manifest",
+                        dep.name
+                    ));
                 }
                 if why.is_none() {
-                    let mut edge = false;
+                    // The edge Cargo.lock records: `name`, `name version` or
+                    // `name version (source)`, exactly one of this name.
+                    let mut edges: Vec<Vec<&str>> = Vec::new();
                     if let Some(own) = own {
                         for entry in &own.dependencies {
-                            if entry.split(' ').next() == Some(dep.name.as_str()) {
-                                edge = true;
+                            let words: Vec<&str> = entry.splitn(3, ' ').collect();
+                            if words[0] == dep.name {
+                                edges.push(words);
                             }
                         }
                     }
@@ -154,51 +191,112 @@ pub(crate) fn workspace(
                             candidates.push(locked);
                         }
                     }
-                    if !edge {
+                    if own.is_none() {
+                        why = Some(format!(
+                            "Cargo.lock has no record of {} {}: the lock is missing or stale",
+                            package.name, package.version
+                        ));
+                    } else if edges.is_empty() {
                         why = Some(format!(
                             "Cargo.lock records no edge from {} {} to it",
                             package.name, package.version
                         ));
-                    } else if candidates.len() != 1 {
+                    } else if edges.len() != 1 || candidates.len() != 1 {
                         why = Some(format!(
-                            "Cargo.lock resolves {} packages named {}, not one",
+                            "Cargo.lock resolves {} packages named {} on {} edges, not one",
                             candidates.len(),
-                            dep.name
+                            dep.name,
+                            edges.len()
                         ));
-                    } else if candidates[0].name != pin[0]
-                        || candidates[0].version != pin[1]
-                        || candidates[0].source != pin[2]
-                        || candidates[0].checksum != pin[3]
+                    } else if (edges[0].len() > 1 && edges[0][1] != candidates[0].version)
+                        || (edges[0].len() > 2
+                            && edges[0][2] != format!("({})", candidates[0].source))
                     {
                         why = Some(format!(
-                            "Cargo.lock resolves {} {} from {} with checksum {}, not the \
-                             model's {} {} from {} with checksum {}",
-                            candidates[0].name,
-                            candidates[0].version,
-                            candidates[0].source,
-                            candidates[0].checksum,
-                            pin[0],
-                            pin[1],
-                            pin[2],
-                            pin[3]
+                            "its edge names {}, which Cargo.lock does not lock",
+                            edges[0].join(" ")
                         ));
+                    } else {
+                        let satisfied = match (
+                            semver::VersionReq::parse(&dep.req),
+                            semver::Version::parse(&candidates[0].version),
+                        ) {
+                            (Ok(req), Ok(version)) => req.matches(&version),
+                            _ => false,
+                        };
+                        if !satisfied {
+                            why = Some(format!(
+                                "the locked {} {} does not satisfy the manifest's requirement \
+                                 {}: the lock is stale",
+                                candidates[0].name, candidates[0].version, dep.req
+                            ));
+                        } else if candidates[0].name != pin[0]
+                            || candidates[0].version != pin[1]
+                            || candidates[0].source != pin[2]
+                            || candidates[0].checksum != pin[3]
+                        {
+                            why = Some(format!(
+                                "Cargo.lock resolves {} {} from {} with checksum {}, not the \
+                                 model's {} {} from {} with checksum {}",
+                                candidates[0].name,
+                                candidates[0].version,
+                                candidates[0].source,
+                                candidates[0].checksum,
+                                pin[0],
+                                pin[1],
+                                pin[2],
+                                pin[3]
+                            ));
+                        }
                     }
                 }
                 match why {
                     None => {
-                        bound.insert(krate);
+                        let mut needs = Vec::new();
+                        for word in pin.iter().skip(4) {
+                            needs.push((*word).to_string());
+                        }
+                        bound.insert(krate, needs);
                     }
                     Some(reason) => unbound.push((dep.name.clone(), reason)),
+                }
+            }
+            // A model whose declarations name another model's types is read
+            // only with it, until no bound model lacks one.
+            let mut changed = true;
+            while changed {
+                changed = false;
+                let mut lacking: Option<(String, String)> = None;
+                for (krate, needs) in &bound {
+                    for need in needs {
+                        if lacking.is_none() && !bound.contains_key(need) {
+                            lacking = Some((krate.clone(), need.clone()));
+                        }
+                    }
+                }
+                if let Some((krate, need)) = lacking {
+                    bound.remove(&krate);
+                    let mut name = krate.clone();
+                    for dep in &package.deps {
+                        if dep.name.replace('-', "_") == krate {
+                            name.clone_from(&dep.name);
+                        }
+                    }
+                    unbound.push((
+                        name,
+                        format!("its model names {need}, whose model is not bound"),
+                    ));
+                    changed = true;
                 }
             }
             // An edge that binds wins over another edge to the same crate
             // that does not (`[dependencies]` beside a `[target]` table).
             for (dependency, reason) in unbound {
-                if !bound.contains(&dependency.replace('-', "_")) {
+                if !bound.contains_key(&dependency.replace('-', "_")) {
                     package.unbound_models.push((dependency, reason));
                 }
             }
-            for dep in bound {
+            for dep in bound.keys() {
                 let rel = format!("{}/{MODEL_OF}{dep}>.rs", package.dir);
                 let Some(text) = model_source(&rel) else {
                     continue;
@@ -606,6 +704,9 @@ fn package(
                 .get("source")
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            req: text(dep, "req"),
+            default_features: dep.get("uses_default_features").and_then(Value::as_bool)
+                != Some(false),
         });
     }
     deps.sort_by(|a, b| {
