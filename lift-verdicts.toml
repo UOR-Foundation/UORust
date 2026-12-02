@@ -21,6 +21,13 @@ status = "proved"
 axioms = { stdSliceIterIterFindClosureCratesUorustSrcMirIntRs3142531428MirIntHelper = ["Quot.sound", "propext"], uorustHelper = ["Quot.sound", "propext"] }
 
 [[verdict]]
+kappa = "41446ba2a55750fec6fb1679d32967cd3c557acc2f935c1c7d254a61bbaee227"
+function = "xtask::audit::TestItem::step"
+digest = "13b34830a34df355c7668b7ee7057c5271645964bc1a08bf77a2b52e6dc91d24"
+status = "refused"
+cause = "LLT4001: phase link: Boolean comparison left operand has type Int64, expected Nat"
+
+[[verdict]]
 kappa = "4feab33361b371e47eb831675c36c6c5dbdaa8a3229aad69b870157fb2525228"
 function = "uorust::lift::some"
 digest = "bc646ec745475c1162dd37b91454c15765693ab60f31a448e3ba58860eae3f61"
@@ -32,6 +39,20 @@ function = "uorust::mir::parse::assert_kind"
 digest = "adfeac12d6f83861b99acf6877a82e88f4c1513e6c5a4de68bf14836510a4faf"
 status = "proved"
 axioms = { assertKind = ["Classical.choice", "Quot.sound", "propext"] }
+
+[[verdict]]
+kappa = "555d440d164f287a06826e1909b3cb8497463dc459dd3cc131455a98580f3928"
+function = "xtask::scaffold::id_is_well_formed"
+digest = "140bedb51c36e72e856308d28260733c3f61d9d50672001c930a7c711c54538c"
+status = "proved"
+axioms = { idIsWellFormed = ["Classical.choice", "Quot.sound", "propext"] }
+
+[[verdict]]
+kappa = "5aac8762f5147ad5909a640b69df20e968a078b6ade8e59fc89990209af98b28"
+function = "uorust::project::compiler_semantics"
+digest = "6f9f68853c76e9aa176628735a26ca85d30fb568e2f26081fc9e8c51874ecc1c"
+status = "proved"
+axioms = { uorustCompilerSemantics = ["Classical.choice", "Quot.sound", "propext"] }
 
 [[verdict]]
 kappa = "63b7e9d754ee076b4ed01248d171da96c40faff40e18013f91a7ae48e14cbd6c"

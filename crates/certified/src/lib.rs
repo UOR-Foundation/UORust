@@ -66,6 +66,12 @@ pub mod acc_rejoin;
 #[path = "../roots/uorust_certified_address.rs"]
 pub mod address;
 
+/// `uorust::lift::advance`, certified as `Behavior::advance`.
+#[rustfmt::skip]
+#[allow(missing_docs, dead_code, clippy::all)]
+#[path = "../roots/uorust_certified_advance.rs"]
+pub mod advance;
+
 /// `uorust::mir::coverage::aggregate`, certified as `Behavior::aggregate`.
 #[rustfmt::skip]
 #[allow(missing_docs, dead_code, clippy::all)]
@@ -210,6 +216,12 @@ pub mod decl_name;
 #[path = "../roots/uorust_certified_decoded.rs"]
 pub mod decoded;
 
+/// `uorust::lift::default_entry`, certified as `Behavior::defaultEntry`.
+#[rustfmt::skip]
+#[allow(missing_docs, dead_code, clippy::all)]
+#[path = "../roots/uorust_certified_default_entry.rs"]
+pub mod default_entry;
+
 /// `uorust::mir::memory::definition`, certified as `Behavior::definition`.
 #[rustfmt::skip]
 #[allow(missing_docs, dead_code, clippy::all)]
@@ -282,6 +294,12 @@ pub mod flat_lift;
 #[path = "../roots/uorust_certified_flat_some.rs"]
 pub mod flat_some;
 
+/// `uorust::lift::hex_of`, certified as `Behavior::hexOf`.
+#[rustfmt::skip]
+#[allow(missing_docs, dead_code, clippy::all)]
+#[path = "../roots/uorust_certified_hex_of.rs"]
+pub mod hex_of;
+
 /// `uorust::mir::lower::holds_no_pointer`, certified as `Behavior::holdsNoPointer`.
 #[rustfmt::skip]
 #[allow(missing_docs, dead_code, clippy::all)]
@@ -318,6 +336,12 @@ pub mod int_literal;
 #[path = "../roots/uorust_certified_is_const_argument.rs"]
 pub mod is_const_argument;
 
+/// `uorust::lift::is_empty_vec`, certified as `Behavior::isEmptyVec`.
+#[rustfmt::skip]
+#[allow(missing_docs, dead_code, clippy::all)]
+#[path = "../roots/uorust_certified_is_empty_vec.rs"]
+pub mod is_empty_vec;
+
 /// `uorust::lift::is_enum_or_bool`, certified as `Behavior::isEnumOrBool`.
 #[rustfmt::skip]
 #[allow(missing_docs, dead_code, clippy::all)]
@@ -347,6 +371,12 @@ pub mod is_needs_memory;
 #[allow(missing_docs, dead_code, clippy::all)]
 #[path = "../roots/uorust_certified_is_pointer.rs"]
 pub mod is_pointer;
+
+/// `uorust::lift::is_rest`, certified as `Behavior::isRest`.
+#[rustfmt::skip]
+#[allow(missing_docs, dead_code, clippy::all)]
+#[path = "../roots/uorust_certified_is_rest.rs"]
+pub mod is_rest;
 
 /// `uorust::mir::lower::kind`, certified as `Behavior::kind`.
 #[rustfmt::skip]
@@ -708,6 +738,12 @@ pub mod pointer_widths;
 #[path = "../roots/uorust_certified_projection.rs"]
 pub mod projection;
 
+/// `uorust::lift::range_bounds`, certified as `Behavior::rangeBounds`.
+#[rustfmt::skip]
+#[allow(missing_docs, dead_code, clippy::all)]
+#[path = "../roots/uorust_certified_range_bounds.rs"]
+pub mod range_bounds;
+
 /// `uorust::mir::layout::reason`, certified as `Behavior::reason`.
 #[rustfmt::skip]
 #[allow(missing_docs, dead_code, clippy::all)]
@@ -780,6 +816,12 @@ pub mod single_field;
 #[path = "../roots/uorust_certified_size_suffix.rs"]
 pub mod size_suffix;
 
+/// `uorust::lift::slice_head`, certified as `Behavior::sliceHead`.
+#[rustfmt::skip]
+#[allow(missing_docs, dead_code, clippy::all)]
+#[path = "../roots/uorust_certified_slice_head.rs"]
+pub mod slice_head;
+
 /// `uorust::lift::some_of`, certified as `Behavior::someOf`.
 #[rustfmt::skip]
 #[allow(missing_docs, dead_code, clippy::all)]
@@ -815,6 +857,12 @@ pub mod struct_cells;
 #[allow(missing_docs, dead_code, clippy::all)]
 #[path = "../roots/uorust_certified_struct_value.rs"]
 pub mod struct_value;
+
+/// `uorust::lift::tail_type`, certified as `Behavior::tailType`.
+#[rustfmt::skip]
+#[allow(missing_docs, dead_code, clippy::all)]
+#[path = "../roots/uorust_certified_tail_type.rs"]
+pub mod tail_type;
 
 /// `uorust::lift::then_rest`, certified as `Behavior::thenRest`.
 #[rustfmt::skip]
