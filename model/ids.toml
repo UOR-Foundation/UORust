@@ -239,6 +239,12 @@ suite = "engine"
 statement = "A projection writes a facet module beyond the SDK's max_file_bytes as ordered parts, each a module of whole separate records within the limit, cited by the part that holds each record, with the same records, identities and refusals as the module whole; a module that cannot be parted, such as a single record beyond the limit, is refused with the typed ModuleTooLarge naming the module and its size"
 
 [[id]]
+id = "CI-06"
+level = "build"
+suite = "ci"
+statement = "Each delivery that scripts/ci/push.sh and scripts/ci/land-register.sh perform states one typed outcome as a producer claim, beside an unchanged exit status: a uor-delivery-outcome notice whose JSON names, in order, the outcome, then push.sh's subject, base, head, remote, run and attempt or land-register.sh's crate, measured commit, head, MIR key, run and attempt, then claim producer, push.sh escaping every value so no subject or branch injects a workflow command and land-register.sh stating only fixed words, commits, a crate name and a key; and the step-summary line delivery outcome (producer claim) followed by the outcome; the outcomes are modeled in model/ci-delivery-outcomes.toml, and a refused or failed delivery, including a failed refreshed MIR key lookup, is stated as modeled REFUSED or FAILED"
+
+[[id]]
 id = "CI-07"
 level = "build"
 suite = "ci"
