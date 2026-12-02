@@ -6943,7 +6943,7 @@ mod platform_tests {
         ),
         (
             "src/Mir.lex.tex",
-            "208192af2ba7574c79d5974dec46625765ee6e2e26c7c3a4ead668ba5372c549",
+            "588b5b09f254c6ab0c6a9e1db07b9ff8b1dff45adfae5a2740a4b7dc17d90fe7",
         ),
         (
             "src/Prelude.lex.tex",

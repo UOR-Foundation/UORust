@@ -1288,14 +1288,38 @@ definition{
 }
 
 definition{
-  name: trailingZeros,
+  name: lastStep,
+  parameters: [steps : (List Nat)],
+  result: (Option Nat),
+  body: (match steps
+    | List.nil => (ctor Option.none [Nat])
+    | List.cons head rest => (match rest
+      | List.nil => (ctor Option.some [Nat] head)
+      | List.cons next more => (lastStep rest))),
+  recursive_argument: steps
+}
+
+definition{
+  name: leadingSteps,
+  parameters: [steps : (List Nat)],
+  result: (List Nat),
+  body: (match steps
+    | List.nil => (nil Nat)
+    | List.cons head rest => (match rest
+      | List.nil => (nil Nat)
+      | List.cons next more => (cons head (leadingSteps rest)))),
+  recursive_argument: steps
+}
+
+definition{
+  name: atElementZero,
   parameters: [depth : Nat, steps : (List Nat)],
   result: Bool,
   body: (match depth
     | Nat.zero => true
     | Nat.succ rest => (match (lastStep steps)
       | Option.none => true
-      | Option.some step => ((step =? 0) && (trailingZeros rest (leadingSteps steps))))),
+      | Option.some step => ((step =? 0) && (atElementZero rest (leadingSteps steps))))),
   recursive_argument: depth
 }
 
@@ -1314,7 +1338,7 @@ definition{
   parameters: [depth : Nat, pointer : Value],
   result: Evaluated,
   body: (match pointer
-    | Value.pointer frame base steps => (if (trailingZeros depth steps) then (ctor Evaluated.found (ctor Value.pointer frame base (dropSteps depth steps))) else (ctor Evaluated.stop (ctor Outcome.undefined "an array pointer cast from an interior element, which the memory model does not place")))
+    | Value.pointer frame base steps => (if (atElementZero depth steps) then (ctor Evaluated.found (ctor Value.pointer frame base (dropSteps depth steps))) else (ctor Evaluated.stop (ctor Outcome.undefined "an array pointer cast from an interior element, which the memory model does not place")))
     | Value.reference target => (ctor Evaluated.stop (ctor Outcome.undefined "an array pointer cast from an element reference, which the memory model does not place"))
     | Value.int p q r => (ctor Evaluated.found pointer)
     | Value.boolean p => (ctor Evaluated.found pointer)
@@ -2105,18 +2129,6 @@ definition{
 }
 
 definition{
-  name: lastStep,
-  parameters: [steps : (List Nat)],
-  result: (Option Nat),
-  body: (match steps
-    | List.nil => (ctor Option.none [Nat])
-    | List.cons head rest => (match rest
-      | List.nil => (ctor Option.some [Nat] head)
-      | List.cons next more => (lastStep rest))),
-  recursive_argument: steps
-}
-
-definition{
   name: replaceLast,
   parameters: [steps : (List Nat), last : Nat],
   result: (List Nat),
@@ -2429,18 +2441,6 @@ definition{
                   | Option.some read => (match (writeValues frames to read)
                     | Option.none => (ctor Outcome.ub "a copy to a place that holds no value")
                     | Option.some written => (finishCall written destination target (ctor Value.unit)))))))))))
-}
-
-definition{
-  name: leadingSteps,
-  parameters: [steps : (List Nat)],
-  result: (List Nat),
-  body: (match steps
-    | List.nil => (nil Nat)
-    | List.cons head rest => (match rest
-      | List.nil => (nil Nat)
-      | List.cons next more => (cons head (leadingSteps rest)))),
-  recursive_argument: steps
 }
 
 definition{
