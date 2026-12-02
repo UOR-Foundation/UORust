@@ -251,7 +251,7 @@ inductive{
     {name: numeric, fields: [Ty, Ty, Operand]},
     {name: transmute, fields: [Generic, Generic, Operand]},
     {name: elementPointer, fields: [Nat, Operand]},
-    {name: arrayPointer, fields: [Nat, Operand]},
+    {name: arrayPointer, fields: [(List Nat), Operand]},
     {name: other, fields: [String, String]}
   ]
 }
@@ -1312,33 +1312,65 @@ definition{
 }
 
 definition{
+  name: arrayLength,
+  parameters: [frames : (List Frame), loc : Location],
+  result: (Option Nat),
+  body: (match (readAt frames loc)
+    | Option.none => (ctor Option.none [Nat])
+    | Option.some value => (match value
+      | Value.tuple items => (ctor Option.some [Nat] (countValues items))
+      | Value.int p q r => (ctor Option.none [Nat])
+      | Value.boolean p => (ctor Option.none [Nat])
+      | Value.character p => (ctor Option.none [Nat])
+      | Value.unit => (ctor Option.none [Nat])
+      | Value.adt p q r => (ctor Option.none [Nat])
+      | Value.pointer p q r => (ctor Option.none [Nat])
+      | Value.reference p => (ctor Option.none [Nat])
+      | Value.function p => (ctor Option.none [Nat])
+      | Value.text p => (ctor Option.none [Nat])
+      | Value.uninit => (ctor Option.none [Nat])))
+}
+
+definition{
   name: atElementZero,
-  parameters: [depth : Nat, steps : (List Nat)],
+  parameters: [lens : (List Nat), steps : (List Nat)],
   result: Bool,
-  body: (match depth
-    | Nat.zero => true
-    | Nat.succ rest => (match (lastStep steps)
+  body: (match lens
+    | List.nil => true
+    | List.cons n rest => (match (lastStep steps)
       | Option.none => true
       | Option.some step => ((step =? 0) && (atElementZero rest (leadingSteps steps))))),
-  recursive_argument: depth
+  recursive_argument: lens
 }
 
 definition{
   name: dropSteps,
-  parameters: [depth : Nat, steps : (List Nat)],
+  parameters: [lens : (List Nat), steps : (List Nat)],
   result: (List Nat),
-  body: (match depth
-    | Nat.zero => steps
-    | Nat.succ rest => (dropSteps rest (leadingSteps steps))),
-  recursive_argument: depth
+  body: (match lens
+    | List.nil => steps
+    | List.cons n rest => (dropSteps rest (leadingSteps steps))),
+  recursive_argument: lens
+}
+
+definition{
+  name: shapeMatches,
+  parameters: [frames : (List Frame), frame : Nat, base : Nat, steps : (List Nat), lens : (List Nat)],
+  result: Bool,
+  body: (match lens
+    | List.nil => true
+    | List.cons n rest => (match (arrayLength frames (locationOf frame base steps))
+      | Option.none => false
+      | Option.some length => ((length =? n) && (shapeMatches frames frame base (snoc steps 0) rest)))),
+  recursive_argument: lens
 }
 
 definition{
   name: wholeArrayOf,
-  parameters: [depth : Nat, pointer : Value],
+  parameters: [frames : (List Frame), lens : (List Nat), pointer : Value],
   result: Evaluated,
   body: (match pointer
-    | Value.pointer frame base steps => (if (atElementZero depth steps) then (ctor Evaluated.found (ctor Value.pointer frame base (dropSteps depth steps))) else (ctor Evaluated.stop (ctor Outcome.undefined "an array pointer cast from an interior element, which the memory model does not place")))
+    | Value.pointer frame base steps => (if (atElementZero lens steps) then (if (shapeMatches frames frame base (dropSteps lens steps) lens) then (ctor Evaluated.found (ctor Value.pointer frame base (dropSteps lens steps))) else (ctor Evaluated.stop (ctor Outcome.undefined "an array pointer cast to a shape other than its array's, which the memory model does not place"))) else (ctor Evaluated.stop (ctor Outcome.undefined "an array pointer cast from an interior element, which the memory model does not place")))
     | Value.reference target => (ctor Evaluated.stop (ctor Outcome.undefined "an array pointer cast from an element reference, which the memory model does not place"))
     | Value.int p q r => (ctor Evaluated.found pointer)
     | Value.boolean p => (ctor Evaluated.found pointer)
@@ -1711,9 +1743,9 @@ definition{
     | Rvalue.elementPointer depth inner => (match (evalOperand program frames inner)
       | Evaluated.stop outcome => (ctor Evaluated.stop outcome)
       | Evaluated.found a => (ctor Evaluated.found (firstElement depth a)))
-    | Rvalue.arrayPointer depth inner => (match (evalOperand program frames inner)
+    | Rvalue.arrayPointer lens inner => (match (evalOperand program frames inner)
       | Evaluated.stop outcome => (ctor Evaluated.stop outcome)
-      | Evaluated.found a => (wholeArrayOf depth a))
+      | Evaluated.found a => (wholeArrayOf frames lens a))
     | Rvalue.other kind text => (ctor Evaluated.stop (ctor Outcome.undefined kind)))
 }
 
@@ -2456,43 +2488,33 @@ definition{
 }
 
 definition{
-  name: arrayLength,
-  parameters: [frames : (List Frame), loc : Location],
-  result: (Option Nat),
-  body: (match (readAt frames loc)
-    | Option.none => (ctor Option.none [Nat])
-    | Option.some value => (match value
-      | Value.tuple items => (ctor Option.some [Nat] (countValues items))
-      | Value.int p q r => (ctor Option.none [Nat])
-      | Value.boolean p => (ctor Option.none [Nat])
-      | Value.character p => (ctor Option.none [Nat])
-      | Value.unit => (ctor Option.none [Nat])
-      | Value.adt p q r => (ctor Option.none [Nat])
-      | Value.pointer p q r => (ctor Option.none [Nat])
-      | Value.reference p => (ctor Option.none [Nat])
-      | Value.function p => (ctor Option.none [Nat])
-      | Value.text p => (ctor Option.none [Nat])
-      | Value.uninit => (ctor Option.none [Nat])))
+  name: zeroSizedAll,
+  parameters: [fuel : Nat, work : (List Value)],
+  result: Bool,
+  body: (match fuel
+    | Nat.zero => false
+    | Nat.succ rest => (match work
+      | List.nil => true
+      | List.cons head more => (match head
+        | Value.unit => (zeroSizedAll rest more)
+        | Value.tuple items => (zeroSizedAll rest (appendValues items more))
+        | Value.int p q r => false
+        | Value.boolean p => false
+        | Value.character p => false
+        | Value.adt p q r => false
+        | Value.pointer p q r => false
+        | Value.reference p => false
+        | Value.function p => false
+        | Value.text p => false
+        | Value.uninit => false))),
+  recursive_argument: fuel
 }
 
 definition{
   name: zeroSizedValue,
   parameters: [value : Value],
   result: Bool,
-  body: (match value
-    | Value.unit => true
-    | Value.tuple items => (match items
-      | List.nil => true
-      | List.cons head rest => false)
-    | Value.int p q r => false
-    | Value.boolean p => false
-    | Value.character p => false
-    | Value.adt p q r => false
-    | Value.pointer p q r => false
-    | Value.reference p => false
-    | Value.function p => false
-    | Value.text p => false
-    | Value.uninit => false)
+  body: (zeroSizedAll 4096 (cons value (nil Value)))
 }
 
 definition{

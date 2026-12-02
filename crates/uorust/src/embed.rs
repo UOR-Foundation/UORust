@@ -3027,6 +3027,10 @@ impl Cx<'_> {
                 // levels[0]: the arrays `from` nests over `to`; levels[1]:
                 // those `to` nests over `from`.
                 let mut levels = [0usize; 2];
+                // The lengths of the levels `to` nests over `from`,
+                // outermost first; `None` for a slice or a length the body
+                // does not print as a number.
+                let mut lengths: Vec<Option<usize>> = Vec::new();
                 if *k == spec::MirCastKind::PtrToPtr {
                     let from = self.operand_ty(o).unwrap_or_default();
                     if let (Some(from), Some(to)) = (pointee(from.trim()), pointee(ty.trim())) {
@@ -3060,6 +3064,11 @@ impl Cx<'_> {
                                         _ => {}
                                     }
                                 }
+                                if slot == 1 {
+                                    lengths.push(
+                                        split.and_then(|i| rest[i + 1..].trim().parse().ok()),
+                                    );
+                                }
                                 element = match split {
                                     Some(i) => &rest[..i],
                                     None => rest,
@@ -3078,12 +3087,29 @@ impl Cx<'_> {
                             &[depth.to_string(), self.operand(o, e)],
                         ),
                     )
+                } else if back > 0
+                    && lengths.len() >= back
+                    && lengths[..back].iter().all(Option::is_some)
+                {
+                    // The target's shape travels with the cast, so only the
+                    // array it is in is addressed whole (review of #97).
+                    let mut shape = "(nil Nat)".to_string();
+                    for n in lengths[..back].iter().rev().flatten() {
+                        shape = format!("(cons {n} {shape})");
+                    }
+                    (
+                        R::Cast,
+                        mir_ctor("Rvalue.arrayPointer", &[shape, self.operand(o, e)]),
+                    )
                 } else if back > 0 {
                     (
                         R::Cast,
                         mir_ctor(
-                            "Rvalue.arrayPointer",
-                            &[back.to_string(), self.operand(o, e)],
+                            "Rvalue.other",
+                            &[
+                                mir_string("an array pointer cast whose length the memory model does not hold"),
+                                mir_string(""),
+                            ],
                         ),
                     )
                 } else {
@@ -6940,7 +6966,7 @@ mod platform_tests {
         ),
         (
             "src/Mir.lex.tex",
-            "34bbbe39d9d4620a46c7978cb6cc2f5ce8a95ace266f3373537efb1aec08dae0",
+            "a2787d283b7d0838bab69ff86795fce165993a15177f187d55d8a4f8886fd738",
         ),
         (
             "src/Prelude.lex.tex",
