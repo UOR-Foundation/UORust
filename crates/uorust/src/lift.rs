@@ -12714,7 +12714,7 @@ mod tests {
                 receiver: Some(receiver),
             };
             // `&mut self` of a method that returns nothing threads the
-            // value (UE-21); one that returns a value does not.
+            // value (UT-01); one that returns a value does not.
             let src = format!("fn grow({receiver}, by: bool) -> bool {{ by }}");
             assert_eq!(
                 method_signature(&src, Some(&owner), &types).err(),

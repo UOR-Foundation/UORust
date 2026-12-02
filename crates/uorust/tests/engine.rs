@@ -1984,7 +1984,7 @@ fn every_core_body_is_embedded_ue_19() {
 }
 
 #[test]
-fn a_method_writing_its_struct_threads_it_ue_21() {
+fn a_method_writing_its_struct_threads_it_ut_01() {
     let planted = scratch(
         "ue21-threading",
         &[
