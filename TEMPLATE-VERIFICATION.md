@@ -1342,6 +1342,31 @@ not established yet: see the PR.
 
 Each plant was restored, and `project::tests` passes 30 of 30.
 
+## A literal NFC would change is residue, never rewritten (UE-31, #87)
+
+**The gap.** LexLean source must be Unicode NFC (LLL1003), and its canonical form writes every character raw. A Rust literal whose scalar sequence NFC would change, such as the CJK compatibility ideograph U+F900 in a char range, was written raw into the projection. The projection then failed `lexlean verify` and `prismpm check`.
+- Normalizing would change the literal's value (U+F900 becomes U+8C48).
+- An escape keeps the value but is not canonical: `lexlean fmt --check` fails it, and `lexlean fmt` writes it back raw. This was checked in the pinned SDK (#87 comment 7300305588).
+
+**Change.**
+- `exact_string` returns `None` for text that is not NFC.
+- The two literal arms of `literal_of` state the residue reason inline: `NOT_NFC`, or the existing `PERCENT` for a percent sign. A separate helper would be one more uncertified translator function, which UE-18 refused at `7aab6af6`.
+- Every NFC literal of any plane lifts as before.
+- The capability is registered as `UE-31` (`model/ids.toml`, `features/suites/engine.feature`, `CONFORMANCE.md`).
+
+**Test.** `lift::tests::a_literal_nfc_would_change_is_residue_ue_31`:
+- refused with `NOT_NFC`: U+F900 as a char and as a match-range bound, U+212B, and `e` + U+0301;
+- still lift: U+00E9, U+20000 and a U+3400..U+9FFF range.
+
+**Controls, run in the pinned SDK at `03ee891d`.**
+
+| Plant | Result with the plant | Restored |
+| --- | --- | --- |
+| Missing refusal: the NFC check in `exact_string` removed | `FAILED`: the literal lifts raw (`body: "豈"`) | passes |
+| Incorrect refusal: `PERCENT` stated for a literal that is not NFC | `FAILED`: `Err(Form("a string with a percent sign, …"))` where `NOT_NFC` is expected | passes |
+
+**Not covered.** `lex::escape` and `embed::mir_string` are out of scope here, per the #87 admission review.
+
 ## The translator ratchet before merge (CI-07, #67)
 
 **The question.** The translator ratchet (UE-18's growth refusal on
