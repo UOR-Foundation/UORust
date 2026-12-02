@@ -84,7 +84,7 @@
 #     1 proof::binds::{closure#0}: type outside the lift: serde_json::Value
 #     1 registry::crate_component::{closure#0}: mir::TerminatorKind::Call: std::char::methods::<impl char>::is_ascii_alphabetic
 #     1 wf::mentions_any::{closure#0}: mir::TerminatorKind::Call: wf::mentions
-#   mir::Operand::Constant: 34
+#   mir::Operand::Constant: 35
 #     1 a string LexLean source cannot write
 #     1 certify::<impl certify::profile::Profile>::ratchet_from::promoted[0]
 #     1 embed::Sampled::of::promoted[0]
@@ -100,6 +100,7 @@
 #     1 the constant item embed::CHILD_TIMEOUT_MS
 #     2 the constant item embed::SEMANTICS
 #     1 the constant item layouts::Node::word
+#     1 the constant item lex::Module::render
 #     2 the constant item lift::PRELUDE_SOURCE
 #     1 the constant item mir::CANDIDATES
 #     2 the constant item mir::memory::MEMORY
@@ -217,7 +218,7 @@
 #     59 a loop nested in a loop, whose helpers would call each other
 #   mir::TerminatorKind::SwitchInt: 1
 #     1 a loop whose header does not exit on an order of naturals, so no measure is derived
-#   mir::Ty: 353
+#   mir::Ty: 352
 #     1 A0
 #     1 K
 #     2 audit::Scan<'_>
@@ -225,7 +226,7 @@
 #     2 bridge::BridgeOutcome<std::vec::Vec<std::string::String>>
 #     60 core::fmt::rt::Argument<'_>
 #     1 dyn for<'a> std::ops::Fn(&'a lift::Ty) -> std::option::Option<std::string::String>
-#     2 dyn for<'a> std::ops::Fn(&'a str) -> bool
+#     1 dyn for<'a> std::ops::Fn(&'a str) -> bool
 #     1 dyn for<'a> std::ops::Fn(&'a str) -> std::option::Option<&str>
 #     3 dyn for<'a> std::ops::Fn(&'a str) -> std::option::Option<std::vec::Vec<std::string::String>>
 #     1 dyn for<'a> std::ops::Fn(usize, &'a ast::RustType) -> ast::RustType
@@ -277,7 +278,7 @@
 #     1 std::iter::Enumerate<std::slice::Iter<'_, (std::string::String, std::string::String)>>
 #     1 std::iter::Enumerate<std::slice::Iter<'_, project::Component>>
 #     2 std::iter::Enumerate<std::slice::Iter<'_, std::vec::Vec<char>>>
-#     1 std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:5741:17: 5741:20}>
+#     1 std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:5771:17: 5771:20}>
 #     1 std::iter::Filter<std::slice::Iter<'_, facts::FnFact>, {closure@crates/uorust/src/ingest.rs:746:32: 746:35}>
 #     1 std::iter::FlatMap<std::collections::btree_set::Iter<'_, std::string::String>, std::vec::Vec<lift::Ty>, {closure@crates/uorust/src/lift.rs:1099:54: 1099:57}>
 #     1 std::iter::Map<std::collections::btree_set::Iter<'_, std::string::String>, {closure@crates/uorust/src/order.rs:182:37: 182:40}>
@@ -326,7 +327,7 @@
 #     1 std::str::Split<'_, &str>
 #     1 std::str::Split<'_, [char; 2]>
 #     1 std::str::Split<'_, char>
-#     1 std::str::Split<'_, {closure@crates/uorust/src/project.rs:6081:16: 6081:30}>
+#     1 std::str::Split<'_, {closure@crates/uorust/src/project.rs:6166:16: 6166:30}>
 #     1 std::str::SplitWhitespace<'_>
 #     1 std::str::Utf8Error
 #     1 syn::Generics
@@ -1061,11 +1062,6 @@ functions = 2
 
 [[construct]]
 construct = "mir::Ty: bridge::BridgeOutcome<std::vec::Vec<std::string::String>>"
-cause = "mir::Ty"
-functions = 2
-
-[[construct]]
-construct = "mir::Ty: dyn for<'a> std::ops::Fn(&'a str) -> bool"
 cause = "mir::Ty"
 functions = 2
 
@@ -1970,6 +1966,11 @@ cause = "mir::Operand::Constant"
 functions = 1
 
 [[construct]]
+construct = "mir::Operand::Constant: the constant item lex::Module::render"
+cause = "mir::Operand::Constant"
+functions = 1
+
+[[construct]]
 construct = "mir::Operand::Constant: the constant item mir::CANDIDATES"
 cause = "mir::Operand::Constant"
 functions = 1
@@ -2365,6 +2366,11 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
+construct = "mir::Ty: dyn for<'a> std::ops::Fn(&'a str) -> bool"
+cause = "mir::Ty"
+functions = 1
+
+[[construct]]
 construct = "mir::Ty: dyn for<'a> std::ops::Fn(&'a str) -> std::option::Option<&str>"
 cause = "mir::Ty"
 functions = 1
@@ -2515,7 +2521,7 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:5741:17: 5741:20}>"
+construct = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:5771:17: 5771:20}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -2675,7 +2681,7 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::str::Split<'_, {closure@crates/uorust/src/project.rs:6081:16: 6081:30}>"
+construct = "mir::Ty: std::str::Split<'_, {closure@crates/uorust/src/project.rs:6166:16: 6166:30}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -7766,7 +7772,7 @@ detail = "mir::Ty: std::collections::BTreeSet<lift::Ty>"
 kappa = "dfc0d7cab9d26456c3716f11b6f77193223b923bb050d34e875d8a1b9e8c9a22"
 function = "uorust::project::foreign_crate"
 reason = "mir"
-detail = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:5741:17: 5741:20}>"
+detail = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:5771:17: 5771:20}>"
 
 [[residue]]
 kappa = "36a3cc676d83c1654cfdeb0f07b8c8b4855ca1f5ff4fa460024152569937291d"
@@ -7841,7 +7847,7 @@ reason = "mir"
 detail = "mir::TerminatorKind::Call: <std::collections::BTreeMap as std::ops::Index>::index"
 
 [[residue]]
-kappa = "af386be7e8f707d3e74aa8c3c5c58cd5d5d3385da271a2d9c75d035dac9c8e08"
+kappa = "87ad0ad9df0b204401212c6d44af9f76e510828172706bdca883553193e9d2ff"
 function = "uorust::project::project"
 reason = "mir"
 detail = "mir::Ty: project::Options"
@@ -7895,10 +7901,10 @@ reason = "mir"
 detail = "mir::Ty: project::Options"
 
 [[residue]]
-kappa = "f012ffc9d03f3986f8ac98314a630384f38aa417d4179cbeedd1102e90c06b5b"
+kappa = "597947890d18302fa256c85e72e9af11fbbfcfb28050fc3aa35fc7157a0c8b9e"
 function = "uorust::project::sized"
 reason = "mir"
-detail = "mir::Ty: dyn for<'a> std::ops::Fn(&'a str) -> bool"
+detail = "mir::Operand::Constant: the constant item lex::Module::render"
 
 [[residue]]
 kappa = "3e265ac554ef85c59ebd70e2fbc20b72e5dc27dc245a52b3971787e46b779c59"
@@ -7937,7 +7943,7 @@ reason = "mir"
 detail = "mir::Ty: dyn for<'a> std::ops::Fn(usize, &'a ast::RustType) -> ast::RustType"
 
 [[residue]]
-kappa = "9a7588dcad6fa55260aace8e191b41164217dc230f5afdb9b58bb56837914b11"
+kappa = "263075b46fd20f8cd188e4d9a708eee738f6d572bb5ea6f3ca3eea2fca8edaa1"
 function = "uorust::project::within_limit"
 reason = "mir"
 detail = "mir::Operand::Constant: the constant item project::LEXLEAN_TOML"
@@ -7946,7 +7952,7 @@ detail = "mir::Operand::Constant: the constant item project::LEXLEAN_TOML"
 kappa = "8dc88bd771106676e5f7cbff4fe0272c5aabb6ba15e27545959fdb18979e67cd"
 function = "uorust::project::words"
 reason = "mir"
-detail = "mir::Ty: std::str::Split<'_, {closure@crates/uorust/src/project.rs:6081:16: 6081:30}>"
+detail = "mir::Ty: std::str::Split<'_, {closure@crates/uorust/src/project.rs:6166:16: 6166:30}>"
 
 [[residue]]
 kappa = "32f540e330344f10efa97e8456914778545d4d73323f8cfafcd1ed7cf348c830"
@@ -9444,7 +9450,7 @@ function = "uorust::project_workspace"
 effect = "calls uorust::project_workspace_here, which reaches an effect"
 
 [[effect]]
-kappa = "f891c59a19bb4841147bdb4ef0c6d78cc365cfe846444b79a5375414e125f4ca"
+kappa = "e7cefe72a973224f0562f706d56058af0c62b73ec0eaf608880cce32bf9b5c3e"
 function = "uorust::project_workspace_here"
 effect = "calls uorust::ingest::workspace, which performs a Fs effect: Path::canonicalize"
 
