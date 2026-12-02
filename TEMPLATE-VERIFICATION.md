@@ -783,6 +783,68 @@ Only embedding a registry crate (`uorust crate --library`, `lift_crate` with a l
 
 Native Windows runtime is not established here: the Windows-only branch is compiled, not run.
 
+## Function paths with cfg variants (#37)
+
+A function path two or more definitions of product code name, under `cfg`
+predicates the dump's `Config` does not decide (`unix`, `target_os`), now
+projects one register row: residue `Collision`, with the existing detail and
+one `Refusal::Collision` at the first definition. Before, an effect variant
+beside a residue variant gave the path two rows, in `effects` and `residue`,
+and the projection failed with "has more than one row". lexlean's
+`acquire_lock` is that case.
+
+- `multi_definition_paths` collects the paths of product code named more
+  than once into `Notes::multi`. The `pathed` rule in `behavior` stops every
+  definition of such a path before candidacy (through `record_residue`), so
+  neither variant lifts or declares a definition.
+- The MIR residue loop skips paths in `multi` before `callees.insert`, so the
+  one body the dump holds is never translated.
+- Every `Notes` insert goes through `Notes::put`, which decides by
+  `Row::yields`: residue over foreign over effect over lifted; only the MIR
+  lift replaces a residue row; nothing replaces the `Collision` row of a
+  path in `multi`.
+- The κ of a path in `multi` is `kappa(path, framed)`, the definitions'
+  token texts sorted by bytes, each framed as `len:tokens\n`. A path of one
+  definition keeps `kappa(path, tokens)`.
+- `tests/fixtures/mir-path` gains the pair `split`, which
+  `a_cfg_pair_reaches_no_mir_translation` projects under `Trial::All`. It
+  needs no verdict, since it is never translated.
+- `two_functions_of_one_path_share_one_row` keeps one row; its reason is
+  now `Collision` instead of `Type`.
+
+Each plant made in `~/w7` in the pinned SDK image, the test run, the file
+restored:
+
+| Plant | Test that refused it |
+| --- | --- |
+| (a) the guarded insert bypassed in `stopped` | none alone (see below); with (c), `an_effect_and_a_residue_variant_share_one_row` ("shell::g has more than one row") |
+| (b) the last-wins κ restored | `variant_order_does_not_change_the_kappa` |
+| (c) the `pathed` rule limited to trait methods again | `a_lifting_variant_emits_no_decl` (the row, and with the row assertion removed, `definition{name: k, ...}`) |
+| (d) the guarded insert made last-wins | `the_guarded_insert_keeps_the_precedence` |
+| (e) the MIR loop's skip removed | `a_cfg_pair_reaches_no_mir_translation` ("split is declared") |
+
+Plant (a) alone survives the whole `uorust` library suite. The `pathed` rule
+records a multi-definition path through `record_residue`, never `stopped`,
+so no path in `multi` reaches the effect insert in `stopped`, and a path of
+one definition never has a second row there to meet. The guarded insert in
+`stopped` is the second line behind the `pathed` rule: with the rule limited
+to trait methods (plant (c)), bypassing it gives the path two rows again.
+
+The fix stays within main's register counts (348 lifted, 901 residue,
+1,186 unlifted). Its first head added five residue rows of its own
+(`Notes::held`, `Notes::put`, `collide`, `kappas`,
+`multi_definition_paths`: 906 residue, 1,191 unlifted). Now the precedence
+decision is `Row::yields`, which lifts; `multi_definition_paths` collects
+with two sets and lifts; `collide` and `kappas` are inline at their one call
+site each, in functions already residue for the same type (`register::kappa`
+does not lift, so the κ map could not either); and
+`certify::profile::quoted`, a copy of `certify::toml_quoted`, calls it.
+`just generate` in the pinned SDK writes 352 lifted, 900 residue and 1,185
+unlifted. One lift and one residue row of those are not this change:
+`prove` now proves `xtask::scaffold::id_is_well_formed`, whose verdict
+main's `lift-verdicts.toml` did not yet carry. Without it the counts are 351,
+901 and 1,186. `Notes::put` is the one new residue row.
+
 ## Rejected pushes fail visibly (C3, #66)
 
 Hosted generate jobs [140963108244](https://github.com/UOR-Foundation/UORust/actions/runs/46136567545/job/140963108244)
