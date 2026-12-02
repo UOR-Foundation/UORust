@@ -30,13 +30,13 @@ def select_receipt(data, get_jobs, repo, tag, sha):
             run.get("event") not in ("push", "workflow_dispatch") or
             run.get("head_branch") not in ("main", tag) or
             run.get("status") != "completed" or run.get("conclusion") != "success" or
-            not isinstance(run.get("run_attempt"), int) or run["run_attempt"] < 1 or
+            type(run.get("run_attempt")) is not int or run["run_attempt"] < 1 or
             not isinstance(run.get("repository"), dict) or
             run["repository"].get("full_name") != repo or
-            not isinstance(run.get("id"), int) or run["id"] < 1):
+            type(run.get("id")) is not int or run["id"] < 1):
             continue
         try:
-            jobs_data = get_jobs(run["id"])
+            jobs_data = get_jobs(run["id"], run["run_attempt"])
         except (ValueError, OSError):
             continue
         jobs = jobs_data.get("jobs") if isinstance(jobs_data, dict) else None
@@ -44,7 +44,8 @@ def select_receipt(data, get_jobs, repo, tag, sha):
             continue
         native = [j for j in jobs if isinstance(j, dict) and j.get("name") in NATIVE]
         if (len(native) == 2 and {j["name"] for j in native} == NATIVE and
-            all(j.get("status") == "completed" and j.get("conclusion") == "success" for j in native)):
+            all(j.get("status") == "completed" and j.get("conclusion") == "success" and
+                j.get("run_id") == run["id"] and j.get("head_sha") == sha for j in native)):
             return run["id"]
     raise Refused("no successful complete two-architecture bootstrap on exact tagged SHA")
 
@@ -106,8 +107,8 @@ def main():
     require_main_ancestry(args.repo, head, token)
     root = "repos/" + args.repo
     runs = get_api(root + "/actions/workflows/bootstrap.yml/runs?head_sha=" + head + "&per_page=100", token)
-    receipt = select_receipt(runs, lambda run: get_api(root + "/actions/runs/" + str(run) +
-                             "/jobs?per_page=100", token), args.repo, args.tag, head)
+    receipt = select_receipt(runs, lambda run, attempt: get_api(root + "/actions/runs/" + str(run) +
+                             "/attempts/" + str(attempt) + "/jobs?per_page=100", token), args.repo, args.tag, head)
     print("tag accepted at " + head + " by complete native bootstrap run #" + str(receipt))
 
 if __name__ == "__main__":
