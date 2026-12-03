@@ -419,6 +419,12 @@ suite = "engine"
 statement = "Surface declarations are emitted after the declarations their expression calls name across source files, preserving mutually recursive groups and ignoring apparent calls inside string literals"
 
 [[id]]
+id = "SB-10"
+level = "build"
+suite = "engine"
+statement = "The MIR dump flags (mir::FLAGS) encode every body into metadata with `--emit=metadata` and `-Zalways-encode-mir`: compiled with those flags alone a target emits its metadata and no native archive, and its pre-LLVM body inventory and bytes equal a linked build's, including private, generic, closure and impl bodies; omitting the forced MIR encoding is detected"
+
+[[id]]
 id = "SC-14"
 level = "build"
 suite = "engine"

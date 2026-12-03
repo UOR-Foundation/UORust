@@ -292,6 +292,12 @@ Feature: engine
     When the suite exercises SB-05
     Then every callee precedes its callers, the mutual pair stays adjacent, nothing is dropped and the string creates no dependency
 
+  @SB-10 @build
+  Scenario: The MIR dump flags encode every pre-LLVM body into metadata
+    Given a library with a loop, an unused private function, a generic, a closure and an impl method, compiled linked, with the dump flags, and with the dump flags less the forced encoding
+    When the suite exercises SB-10
+    Then the dump flags write metadata and no native archive with the linked inventory byte for byte, and the build without forced encoding differs
+
   @SC-14 @build
   Scenario: The MIR reader keeps nullary constructors whose owners hold compound types
     Given compiler-printed nullary constructors whose owners hold a tuple, an array, a nested Result and a function pointer, and two malformed owners

@@ -97,12 +97,18 @@ impl Trial {
 /// The flags `cargo rustc` passes the compiler for a dump. `uorust_lift`
 /// leaves out what the lift must not read: a hand-written function's
 /// dispatch to its certified realization (`crate::certified::certified!`).
+/// `--emit=metadata` with `-Zalways-encode-mir` encodes every body, private,
+/// generic, closure and impl bodies included, without a native object, and
+/// keeps the pre-LLVM inventory of a linked build (SB-10; source UE-32 of
+/// PR #11, Alexander Flom, 58f8f08f).
 pub const FLAGS: &[&str] = &[
     "--cfg=uorust_lift",
     "-Ztrim-diagnostic-paths=no",
     "-Zdump-mir=ElaborateBoxDerefs",
     "-Coverflow-checks=on",
     "-Cdebug-assertions=off",
+    "--emit=metadata",
+    "-Zalways-encode-mir",
 ];
 
 /// The file a trial projection lists its translations on trial in.
@@ -568,6 +574,94 @@ pub(super) fn impl_header(root: &Path, span: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SB-10 (source UE-32 of PR #11, Alexander Flom, 58f8f08f): the dump
+    /// flags encode every body into metadata without a native archive, and
+    /// the pre-LLVM body inventory equals a linked build's byte for byte;
+    /// leaving out the forced encoding is detected.
+    #[test]
+    fn metadata_collection_preserves_pre_llvm_bodies_sb_10() {
+        let dir = std::env::temp_dir().join(format!("uorust-metadata-mir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(
+            dir.join("lib.rs"),
+            "pub fn count(mut n:u32)->u32 { let mut x=0; while n>0 { x+=1;n-=1; } x }\n\
+             fn unused(n:u32)->u32 { n.wrapping_add(1) }\n\
+             pub fn generic<T:Copy>(x:T)->T { x }\n\
+             pub fn closure(x:u32)->u32 { (|| x.wrapping_add(1))() }\n\
+             pub struct Item(pub u8); impl Item { pub fn get(&self)->u8 {self.0} }\n",
+        )
+        .expect("write");
+        let common: Vec<&str> = FLAGS
+            .iter()
+            .copied()
+            .filter(|f| !f.starts_with("--emit=") && *f != "-Zalways-encode-mir")
+            .collect();
+        let mut linked = common.clone();
+        linked.push("--emit=link");
+        let omitted: Vec<&str> = FLAGS
+            .iter()
+            .copied()
+            .filter(|f| *f != "-Zalways-encode-mir")
+            .collect();
+        let mut inventories = BTreeMap::new();
+        for (name, flags) in [
+            ("linked", linked),
+            ("production", FLAGS.to_vec()),
+            ("omitted", omitted),
+        ] {
+            let output = dir.join(name);
+            std::fs::create_dir_all(&output).expect("dir");
+            let result = Command::new("rustc")
+                .args([
+                    "--crate-name",
+                    "probe",
+                    "--crate-type",
+                    "lib",
+                    "--edition",
+                    "2021",
+                    "lib.rs",
+                ])
+                .args(flags)
+                .arg("--out-dir")
+                .arg(&output)
+                .arg(format!("-Zdump-mir-dir={}", output.display()))
+                .env("RUSTC_BOOTSTRAP", "1")
+                .current_dir(&dir)
+                .output()
+                .expect("rustc runs");
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let files: BTreeMap<_, _> = std::fs::read_dir(&output)
+                .expect("read")
+                .map(|e| e.expect("entry").path())
+                .filter(|p| p.extension().is_some_and(|e| e == "mir"))
+                .map(|p| {
+                    let name = p.file_name().expect("name").to_owned();
+                    (name, std::fs::read(p).expect("bytes"))
+                })
+                .collect();
+            if name == "production" {
+                assert!(output.join("libprobe.rmeta").is_file());
+                assert!(
+                    !output.join("libprobe.rlib").exists(),
+                    "MIR collection emitted a native archive"
+                );
+            }
+            inventories.insert(name, files);
+        }
+        assert!(!inventories["linked"].is_empty());
+        assert_eq!(inventories["linked"], inventories["production"]);
+        assert_ne!(
+            inventories["linked"], inventories["omitted"],
+            "missing encoding must be detected"
+        );
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
 
     #[test]
     fn impls_are_named_by_the_type_their_source_implements() {

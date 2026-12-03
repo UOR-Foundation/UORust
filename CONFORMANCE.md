@@ -81,6 +81,7 @@ model does not sanction.
 | `SB-03` | `build` | A library embedding resolves crate-relative MIR implementation spans against that crate's mounted sources and explicitly library-qualified spans against the library tree, preserving body keys and refusing to borrow a same-named source file from another crate |
 | `SB-04` | `build` | The surface lifter refuses a recursive-descent parameter outside the caller's formal parameters with typed form residue, and preserves valid single-parameter descent without panicking or emitting a definition for the invalid case |
 | `SB-05` | `build` | Surface declarations are emitted after the declarations their expression calls name across source files, preserving mutually recursive groups and ignoring apparent calls inside string literals |
+| `SB-10` | `build` | The MIR dump flags (mir::FLAGS) encode every body into metadata with `--emit=metadata` and `-Zalways-encode-mir`: compiled with those flags alone a target emits its metadata and no native archive, and its pre-LLVM body inventory and bytes equal a linked build's, including private, generic, closure and impl bodies; omitting the forced MIR encoding is detected |
 | `SC-14` | `build` | The MIR reader preserves qualified nullary constructors whose compiler-written type arguments contain compound Rust types and sends them through the existing aggregate model |
 
 ## factory
