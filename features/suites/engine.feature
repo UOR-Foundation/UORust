@@ -255,3 +255,15 @@ Feature: engine
     Given workspaces of several library packages, one with a root that takes a function, two packages giving their libraries one name, a binary named like a library, and packages whose repository is http, whose version is a pre-release, or whose tests state no claim
     When the suite exercises UE-43
     Then each package with an admitted root and a claim is a project under library/ holding only its own roots' closure, the workspace project states no library, the refused root is a library-root row naming its cause while the rest is kept, neither the same-named library nor the binary adds a root, and each package the profile cannot hold is an undefined-slot row naming the field or the empty list with no project written
+
+  @UE-44 @build
+  Scenario: Inert dependency string data does not taint figure rewrites
+    Given a dependency resource that is one string literal and mentions a tracked callee
+    When the suite exercises UE-44
+    Then inert data introduces no location reader while malformed source remains unknown and real readers remain detected
+
+  @UE-45 @build
+  Scenario: Qualified associated functions retain their acceptance roots
+    Given two owners with an associated function of the same short name, and two packages whose libraries share one crate name
+    When the suite exercises UE-45
+    Then each qualified assertion binds its own lifted function, an unknown owner is refused, and the shared crate name resolves to the reader's own library or to nothing
