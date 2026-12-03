@@ -2163,7 +2163,7 @@ mod tests {
         ),
         (
             "src/Prelude.lex.tex",
-            "9de0325b519f04f7c4ecea771a04d46e2e968bff8ccec8dd566cc976ccad738d",
+            "e1399cb4c5d194a1ff4f9274f64d5b71fc307043ea37776ae93d08e50c4bfe4e",
         ),
     ];
 

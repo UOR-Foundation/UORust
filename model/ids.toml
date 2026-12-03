@@ -431,6 +431,12 @@ suite = "engine"
 statement = "The MIR dump flags (mir::FLAGS) encode every body into metadata with `--emit=metadata` and `-Zalways-encode-mir`: compiled with those flags alone a target emits its metadata and no native archive, and its pre-LLVM body inventory and bytes equal a linked build's, including private, generic, closure and impl bodies; omitting the forced MIR encoding is detected"
 
 [[id]]
+id = "SB-11"
+level = "build"
+suite = "engine"
+statement = "Locked serde_json values and numbers have explicit recursive carrier models for passive transport, preserving numeric storage variants and object iteration order across feature representations; unmodeled comparisons, representation-dependent operations and wrong-checksum readings stay refused"
+
+[[id]]
 id = "SB-78"
 level = "build"
 suite = "engine"

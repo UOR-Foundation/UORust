@@ -3277,3 +3277,82 @@ fn registered_number_alias_keeps_its_admitted_model_sb_78() {
     );
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// SB-11: locked JSON values pass through formal functions in Prelude's
+/// recursive carriers, and no comparison is read without a faithful
+/// equality model. Ported-from: 3970cdc3
+/// (`locked_json_carriers_preserve_data_and_refuse_unmodeled_equality_ue_33`);
+/// the source's `lexlean verify` of the projection needs the pinned SDK and
+/// is not run here.
+#[test]
+fn locked_json_carriers_preserve_data_and_refuse_unmodeled_equality_sb_11() {
+    let dir = scratch("registered-json-carrier", &[
+        ("Cargo.toml", "[package]\nname = \"json_carrier\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nserde_json = \"=1.0.114\"\n"),
+        ("src/lib.rs", "use serde_json::{Value, Number};\n#[derive(PartialEq)] pub struct Held { pub payload: Value, pub id: u8 }\npub fn keep(v: Value) -> Value { v }\npub fn number(n: Number) -> Number { n }\npub fn pair(v: Value, n: u8) -> (Value, u8) { (v, n) }\npub fn id(h: &Held) -> u8 { h.id }\npub fn compared(a: Value, b: Value) -> bool { a == b }\npub fn numbers_equal(a: Number, b: Number) -> bool { a == b }\npub fn held_equal(a: Held, b: Held) -> bool { a == b }\n"),
+    ]);
+    let locked = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock");
+    assert!(
+        locked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&locked.stderr)
+    );
+    let files = project(&dir, "json_carrier");
+    let functions = |files: &BTreeMap<String, Vec<u8>>| -> Vec<String> {
+        frontier_rows(files, "lifted")
+            .iter()
+            .filter_map(|row| row["function"].as_str().map(str::to_string))
+            .collect()
+    };
+    let lifted = functions(&files);
+    for function in [
+        "json_carrier::keep",
+        "json_carrier::number",
+        "json_carrier::pair",
+        "json_carrier::id",
+    ] {
+        assert!(
+            lifted.iter().any(|name| name == function),
+            "carrier function did not lift: {function}: {lifted:?}"
+        );
+    }
+    for function in [
+        "json_carrier::compared",
+        "json_carrier::numbers_equal",
+        "json_carrier::held_equal",
+    ] {
+        assert!(
+            !lifted.iter().any(|name| name == function),
+            "Unmodeled JSON equality lifted: {function}"
+        );
+    }
+    // The carriers are the prelude's, with the six variants and the four
+    // numeric storage alternatives, and the functions name them.
+    let prelude = text(&files, "src/Prelude.lex.tex");
+    for constructor in [
+        "{name: Null, fields: []}",
+        "{name: Object, fields: [(List (String * JsonValue))]}",
+        "{name: PosInt, fields: [UInt64]}",
+        "{name: NegInt, fields: [Int64]}",
+        "{name: FloatBits, fields: [UInt64]}",
+        "{name: PrecisionText, fields: [String]}",
+    ] {
+        assert!(prelude.contains(constructor), "{constructor}");
+    }
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    assert!(behavior.contains("Prelude::JsonValue"), "{behavior}");
+    assert!(behavior.contains("Prelude::JsonNumber"), "{behavior}");
+    let lock = dir.join("Cargo.lock");
+    let original = std::fs::read_to_string(&lock).expect("lock");
+    let checksum = "c5f09b1bd632ef549eaa9f60a1f8de742bdbc698e6cee2095fc84dde5f549ae0";
+    assert!(original.contains(checksum));
+    std::fs::write(&lock, original.replace(checksum, &"0".repeat(64))).expect("wrong checksum");
+    assert!(
+        functions(&project(&dir, "json_carrier")).is_empty(),
+        "An unregistered archive acquired the JSON model"
+    );
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}

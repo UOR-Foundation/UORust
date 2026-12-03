@@ -292,6 +292,15 @@ Feature: engine
     When the suite exercises SB-05
     Then every callee precedes its callers, the mutual pair stays adjacent, nothing is dropped and the string creates no dependency
 
+  @SB-11 @build
+  Scenario: Locked JSON data can pass through a formal function without losing its representation
+    Given serde_json 1.0.114 pinned to its registered archive checksum
+    When the suite exercises SB-11
+    Then identity, tuple and enclosing-field functions lift over Prelude's JSON carriers with the six source variants and numeric storage alternatives
+    And comparisons without a faithful equality model remain unlifted
+    And recursive JSON native exports are refused individually under the pinned library profile
+    And replacing the archive checksum refuses the carrier reading
+
   @SB-78 @build
   Scenario: A locked registered number alias keeps its admitted type reading
     Given num-bigint 0.4.8 and num-rational 0.4.2 locked to their registered archive checksums
