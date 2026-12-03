@@ -51,6 +51,14 @@ Feature: ci
     And protected paths, stale bases, invalid history, links, forged claims, duplicate manifest keys and altered archive bytes are refused
     And all eleven local controls run and pass, without claiming provider authentication or admission
 
+  @CI-09 @build
+  Scenario: The ordinary proposal custody component checks externally supplied protected producer policy and provider-shaped run and attempt metadata against the current base, verifies repository, workflow, artifact identity and digest, and reads only the bounded manifest and payload entries of the archive; mismatches and unsafe entries are refused; this local component does not authenticate a provider, establish attempt-specific producer authority, reserve a replay identity, write a ref, or grant acceptance
+    Given provider-shaped offline metadata and actual outer ZIP archives
+    When the suite exercises CI-09
+    Then wrong repository, workflow, attempt, base, failed run, artifact identity and digest are refused
+    And additional archive paths, links and oversize manifests are refused
+    And all twelve controls run and pass without claiming live authentication or admission
+
   @VR-01 @build
   Scenario: The workspace frontier of the merge can only improve on the bound base's
     Given the lift registers the strict ratchet generated from the bound base's and the prospective merge's sources, and certified.yml's pr-ratchet job

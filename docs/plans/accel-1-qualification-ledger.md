@@ -48,54 +48,61 @@ that was not run.
 
    The only failures allowed are the known stale-generated-output failures
    listed in section 4.
-5. Then the candidate is frozen at an exact SHA, and section 2 starts.
+5. Reconcile the finite implementation and owner/provider dependencies in
+   #68, including C47; an unresolved required implementation is a blocker,
+   not implementation complete. Then freeze the source candidate at an exact
+   SHA, and section 2 starts.
 
-## 2. Final acceptance sequence (exact order, at the frozen SHA)
+## 2. Final acceptance sequence (revision-bound)
 
-Steps 1 to 4 run locally in the digest-selected PrismPM SDK
-(`$S/bin/qualify.sh`, flock-serialized). Steps 5 to 9 are hosted or owner
-steps. None of them is dispatched before the freeze.
+Freeze the complete source candidate S0 and record main B, the source tree,
+SDK digest, toolchain and authority identities. Reconcile main before
+qualification. Use the pinned SDK and flock-serialized local runs. Generated
+and certified commits are candidate changes, not permission to reuse stale
+receipts; record each successor and its tree. No hosted dispatch before
+implementation freeze and owner go-ahead.
 
-1. `just generate`. This runs fmt, self-model-write, fixtures,
-   prove-fixture, prove, register and model-write. Outputs:
-   - `frontier.toml`, `lift-verdicts.toml`, `CONFORMANCE.md`;
-   - the fixture projections, including the thermostat library project;
-   - the `app/` self model.
-
-   Commit the generator output only. Discharges Q1, Q15, Q16, Q17
-   (generate part) and Q20.
-2. `just vv`, full. It must pass completely, including:
-   - the UE-16 per-function admission against the parent register;
-   - the UE-18 ratchet against main (CI=1, base main);
-   - the library loop (`lexlean fmt --check`, `lexlean lock --check`,
-     `prismpm check`, `prismpm verify`).
-
-   Discharges Q2, Q3, Q17 (vv part) and Q19. If UE-16 refuses the two rows
-   whose residue details embed closure line numbers, stop and take the
-   owner's UE-16 design decision. Do not reposition code.
-3. VR-01: compare the workspace frontier with main's. Any residual
-   lifted-to-unlifted delta is an owner exception decision (Q5). None is
-   authorized. Record the exact count and the rows.
-4. `just certified-plan`. Record the roots, shards, carried, refused and
-   diagnose counts.
-5. Hosted, after owner go-ahead: `generate.yml` with export on the frozen
-   SHA, then `certified.yml`. Land the certified packages, re-run UE-18,
-   then run `certified-gate` (differential and fixpoint) on amd64 and
-   arm64. Discharges Q4 and Q6.
-6. One admission PR from `integration/accel-1` into main. It needs:
-   - pr-ratchet, acceptance and the crates.io dry run;
-   - devcontainer replay, the headless browser check and bootstrap;
-   - the release dry run for the clearance batch and C50 (Q13);
-   - Codex review, and independent approval by the accountable owner.
-
-   Discharges Q7, Q8 and Q13.
-7. Native Windows qualification (section 5). Discharges Q11.
-8. After the merge to main:
-   - ARM bootstrap verification and live Pages verification (Q9);
-   - #22 CI-06 hosted-positive and moving-main terminal evidence (Q10);
-   - the #83 buzz regression run (Q14).
-9. #84, the Lean pin: only once an SDK with PrismPM #688 can be bound
-   (Q12).
+1. Run canonical `just generate` at S0. Commit only generator-owned output
+   and bind successor S1. Record Q1, Q15-Q17 and Q20 evidence; recheck if later
+   generation changes the outputs. Never manually edit derived evidence.
+2. Run the applicable local SDK checks on S1, including full `just vv`,
+   per-function admission and strict ratchet against B. An unresolved
+   proof/export dependency is not a passing result. Record the exact
+   lifted/residue/unlifted comparisons for VR-01 (each independent), UE-18,
+   and Q19. Stop on unauthorized regressions. No source repositioning or
+   exception inferred from a changed source identity.
+3. Run `just certified-plan`; record roots, shards, carried, refused and
+   diagnose counts. If export is needed, dispatch only the authorized
+   frozen candidate, reconcile actual generated/certified successors,
+   and rebind their identities. Q4/Q6 remain pending until verified.
+4. Seal final candidate F only after all source, generated and certified
+   changes are incorporated. Run full pinned-SDK `just vv`, UE-16, UE-18,
+   VR-01, applicable certified differential/fixpoint gates on both
+   architectures, and any required regeneration consistency checks against
+   the bound final candidate and current base. Do not treat an earlier
+   revision's green result as final. If F or B changes, rebind and execute
+   the invalidated acceptance obligations. Discharge Q2-Q6, Q17 and Q19
+   only with their evidence; any exception must have explicit recorded
+   authority and scope.
+5. Run native Windows Q11 at F before admission. If a native host or
+   separately authorized trusted workflow is unavailable, admission
+   remains blocked. Keep installer and release-artifact acceptance
+   distinct from the native source qualification.
+6. One admission PR from integration/accel-1 into main for the sealed F.
+   Complete mandatory prospective-merge pr-ratchet, acceptance, crates
+   dry run, devcontainer replay, browser checks, bootstrap and applicable
+   release dry run. Record Codex review and approval by either eligible
+   accountable owner under GOVERNANCE.md, plus applicable provider rules.
+   No second independent owner approval assumed; no bypass authorized.
+7. Before merging, verify all required pre-admission gates, exact head/base
+   and scoped owner decisions. Retain post-main ARM and Pages verification,
+   #22 hosted-positive/moving-main evidence and #83 regression as Q9,
+   Q10 and Q14, not as already discharged obligations.
+8. Complete actual authorized release and distribution acceptance and
+   C47 provider delivery under Q21/Q22 and the #68 ledger. Reconcile
+   C51/C84 upstream dependencies and C96 advisory design without silently
+   weakening gates. Backlog closure requires actual evidence, not a
+   successful dry run or administrative transfer.
 
 ## 3. Deferred qualification obligations
 
@@ -108,12 +115,12 @@ steps. None of them is dispatched before the freeze.
 | Q5 | VR-01 workspace frontier vs main | SDK register | OPEN: host at 0ac05d4e has 1413 unlifted vs main's 1184 (+229); owner exception only if irreducible; none authorized |
 | Q6 | certified-gate, amd64 and arm64 | hosted | DEFERRED, after Q4 |
 | Q7 | Admission PR checks | hosted | DEFERRED |
-| Q8 | Codex review; independent approval by the accountable owner | GitHub | DEFERRED |
+| Q8 | Codex review; approval by either eligible accountable owner, applicable provider rules | GitHub | DEFERRED |
 | Q9 | ARM bootstrap after main; live Pages (Pages corrections preserved) | hosted/live | DEFERRED |
 | Q10 | #22 CI-06 hosted-positive and moving-main terminal evidence; owner native ledger fixture | hosted/owner | DEFERRED; local suite 10/10 x2 |
 | Q11 | #85 native Windows UE-29, UE-32, UE-33 | Windows | BLOCKED: needs a workflow on main (owner) or a Windows host |
 | Q12 | #84 Lean pin | upstream | BLOCKED: PrismPM #688 is open and unmerged |
-| Q13 | Clearance batch and C50 release behaviour, Windows archive | hosted dry run | DEFERRED; local release suites pass |
+| Q13 | Clearance batch and C50 release behaviour, Windows archive | hosted dry run | DEFERRED; local release suites pass; not actual publication |
 | Q14 | #83 buzz regression on the final main | SDK | DEFERRED; #83 is closed |
 | Q15 | SDK `uorust prove` verdicts for new MIR-path lowerings (R2 literal constants, R3, lane I) | SDK | DEFERRED to Q1 |
 | Q16 | UE-28 export currency if model or foreign sources change | SDK | VERIFY at Q1 |
@@ -121,6 +128,8 @@ steps. None of them is dispatched before the freeze.
 | Q18 | #11 ID reconciliation through SB/SC | staging | IN PROGRESS: see `reconcile-11.md` |
 | Q19 | UE-16 admission of two residue rows whose details embed closure line numbers (embedding_keys, words) | SDK | OPEN; the remedy is an owner UE-16 design decision, not code repositioning (196c2ca3 not merged) |
 | Q20 | `just self-model-write` for `app/src/Guide.lex.tex`, `Quality.lex.tex`, `System.lex.tex` | SDK | DEFERRED to Q1 |
+| Q21 | C47 provider authentication, attempt-specific artifact custody, replay protection, PR-only App authority and all nine writer paths; actual protected delivery/readback | provider / owner | OPEN; CI-08 and proposed CI-09 local components are not live delivery |
+| Q22 | #68 remaining owner settings, C48/C49/C50/C58 actual release and installation, C51/C84 upstream and C96 approved disposition | provider / SDK / owner | OPEN; use the exact #68 acceptance ledger, no dry-run substitution |
 
 ## 4. Known host failures until Q1
 
@@ -189,7 +198,7 @@ on any Windows machine is equivalent evidence.
 
 - The UE-16 per-function own-path clause (source #11), and the Q19 detail
   format.
-- The #85 Windows workflow on main.
+- The #85 Windows workflow on main, or access to an equivalent native Windows host before admission.
 - Removal of the unused `prismpm-native-library-facets` patch row.
 - Field erasure of Cell/RefCell (lane S proposal): +2 lifts; deferral
   recommended; would need a new ID.
