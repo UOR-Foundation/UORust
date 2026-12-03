@@ -5099,298 +5099,454 @@ fn mir_lift(
         .filter(|&r| ctx.product(r))
         .map(|r| (ctx.path(r), r))
         .collect();
-    // The residue functions whose bodies the dump holds, with their names
-    // and signatures.
-    let mut todo: Vec<(FnRef, String, &crate::mir::IrBody)> = Vec::new();
-    let mut callees = lifted.clone();
-    let mut names: BTreeSet<String> = taken.clone();
-    let residue: Vec<String> = notes.residue.keys().cloned().collect();
-    for path in residue {
-        // A path of cfg variants: the dump holds one body, and the source
-        // cannot say which.
-        if notes.multi.contains(&path) {
-            continue;
-        }
-        let Some(&r) = product.get(&path) else {
-            continue;
-        };
-        let krate = ctx.crate_ident(r);
-        let local = path
-            .strip_prefix(&format!("{krate}::"))
-            .unwrap_or(&path)
-            .to_string();
-        let Some(body) = dumps.crates.get(&krate).and_then(|c| c.get(&local)) else {
-            continue;
-        };
-        let f = ctx.func(r);
-        let site = (r.pkg, ctx.file(r).target, ctx.module_of(r), f.name.clone());
-        let base = match (&f.owner, homonyms.get(&site)) {
-            (Some(o), _) => lift::local_name(&format!("{o}_{}", f.name)),
-            (None, Some((_, lex))) => lex.clone(),
-            (None, None) => lift::local_name(&f.name),
-        };
-        let name = if names.contains(&base) {
-            lift::local_name(&format!("{}_{base}", ctx.package(r).name))
-        } else {
-            base
-        };
-        if !names.insert(name.clone()) {
-            let span = f.span.clone();
-            notes.put(path, Row::Residue(span, Residue::Collision(name)), false);
-            continue;
-        }
-        let types = scope(r);
-        // The lift's signature: its parameters (a `&mut T` as the `T` it
-        // borrows), its forward result (`_0`'s type), the positions of its
-        // threaded parameters (`lower::threaded`), and the definition's
-        // result.
-        let sig: Result<(Vec<Ty>, Ty, Vec<usize>, Ty), Residue> = (|| {
-            let mut params = Vec::new();
-            for l in 1..=body.arity {
-                let text = &body.locals[l];
-                params.push(lower::ty(lower::mut_target(text).unwrap_or(text), types)?);
-            }
-            let ret = lower::ty(&body.locals[0], types)?;
-            let closure = crate::mir::closure_type(body).is_some();
-            let positions: Vec<usize> = lower::threaded(&body.locals, body.arity, closure, types)
-                .into_iter()
-                .map(|l| l - 1)
-                .collect();
-            let rest: Vec<Ty> = positions.iter().map(|&i| params[i].clone()).collect();
-            let full = lower::threaded_result(&ret, &rest, types);
-            Ok((params, ret, positions, full))
-        })();
-        match sig {
-            Ok((params, result, positions, full)) => {
-                callees.insert(
-                    path.clone(),
-                    lower::Callee {
-                        name: name.clone(),
-                        params,
-                        result,
-                        threads: (!positions.is_empty()).then_some((full, positions)),
-                    },
-                );
-                todo.push((r, name, body));
-            }
-            Err(reason) => {
-                let span = f.span.clone();
-                notes.put(path, Row::Residue(span, mir_residue(reason)), false);
-            }
-        }
-    }
-    // The functions the MIR path translates, by LexLean name.
-    let translations: BTreeMap<String, String> = todo
+    // The reach: a residue function whose owner has lifetime parameters is
+    // named with them (`Fun<'_, '_>::m`), and the dump keys its body by the
+    // owner without them (`Fun::m`, `mir::resolve_impls`). Such a function
+    // is found by that key where its own path is not in the dump and no
+    // other function of product code takes the same key: two that do (a
+    // path the dump holds as written, or impls of one type that differ in
+    // their lifetimes only) share one body there, and the key cannot say
+    // whose it is.
+    let keyed: Vec<(&String, String, String)> = product
         .iter()
-        .map(|(r, name, _)| (name.clone(), ctx.path(*r)))
+        .map(|(path, &r)| {
+            let krate = ctx.crate_ident(r);
+            let local = path
+                .strip_prefix(&format!("{krate}::"))
+                .unwrap_or(path)
+                .to_string();
+            let key = lower::without_lifetimes(&local);
+            (path, krate, key)
+        })
         .collect();
-    // Translate each.
+    let mut owners: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    for (_, krate, key) in &keyed {
+        *owners.entry((krate.as_str(), key.as_str())).or_default() += 1;
+    }
+    let residue: Vec<String> = notes.residue.keys().cloned().collect();
+    let reached: BTreeMap<String, String> = keyed
+        .iter()
+        .filter(|(path, krate, key)| {
+            let local = path.strip_prefix(&format!("{krate}::")).unwrap_or(path);
+            notes.residue.contains_key(*path)
+                && !notes.multi.contains(*path)
+                && key.as_str() != local
+                && owners[&(krate.as_str(), key.as_str())] == 1
+                && dumps
+                    .crates
+                    .get(krate)
+                    .is_some_and(|c| !c.contains_key(local) && c.contains_key(key))
+        })
+        .map(|(path, _, key)| ((*path).clone(), key.clone()))
+        .collect();
+    // Complete-or-revert: the reach takes effect for a function only where
+    // its row lifts with it. A pass translates every residue function; the
+    // first reaches none, and each later one reaches the functions still in
+    // `reach`. A function whose row in a later pass differs from the first
+    // pass's and does not lift is translated again without the reach: a
+    // reached one is no longer reached, any other is isolated (translated
+    // with the callees and names it had before any was reached). Each pass
+    // removes from `reach` or adds to `isolated`, or else the first pass is
+    // taken, so the passes end, and every row of the last one is the first
+    // pass's or lifted: a row states the construct the lift met without the
+    // reach unless the function lifts.
+    let start = (
+        notes.residue.clone(),
+        notes.lifted.clone(),
+        notes.foreign.clone(),
+        notes.effects.clone(),
+    );
     let consts_of = with_literal_consts(ctx, syntax, &dumps.consts);
     let no_consts = BTreeMap::new();
-    let mut done: BTreeMap<String, Translation> = BTreeMap::new();
-    for (r, name, body) in todo {
-        let path = ctx.path(r);
-        let cx = lower::Cx {
-            types: scope(r),
-            widths: &widths,
-            callees: &callees,
-            krate: ctx.crate_ident(r),
-            taken: &names,
-            explicit: &explicit,
-            limit: ctx.limits.max_file_bytes,
-            consts: consts_of.get(&ctx.crate_ident(r)).unwrap_or(&no_consts),
-            closures: &closures,
-            active: &[],
-            core: None,
-            layouts: &layouts,
-            backward: false,
-        };
-        match lower::lower(&cx, body, &name) {
-            Ok(lowered) => {
-                let text: String = lowered
-                    .aux
-                    .values()
-                    .chain(&lowered.decls)
-                    .map(crate::lex::render_decl)
-                    .collect();
-                let digest = sha(text.as_bytes());
-                let kappa = crate::register::kappa(&path, &ctx.func(r).tokens);
-                done.insert(
-                    name.clone(),
-                    Translation {
-                        r,
-                        path,
-                        kappa,
-                        name,
-                        lowered,
-                        digest,
-                    },
-                );
-            }
-            Err(reason) => {
-                let span = ctx.func(r).span.clone();
-                notes.put(path, Row::Residue(span, mir_residue(reason)), false);
-            }
-        }
-    }
-    // Admission: a verdict of the digest, or the trial; then every
-    // translation a translation calls must be admitted too.
-    let mut admitted: BTreeMap<String, bool> = BTreeMap::new();
-    let mut causes: BTreeMap<String, String> = BTreeMap::new();
-    let mut on_trial: BTreeSet<String> = BTreeSet::new();
-    // A translation that calls one the path could not translate, directly
-    // or through others, is never admitted, whatever its verdict: that
-    // callee is its cause, and it is not put on trial.
-    let mut blocked: BTreeMap<String, String> = BTreeMap::new();
+    let mut reach: BTreeSet<String> = BTreeSet::new();
+    let mut isolated: BTreeSet<String> = BTreeSet::new();
+    // Each residue function's row in a pass: its residue, or none where it
+    // lifts.
+    type Rows = BTreeMap<String, Option<(Span, Residue)>>;
+    let mut first: Option<(Rows, Notes, MirOut)> = None;
     loop {
-        let mut changed = false;
-        for t in done.values() {
-            if blocked.contains_key(&t.name) {
-                continue;
-            }
-            let stopped = t.lowered.calls.iter().find(|c| {
-                translations.contains_key(*c)
-                    && (!done.contains_key(*c) || blocked.contains_key(*c))
-            });
-            if let Some(c) = stopped {
-                blocked.insert(t.name.clone(), translations[c].clone());
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    for t in done.values() {
-        if let Some(callee) = blocked.get(&t.name) {
-            causes.insert(
-                t.name.clone(),
-                format!("TerminatorKind::Call: {callee}, whose translation is not admitted"),
+        let mut pass = Notes {
+            residue: start.0.clone(),
+            lifted: start.1.clone(),
+            foreign: start.2.clone(),
+            effects: start.3.clone(),
+            multi: notes.multi.clone(),
+            ..Notes::default()
+        };
+        // The residue functions whose bodies the dump holds, with their names
+        // and signatures.
+        let mut todo: Vec<(FnRef, String, &crate::mir::IrBody)> = Vec::new();
+        let mut callees = lifted.clone();
+        let mut names: BTreeSet<String> = taken.clone();
+        // The callees and names before the first reached function's, which an
+        // isolated function is translated with.
+        let mut base_callees = BTreeMap::new();
+        let mut base_names = BTreeSet::new();
+        // The functions found by their own path first, then those reached; a
+        // reached function's name is chosen after every other one's.
+        let order = residue
+            .iter()
+            .filter(|p| !reached.contains_key(*p))
+            .map(|p| (p, false))
+            .chain(
+                residue
+                    .iter()
+                    .filter(|p| reach.contains(*p))
+                    .map(|p| (p, true)),
             );
-            admitted.insert(t.name.clone(), false);
-            continue;
-        }
-        let verdict = options
-            .verdicts
-            .rows
-            .get(&t.kappa)
-            .filter(|v| v.digest == t.digest);
-        let ok = match verdict.map(|v| &v.status) {
-            Some(Decision::Proved) => true,
-            Some(Decision::Refused(cause)) => {
-                causes.insert(t.name.clone(), format!("Verdict: {cause}"));
-                false
+        let mut snapped = false;
+        for (path, by_key) in order {
+            let path = path.clone();
+            if by_key && !snapped {
+                base_callees = callees.clone();
+                base_names = names.clone();
+                snapped = true;
             }
-            None if options.trial.admits(&t.kappa) => {
-                on_trial.insert(t.name.clone());
-                true
-            }
-            None => {
-                causes.insert(
-                    t.name.clone(),
-                    "Verdict: a translation the verifier has not decided yet".to_string(),
-                );
-                false
-            }
-        };
-        admitted.insert(t.name.clone(), ok);
-    }
-    loop {
-        let mut changed = false;
-        for t in done.values() {
-            if !admitted[&t.name] {
+            // A path of cfg variants: the dump holds one body, and the source
+            // cannot say which.
+            if pass.multi.contains(&path) {
                 continue;
             }
-            let stopped = t
-                .lowered
-                .calls
-                .iter()
-                .find(|c| translations.contains_key(*c) && admitted.get(*c) != Some(&true));
-            if let Some(c) = stopped {
-                let callee = translations[c].clone();
+            let Some(&r) = product.get(&path) else {
+                continue;
+            };
+            let krate = ctx.crate_ident(r);
+            let local = match reached.get(&path) {
+                Some(key) if by_key => key.clone(),
+                _ => path
+                    .strip_prefix(&format!("{krate}::"))
+                    .unwrap_or(&path)
+                    .to_string(),
+            };
+            let Some(body) = dumps.crates.get(&krate).and_then(|c| c.get(&local)) else {
+                continue;
+            };
+            let f = ctx.func(r);
+            let site = (r.pkg, ctx.file(r).target, ctx.module_of(r), f.name.clone());
+            let base = match (&f.owner, homonyms.get(&site)) {
+                (Some(o), _) => lift::local_name(&format!("{o}_{}", f.name)),
+                (None, Some((_, lex))) => lex.clone(),
+                (None, None) => lift::local_name(&f.name),
+            };
+            let name = if names.contains(&base) {
+                lift::local_name(&format!("{}_{base}", ctx.package(r).name))
+            } else {
+                base
+            };
+            if !names.insert(name.clone()) {
+                let span = f.span.clone();
+                pass.put(path, Row::Residue(span, Residue::Collision(name)), false);
+                continue;
+            }
+            let types = scope(r);
+            // The lift's signature: its parameters (a `&mut T` as the `T` it
+            // borrows), its forward result (`_0`'s type), the positions of its
+            // threaded parameters (`lower::threaded`), and the definition's
+            // result.
+            let sig: Result<(Vec<Ty>, Ty, Vec<usize>, Ty), Residue> = (|| {
+                let mut params = Vec::new();
+                for l in 1..=body.arity {
+                    let text = &body.locals[l];
+                    params.push(lower::ty(lower::mut_target(text).unwrap_or(text), types)?);
+                }
+                let ret = lower::ty(&body.locals[0], types)?;
+                let closure = crate::mir::closure_type(body).is_some();
+                let positions: Vec<usize> =
+                    lower::threaded(&body.locals, body.arity, closure, types)
+                        .into_iter()
+                        .map(|l| l - 1)
+                        .collect();
+                let rest: Vec<Ty> = positions.iter().map(|&i| params[i].clone()).collect();
+                let full = lower::threaded_result(&ret, &rest, types);
+                Ok((params, ret, positions, full))
+            })();
+            match sig {
+                Ok((params, result, positions, full)) => {
+                    callees.insert(
+                        path.clone(),
+                        lower::Callee {
+                            name: name.clone(),
+                            params,
+                            result,
+                            threads: (!positions.is_empty()).then_some((full, positions)),
+                        },
+                    );
+                    todo.push((r, name, body));
+                }
+                Err(reason) => {
+                    let span = f.span.clone();
+                    pass.put(path, Row::Residue(span, mir_residue(reason)), false);
+                }
+            }
+        }
+        if !snapped {
+            base_callees = callees.clone();
+            base_names = names.clone();
+        }
+        // The functions the MIR path translates, by LexLean name.
+        let translations: BTreeMap<String, String> = todo
+            .iter()
+            .map(|(r, name, _)| (name.clone(), ctx.path(*r)))
+            .collect();
+        // Translate each.
+        let mut done: BTreeMap<String, Translation> = BTreeMap::new();
+        for (r, name, body) in todo {
+            let path = ctx.path(r);
+            // An isolated function is translated as it was before any function
+            // was reached: with the callees and names of the others alone.
+            let isolate = isolated.contains(&path);
+            let cx = lower::Cx {
+                types: scope(r),
+                widths: &widths,
+                callees: if isolate { &base_callees } else { &callees },
+                krate: ctx.crate_ident(r),
+                taken: if isolate { &base_names } else { &names },
+                explicit: &explicit,
+                limit: ctx.limits.max_file_bytes,
+                consts: consts_of.get(&ctx.crate_ident(r)).unwrap_or(&no_consts),
+                closures: &closures,
+                active: &[],
+                core: None,
+                layouts: &layouts,
+                backward: false,
+            };
+            match lower::lower(&cx, body, &name) {
+                Ok(lowered) => {
+                    let text: String = lowered
+                        .aux
+                        .values()
+                        .chain(&lowered.decls)
+                        .map(crate::lex::render_decl)
+                        .collect();
+                    let digest = sha(text.as_bytes());
+                    let kappa = crate::register::kappa(&path, &ctx.func(r).tokens);
+                    done.insert(
+                        name.clone(),
+                        Translation {
+                            r,
+                            path,
+                            kappa,
+                            name,
+                            lowered,
+                            digest,
+                        },
+                    );
+                }
+                Err(reason) => {
+                    let span = ctx.func(r).span.clone();
+                    pass.put(path, Row::Residue(span, mir_residue(reason)), false);
+                }
+            }
+        }
+        // Admission: a verdict of the digest, or the trial; then every
+        // translation a translation calls must be admitted too.
+        let mut admitted: BTreeMap<String, bool> = BTreeMap::new();
+        let mut causes: BTreeMap<String, String> = BTreeMap::new();
+        let mut on_trial: BTreeSet<String> = BTreeSet::new();
+        // A translation that calls one the path could not translate, directly
+        // or through others, is never admitted, whatever its verdict: that
+        // callee is its cause, and it is not put on trial.
+        let mut blocked: BTreeMap<String, String> = BTreeMap::new();
+        loop {
+            let mut changed = false;
+            for t in done.values() {
+                if blocked.contains_key(&t.name) {
+                    continue;
+                }
+                let stopped = t.lowered.calls.iter().find(|c| {
+                    translations.contains_key(*c)
+                        && (!done.contains_key(*c) || blocked.contains_key(*c))
+                });
+                if let Some(c) = stopped {
+                    blocked.insert(t.name.clone(), translations[c].clone());
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for t in done.values() {
+            if let Some(callee) = blocked.get(&t.name) {
                 causes.insert(
                     t.name.clone(),
                     format!("TerminatorKind::Call: {callee}, whose translation is not admitted"),
                 );
                 admitted.insert(t.name.clone(), false);
-                on_trial.remove(&t.name);
-                changed = true;
+                continue;
+            }
+            let verdict = options
+                .verdicts
+                .rows
+                .get(&t.kappa)
+                .filter(|v| v.digest == t.digest);
+            let ok = match verdict.map(|v| &v.status) {
+                Some(Decision::Proved) => true,
+                Some(Decision::Refused(cause)) => {
+                    causes.insert(t.name.clone(), format!("Verdict: {cause}"));
+                    false
+                }
+                None if options.trial.admits(&t.kappa) => {
+                    on_trial.insert(t.name.clone());
+                    true
+                }
+                None => {
+                    causes.insert(
+                        t.name.clone(),
+                        "Verdict: a translation the verifier has not decided yet".to_string(),
+                    );
+                    false
+                }
+            };
+            admitted.insert(t.name.clone(), ok);
+        }
+        loop {
+            let mut changed = false;
+            for t in done.values() {
+                if !admitted[&t.name] {
+                    continue;
+                }
+                let stopped = t
+                    .lowered
+                    .calls
+                    .iter()
+                    .find(|c| translations.contains_key(*c) && admitted.get(*c) != Some(&true));
+                if let Some(c) = stopped {
+                    let callee = translations[c].clone();
+                    causes.insert(
+                        t.name.clone(),
+                        format!(
+                            "TerminatorKind::Call: {callee}, whose translation is not admitted"
+                        ),
+                    );
+                    admitted.insert(t.name.clone(), false);
+                    on_trial.remove(&t.name);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
             }
         }
-        if !changed {
-            break;
+        // The admitted translations, each after the translations it calls, with
+        // the axioms the verifier observed.
+        let mut order: Vec<String> = Vec::new();
+        let mut placed: BTreeSet<String> = BTreeSet::new();
+        let names_in: Vec<String> = done.keys().cloned().collect();
+        for n in &names_in {
+            place_after_callees(n, &done, &admitted, &mut placed, &mut order);
         }
-    }
-    // The admitted translations, each after the translations it calls, with
-    // the axioms the verifier observed.
-    let mut order: Vec<String> = Vec::new();
-    let mut placed: BTreeSet<String> = BTreeSet::new();
-    let names_in: Vec<String> = done.keys().cloned().collect();
-    for n in &names_in {
-        place_after_callees(n, &done, &admitted, &mut placed, &mut order);
-    }
-    let mut out = MirOut {
-        decls: Vec::new(),
-        types: BTreeSet::new(),
-        listing: None,
-    };
-    let mut aux: BTreeMap<String, Decl> = BTreeMap::new();
-    let mut body_decls = Vec::new();
-    let mut listing = String::from("spec = \"uorust/mir-candidates/1\"\n");
-    for n in &order {
-        let t = &done[n];
-        let learned = options
-            .verdicts
-            .rows
-            .get(&t.kappa)
-            .filter(|v| v.digest == t.digest)
-            .map(|v| v.axioms.clone())
-            .or_else(|| options.learned.get(&t.kappa).cloned())
-            .unwrap_or_default();
-        for (k, d) in &t.lowered.aux {
-            aux.entry(k.clone())
-                .or_insert_with(|| with_axioms(d.clone(), &learned));
+        let mut out = MirOut {
+            decls: Vec::new(),
+            types: BTreeSet::new(),
+            listing: None,
+        };
+        let mut aux: BTreeMap<String, Decl> = BTreeMap::new();
+        let mut body_decls = Vec::new();
+        let mut listing = String::from("spec = \"uorust/mir-candidates/1\"\n");
+        for n in &order {
+            let t = &done[n];
+            let learned = options
+                .verdicts
+                .rows
+                .get(&t.kappa)
+                .filter(|v| v.digest == t.digest)
+                .map(|v| v.axioms.clone())
+                .or_else(|| options.learned.get(&t.kappa).cloned())
+                .unwrap_or_default();
+            for (k, d) in &t.lowered.aux {
+                aux.entry(k.clone())
+                    .or_insert_with(|| with_axioms(d.clone(), &learned));
+            }
+            for d in &t.lowered.decls {
+                body_decls.push(with_axioms(d.clone(), &learned));
+            }
+            out.types.extend(t.lowered.types.iter().cloned());
+            let row = Row::Lifted(
+                ctx.func(t.r).span.clone(),
+                qualified(BEHAVIOR, &t.name),
+                Vec::new(),
+            );
+            pass.put(t.path.clone(), row, true);
         }
-        for d in &t.lowered.decls {
-            body_decls.push(with_axioms(d.clone(), &learned));
+        for t in done.values() {
+            let decls: Vec<String> = t
+                .lowered
+                .aux
+                .keys()
+                .cloned()
+                .chain(t.lowered.decls.iter().map(|d| d.name().to_string()))
+                .map(|d| toml_string(&d))
+                .collect();
+            listing.push_str(&format!(
+                "\n[[candidate]]\nkappa = {}\nfunction = {}\ndigest = {}\ntrial = {}\ndecls = [{}]\n",
+                toml_string(&t.kappa),
+                toml_string(&t.path),
+                toml_string(&t.digest),
+                on_trial.contains(&t.name),
+                decls.join(", ")
+            ));
+            if let Some(cause) = causes.get(&t.name) {
+                let span = ctx.func(t.r).span.clone();
+                let row = Row::Residue(span, Residue::Mir(cause.clone()));
+                pass.put(t.path.clone(), row, false);
+            }
         }
-        out.types.extend(t.lowered.types.iter().cloned());
-        let row = Row::Lifted(
-            ctx.func(t.r).span.clone(),
-            qualified(BEHAVIOR, &t.name),
-            Vec::new(),
-        );
-        notes.put(t.path.clone(), row, true);
-    }
-    for t in done.values() {
-        let decls: Vec<String> = t
-            .lowered
-            .aux
-            .keys()
-            .cloned()
-            .chain(t.lowered.decls.iter().map(|d| d.name().to_string()))
-            .map(|d| toml_string(&d))
+        out.decls.extend(in_dependency_order(aux));
+        out.decls.extend(body_decls);
+        if options.trial != crate::mir::Trial::Off {
+            out.listing = Some(listing);
+        }
+        let rows: Rows = residue
+            .iter()
+            .map(|p| (p.clone(), pass.residue.get(p).cloned()))
             .collect();
-        listing.push_str(&format!(
-            "\n[[candidate]]\nkappa = {}\nfunction = {}\ndigest = {}\ntrial = {}\ndecls = [{}]\n",
-            toml_string(&t.kappa),
-            toml_string(&t.path),
-            toml_string(&t.digest),
-            on_trial.contains(&t.name),
-            decls.join(", ")
-        ));
-        if let Some(cause) = causes.get(&t.name) {
-            let span = ctx.func(t.r).span.clone();
-            let row = Row::Residue(span, Residue::Mir(cause.clone()));
-            notes.put(t.path.clone(), row, false);
+        let Some((before, _, base)) = &first else {
+            if reached.is_empty() {
+                notes.residue = pass.residue;
+                notes.lifted = pass.lifted;
+                return out;
+            }
+            first = Some((rows, pass, out));
+            reach = reached.keys().cloned().collect();
+            continue;
+        };
+        let moved: Vec<String> = rows
+            .iter()
+            .filter(|(p, row)| row.is_some() && before.get(*p) != Some(*row))
+            .map(|(p, _)| p.clone())
+            .collect();
+        // A name declared twice that the first pass declares once: the
+        // reach is not taken at all.
+        let twice = |out: &MirOut| -> BTreeSet<String> {
+            let mut declared: BTreeSet<&str> = BTreeSet::new();
+            out.decls
+                .iter()
+                .filter(|d| !declared.insert(d.name()))
+                .map(|d| d.name().to_string())
+                .collect()
+        };
+        let unique = twice(&out).is_subset(&twice(base));
+        if moved.is_empty() && unique {
+            notes.residue = pass.residue;
+            notes.lifted = pass.lifted;
+            return out;
+        }
+        // Each moved row is translated again without the reach; where none
+        // can be (every one already isolated), the reach is not taken.
+        let mut progressed = false;
+        for p in moved {
+            progressed |= reach.remove(&p) || isolated.insert(p);
+        }
+        if reach.is_empty() || !unique || !progressed {
+            let Some((_, pass, out)) = first else {
+                continue;
+            };
+            notes.residue = pass.residue;
+            notes.lifted = pass.lifted;
+            return out;
         }
     }
-    out.decls.extend(in_dependency_order(aux));
-    out.decls.extend(body_decls);
-    if options.trial != crate::mir::Trial::Off {
-        out.listing = Some(listing);
-    }
-    out
 }
 
 /// Auxiliary declarations, each after every other one its text names (a

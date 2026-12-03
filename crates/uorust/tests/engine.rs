@@ -1640,6 +1640,65 @@ fn the_mir_path_translates_and_admits_on_verdicts_ue_17() {
     assert!(!text(&planted, "src/Behavior.lex.tex").contains("name: walkCappedSum,"));
 }
 
+/// A method of a type with a lifetime parameter is lowered like any other
+/// residue function: the register names it by its owner with the lifetime
+/// (`Cursor<'a>::step`, `Cursor<'_>::record`), the dump keys its body by
+/// the owner without it (`Cursor::step`), and the MIR path finds the body by that key. With the
+/// lookup by the register's name alone the method never reaches the MIR
+/// path, is no candidate on trial, and this test fails there.
+///
+/// The reach takes effect for a function only where its translation
+/// completes and is admitted (complete-or-revert): a method the MIR path
+/// does not translate, and one translated without a verdict outside the
+/// trial, keep the surface lift's row, so the first construct a row states
+/// is the one the lift met before the reach.
+#[test]
+fn a_method_of_a_lifetime_parameterised_type_reaches_the_mir_path_ue_17() {
+    use uorust::mir::Trial;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mir-lifetime-owner");
+    let run = |trial: Trial| {
+        let mut options = options("cursor");
+        options.mir = Some(mir_options(
+            dumped(&root, "cursor"),
+            Default::default(),
+            trial,
+        ));
+        uorust::project_workspace(&root, &options).expect("projects")
+    };
+    let surface = uorust::project_workspace(&root, &options("cursor")).expect("projects");
+    let (step, record) = ("cursor::Cursor<'a>::step", "cursor::Cursor<'_>::record");
+    for f in [step, record] {
+        assert!(
+            residue_detail(&surface, f).is_some(),
+            "{f} is not residue of the surface lift"
+        );
+    }
+    // On trial the method is translated and admitted: a candidate whose
+    // result is the pair of its value and the cursor's new state.
+    let trial = run(Trial::All);
+    let listing = text(&trial, uorust::mir::CANDIDATES);
+    assert!(
+        listing.contains(&format!("function = \"{step}\"\ndigest = ")),
+        "{step} is not a candidate:\n{listing}"
+    );
+    assert!(lifted_functions(&trial).contains(&step.to_string()));
+    assert!(!listing.contains(&format!("function = \"{record}\"")));
+    // The method the MIR path does not translate keeps its surface row.
+    assert_eq!(
+        residue_detail(&trial, record),
+        residue_detail(&surface, record)
+    );
+    // Without a verdict, outside the trial, neither moves.
+    let decided = run(Trial::Off);
+    for f in [step, record] {
+        assert_eq!(
+            residue_detail(&decided, f),
+            residue_detail(&surface, f),
+            "{f} moved"
+        );
+    }
+}
+
 /// `prove` on a register that decides every translation runs no verifier and
 /// writes the same register back.
 #[test]
