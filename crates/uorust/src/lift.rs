@@ -2169,6 +2169,11 @@ pub(crate) fn exact_string(text: &str) -> Option<String> {
     if !unicode_normalization::is_nfc(text) {
         return None;
     }
+    // U+FEFF raw is a byte-order mark LexLean forbids inside a file
+    // (LLL1001), and escaped its canonical form writes it raw again (UE-38).
+    if text.contains('\u{feff}') {
+        return None;
+    }
     let mut out = String::from("\"");
     for c in text.chars() {
         match c {
@@ -2248,13 +2253,27 @@ fn literal_of(lit: &rs::Lit, want: Option<&Ty>, negative: bool) -> Lift<(Expr, T
             // change. Written here, not in a helper of its own: a helper
             // would be one more translator function residue (UE-18).
             None => Err(Residue::Form(
-                if s.contains('%') { PERCENT } else { NOT_NFC }.to_string(),
+                if s.contains('%') {
+                    PERCENT
+                } else if s.contains('\u{feff}') {
+                    BOM
+                } else {
+                    NOT_NFC
+                }
+                .to_string(),
             )),
         },
         rs::Lit::Char(c) if !negative => match exact_string(&c.to_string()) {
             Some(text) => flat(text, Ty::Char),
             None => Err(Residue::Form(
-                if *c == '%' { PERCENT } else { NOT_NFC }.to_string(),
+                if *c == '%' {
+                    PERCENT
+                } else if *c == '\u{feff}' {
+                    BOM
+                } else {
+                    NOT_NFC
+                }
+                .to_string(),
             )),
         },
         rs::Lit::Byte(b) if !negative => flat(b.to_string(), Ty::Nat(Some(8))),
