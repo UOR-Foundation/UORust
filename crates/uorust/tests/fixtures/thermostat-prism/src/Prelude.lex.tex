@@ -1521,6 +1521,7 @@ definition{
   result: Nat,
   body: (let num : Nat := (prim multiply digits (floatPowTen up) : Nat); (let den : Nat := (floatPowTen down); (let shift : Nat := ((floatBits den den) + (m + 3)); (let wide : Nat := (prim multiply num (floatPow2 shift) : Nat); (floatRound e m s (prim quotient wide den 0 : Nat) (floatBm e m) shift (0 <? (prim remainder wide den 0 : Nat)))))))
 }
+
 definition{
   name: leBytes,
   parameters: [count : Nat, value : Nat],
@@ -1547,9 +1548,7 @@ definition{
   name: byteCount,
   parameters: [bytes : (List Nat)],
   result: Nat,
-  body: (match bytes
-    | List.nil => 0
-    | List.cons byte rest => ((byteCount rest) + 1)),
+  body: (match bytes | List.nil => 0 | List.cons byte rest => ((byteCount rest) + 1)),
   axioms: [],
   recursive_argument: bytes
 }
@@ -1558,9 +1557,7 @@ definition{
   name: bitOf,
   parameters: [flag : Bool],
   result: Nat,
-  body: (match flag
-    | Bool.true => 1
-    | Bool.false => 0),
+  body: (match flag | Bool.true => 1 | Bool.false => 0),
   axioms: []
 }
 
