@@ -1723,9 +1723,14 @@ struct Ctx {
     hidden: Vec<String>,
     /// The `use` imports of the function's file: name -> the path it names.
     imports: BTreeMap<String, String>,
-    /// The closures `let` binds, by Rust name: a call of one is its body
-    /// with its parameters bound to the arguments.
-    closures: BTreeMap<String, Closure>,
+    /// The closures `let` binds that are in scope, by Rust name -> their
+    /// place in `defined`: a call of one is its body with its parameters
+    /// bound to the arguments.
+    closures: BTreeMap<String, usize>,
+    /// Every closure a `let` bound on the way here, in order. A closure
+    /// names the earlier ones in its own scope by place, so the type holds
+    /// no closure inside a closure.
+    defined: Vec<Closure>,
     /// The parameter a list in hand is a sub-term of, where a closure
     /// walking it binds each element: a recursive call on one descends.
     elements: Option<String>,
@@ -1750,14 +1755,15 @@ struct Ctx {
 }
 
 /// A closure a `let` binds: its parameters, its body, and the locals and
-/// closures in scope where it is written, which its body reads. The
-/// closure is not in its own scope: a name in its body is one bound before.
+/// closures (by place in `Ctx::defined`) in scope where it is written,
+/// which its body reads. The closure is not in its own scope: a name in
+/// its body is one bound before.
 #[derive(Clone)]
 struct Closure {
     inputs: Vec<rs::Pat>,
     body: rs::RustExpr,
     locals: BTreeMap<String, (String, Ty)>,
-    closures: BTreeMap<String, Closure>,
+    closures: BTreeMap<String, usize>,
 }
 
 /// What lifting a body gathers as it goes. Each step takes it and gives
@@ -2516,7 +2522,11 @@ fn expr_inner(
             if matches!(want, Some(Ty::Fn(..)))
                 && p.get_ident().is_some_and(|i| ctx.closures.contains_key(i)) =>
         {
-            let Some(closure) = p.get_ident().and_then(|i| ctx.closures.get(i)) else {
+            let Some(closure) = p
+                .get_ident()
+                .and_then(|i| ctx.closures.get(i))
+                .and_then(|&k| ctx.defined.get(k))
+            else {
                 return Err(Residue::Form("a closure out of scope".to_string()));
             };
             let written = rs::RustExpr::Closure(rs::ExprClosure {
@@ -3866,7 +3876,11 @@ fn call(
     let rs::RustExpr::Path(p) = &*c.func else {
         return Err(Residue::Form("call of an expression".to_string()));
     };
-    if let Some(closure) = p.get_ident().and_then(|i| ctx.closures.get(i)) {
+    if let Some(closure) = p
+        .get_ident()
+        .and_then(|i| ctx.closures.get(i))
+        .and_then(|&k| ctx.defined.get(k))
+    {
         return applied_closure(closure, &c.args, env, ctx, acc, want);
     }
     // `f(x)` of a function parameter: its application.
@@ -10517,15 +10531,15 @@ fn let_stmt(
             return Err(Residue::Form("expr::closure".to_string()));
         }
         let mut scope = ctx.clone();
-        scope.closures.insert(
-            ident.ident.clone(),
-            Closure {
-                inputs: c.inputs.clone(),
-                body: (*c.body).clone(),
-                locals: ctx.locals.clone(),
-                closures: ctx.closures.clone(),
-            },
-        );
+        scope.defined.push(Closure {
+            inputs: c.inputs.clone(),
+            body: (*c.body).clone(),
+            locals: ctx.locals.clone(),
+            closures: ctx.closures.clone(),
+        });
+        scope
+            .closures
+            .insert(ident.ident.clone(), ctx.defined.len());
         return block(rest, env, &scope, acc, want);
     }
     if let rs::RustExpr::Try(t) = &*init.expr {
@@ -11212,6 +11226,7 @@ pub(crate) fn lift_all(
                 looping: None,
                 hidden: Vec::new(),
                 closures: BTreeMap::new(),
+                defined: Vec::new(),
                 imports: c.imports.clone(),
                 formatter: c.formatter.clone(),
             };
