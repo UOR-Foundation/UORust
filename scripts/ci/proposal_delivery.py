@@ -6,11 +6,13 @@ The SQLite file must live on persistent, host-owned storage shared by all
 invocations. An ambiguous write burns the reservation; reconcile manually.
 """
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
 import re
 import sqlite3
+from contextlib import closing
 import subprocess
 import sys
 import tempfile
@@ -32,6 +34,15 @@ REMOTE = 'https://github.com/' + REPO + '.git'
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
+
+
+def clean_env():
+    # Do not pass either credential or inherited Git/GH authentication into
+    # subprocesses; explicitly install only the credential for the operation.
+    return {k: v for k, v in os.environ.items()
+            if k not in ('C47_READ_TOKEN', 'C47_APP_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN',
+                         'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN')
+            and not k.startswith('GIT_')}
 
 
 class Provider:
@@ -85,11 +96,13 @@ class Provider:
         return sha
 
     def git(self, repo, token, *args):
-        env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_CONFIG_COUNT='3',
+        auth = base64.b64encode(('x-access-token:' + token).encode()).decode('ascii')
+        env = dict(clean_env(), GIT_TERMINAL_PROMPT='0', GIT_CONFIG_COUNT='4',
                    GIT_CONFIG_KEY_0='http.extraHeader',
-                   GIT_CONFIG_VALUE_0='AUTHORIZATION: bearer ' + token,
+                   GIT_CONFIG_VALUE_0='AUTHORIZATION: basic ' + auth,
                    GIT_CONFIG_KEY_1='credential.helper', GIT_CONFIG_VALUE_1='',
-                   GIT_CONFIG_KEY_2='core.hooksPath', GIT_CONFIG_VALUE_2='/dev/null')
+                   GIT_CONFIG_KEY_2='core.hooksPath', GIT_CONFIG_VALUE_2='/dev/null',
+                   GIT_CONFIG_KEY_3='http.followRedirects', GIT_CONFIG_VALUE_3='false')
         subprocess.run(['git', '--no-replace-objects', '-C', str(repo), *args],
                        env=env, check=True, timeout=120, capture_output=True)
 
@@ -101,7 +114,7 @@ class Provider:
         with tempfile.TemporaryDirectory(prefix='uorust-attestation-') as tmp:
             path = Path(tmp) / 'manifest.json'
             path.write_bytes(manifest)
-            env = dict(os.environ, GH_TOKEN=self.read_token, GH_HOST='github.com',
+            env = dict(clean_env(), GH_TOKEN=self.read_token, GH_HOST='github.com',
                        GH_CONFIG_DIR=tmp, GH_PROMPT_DISABLED='1')
             result = subprocess.run(
                 ['gh', 'attestation', 'verify', str(path), '--repo', REPO,
@@ -153,8 +166,13 @@ class Replay:
     def __init__(self, path):
         # Caller supplies an existing protected directory, not runner temp.
         self.path = Path(path)
-        require(self.path.parent.is_dir(), 'persistent replay directory required')
-        with sqlite3.connect(self.path) as db:
+        require(self.path.parent.is_dir() and not self.path.is_symlink(),
+                'persistent replay directory and regular database required')
+        if os.name == 'posix':
+            require(self.path.parent.stat().st_uid == os.geteuid()
+                    and self.path.parent.stat().st_mode & 0o077 == 0,
+                    'replay directory must be private to the adapter owner')
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('''CREATE TABLE IF NOT EXISTS proposals (
                 run_id INTEGER NOT NULL, attempt INTEGER NOT NULL,
                 artifact INTEGER NOT NULL UNIQUE, base TEXT NOT NULL,
@@ -163,7 +181,7 @@ class Replay:
 
     def reserve(self, identity, proposal):
         try:
-            with sqlite3.connect(self.path) as db:
+            with closing(sqlite3.connect(self.path)) as db, db:
                 db.execute('INSERT INTO proposals VALUES (?, ?, ?, ?, ?, ?, NULL)',
                            (identity['run_id'], identity['attempt'], identity['artifact_id'],
                             proposal['base'], proposal['candidate'], identity['manifest_digest']))
@@ -171,7 +189,7 @@ class Replay:
             raise ValueError('replay or unresolved reservation') from None
 
     def record(self, identity, number):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             cursor = db.execute('UPDATE proposals SET pr=? WHERE run_id=? AND attempt=? AND pr IS NULL',
                                 (number, identity['run_id'], identity['attempt']))
             require(cursor.rowcount == 1, 'reservation missing or already completed')

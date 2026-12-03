@@ -1,8 +1,14 @@
 """Offline C47 adapter controls; no provider calls or credentials."""
 import importlib.util
+import io
+import json
+import sqlite3
+import subprocess
+import zipfile
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location(
     'proposal_delivery', Path(__file__).with_name('proposal_delivery.py'))
@@ -68,6 +74,118 @@ class Delivery(unittest.TestCase):
         for branch in ('main', 'generated/c47-' + 'd' * 40, '../main'):
             with self.assertRaises(ValueError):
                 p.publish('.', 'b' * 40, 'c' * 40, branch)
+
+
+class IntegratedDelivery(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.source = self.root / 'source'
+        self.consumer = self.root / 'consumer'
+        for path in (self.source, self.consumer):
+            subprocess.run(['git', 'init', '-q', '-b', 'main', str(path)], check=True)
+        self.git(self.source, 'config', 'user.name', 'fixture')
+        self.git(self.source, 'config', 'user.email', 'fixture@example.invalid')
+        (self.source / 'frontier.toml').write_bytes(b'old\n')
+        self.git(self.source, 'add', '.')
+        self.git(self.source, 'commit', '-qm', 'base')
+        self.base = self.git(self.source, 'rev-parse', 'HEAD')
+        (self.source / 'frontier.toml').write_bytes(b'new\n')
+        self.git(self.source, 'commit', '-qam', 'generated')
+        self.head = self.git(self.source, 'rev-parse', 'HEAD')
+        self.db = self.root / 'replay.sqlite'
+        self.replay = d.Replay(self.db)
+        self.events = []
+        self.configure(self.head)
+
+    def git(self, repo, *args):
+        return subprocess.check_output(['git', '-C', str(repo), *args]).decode().strip()
+
+    def configure(self, head):
+        from proposal_producer import package_transport
+        self.manifest, payload = package_transport(self.source, self.base, head)
+        self.candidate = json.loads(self.manifest)['candidate']
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, 'w') as z:
+            z.writestr('manifest.json', self.manifest)
+            z.writestr('payload.zip', payload)
+        self.archive = out.getvalue()
+        from proposal_custody import sha
+        identity = dict(id=d.POLICY['repository_id'], full_name=d.REPO)
+        self.run = dict(id=7, run_attempt=2, workflow_id=d.POLICY['workflow_id'],
+                        path=d.POLICY['path'], head_branch='main', head_sha=self.base,
+                        event='push', status='completed', conclusion='success',
+                        repository=identity, head_repository=identity)
+        self.artifact = dict(id=9, expired=False, name='ordinary-proposal-7-2',
+                             size_in_bytes=len(self.archive), digest='sha256:' + sha(self.archive),
+                             workflow_run=dict(id=7, repository_id=identity['id'],
+                                 head_repository_id=identity['id'], head_branch='main',
+                                 head_sha=self.base))
+
+    def main(self):
+        return self.base
+
+    def get(self, path):
+        return self.artifact if path == '/actions/artifacts/9' else self.run
+
+    def request(self, path, **kwargs):
+        self.assertEqual(path, '/actions/artifacts/9/zip')
+        return self.archive
+
+    def verify(self, manifest, base, run_id, attempt):
+        self.assertEqual((manifest, base, run_id, attempt), (self.manifest, self.base, 7, 2))
+        self.events.append('verify')
+
+    def fetch_base(self, repo, base):
+        self.assertEqual(self.events[-1], 'verify')
+        self.git(repo, 'fetch', '-q', str(self.source), base)
+
+    def publish(self, repo, base, candidate, branch):
+        self.assertEqual((base, candidate, branch),
+                         (self.base, self.candidate, 'generated/c47-' + self.candidate))
+        self.assertEqual(self.git(repo, 'cat-file', '-t', candidate), 'commit')
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute('SELECT pr FROM proposals').fetchall(), [(None,)])
+        self.events.append('publish')
+        return 12
+
+    def deliver(self):
+        return d.deliver(self, self.replay, self.consumer, 7, 2, 9)
+
+    def test_real_transport_custody_reservation_and_pr(self):
+        result = self.deliver()
+        self.assertEqual((result['delivery'], result['pr'], result['acceptance']),
+                         ('PR_CREATED', 12, False))
+        self.assertEqual(self.events, ['verify', 'publish'])
+        with self.assertRaisesRegex(ValueError, 'replay'):
+            self.deliver()
+        self.assertEqual(self.events.count('publish'), 1)
+
+    def test_no_change_never_publishes(self):
+        self.configure(self.base)
+        self.assertEqual(self.deliver()['delivery'], 'NO_CHANGE')
+        self.assertEqual(self.events, ['verify'])
+
+    def test_failed_authentication_never_reserves_or_publishes(self):
+        with patch.object(self, 'verify', side_effect=ValueError('signature')):
+            with self.assertRaisesRegex(ValueError, 'signature'):
+                self.deliver()
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM proposals').fetchone(), (0,))
+        self.assertEqual(self.events, [])
+
+    def test_stale_main_never_publishes(self):
+        with patch.object(self, 'main', side_effect=[self.base, 'f' * 40]):
+            with self.assertRaisesRegex(ValueError, 'main moved'):
+                self.deliver()
+        self.assertNotIn('publish', self.events)
+
+    def test_ambiguous_write_never_retries(self):
+        with patch.object(self, 'publish', side_effect=TimeoutError('unknown outcome')):
+            with self.assertRaises(TimeoutError):
+                self.deliver()
+        with self.assertRaisesRegex(ValueError, 'replay'):
+            self.deliver()
+        self.assertNotIn('publish', self.events)
 
 
 if __name__ == '__main__':
