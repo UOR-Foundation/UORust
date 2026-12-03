@@ -143,3 +143,14 @@ jobs:
           EXPORT: ${{ inputs.export == true }}
         run: |
           scripts/ci/generate-branch.sh "Regenerate the generated files" "$WRITTEN"
+      - name: Publish the lift's honesty report
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '## Lift honesty report'
+            echo
+            echo '```'
+            sed -n '/^# Honesty report/,/^$/p' frontier.toml | sed 's/^# \{0,1\}//'
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"

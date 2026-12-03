@@ -203,7 +203,7 @@ const ELSEWHERE: [(&str, &str); 12] = [
     ),
     (
         "scripts/ci/test_proposal_validation.py",
-        "run by CI-08 (ci_ci_08), with all eleven controls required",
+        "run by CI-08 (ci_ci_08), with all sixteen controls required",
     ),
     ("scripts/ci/test-push.sh", "run by CI-06 (ci_ci_06)"),
     (
