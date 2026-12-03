@@ -312,6 +312,104 @@ fn a_stale_translation_is_tried_with_its_prior_policy_hints_sb_16() {
     let _ = std::fs::remove_dir_all(tmp);
 }
 
+/// SB-28 (ported from #11 UE-50): with `--json` the tool, rather than its
+/// caller, writes the final verdict-backed projection and measures its
+/// frontier, binding the report to the exact bytes it read and to the
+/// running tool; it claims no full-project SDK acceptance, a cached
+/// campaign makes no verifier call, and a foreign output is a typed refusal.
+#[test]
+fn proof_campaign_reports_the_actual_frontier_sb_28() {
+    use sha2::{Digest, Sha256};
+    let tmp = mir_scratch("proof-report-sb-28");
+    let verdicts = tmp.join("verdicts.toml");
+    std::fs::copy(
+        manifest_dir().join("tests/fixtures/mir-path/lift-verdicts.toml"),
+        &verdicts,
+    )
+    .expect("actual SDK decisions");
+    let scratch = tmp.join("trial");
+    let invoke = |out: &std::path::Path| {
+        uorust(&[
+            "prove",
+            "tests/fixtures/mir-path",
+            "--name",
+            "walk",
+            "--last-modified",
+            "2026-11-11T00:00:00Z",
+            "--out",
+            &out.to_string_lossy(),
+            "--scratch",
+            &scratch.to_string_lossy(),
+            "--mir",
+            &tmp.join("mir").to_string_lossy(),
+            "--verdicts",
+            &verdicts.to_string_lossy(),
+            "--json",
+        ])
+    };
+    let out = tmp.join("projection");
+    let result = invoke(&out);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let data: serde_json::Value = serde_json::from_slice(&result.stdout).expect("JSON");
+    assert_eq!(data["spec"], "uorust/proof-campaign/1");
+    assert_eq!(data["proof"]["verifier_runs"], 0);
+    assert_eq!(data["proof"]["new_proved"], 0);
+    assert_eq!(data["proof"]["new_refused"], 0);
+    let text = std::fs::read_to_string(out.join("frontier.toml")).expect("final projection");
+    let frontier = uorust::register::Register::read(&out.join("frontier.toml"), &text)
+        .expect("actual frontier");
+    let totals = frontier.totals();
+    for (name, count) in totals.fields() {
+        assert_eq!(data["census"][name], count, "{name}");
+    }
+    assert_eq!(data["remaining"], totals.functions - totals.lifted);
+    assert_eq!(data["translation_closed"], false);
+    assert_eq!(data["status"], "frontier-open");
+    assert_eq!(data["full_project_sdk_verified"], false);
+    let blockers = data["blockers"].as_array().expect("blockers");
+    assert_eq!(blockers.len(), frontier.queue().len());
+    assert!(!blockers.is_empty());
+    let hash = |bytes: &[u8]| -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    let bindings = &data["bindings"];
+    assert_eq!(bindings["frontier_sha256"], hash(text.as_bytes()));
+    assert_eq!(
+        bindings["verdicts_sha256"],
+        hash(&std::fs::read(&verdicts).expect("verdicts"))
+    );
+    assert_eq!(
+        bindings["projection_manifest_sha256"],
+        hash(&std::fs::read(out.join(uorust::MANIFEST)).expect("manifest"))
+    );
+    assert_eq!(
+        bindings["lexlean_lock_sha256"],
+        hash(&std::fs::read(out.join("lexlean.lock")).expect("lock"))
+    );
+    assert_eq!(
+        bindings["tool_sha256"],
+        hash(&std::fs::read(env!("CARGO_BIN_EXE_uorust")).expect("tool"))
+    );
+    let blocked = tmp.join("foreign-projection");
+    std::fs::create_dir(&blocked).expect("foreign output directory");
+    std::fs::write(blocked.join("keep"), "unowned").expect("unowned file");
+    let refused = invoke(&blocked);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("foreign-projection"));
+    assert_eq!(
+        std::fs::read_to_string(blocked.join("keep")).expect("unowned preserved"),
+        "unowned"
+    );
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
 /// SB-21 (ported from #11 UE-43): a trial is submitted to the verifier as
 /// the Behavior module and its dependency closure, type-checked before it
 /// is proved, and the verifier's structured result is kept beside the trial

@@ -322,6 +322,14 @@ Feature: engine
     Then it retains the other selection's actual verdicts and performs zero verifier runs
     But a live translation with a stale digest still needs actual verification
 
+  @SB-28 @build
+  Scenario: Proof campaigns publish their own measured completion position
+    Given compiler inputs and an existing actual SDK verdict register
+    When prove writes a requested machine report
+    Then it writes the final projection and reports its census, remaining functions and blockers with exact byte bindings
+    And unchanged proofs require zero verifier calls without claiming full-project SDK acceptance
+    But a foreign projection directory is a typed refusal and its files are preserved
+
   @SB-37 @build
   Scenario: A blocked partial caller preserves its complete-context record
     Given decisions of a caller and its transitive callees

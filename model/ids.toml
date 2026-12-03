@@ -449,6 +449,12 @@ suite = "engine"
 statement = "Selecting a subset of compiler bodies preserves historical proved and refused verdicts for other selections, so returning to the full selection reuses matching digests with zero verification; a stale digest for a live translation still requires actual SDK verification, and only the frontier states current lifting eligibility"
 
 [[id]]
+id = "SB-28"
+level = "build"
+suite = "engine"
+statement = "A requested machine report from prove writes the final verdict-backed projection and derives its census, remaining work and ranked blockers from that projection, binds its bytes to the running tool and actual verdict register, and distinguishes translation closure from full-project SDK acceptance; unchanged campaigns reuse SDK decisions with zero verifier calls and output errors remain typed"
+
+[[id]]
 id = "SB-37"
 level = "build"
 suite = "engine"

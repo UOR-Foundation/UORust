@@ -679,6 +679,11 @@ struct ProveArgs {
     /// The directory the trial projections are verified in.
     #[arg(long)]
     scratch: PathBuf,
+    /// Write the final verdict-backed projection to --out and print its
+    /// measured frontier and exact artifact bindings as one JSON report.
+    /// Full-project SDK acceptance remains a separate gate.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(clap::Args)]
@@ -833,13 +838,82 @@ fn run(cli: Cli) -> Result<(), UorustError> {
                 verdicts,
                 &prove.scratch,
             )?;
-            println!(
-                "proved {}, refused {} in {} verifier runs; verdicts in {}",
-                summary.proved,
-                summary.refused,
-                summary.runs,
-                verdicts.display()
-            );
+            if !prove.json {
+                println!(
+                    "proved {}, refused {} in {} verifier runs; verdicts in {}",
+                    summary.proved,
+                    summary.refused,
+                    summary.runs,
+                    verdicts.display()
+                );
+                return Ok(());
+            }
+            // The final projection on the register the campaign wrote, and
+            // measurements of what was written: never a claim of release
+            // acceptance (SB-28).
+            let files = uorust::project_workspace(&args.workspace, &options(args)?)?;
+            if let Some(register) = &args.register {
+                uorust::admit(register, &files)?;
+            }
+            uorust::write(&args.out, &files)?;
+            let read = |path: &std::path::Path| {
+                std::fs::read(path).map_err(|e| UorustError::Io {
+                    path: path.to_path_buf(),
+                    reason: e.to_string(),
+                })
+            };
+            let hash = |bytes: &[u8]| -> String {
+                use sha2::Digest;
+                sha2::Sha256::digest(bytes)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect()
+            };
+            let path = args.out.join("frontier.toml");
+            let bytes = read(&path)?;
+            let text = std::str::from_utf8(&bytes).map_err(|e| UorustError::Malformed {
+                path: path.clone(),
+                reason: e.to_string(),
+            })?;
+            let frontier = uorust::register::Register::read(&path, text)?;
+            let totals = frontier.totals();
+            let census: std::collections::BTreeMap<_, _> = totals.fields().into_iter().collect();
+            let blockers: Vec<_> = frontier
+                .queue()
+                .into_iter()
+                .map(|r| {
+                    serde_json::json!({
+                        "cause": r.cause, "construct": r.construct, "functions": r.functions,
+                    })
+                })
+                .collect();
+            let tool = std::env::current_exe().map_err(|e| UorustError::Io {
+                path: PathBuf::from("current-executable"),
+                reason: e.to_string(),
+            })?;
+            let closed = totals.functions > 0 && totals.functions == totals.lifted;
+            let report = serde_json::json!({
+                "spec": "uorust/proof-campaign/1",
+                "status": if closed { "translation-closed" } else { "frontier-open" },
+                "translation_closed": closed,
+                "full_project_sdk_verified": false,
+                "proof": {
+                    "new_proved": summary.proved,
+                    "new_refused": summary.refused,
+                    "verifier_runs": summary.runs,
+                },
+                "census": census,
+                "remaining": totals.functions - totals.lifted,
+                "blockers": blockers,
+                "bindings": {
+                    "tool_sha256": hash(&read(&tool)?),
+                    "frontier_sha256": hash(&bytes),
+                    "verdicts_sha256": hash(&read(verdicts)?),
+                    "projection_manifest_sha256": hash(&read(&args.out.join(uorust::MANIFEST))?),
+                    "lexlean_lock_sha256": hash(&read(&args.out.join("lexlean.lock"))?),
+                }
+            });
+            println!("{report}");
             Ok(())
         }
         Command::Core(args) => library("core", &args),
