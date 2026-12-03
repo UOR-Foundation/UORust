@@ -1675,7 +1675,16 @@ fn lent_expr(e: &rs::RustExpr, name: &str) -> bool {
         }
         // A shared borrow of the borrow or of a place of it reads it.
         rs::RustExpr::Reference(r) if !r.mutable => is_name(&r.expr) || lent_expr(&r.expr, name),
-        rs::RustExpr::Reference(r) => lent_expr(&r.expr, name),
+        // A mutable reborrow of the borrow or of a place of it is not
+        // threaded; one of another place only reads the borrow's indexes.
+        rs::RustExpr::Reference(r) => {
+            let mut ok = true;
+            let root = place_root(&r.expr, &mut |i| {
+                ok &= lent_expr(i, name);
+                true
+            });
+            ok && !root.is_some_and(is_name) && lent_expr(&r.expr, name)
+        }
         rs::RustExpr::Unary(u) if matches!(u.op, rs::UnOp::Deref) && is_name(&u.expr) => false,
         rs::RustExpr::Closure(c) => !mentions_lent(&c.body, name),
         rs::RustExpr::Macro(m) => lent_macro(m, name),
@@ -12718,6 +12727,51 @@ mod tests {
             assert_eq!(lift(src, &plain()), escapes, "{src}");
         }
         assert!(lift("fn f(dst: &mut [u8], i: usize) { dst[i] = 1; }", &plain()).is_err());
+        // A mutable reborrow of a place of the borrow, by index or by a
+        // nested field, is refused naming the borrow, as `&mut dst` is.
+        assert_eq!(
+            lift(
+                "fn f(dst: &mut [u8]) { let d = &mut dst[0]; *d = 1; }",
+                &plain()
+            ),
+            escapes
+        );
+        let q = types_of("struct In { v: u32 } struct Q { i: In }");
+        assert_eq!(
+            lift("fn f(q: &mut Q) { let r = &mut q.i.v; *r = 1; }", &q),
+            Err(Residue::Form(
+                "&mut q is used other than by reading it or writing one of its places".to_string()
+            ))
+        );
+        // A shared borrow of a place reads it; a write of a nested field is
+        // still threaded.
+        assert!(lift(
+            "fn f(dst: &mut [u8]) { let a = &dst[0]; dst[1] = *a; }",
+            &plain()
+        )
+        .is_ok());
+        assert!(lift("fn f(q: &mut Q, x: u32) { q.i.v = x; }", &q).is_ok());
+        // The guard itself, on the converted body: a mutable reference rooted
+        // in the lent place is not admitted, a shared one is.
+        let guard = |src: &str, name: &str| {
+            let f: syn::ItemFn = syn::parse_str(src).expect("parses");
+            lent_alone(&crate::convert::block(&f.block).stmts, name).is_ok()
+        };
+        assert!(!guard(
+            "fn f(dst: &mut [u8]) { let d = &mut dst[0]; }",
+            "dst"
+        ));
+        assert!(!guard("fn f(q: &mut Q) { let r = &mut q.i.v; }", "q"));
+        assert!(!guard(
+            "fn f(dst: &mut [u8]) { let d = &mut (dst[0]); }",
+            "dst"
+        ));
+        assert!(guard(
+            "fn f(dst: &mut [u8], k: &mut [u8]) { let d = &mut k[dst[0] as usize]; }",
+            "dst"
+        ));
+        assert!(guard("fn f(dst: &mut [u8]) { let a = &dst[0]; }", "dst"));
+        assert!(guard("fn f(q: &mut Q) { let a = &q.i.v; }", "q"));
         // An early return leaves the buffer as it is then, which the lift
         // does not thread: it stays residue, never the unit value.
         assert!(lift(
