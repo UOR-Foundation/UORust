@@ -4867,6 +4867,7 @@ fn behavior(
             &callees,
             &taken,
             &homonyms,
+            syntax,
         );
         mentioned.extend(out.types);
         translated = out.decls;
@@ -5015,6 +5016,7 @@ fn mir_lift(
     lifted: &BTreeMap<String, crate::mir::lower::Callee>,
     taken: &BTreeSet<String>,
     homonyms: &BTreeMap<FnSite, (String, String)>,
+    syntax: &Syntax,
 ) -> MirOut {
     use crate::mir::lower;
     use crate::mir::verdict::Decision;
@@ -5182,6 +5184,7 @@ fn mir_lift(
         .map(|(r, name, _)| (name.clone(), ctx.path(*r)))
         .collect();
     // Translate each.
+    let consts_of = with_literal_consts(ctx, syntax, &dumps.consts);
     let no_consts = BTreeMap::new();
     let mut done: BTreeMap<String, Translation> = BTreeMap::new();
     for (r, name, body) in todo {
@@ -5194,7 +5197,7 @@ fn mir_lift(
             taken: &names,
             explicit: &explicit,
             limit: ctx.limits.max_file_bytes,
-            consts: dumps.consts.get(&ctx.crate_ident(r)).unwrap_or(&no_consts),
+            consts: consts_of.get(&ctx.crate_ident(r)).unwrap_or(&no_consts),
             closures: &closures,
             active: &[],
             core: None,
@@ -6545,6 +6548,122 @@ fn homonym_fns(
     out
 }
 
+/// Each crate's constant bodies (`dumps`), with a body for each constant
+/// item of product code whose value is a literal of a type the MIR path
+/// reads (`&str`, `bool`, a primitive integer) and whose body no dump
+/// holds: rustc evaluates such a trivial constant without building its MIR,
+/// so a use of it names a body no dump prints. Its body is the one rustc
+/// would print, the literal moved to the return place, named by the path
+/// MIR prints for the item (`ingest::MODEL_OF`).
+fn with_literal_consts(
+    ctx: &Model,
+    syntax: &Syntax,
+    dumps: &BTreeMap<String, BTreeMap<String, crate::mir::IrBody>>,
+) -> BTreeMap<String, BTreeMap<String, crate::mir::IrBody>> {
+    let mut out = dumps.clone();
+    for package in &ctx.ws.packages {
+        for file in &package.files {
+            let target = &package.targets[file.target];
+            if !matches!(target.kind, TargetKind::Lib | TargetKind::Bin)
+                || crate::ingest::is_model(&file.rel)
+            {
+                continue;
+            }
+            let Some(read) = syntax.files.get(&file.rel) else {
+                continue;
+            };
+            let krate = target.name.replace('-', "_");
+            for (name, ty, block, scope, _, _) in &read.consts {
+                let module = file.item_module(*scope);
+                let path = if module.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{module}::{name}")
+                };
+                let bodies = out.entry(krate.clone()).or_default();
+                if bodies.contains_key(&path) {
+                    continue;
+                }
+                let Some(text) = literal_const(&path, ty, block) else {
+                    continue;
+                };
+                if let [body] = crate::mir::parse::bodies(&text).as_slice() {
+                    bodies.insert(path, body.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The MIR body rustc gives the constant item at `path` of type `ty` whose
+/// value `block` is a literal: a string, a `bool` or an integer of a
+/// primitive integer type; none for any other.
+fn literal_const(
+    path: &str,
+    ty: &crate::ast::RustType,
+    block: &crate::ast::Block,
+) -> Option<String> {
+    use crate::ast::{Lit, RustExpr, Stmt, TypeKind};
+    let [Stmt::Expr(RustExpr::Lit(lit), false)] = block.stmts.as_slice() else {
+        return None;
+    };
+    let plain = |t: &crate::ast::RustType| match &t.kind {
+        TypeKind::Path { qself: false, path } if path.segments.len() == 1 => {
+            Some(path.segments[0].ident.clone())
+        }
+        _ => None,
+    };
+    let (written, value) = match (lit, &ty.kind) {
+        (
+            Lit::Str(s),
+            TypeKind::Reference {
+                mutable: false,
+                elem,
+            },
+        ) if plain(elem).as_deref() == Some("str") => {
+            let mut quoted = String::from("\"");
+            for c in s.chars() {
+                match c {
+                    '\\' => quoted.push_str("\\\\"),
+                    '"' => quoted.push_str("\\\""),
+                    '\n' => quoted.push_str("\\n"),
+                    '\t' => quoted.push_str("\\t"),
+                    '\r' => quoted.push_str("\\r"),
+                    c if c.is_control() => quoted.push_str(&format!("\\u{{{:x}}}", u32::from(c))),
+                    c => quoted.push(c),
+                }
+            }
+            quoted.push('"');
+            ("&str".to_string(), quoted)
+        }
+        (Lit::Bool(b), _) if plain(ty).as_deref() == Some("bool") => {
+            ("bool".to_string(), b.to_string())
+        }
+        (
+            Lit::Int {
+                value: Some(v),
+                suffix,
+            },
+            _,
+        ) => {
+            let t = plain(ty)?;
+            let integer = [
+                "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128",
+                "isize",
+            ];
+            if !integer.contains(&t.as_str()) || !(suffix.is_empty() || *suffix == t) {
+                return None;
+            }
+            (t.clone(), format!("{v}_{t}"))
+        }
+        _ => return None,
+    };
+    Some(format!(
+        "const {path}: {written} = {{\n    let mut _0: {written};\n\n    bb0: {{\n        _0 = const {value};\n        return;\n    }}\n}}\n"
+    ))
+}
+
 /// The paths of more than one segment that Rust tokens (spaced or tidied,
 /// as a token stream prints them) write whole, each by its segments:
 /// `crate :: ingest :: MODEL_OF` is `[crate, ingest, MODEL_OF]`. A path is
@@ -7481,6 +7600,58 @@ fn spdx(ws: &Workspace, options: &Options) -> String {
 #[cfg(test)]
 mod tests {
     use super::sha;
+
+    /// A constant item whose value is a literal gets the body rustc would
+    /// print for it, which the MIR reader reads back as the literal; any
+    /// other value gets none.
+    #[test]
+    fn a_literal_constant_gets_the_body_rustc_prints() {
+        use crate::mir::ir::{IrConstant, IrOperand, IrRvalue, IrStatement};
+        let item = |ty: &str, value: &str| {
+            let ty: syn::Type = syn::parse_str(ty).expect("a type");
+            let value: syn::Block = syn::parse_str(&format!("{{ {value} }}")).expect("a block");
+            super::literal_const(
+                "ingest::MODEL_OF",
+                &crate::convert::ty(&ty),
+                &crate::convert::block(&value),
+            )
+        };
+        let read = |text: String| {
+            let bodies = crate::mir::parse::bodies(&text);
+            let [body] = bodies.as_slice() else {
+                panic!("one body: {text}");
+            };
+            assert_eq!(body.path, "ingest::MODEL_OF");
+            match &body.blocks[0].statements[0] {
+                IrStatement::Assign(_, IrRvalue::Use(IrOperand::Constant(c))) => {
+                    (body.locals[0].clone(), c.clone())
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        let text = item("&'static str", r#""<model of \"x\"\n\\""#).expect("a literal");
+        assert_eq!(
+            read(text),
+            (
+                "&str".to_string(),
+                IrConstant::Str("<model of \"x\"\n\\".to_string())
+            )
+        );
+        let text = item("usize", "300_000").expect("a literal");
+        assert_eq!(
+            read(text),
+            (
+                "usize".to_string(),
+                IrConstant::Int(300_000, "usize".to_string())
+            )
+        );
+        let text = item("bool", "true").expect("a literal");
+        assert_eq!(read(text), ("bool".to_string(), IrConstant::Bool(true)));
+        assert_eq!(item("u8", "300_u16"), None);
+        assert_eq!(item("&str", "include_str!(\"x\")"), None);
+        assert_eq!(item("bool", "cfg!(unix)"), None);
+        assert_eq!(item("u64", "1 + 1"), None);
+    }
 
     /// The value paths of a token stream are the paths it writes whole:
     /// none a `::` precedes or follows, and no single identifier.

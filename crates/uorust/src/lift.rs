@@ -7731,6 +7731,23 @@ enum Body<'a> {
 
 fn body(b: Body<'_>, env: &Env, ctx: &Ctx, acc: Acc, want: Option<&Ty>) -> Lift<((Expr, Ty), Acc)> {
     match b {
+        // An arm's expression with a `?` in it, where the arm is among the
+        // function's own statements (the match in tail position): the
+        // block of that one statement, whose `?` the block hoists to a
+        // binding of its own (`rewritten`), as it does a statement's.
+        Body::Expr(e) | Body::Guarded(_, e)
+            if ctx.top
+                && !matches!(
+                    e,
+                    rs::RustExpr::Try(_)
+                        | rs::RustExpr::Block(_)
+                        | rs::RustExpr::Match(_)
+                        | rs::RustExpr::If(_)
+                )
+                && take_try(e, "tried").is_some() =>
+        {
+            block(&[rs::Stmt::Expr(e.clone(), false)], env, ctx, acc, want)
+        }
         Body::Expr(e) | Body::Guarded(_, e) => expr(e, env, ctx, acc, want),
         Body::Block(b) => block(&b.stmts, env, ctx, acc, want),
     }
@@ -12737,6 +12754,22 @@ mod tests {
         assert_eq!(read(&[]), outside);
         assert_eq!(read(&[("spec", "other::spec")]), outside);
         assert_eq!(read(&[("spec", "superb::spec")]), outside);
+    }
+
+    /// A `?` in a match arm's expression, the match the function's value,
+    /// leaves the function as one among its own statements does: the arm
+    /// reads as the block of that one statement, its `?` hoisted. Below the
+    /// function's own statements it stays outside.
+    #[test]
+    fn a_try_in_a_tail_match_arm_leaves_the_function() {
+        let src = "fn f(t: &str) -> Option<String> { match t { \"usize\" => Some(t.to_string()), _ => Some(t.strip_prefix(\"u\")?.to_string()) } }";
+        let out = lifted(src);
+        assert!(
+            out.contains("Option.none => (ctor Option.none [String])"),
+            "{out}"
+        );
+        let below = "fn f(t: &str) -> Option<bool> { let x = match t { \"usize\" => Some(1), _ => Some(t.strip_prefix(\"u\")?.len()) }; Some(x.is_some()) }";
+        assert!(lift(below, &plain()).is_err());
     }
 
     #[test]
