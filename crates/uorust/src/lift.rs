@@ -509,22 +509,21 @@ const LIBRARY: [(&str, &[&str]); 10] = [
 /// A path as written, its segments joined by `::`, where no segment but the
 /// last carries arguments; empty otherwise.
 fn written_path(path: &rs::Path) -> String {
-    let (last, prefix) = match path.segments.split_last() {
-        Some(split) => split,
-        None => return String::new(),
-    };
-    if prefix.is_empty()
-        || prefix
-            .iter()
-            .any(|s| !matches!(s.arguments, rs::PathArguments::None))
-    {
+    // Every segment but the last plain: each one's plainness is folded in
+    // once the segment after it is seen.
+    let mut prefix_plain = true;
+    let mut previous_plain = true;
+    for s in &path.segments {
+        prefix_plain = prefix_plain && previous_plain;
+        previous_plain = matches!(s.arguments, rs::PathArguments::None);
+    }
+    if path.segments.len() < 2 || !prefix_plain {
         return String::new();
     }
-    prefix
+    path.segments
         .iter()
-        .chain([last])
-        .map(|s| s.ident.as_str())
-        .collect::<Vec<_>>()
+        .map(|s| s.ident.clone())
+        .collect::<Vec<String>>()
         .join("::")
 }
 
@@ -1540,7 +1539,7 @@ pub(crate) fn threaded_param(sig: &rs::Signature) -> Option<String> {
     if sig.output.is_some() {
         return None;
     }
-    let mut lent = Vec::new();
+    let mut lent: Vec<Option<String>> = Vec::new();
     for input in &sig.inputs {
         match input {
             rs::FnArg::Receiver { plain: false } => return None,
@@ -3194,31 +3193,57 @@ fn without_transmute(e: &rs::RustExpr, by: &rs::RustExpr) -> Option<rs::RustExpr
 /// The integers a pattern of literals, closed or half-open ranges and `|`
 /// admits, at most 4096 of them.
 fn pattern_values(p: &rs::Pat) -> Option<Vec<u128>> {
-    let int = |e: &rs::RustExpr| match e {
-        rs::RustExpr::Lit(rs::Lit::Int { value, .. }) => *value,
-        _ => None,
-    };
-    let out = match p {
-        rs::Pat::Lit(rs::Lit::Int { value, .. }) => vec![(*value)?],
-        rs::Pat::Range(r) => {
-            let start = int(r.start.as_deref()?)?;
-            let end = int(r.end.as_deref()?)?;
-            let end = if r.closed { end } else { end.checked_sub(1)? };
-            if end < start || end - start >= 4096 {
-                return None;
+    match p {
+        rs::Pat::Lit(rs::Lit::Int {
+            value: Some(value), ..
+        }) => Some(vec![*value]),
+        // At most 4096 values: `last - start` below 4096, none where the
+        // range is empty.
+        rs::Pat::Range(r) => match (r.start.as_deref(), r.end.as_deref()) {
+            (
+                Some(rs::RustExpr::Lit(rs::Lit::Int {
+                    value: Some(start), ..
+                })),
+                Some(rs::RustExpr::Lit(rs::Lit::Int {
+                    value: Some(end), ..
+                })),
+            ) => {
+                let last = if r.closed {
+                    Some(*end)
+                } else {
+                    end.checked_sub(1)
+                };
+                match last {
+                    Some(last) => match last.checked_sub(*start) {
+                        Some(span) if span < 4096 => Some((*start..=last).collect()),
+                        _ => None,
+                    },
+                    None => None,
+                }
             }
-            (start..=end).collect()
-        }
+            _ => None,
+        },
+        // Every alternative's values, none where one admits none or they
+        // are more than 4096.
         rs::Pat::Or(ps) => {
-            let mut all = Vec::new();
+            let mut all: Option<Vec<u128>> = Some(Vec::new());
             for q in ps {
-                all.extend(pattern_values(q)?);
+                let more = pattern_values(q);
+                all = match (all, more) {
+                    (Some(mut values), Some(more)) => {
+                        values.extend(more);
+                        Some(values)
+                    }
+                    _ => None,
+                };
             }
-            all
+            match all {
+                Some(values) if values.len() <= 4096 => Some(values),
+                _ => None,
+            }
         }
-        _ => return None,
-    };
-    (out.len() <= 4096).then_some(out)
+        _ => None,
+    }
 }
 
 /// `e.f` and `e.0`: a field of a structure or an item of a tuple.
