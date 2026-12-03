@@ -119,6 +119,38 @@ class ProposalValidation(unittest.TestCase):
         spec.loader.exec_module(module)
         return module
 
+    def test_transport_roundtrip_between_independent_repositories(self):
+        consumer = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        subprocess.check_call(['git', 'init', '-q', '-b', 'main', str(consumer)])
+        subprocess.check_call(['git', '-C', str(consumer), 'fetch', '-q',
+                               str(self.repo), self.base])
+        subprocess.check_call(['git', '-C', str(consumer), 'checkout', '-q',
+                               '--detach', self.base])
+        raw, archive = self.producer().package_transport(self.repo, self.base, self.head)
+        candidate = json.loads(raw)['candidate']
+        self.assertNotEqual(candidate, self.head)
+        self.assertNotEqual(subprocess.run(
+            ['git', '-C', str(consumer), 'cat-file', '-e', candidate],
+            stderr=subprocess.DEVNULL).returncode, 0)
+        self.assertEqual(v.validate(consumer, self.base, raw, archive, v.digest(raw))['candidate'],
+                         candidate)
+        self.assertEqual(subprocess.check_output(
+            ['git', '-C', str(consumer), 'rev-parse', 'HEAD']).decode().strip(), self.base)
+        self.assertEqual(subprocess.check_output(
+            ['git', '-C', str(consumer), 'status', '--porcelain']), b'')
+
+    def test_transport_forged_candidate_refused(self):
+        consumer = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        subprocess.check_call(['git', 'init', '-q', '-b', 'main', str(consumer)])
+        subprocess.check_call(['git', '-C', str(consumer), 'fetch', '-q',
+                               str(self.repo), self.base])
+        raw, archive = self.producer().package_transport(self.repo, self.base, self.head)
+        manifest = json.loads(raw)
+        manifest['candidate'] = 'f' * 40
+        raw = json.dumps(manifest).encode()
+        with self.assertRaisesRegex(ValueError, 'transport candidate mismatch'):
+            v.validate(consumer, self.base, raw, archive, v.digest(raw))
+
     def test_producer_no_change(self):
         raw, archive = self.producer().package(self.repo, self.base, self.base)
         self.assertEqual(v.validate(self.repo, self.base, raw, archive, v.digest(raw))['outcome'],
