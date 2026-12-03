@@ -132,3 +132,9 @@ Feature: engine
     Given functions with a literal NFC would change, as a character, a string and a match-range bound, and functions with NFC literals of several planes
     When the suite exercises UE-31
     Then each literal NFC would change is residue stating it is not NFC, no scalar is altered, and every NFC literal lifts character for character
+
+  @UE-38 @build
+  Scenario: A literal holding a byte-order mark is residue, never written
+    Given functions comparing a character with U+FEFF and returning a string that starts with it
+    When the suite exercises UE-38
+    Then each is residue with the stated reason, no U+FEFF is written to the projection, and U+2060 still lifts
