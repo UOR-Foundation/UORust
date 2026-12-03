@@ -8678,10 +8678,7 @@ fn update_target(e: &rs::RustExpr) -> Option<String> {
             ident(default_entry(&m.receiver)?.0)
         }
         rs::RustExpr::MethodCall(m)
-            if matches!(
-                m.method.as_str(),
-                "push" | "push_str" | "extend" | "extend_from_slice"
-            ) && m.args.len() == 1 =>
+            if matches!(m.method.as_str(), "push" | "push_str" | "extend") && m.args.len() == 1 =>
         {
             ident(&m.receiver).or_else(|| ident(&named_field(&m.receiver)?.base))
         }
@@ -8691,6 +8688,22 @@ fn update_target(e: &rs::RustExpr) -> Option<String> {
             ident(&m.receiver).or_else(|| ident(&named_field(&m.receiver)?.base))
         }
         _ => None,
+    }
+}
+
+/// The local a statement updates: [`update_target`]'s, or the vector
+/// `v.extend_from_slice(s)` extends (UE-39). Kept apart from
+/// `update_target`, whose certified translation stays as it was proved.
+fn statement_target(e: &rs::RustExpr) -> Option<String> {
+    match e {
+        rs::RustExpr::MethodCall(m) if m.method == "extend_from_slice" && m.args.len() == 1 => {
+            let ident = |x: &rs::RustExpr| match x {
+                rs::RustExpr::Path(p) => p.get_ident().cloned(),
+                _ => None,
+            };
+            ident(&m.receiver).or_else(|| ident(&named_field(&m.receiver)?.base))
+        }
+        other => update_target(other),
     }
 }
 
@@ -9129,7 +9142,7 @@ fn scan_exprs(exprs: &[&rs::RustExpr]) -> (BTreeSet<String>, BTreeSet<String>) {
         if matches!(e, rs::RustExpr::Closure(_)) {
             continue;
         }
-        updated.extend(update_target(e));
+        updated.extend(statement_target(e));
         let (inner, blocks) = e.parts();
         let (u, d) = scan_exprs(&inner);
         updated.extend(u);
@@ -10210,7 +10223,9 @@ fn block(
             while_loop(w, rest, env, ctx, acc, want)
         }
         // `x = e;`, `x += s;`, `x.push(e);`: the local's next value.
-        [rs::Stmt::Expr(e, true), rest @ ..] if !rest.is_empty() && update_target(e).is_some() => {
+        [rs::Stmt::Expr(e, true), rest @ ..]
+            if !rest.is_empty() && statement_target(e).is_some() =>
+        {
             update_stmt(e, rest, env, ctx, acc, want)
         }
         // `()` as a statement does nothing, nor does a local's name: what
@@ -10508,7 +10523,7 @@ fn update_stmt(
     acc: Acc,
     want: Option<&Ty>,
 ) -> Lift<((Expr, Ty), Acc)> {
-    let Some(target) = update_target(e) else {
+    let Some(target) = statement_target(e) else {
         return Err(Residue::Statements);
     };
     let Some((current, ty)) = ctx.locals.get(&target).cloned() else {
