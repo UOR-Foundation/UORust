@@ -2957,6 +2957,25 @@ fn path_value(
             return flat_lift(format!("({})", sig.name), sig.result.clone(), acc);
         }
     }
+    // A constant written by its path (`crate::ingest::MODEL_OF`): the
+    // constant the candidate's scope resolves the whole path to, which its
+    // `homonyms` name by the path as written; no other path reads as one.
+    if p.segments.len() > 1
+        && p.segments
+            .iter()
+            .all(|s| matches!(s.arguments, rs::PathArguments::None))
+    {
+        let key = p
+            .segments
+            .iter()
+            .map(|s| s.ident.as_str())
+            .collect::<Vec<_>>()
+            .join("::");
+        if let Some(sig) = env.fns.get(&key).filter(|s| s.params.is_empty()) {
+            let acc = acc.called(key);
+            return flat_lift(format!("({})", sig.name), sig.result.clone(), acc);
+        }
+    }
     if wrapper(p) == Some("None") {
         return match want {
             Some(t @ Ty::Option(inner)) => flat_lift(
@@ -7712,6 +7731,23 @@ enum Body<'a> {
 
 fn body(b: Body<'_>, env: &Env, ctx: &Ctx, acc: Acc, want: Option<&Ty>) -> Lift<((Expr, Ty), Acc)> {
     match b {
+        // An arm's expression with a `?` in it, where the arm is among the
+        // function's own statements (the match in tail position): the
+        // block of that one statement, whose `?` the block hoists to a
+        // binding of its own (`rewritten`), as it does a statement's.
+        Body::Expr(e) | Body::Guarded(_, e)
+            if ctx.top
+                && !matches!(
+                    e,
+                    rs::RustExpr::Try(_)
+                        | rs::RustExpr::Block(_)
+                        | rs::RustExpr::Match(_)
+                        | rs::RustExpr::If(_)
+                )
+                && take_try(e, "tried").is_some() =>
+        {
+            block(&[rs::Stmt::Expr(e.clone(), false)], env, ctx, acc, want)
+        }
         Body::Expr(e) | Body::Guarded(_, e) => expr(e, env, ctx, acc, want),
         Body::Block(b) => block(&b.stmts, env, ctx, acc, want),
     }
@@ -8452,8 +8488,12 @@ fn compile_tests(
     let then_rows: Vec<Clause<'_>> = std::iter::once(matched)
         .chain(after.iter().cloned())
         .collect();
-    let ((then, tt), acc) = compile(cols, &then_rows, env, ctx, acc, want)?;
-    let ((other, ot), acc) = compile(cols, &after, env, ctx, acc, Some(want.unwrap_or(&tt)))?;
+    let ((then, tt), (other, ot), acc) = both_branches(
+        |acc, want| compile(cols, &then_rows, env, ctx, acc, want),
+        |acc, want| compile(cols, &after, env, ctx, acc, want),
+        acc,
+        want,
+    )?;
     if !tt.same(&ot) {
         return Err(Residue::Form("arms of different types".to_string()));
     }
@@ -8476,9 +8516,13 @@ fn compile_bool(
     let (Some(yes), Some(no)) = (split.reach("true", 0), split.reach("false", 0)) else {
         return refused();
     };
-    let ((then, tt), acc) = compile(&split.around(Vec::new()), &yes, env, ctx, acc, want)?;
-    let want = Some(want.unwrap_or(&tt));
-    let ((other, ot), acc) = compile(&split.around(Vec::new()), &no, env, ctx, acc, want)?;
+    let around = split.around(Vec::new());
+    let ((then, tt), (other, ot), acc) = both_branches(
+        |acc, want| compile(&around, &yes, env, ctx, acc, want),
+        |acc, want| compile(&around, &no, env, ctx, acc, want),
+        acc,
+        want,
+    )?;
     if !tt.same(&ot) {
         return Err(Residue::Form("arms of different types".to_string()));
     }
@@ -8635,6 +8679,31 @@ fn ctor_scope(
 
 /// A residue that says only that an expression's type was not known where
 /// it was lifted: an empty collection or a `None` no sibling had typed yet.
+/// The two branches of a test, each lifted at the type `want` names, or
+/// where it names none, at the type of the first: unless the first's type
+/// only the second says (`None`), when the second is lifted first and the
+/// first at its type, as `compile_ctors` defers such an arm.
+#[allow(clippy::type_complexity)]
+fn both_branches(
+    first: impl Fn(Acc, Option<&Ty>) -> Lift<((Expr, Ty), Acc)>,
+    second: impl Fn(Acc, Option<&Ty>) -> Lift<((Expr, Ty), Acc)>,
+    acc: Acc,
+    want: Option<&Ty>,
+) -> Lift<((Expr, Ty), (Expr, Ty), Acc)> {
+    match first(acc.clone(), want) {
+        Err(r) if want.is_none() && untyped(&r) => {
+            let ((other, ot), acc) = second(acc, None)?;
+            let ((then, tt), acc) = first(acc, Some(&ot))?;
+            Ok(((then, tt), (other, ot), acc))
+        }
+        lifted => {
+            let ((then, tt), acc) = lifted?;
+            let ((other, ot), acc) = second(acc, Some(want.unwrap_or(&tt)))?;
+            Ok(((then, tt), (other, ot), acc))
+        }
+    }
+}
+
 fn untyped(r: &Residue) -> bool {
     match r {
         Residue::Call(n) => n == "new",
@@ -12592,6 +12661,170 @@ mod tests {
             );
             n *= 2;
         }
+    }
+
+    /// A constant and a function that reads it, the function's `homonyms`
+    /// as given: the function's lift.
+    fn reading_constant(
+        reader: &str,
+        homonyms: BTreeMap<String, Option<String>>,
+    ) -> Result<String, Residue> {
+        let parse = |src: &str| -> (rs::Signature, rs::Block) {
+            let f: syn::ItemFn = syn::parse_str(src).expect("parses");
+            (
+                crate::convert::signature_of(&f.sig, Some(&f.block)),
+                crate::convert::block(&f.block),
+            )
+        };
+        let (csig, cblock) = parse("fn MODEL_OF() -> &'static str { \"<model of \" }");
+        let (fsig, fblock) = parse(reader);
+        let types = plain();
+        let candidate = |sig: &rs::Signature, block, homonyms| -> Candidate<'_> {
+            let (params, result) = types.signature(sig, None).expect("signature");
+            Candidate {
+                rust: sig.ident.clone(),
+                name: camel(&[&sig.ident]),
+                params,
+                result,
+                block,
+                threads: None,
+                imports: BTreeMap::new(),
+                aliases: BTreeMap::new(),
+                homonyms,
+                called: sig.ident.clone(),
+                formatter: None,
+            }
+        };
+        let cs = [
+            candidate(&csig, &cblock, BTreeMap::new()),
+            candidate(&fsig, &fblock, homonyms),
+        ];
+        let out = lift_all(&cs, &types, &pointer_widths(&[]), &BTreeSet::new());
+        match out.failed.get("f") {
+            Some(r) => Err(r.clone()),
+            None => Ok(out
+                .decls
+                .iter()
+                .map(crate::lex::render_decl)
+                .collect::<Vec<_>>()
+                .join("\n")),
+        }
+    }
+
+    /// A constant written by its path reads as the constant the reader's
+    /// scope resolves the whole path to (its `homonyms` entry for the path
+    /// as written), in an expression and in a `format!` argument alike;
+    /// with no such entry, the path is a free name, as before.
+    #[test]
+    fn a_constant_written_by_its_path_reads_as_the_constant_it_resolves_to() {
+        let src = "fn f(k: &str) -> String { format!(\"{}{k}>\", crate::ingest::MODEL_OF) }";
+        assert_eq!(
+            reading_constant(src, BTreeMap::new()),
+            Err(Residue::Form(
+                "free name crate::ingest::MODEL_OF".to_string()
+            ))
+        );
+        let resolved = BTreeMap::from([(
+            "crate::ingest::MODEL_OF".to_string(),
+            Some("MODEL_OF".to_string()),
+        )]);
+        let out = reading_constant(src, resolved.clone()).expect("lifts");
+        let read = format!("({})", camel(&["MODEL_OF"]));
+        assert!(
+            out.contains(&format!("(cons {read} (nil String))")),
+            "{out}"
+        );
+        let out = reading_constant(
+            "fn f() -> bool { \"x\".starts_with(crate::ingest::MODEL_OF) }",
+            resolved,
+        )
+        .expect("lifts");
+        assert!(out.contains("textStartsWith"), "{out}");
+        // A path the scope resolves to no constant stays a free name.
+        assert_eq!(
+            reading_constant(
+                "fn f() -> &'static str { other::MODEL_OF }",
+                BTreeMap::from([(
+                    "crate::ingest::MODEL_OF".to_string(),
+                    Some("MODEL_OF".to_string()),
+                )]),
+            ),
+            Err(Residue::Form("free name other::MODEL_OF".to_string()))
+        );
+    }
+
+    /// A type written through a module the file imports by a path that
+    /// stays in the crate (`spec::MirProjectionElem` beside `use
+    /// super::spec`) reads as the crate's type of its last segment, as one
+    /// through `use crate::mir::spec` does; through a module of another
+    /// crate it stays outside.
+    #[test]
+    fn a_type_through_a_module_imported_by_a_relative_path_reads_as_the_crates() {
+        let written: syn::Type = syn::parse_str("spec::MirProjectionElem").expect("parses");
+        let t = crate::convert::ty(&written);
+        let mut types = plain();
+        types.enums.insert(
+            "MirProjectionElem".to_string(),
+            vec!["Deref".to_string(), "Field".to_string()],
+        );
+        let read = |imports: &[(&str, &str)]| {
+            let imports: BTreeMap<String, String> = imports
+                .iter()
+                .map(|(n, p)| (n.to_string(), p.to_string()))
+                .collect();
+            types.ty(&t.localized(&imports))
+        };
+        let named = Ok(Ty::Named("MirProjectionElem".to_string()));
+        for path in [
+            "super::spec",
+            "self::spec",
+            "super::super::mir::spec",
+            "crate::mir::spec",
+        ] {
+            assert_eq!(read(&[("spec", path)]), named, "{path}");
+        }
+        let outside = Err(Residue::Type("spec::MirProjectionElem".to_string()));
+        assert_eq!(read(&[]), outside);
+        assert_eq!(read(&[("spec", "other::spec")]), outside);
+        assert_eq!(read(&[("spec", "superb::spec")]), outside);
+    }
+
+    /// A `?` in a match arm's expression, the match the function's value,
+    /// leaves the function as one among its own statements does: the arm
+    /// reads as the block of that one statement, its `?` hoisted. Below the
+    /// function's own statements it stays outside.
+    #[test]
+    fn a_try_in_a_tail_match_arm_leaves_the_function() {
+        let src = "fn f(t: &str) -> Option<String> { match t { \"usize\" => Some(t.to_string()), _ => Some(t.strip_prefix(\"u\")?.to_string()) } }";
+        let out = lifted(src);
+        assert!(
+            out.contains("Option.none => (ctor Option.none [String])"),
+            "{out}"
+        );
+        let below = "fn f(t: &str) -> Option<bool> { let x = match t { \"usize\" => Some(1), _ => Some(t.strip_prefix(\"u\")?.len()) }; Some(x.is_some()) }";
+        assert!(lift(below, &plain()).is_err());
+    }
+
+    /// An arm of a test whose type only a later arm says (`None`) takes
+    /// that arm's type, on a `bool` and on a literal as on a constructor.
+    #[test]
+    fn an_arm_of_none_takes_its_type_from_a_later_arm() {
+        for src in [
+            "fn f(b: bool, x: u32) -> Option<u32> { let y = match b { true => None, false => Some(x) }; y }",
+            "fn f(n: u32) -> Option<u32> { let y = match n { 0 => None, _ => Some(n) }; y }",
+            "fn f(n: u32) -> (u32, Option<u32>) { let y = match n { 0 => (n, None), _ => (n, Some(n)) }; y }",
+        ] {
+            let out = lifted(src);
+            assert!(out.contains("(ctor Option.none [Nat])"), "{src}: {out}");
+        }
+        // With no arm to say it, the type stays unknown.
+        assert_eq!(
+            lift(
+                "fn f(n: u32) -> Option<u32> { let y = match n { 0 => None, _ => None }; y }",
+                &plain()
+            ),
+            Err(Residue::Form("None of an unknown type".to_string()))
+        );
     }
 
     #[test]

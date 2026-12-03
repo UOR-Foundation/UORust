@@ -3256,6 +3256,7 @@ impl Fun<'_, '_> {
                 // A primitive integer's `BITS`, `MAX` or `MIN`: `num::<impl
                 // u32>::MAX`, or a module's `i8::MIN`, from its own rule.
                 None if p.rsplit_once("::").is_some_and(|(o, _)| {
+                    let o = o.strip_prefix("core::").unwrap_or(o);
                     let o = o
                         .strip_prefix("num::<impl ")
                         .and_then(|o| o.strip_suffix('>'))
@@ -3264,6 +3265,7 @@ impl Fun<'_, '_> {
                 }) =>
                 {
                     let (o, name) = p.rsplit_once("::").unwrap_or_default();
+                    let o = o.strip_prefix("core::").unwrap_or(o);
                     let o = o
                         .strip_prefix("num::<impl ")
                         .and_then(|o| o.strip_suffix('>'))
@@ -9210,6 +9212,32 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         let text = lowered.unwrap_or_else(|r| panic!("lowers in core, not {r:?}"));
         // The callee's definition, named by `mut u8` and `u8`.
         has(&text, &["MutU8U8"]);
+    }
+
+    /// A primitive integer's `MAX` reads from its own rule whether the dump
+    /// prints it trimmed (`num::<impl u128>::MAX`) or by core's full path
+    /// (`core::num::<impl u128>::MAX`, as the workspace's dumps do).
+    #[test]
+    fn an_integers_max_reads_by_cores_full_path_too() {
+        let body = |path: &str| {
+            format!(
+                "// MIR for `top` before ElaborateBoxDerefs
+
+fn top() -> u128 {{
+    let mut _0: u128;
+
+    bb0: {{
+        _0 = const {path};
+        return;
+    }}
+}}
+"
+            )
+        };
+        for path in ["num::<impl u128>::MAX", "core::num::<impl u128>::MAX"] {
+            let text = lowers(&body(path));
+            has(&text, &[&u128::MAX.to_string()]);
+        }
     }
 
     /// `pins`'s `pub fn rebind<'a>(mut r: &'a mut u32, s: &'a mut u32) {

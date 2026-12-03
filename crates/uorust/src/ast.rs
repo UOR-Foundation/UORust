@@ -339,14 +339,18 @@ impl RustType {
 }
 
 /// Whether a path's first segment names a module of this crate: `crate`,
-/// `self`, `super`, or a name the file imports from this crate.
+/// `self`, `super`, or a name the file imports from this crate, by a path
+/// from its root or from the importing module (`use super::spec`, `use
+/// self::inner`), which never leaves the crate.
 pub(crate) fn crate_module(head: &str, imports: &BTreeMap<String, String>) -> bool {
     head == "crate"
         || head == "self"
         || head == "super"
-        || imports
-            .get(head)
-            .is_some_and(|p| p == "crate" || p.starts_with("crate::"))
+        || imports.get(head).is_some_and(|p| {
+            ["crate", "super", "self"]
+                .iter()
+                .any(|root| p == root || p.starts_with(&format!("{root}::")))
+        })
 }
 
 impl Path {

@@ -1983,11 +1983,27 @@ impl<'a> Resolver<'a> {
     /// the crate's items to it.
     pub(crate) fn bare_value(
         &self,
-        (pkg, target, module): (usize, usize, &str),
+        at: (usize, usize, &str),
         name: &str,
     ) -> Option<(String, String)> {
+        self.value_path(at, &[name.to_string()])
+    }
+
+    /// The item of its own crate a path of the value namespace
+    /// (`crate::ingest::MODEL_OF`, `super::lower::POINTER`, `lift::PRELUDE`
+    /// through a `use` of the module) names where module `module` of target
+    /// `target` of package `pkg` reads it, by the rules of
+    /// [`Self::bare_value`], which is its one-segment case: each segment but
+    /// the last as a module (`crate`, `self`, `super`, a child module or a
+    /// `use` binding of one), the last as a value. `None` where the path
+    /// names anything else or this does not follow it.
+    pub(crate) fn value_path(
+        &self,
+        (pkg, target, module): (usize, usize, &str),
+        segments: &[String],
+    ) -> Option<(String, String)> {
         let at = (pkg, target, module.to_string());
-        match self.path(&at, &[name.to_string()], true, &mut Vec::new()) {
+        match self.path(&at, segments, true, &mut Vec::new()) {
             // A model's module is named as the lift names it: its items
             // stand at the crate's root (`SourceFile::item_module`).
             Found::Fn((p, t, declared), item) if (p, t) == (pkg, target) => {
