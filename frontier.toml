@@ -5,17 +5,17 @@
 # stops the functions it counts (the detail their rows state, under its
 # cause), the one that stops the most first: the work queue.
 
-# Honesty report: 409 of 1869 functions of product code are lifted; 994
+# Honesty report: 427 of 1876 functions of product code are lifted; 983
 # are residue, 217 foreign and 249 effect rows.
 # Residue by cause:
 #   arithmetic: 1
-#   call: 2
+#   call: 4
 #   collision: 2
-#   form: 24
-#   mir::AggregateKind::Closure: 88
-#     1 ast::<impl at crates/uorust/src/ast.rs:1238:1: 1238:14>::scan::{closure#0}: type outside the lift: std::vec::IntoIter<&ast::RustExpr>
-#     1 ast::<impl at crates/uorust/src/ast.rs:352:1: 352:10>::localized::{closure#0}: type outside the lift: std::slice::Iter<'_, ast::GenericArgument>
-#     1 ast::arm_paths::{closure#0}: type outside the lift: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/ast.rs:1186:53: 1186:56}>
+#   form: 32
+#   mir::AggregateKind::Closure: 94
+#     1 ast::<impl at crates/uorust/src/ast.rs:1242:1: 1242:14>::scan::{closure#0}: type outside the lift: std::vec::IntoIter<&ast::RustExpr>
+#     1 ast::<impl at crates/uorust/src/ast.rs:356:1: 356:10>::localized::{closure#0}: type outside the lift: std::slice::Iter<'_, ast::GenericArgument>
+#     1 ast::arm_paths::{closure#0}: type outside the lift: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/ast.rs:1190:53: 1190:56}>
 #     1 audit::raw_opener::{closure#0}: mir::TerminatorKind::Call: std::char::methods::<impl char>::is_alphanumeric
 #     1 bridge::<impl at crates/uorust/src/bridge.rs:150:1: 150:17>::encoder::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>
 #     1 bridge::<impl at crates/uorust/src/bridge.rs:150:1: 150:17>::parse::{closure#2}: type outside the lift: std::num::ParseIntError
@@ -69,23 +69,28 @@
 #     1 lift::write_macro::{closure#0}: mir::ProjectionElem::Downcast: a variant's field read outside a match on it
 #     1 meta::tokens::{closure#0}: mir::TerminatorKind::Call: std::char::methods::<impl char>::is_ascii_alphanumeric
 #     1 mir::float::format_of::{closure#0}: type outside the lift: std::str::Lines<'_>
-#     1 mir::int::cast::{closure#0}: mir::Operand::Constant: the constant item core::num::<impl u128>::MAX
 #     1 mir::layout::<impl at crates/uorust/src/mir/layout.rs:104:1: 104:16>::of::{closure#0}: mir::TerminatorKind::Call: std::option::Option::map
 #     1 mir::layout::agreed::{closure#1}: mir::Rvalue::Aggregate: UorustMirLayoutRefusal, which is not a struct
 #     1 mir::link::<impl at crates/uorust/src/mir/link.rs:56:1: 56:14>::instance::{closure#0}: type outside the lift: std::str::Lines<'_>
 #     1 mir::lower::ctor_term::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>
+#     1 mir::lower::reaches_memory::{closure#0}: mir::TerminatorKind::Call: std::option::Option::is_some_and
+#     1 mir::lower::std_call::{closure#0}: mir::TerminatorKind::Call: std::option::Option::map
 #     1 mir::lower::threaded::{closure#0}: mir::TerminatorKind::Call: std::boxed::Box::new_uninit
-#     1 mir::lower::utf8_encoded::{closure#0}: mir::Operand::Constant: mir::lower::utf8_encoded::{closure#0}::promoted[0]: mir::Operand::Constant: the constant item lift::PRELUDE
+#     1 mir::lower::unthreaded::{closure#0}: mir::TerminatorKind::Call: std::option::Option::and_then
+#     1 mir::lower::utf8_encoded::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>
+#     1 mir::memory::laws::{closure#0}: type outside the lift: std::iter::Copied<std::slice::Iter<'_, &str>>
 #     1 mir::memory::memory_with::{closure#0}: mir::TerminatorKind::Call: slice::iter::Iter::find: std's MIR stops at mir::Rvalue::Use
 #     1 mir::memory::names::{closure#0}: mir::TerminatorKind::Call: std::char::methods::<impl char>::is_alphanumeric
 #     1 mir::parse::adt::{closure#0}: mir::TerminatorKind::Call: std::char::methods::<impl char>::is_ascii_uppercase
 #     1 mir::parse::edge::{closure#0}: mir::Operand::Constant: the constant item mir::parse::block_of
 #     1 mir::site::<impl at crates/uorust/src/mir/site.rs:36:1: 36:14>::reads::{closure#0}: type outside the lift: std::ops::RangeInclusive<(u32, u32)>
 #     1 mir::stdlib::model_type::{closure#0}: type outside the lift: std::str::RSplit<'_, &str>
-#     1 mir::stdlib::scalar_text::{closure#0}: mir::Operand::Constant: mir::stdlib::scalar_text::{closure#0}::promoted[0]: mir::Operand::Constant: the constant item lift::PRELUDE
+#     1 mir::stdlib::scalar_text::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>
 #     1 mir::stdlib::unify::{closure#2}: type outside the lift: std::str::Split<'_, &str>
+#     1 mir::trips::trips::{closure#0}: mir::AggregateKind::Closure: mir::trips::trips::{closure#0}::{closure#0}: type outside the lift: std::slice::Iter<'_, mir::ir::IrStatement>
 #     1 names::<impl at crates/uorust/src/names.rs:102:1: 102:9>::text::{closure#0}: type outside the lift: std::slice::Iter<'_, names::Cfg>
 #     1 order::by_constructors::{closure#0}: type outside the lift: std::ops::Range<usize>
+#     1 order::has_ordering::{closure#0}: mir::Operand::Constant: the constant item std::string::String::as_str
 #     1 order::operator::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>
 #     1 order::tests::{closure#0}: mir::TerminatorKind::Call: std::boxed::Box::new_uninit
 #     1 project::default_refusal::{closure#1}: mir::AggregateKind::Closure: project::default_refusal::{closure#1}::{closure#0}: mir::TerminatorKind::Call: std::char::methods::<impl char>::is_alphanumeric
@@ -93,6 +98,7 @@
 #     1 project::function_rows::{closure#0}: mir::AggregateKind::Closure: project::function_rows::{closure#0}::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>
 #     1 project::identifiers::{closure#0}: mir::TerminatorKind::Call: std::char::methods::<impl char>::is_alphanumeric
 #     1 project::library::{closure#0}: mir::AggregateKind::Closure: project::library::{closure#0}::{closure#0}: mir::TerminatorKind::Call: <facts::TargetKind as std::cmp::PartialEq>::eq
+#     1 project::literal_const::{closure#0}: mir::TerminatorKind::Call: <std::vec::Vec as std::ops::Index>::index
 #     1 proof::binds::{closure#0}: type outside the lift: serde_json::Value
 #     1 register::admit::{closure#0}: type outside the lift: std::collections::btree_map::Values<'_, std::string::String, register::Row>
 #     1 register::embedded_fields::{closure#0}: type outside the lift: dyn for<'a> std::ops::Fn(&'a register::EmbeddedAt) -> &str
@@ -101,32 +107,20 @@
 #     1 registry::render_links::{closure#0}: type outside the lift: toml::Value
 #     1 shard::<impl at crates/uorust/src/shard.rs:67:1: 67:19>::render::{closure#0}: type outside the lift: toml::Value
 #     1 wf::mentions_any::{closure#0}: mir::TerminatorKind::Call: wf::mentions
-#   mir::Operand::Constant: 38
+#   mir::Operand::Constant: 25
 #     1 a string LexLean source cannot write
 #     1 certify::<impl certify::profile::Profile>::ratchet_from::promoted[0]
 #     1 embed::Sampled::of::promoted[0]
-#     1 figures::generate::promoted[0]: mir::Operand::Constant: the constant item figures::GENERATED
 #     1 lift::Ctx::returning::promoted[0]
-#     1 lift::default_in::promoted[0]: mir::Operand::Constant: the constant item lift::PRELUDE
-#     1 lift::loop_exit::promoted[0]: mir::Operand::Constant: the constant item lift::BREAK
-#     1 lift::prelude_calls::promoted[0]: mir::Operand::Constant: the constant item lift::PRELUDE
-#     1 mir::lower::max_of::promoted[0]: mir::Operand::Constant: the constant item core::num::<impl u128>::MAX
 #     1 mir::verdict::Verdicts::to_text::promoted[0]
-#     1 names::model_module::promoted[0]: mir::Operand::Constant: the constant item ingest::MODEL_OF
 #     1 register::Closure::text::promoted[2]
-#     1 the constant item bridge::PART_TIMEOUT_MS
-#     1 the constant item core::num::<impl u128>::MAX
-#     1 the constant item embed::CHILD_TIMEOUT_MS
 #     2 the constant item embed::SEMANTICS
+#     1 the constant item embed::inline_asm::INTO
 #     1 the constant item layouts::Node::word
 #     1 the constant item lex::Module::render
 #     2 the constant item lift::PRELUDE_SOURCE
-#     1 the constant item mir::CANDIDATES
-#     2 the constant item mir::memory::MEMORY
+#     1 the constant item mir::ir::IrOperand::Move
 #     1 the constant item mir::spec::MirStatementKind::ALL
-#     1 the constant item order::ORDERING
-#     1 the constant item order::PROOF_COLUMN
-#     1 the constant item project::LEXLEAN_TOML
 #     1 the constant item registry::DIRECTORY_LINKS
 #     1 the constant item std::string::String::as_str
 #     1 the constant item wf::Node::word
@@ -145,8 +139,8 @@
 #     4 TypeKind, which is not a struct
 #   mir::Rvalue::Discriminant: 7
 #     7 a discriminant read as a value
-#   mir::Rvalue::Use: 14
-#   mir::TerminatorKind::Call: 199
+#   mir::Rvalue::Use: 15
+#   mir::TerminatorKind::Call: 207
 #     1 <bool as std::string::ToString>::to_string
 #     3 <certify::profile::Profile as std::cmp::PartialEq>::eq
 #     1 <figures::Stated as std::default::Default>::default
@@ -159,25 +153,27 @@
 #     1 <std::collections::BTreeSet as std::iter::Extend>::extend
 #     1 <std::collections::btree_set::IntoIter as std::iter::Iterator>::collect
 #     1 <std::collections::btree_set::Iter as std::iter::Iterator>::any
-#     4 <std::option::Option as std::cmp::PartialEq>::eq
-#     2 <std::slice::Iter as std::iter::Iterator>::position
+#     3 <std::option::Option as std::cmp::PartialEq>::eq
+#     1 <std::slice::Iter as std::iter::Iterator>::position
 #     1 <std::vec::IntoIter as std::iter::Iterator>::collect
 #     3 <std::vec::Vec as std::ops::DerefMut>::deref_mut
 #     4 <std::vec::Vec as std::ops::Index>::index
+#     1 <u128 as std::string::ToString>::to_string
 #     2 <u32 as std::string::ToString>::to_string
 #     6 a call of the function itself, whose measure is not derived
 #     1 certify::<impl certify::profile::Profile>::ratchet
 #     1 certify::<impl certify::profile::Profile>::roots
 #     1 certify::<impl certify::profile::Profile>::uncertified
 #     9 cmp::PartialEq::ne: std's MIR stops at mir::TerminatorKind::Call: <lift::Ty as cmp::PartialEq>::eq
-#     2 core::bool::<impl bool>::then
+#     3 core::bool::<impl bool>::then
 #     2 core::bool::<impl bool>::then_some
 #     2 core::num::<impl i128>::unsigned_abs
 #     1 core::num::<impl i64>::div_euclid
 #     1 core::num::<impl u128>::checked_add
 #     1 core::num::<impl u128>::checked_shl
+#     1 core::num::<impl u128>::saturating_mul
 #     1 core::num::<impl u128>::wrapping_add
-#     1 core::num::<impl u32>::checked_sub
+#     2 core::num::<impl u32>::checked_sub
 #     1 core::num::<impl u32>::div_ceil
 #     1 core::num::<impl usize>::leading_zeros
 #     1 core::slice::<impl [&str]>::split_first
@@ -187,7 +183,7 @@
 #     5 core::str::<impl str>::as_bytes
 #     1 core::str::<impl str>::find
 #     5 core::str::<impl str>::rsplit_once
-#     10 core::str::<impl str>::split_once
+#     11 core::str::<impl str>::split_once
 #     1 core::str::<impl str>::starts_with
 #     1 figures::Lines::new
 #     1 figures::location_lines
@@ -195,14 +191,14 @@
 #     1 lift::refused
 #     1 project::indexed
 #     1 slice::iter::Iter::find: std's MIR stops at mir::Rvalue::Use
-#     19 std::boxed::Box::new_uninit
+#     20 std::boxed::Box::new_uninit
 #     1 std::char::methods::<impl char>::is_alphanumeric
 #     2 std::collections::BTreeMap::get
 #     1 std::collections::BTreeMap::remove
 #     1 std::collections::BTreeSet::insert
 #     8 std::option::Option::and_then
 #     1 std::option::Option::filter
-#     9 std::option::Option::is_some_and
+#     10 std::option::Option::is_some_and
 #     8 std::option::Option::map
 #     1 std::option::Option::map_or_else
 #     2 std::option::Option::or_else
@@ -224,6 +220,7 @@
 #     1 uorust::certify::roots, whose translation is not admitted
 #     3 uorust::embed::generic_parts, whose translation is not admitted
 #     1 uorust::embed::intrinsic_name, whose translation is not admitted
+#     1 uorust::embed::place_type, whose translation is not admitted
 #     1 uorust::layouts::prim, whose translation is not admitted
 #     1 uorust::lex::Expr::flat, whose translation is not admitted
 #     1 uorust::lift::block, whose translation is not admitted
@@ -237,23 +234,26 @@
 #     2 uorust::lift::take_first, whose translation is not admitted
 #     7 uorust::lift::take_try, whose translation is not admitted
 #     1 uorust::lift::wrapped_method, whose translation is not admitted
+#     1 uorust::mir::lower::lower_in, whose translation is not admitted
 #     1 uorust::mir::parse::split_path, whose translation is not admitted
 #     1 uorust::mir::parse::split_top, whose translation is not admitted
 #     1 uorust::mir::site::Source::macro_definitions, whose translation is not admitted
 #     1 uorust::order::derived_in, whose translation is not admitted
-#   mir::TerminatorKind::Goto: 69
-#     69 a loop nested in a loop, whose helpers would call each other
+#     1 uorust::order::laid, whose translation is not admitted
+#   mir::TerminatorKind::Goto: 76
+#     76 a loop nested in a loop, whose helpers would call each other
 #   mir::TerminatorKind::SwitchInt: 1
 #     1 a loop whose header does not exit on an order of naturals, so no measure is derived
-#   mir::Ty: 382
+#   mir::Ty: 367
 #     1 A0
 #     1 K
 #     2 audit::Scan<'_>
 #     1 bridge::BridgeOutcome<(std::string::String, std::string::String, std::vec::Vec<(std::string::String, std::string::String)>, usize)>
 #     2 bridge::BridgeOutcome<std::vec::Vec<std::string::String>>
-#     65 core::fmt::rt::Argument<'_>
+#     72 core::fmt::rt::Argument<'_>
 #     1 dyn for<'a> std::ops::Fn(&'a figures::Site) -> figures::Placement
 #     1 dyn for<'a> std::ops::Fn(&'a lift::Ty) -> std::option::Option<std::string::String>
+#     1 dyn for<'a> std::ops::Fn(&'a mir::ir::IrConstant) -> std::option::Option<i128>
 #     4 dyn for<'a> std::ops::Fn(&'a str) -> bool
 #     1 dyn for<'a> std::ops::Fn(&'a str) -> std::option::Option<&str>
 #     3 dyn for<'a> std::ops::Fn(&'a str) -> std::option::Option<std::vec::Vec<std::string::String>>
@@ -262,7 +262,6 @@
 #     1 dyn std::error::Error
 #     2 dyn std::ops::Fn(std::string::String) -> std::string::String
 #     1 embed::Cx<'_>
-#     1 embed::InlineAsm
 #     2 figures::Value
 #     1 impl Into<String>
 #     1 impl IntoIterator<Item = (&'t str, &'t str)>
@@ -270,15 +269,6 @@
 #     3 impl std::fmt::Display
 #     1 ingest::foreign_model::Str
 #     4 mir::Dumps
-#     1 mir::ir::IrBlock
-#     17 mir::ir::IrBody
-#     5 mir::ir::IrOperand
-#     3 mir::ir::IrPlace
-#     2 mir::ir::IrRvalue
-#     1 mir::ir::IrStatement
-#     2 mir::ir::IrTerminator
-#     2 mir::lower::Cx<'_>
-#     1 mir::lower::Fun<'_, '_>
 #     1 proc_macro2::Ident
 #     3 project::Options
 #     2 serde_json::Value
@@ -314,33 +304,36 @@
 #     1 std::iter::Enumerate<std::slice::Iter<'_, std::string::String>>
 #     2 std::iter::Enumerate<std::slice::Iter<'_, std::vec::Vec<char>>>
 #     1 std::iter::Filter<std::slice::Iter<'_, (std::string::String, usize)>, {closure@crates/uorust/src/figures.rs:1708:17: 1708:25}>
-#     1 std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:6711:17: 6711:20}>
+#     1 std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:6988:17: 6988:20}>
 #     1 std::iter::Filter<std::slice::Iter<'_, facts::FnFact>, {closure@crates/uorust/src/ingest.rs:1318:32: 1318:35}>
-#     1 std::iter::Filter<std::vec::IntoIter<project::FnRef>, {closure@crates/uorust/src/project.rs:6846:47: 6846:51}>
+#     1 std::iter::Filter<std::vec::IntoIter<&str>, {closure@crates/uorust/src/mir/parse.rs:925:17: 925:20}>
+#     1 std::iter::Filter<std::vec::IntoIter<project::FnRef>, {closure@crates/uorust/src/project.rs:7123:47: 7123:51}>
 #     1 std::iter::FlatMap<std::collections::btree_set::Iter<'_, std::string::String>, std::vec::Vec<lift::Ty>, {closure@crates/uorust/src/lift.rs:1175:54: 1175:57}>
 #     1 std::iter::FlatMap<std::slice::Iter<'_, &embedding::Recorded>, &std::vec::Vec<std::string::String>, {closure@crates/uorust/src/embedding.rs:343:60: 343:63}>
 #     1 std::iter::Map<std::collections::btree_set::Iter<'_, std::string::String>, {closure@crates/uorust/src/order.rs:182:37: 182:40}>
 #     1 std::iter::Map<std::slice::Iter<'_, &str>, {closure@crates/uorust/src/order.rs:121:18: 121:21}>
-#     1 std::iter::Map<std::slice::Iter<'_, ast::FieldValue>, {closure@crates/uorust/src/lift.rs:10035:58: 10035:61}>
-#     1 std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:10611:55: 10611:58}>
-#     1 std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:3051:14: 3051:17}>
+#     1 std::iter::Map<std::slice::Iter<'_, ast::FieldValue>, {closure@crates/uorust/src/lift.rs:10104:58: 10104:61}>
+#     1 std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:10680:55: 10680:58}>
+#     1 std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:3070:14: 3070:17}>
 #     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:2728:54: 2728:57}>
-#     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:4351:55: 4351:58}>
-#     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:6604:53: 6604:56}>
+#     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:2971:18: 2971:21}>
+#     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:4370:55: 4370:58}>
+#     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:6623:53: 6623:56}>
 #     1 std::iter::Map<std::slice::Iter<'_, certify::Root>, {closure@crates/uorust/src/certify.rs:1883:14: 1883:17}>
 #     1 std::iter::Map<std::slice::Iter<'_, std::string::String>, {closure@crates/uorust/src/lex.rs:641:48: 641:54}>
 #     1 std::iter::Once<&str>
 #     1 std::iter::Rev<std::slice::Iter<'_, names::Bindings>>
 #     1 std::iter::Rev<std::vec::IntoIter<(std::string::String, std::string::String, std::string::String)>>
-#     6 std::num::ParseIntError
-#     1 std::num::TryFromIntError
+#     5 std::num::ParseIntError
+#     2 std::num::TryFromIntError
 #     2 std::ops::Range<usize>
-#     5 std::ops::RangeFrom<usize>
-#     3 std::ops::RangeFull
+#     7 std::ops::RangeFrom<usize>
+#     4 std::ops::RangeFull
 #     1 std::ops::RangeInclusive<u32>
-#     8 std::ops::RangeTo<usize>
+#     1 std::ops::RangeInclusive<usize>
+#     11 std::ops::RangeTo<usize>
 #     1 std::option::IntoIter<&std::vec::Vec<std::string::String>>
-#     20 std::path::Path
+#     21 std::path::Path
 #     1 std::path::PathBuf
 #     3 std::process::Command
 #     5 std::slice::Iter<'_, &ast::RustExpr>
@@ -356,18 +349,19 @@
 #     1 std::slice::Iter<'_, layouts::Node>
 #     3 std::slice::Iter<'_, lex::Decl>
 #     4 std::slice::Iter<'_, lift::Ty>
+#     1 std::slice::Iter<'_, mir::ir::IrProjection>
 #     2 std::slice::Iter<'_, names::Cfg>
 #     1 std::slice::Iter<'_, names::Ty>
-#     8 std::str::CharIndices<'_>
-#     16 std::str::Chars<'_>
-#     14 std::str::Lines<'_>
+#     9 std::str::CharIndices<'_>
+#     15 std::str::Chars<'_>
+#     15 std::str::Lines<'_>
 #     3 std::str::MatchIndices<'_, &str>
 #     1 std::str::RSplit<'_, &str>
 #     1 std::str::Split<'_, &str>
 #     1 std::str::Split<'_, [char; 2]>
 #     2 std::str::Split<'_, char>
 #     1 std::str::Split<'_, {closure@crates/uorust/src/figures.rs:3099:16: 3099:25}>
-#     1 std::str::Split<'_, {closure@crates/uorust/src/project.rs:7250:16: 7250:30}>
+#     1 std::str::Split<'_, {closure@crates/uorust/src/project.rs:7527:16: 7527:30}>
 #     1 std::str::SplitWhitespace<'_>
 #     1 std::str::Utf8Error
 #     2 syn::Error
@@ -401,9 +395,9 @@
 #   mir::Verdict: 3
 #     1 LLT4001: phase link: Boolean comparison left operand has type Int64, expected Nat
 #     2 LLV7002: Lean rejected `Uorust.Behavior` (error): omega could not prove the goal:
-#   signature: 6
-#   statements: 4
-#   type: 136
+#   signature: 59
+#   statements: 5
+#   type: 67
 # MIR kinds at toolchain 1.97.1: 81 of 118 lowered; every other kind is a
 # residue row that names it.
 #   StatementKind::Assign: lowered: the local holds the rvalue's value; a write through a projection is residue
@@ -528,31 +522,31 @@
 spec = "uorust/register/1"
 
 [lift]
-functions = 1869
-lifted = 409
-residue = 994
+functions = 1876
+lifted = 427
+residue = 983
 foreign = 217
 effect = 249
 
 [[construct]]
 construct = "mir::TerminatorKind::Goto: a loop nested in a loop, whose helpers would call each other"
 cause = "mir::TerminatorKind::Goto"
-functions = 69
-
-[[construct]]
-construct = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-cause = "type"
-functions = 69
+functions = 76
 
 [[construct]]
 construct = "mir::Ty: core::fmt::rt::Argument<'_>"
 cause = "mir::Ty"
-functions = 65
+functions = 72
 
 [[construct]]
 construct = "type outside the lift: UorustEmbedCx.items: std::cell::RefCell<Vec<String>>"
 cause = "type"
 functions = 54
+
+[[construct]]
+construct = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+cause = "signature"
+functions = 52
 
 [[construct]]
 construct = "Fs effect: std::fs::read_to_string"
@@ -562,6 +556,11 @@ functions = 48
 [[construct]]
 construct = "mir::Ty: std::path::Path"
 cause = "mir::Ty"
+functions = 21
+
+[[construct]]
+construct = "mir::TerminatorKind::Call: std::boxed::Box::new_uninit"
+cause = "mir::TerminatorKind::Call"
 functions = 20
 
 [[construct]]
@@ -570,24 +569,24 @@ cause = "effect"
 functions = 19
 
 [[construct]]
-construct = "mir::TerminatorKind::Call: std::boxed::Box::new_uninit"
-cause = "mir::TerminatorKind::Call"
-functions = 19
-
-[[construct]]
-construct = "mir::Ty: mir::ir::IrBody"
-cause = "mir::Ty"
-functions = 17
-
-[[construct]]
 construct = "Fs effect: std::fs::create_dir_all"
 cause = "effect"
 functions = 16
 
 [[construct]]
+construct = "mir::Rvalue::Use"
+cause = "mir::Rvalue::Use"
+functions = 15
+
+[[construct]]
 construct = "mir::Ty: std::str::Chars<'_>"
 cause = "mir::Ty"
-functions = 16
+functions = 15
+
+[[construct]]
+construct = "mir::Ty: std::str::Lines<'_>"
+cause = "mir::Ty"
+functions = 15
 
 [[construct]]
 construct = "Fs effect: Path::is_dir"
@@ -605,16 +604,6 @@ cause = "foreign"
 functions = 14
 
 [[construct]]
-construct = "mir::Rvalue::Use"
-cause = "mir::Rvalue::Use"
-functions = 14
-
-[[construct]]
-construct = "mir::Ty: std::str::Lines<'_>"
-cause = "mir::Ty"
-functions = 14
-
-[[construct]]
 construct = "Fs effect: Path::exists"
 cause = "effect"
 functions = 13
@@ -627,6 +616,16 @@ functions = 11
 [[construct]]
 construct = "calls uorust::embed::read_text, which performs a Fs effect: std::fs::read_to_string"
 cause = "effect"
+functions = 11
+
+[[construct]]
+construct = "mir::TerminatorKind::Call: core::str::<impl str>::split_once"
+cause = "mir::TerminatorKind::Call"
+functions = 11
+
+[[construct]]
+construct = "mir::Ty: std::ops::RangeTo<usize>"
+cause = "mir::Ty"
 functions = 11
 
 [[construct]]
@@ -650,7 +649,7 @@ cause = "mir::ProjectionElem::Downcast"
 functions = 10
 
 [[construct]]
-construct = "mir::TerminatorKind::Call: core::str::<impl str>::split_once"
+construct = "mir::TerminatorKind::Call: std::option::Option::is_some_and"
 cause = "mir::TerminatorKind::Call"
 functions = 10
 
@@ -660,8 +659,8 @@ cause = "mir::TerminatorKind::Call"
 functions = 9
 
 [[construct]]
-construct = "mir::TerminatorKind::Call: std::option::Option::is_some_and"
-cause = "mir::TerminatorKind::Call"
+construct = "mir::Ty: std::str::CharIndices<'_>"
+cause = "mir::Ty"
 functions = 9
 
 [[construct]]
@@ -677,16 +676,6 @@ functions = 8
 [[construct]]
 construct = "mir::TerminatorKind::Call: std::option::Option::map"
 cause = "mir::TerminatorKind::Call"
-functions = 8
-
-[[construct]]
-construct = "mir::Ty: std::ops::RangeTo<usize>"
-cause = "mir::Ty"
-functions = 8
-
-[[construct]]
-construct = "mir::Ty: std::str::CharIndices<'_>"
-cause = "mir::Ty"
 functions = 8
 
 [[construct]]
@@ -721,6 +710,11 @@ functions = 7
 
 [[construct]]
 construct = "mir::Ty: std::collections::BTreeMap<std::string::String, (std::string::String, lift::Ty)>"
+cause = "mir::Ty"
+functions = 7
+
+[[construct]]
+construct = "mir::Ty: std::ops::RangeFrom<usize>"
 cause = "mir::Ty"
 functions = 7
 
@@ -760,11 +754,6 @@ cause = "mir::Ty"
 functions = 6
 
 [[construct]]
-construct = "mir::Ty: std::num::ParseIntError"
-cause = "mir::Ty"
-functions = 6
-
-[[construct]]
 construct = "takes or returns syn::Expr, a type of the syn crate with no LexLean model"
 cause = "foreign"
 functions = 5
@@ -785,17 +774,12 @@ cause = "mir::TerminatorKind::Call"
 functions = 5
 
 [[construct]]
-construct = "mir::Ty: mir::ir::IrOperand"
-cause = "mir::Ty"
-functions = 5
-
-[[construct]]
 construct = "mir::Ty: std::collections::BTreeSet<lift::Ty>"
 cause = "mir::Ty"
 functions = 5
 
 [[construct]]
-construct = "mir::Ty: std::ops::RangeFrom<usize>"
+construct = "mir::Ty: std::num::ParseIntError"
 cause = "mir::Ty"
 functions = 5
 
@@ -820,6 +804,11 @@ cause = "mir::Ty"
 functions = 5
 
 [[construct]]
+construct = "the body has statements other than let"
+cause = "statements"
+functions = 5
+
+[[construct]]
 construct = "expression form outside the lift: method call .ty"
 cause = "form"
 functions = 4
@@ -827,11 +816,6 @@ functions = 4
 [[construct]]
 construct = "mir::Rvalue::Aggregate: TypeKind, which is not a struct"
 cause = "mir::Rvalue::Aggregate"
-functions = 4
-
-[[construct]]
-construct = "mir::TerminatorKind::Call: <std::option::Option as std::cmp::PartialEq>::eq"
-cause = "mir::TerminatorKind::Call"
 functions = 4
 
 [[construct]]
@@ -855,13 +839,13 @@ cause = "mir::Ty"
 functions = 4
 
 [[construct]]
-construct = "mir::Ty: std::slice::Iter<'_, lift::Ty>"
+construct = "mir::Ty: std::ops::RangeFull"
 cause = "mir::Ty"
 functions = 4
 
 [[construct]]
-construct = "the body has statements other than let"
-cause = "statements"
+construct = "mir::Ty: std::slice::Iter<'_, lift::Ty>"
+cause = "mir::Ty"
 functions = 4
 
 [[construct]]
@@ -935,12 +919,27 @@ cause = "form"
 functions = 3
 
 [[construct]]
+construct = "expression form outside the lift: method call .ok_or_else"
+cause = "form"
+functions = 3
+
+[[construct]]
 construct = "mir::TerminatorKind::Call: <certify::profile::Profile as std::cmp::PartialEq>::eq"
 cause = "mir::TerminatorKind::Call"
 functions = 3
 
 [[construct]]
+construct = "mir::TerminatorKind::Call: <std::option::Option as std::cmp::PartialEq>::eq"
+cause = "mir::TerminatorKind::Call"
+functions = 3
+
+[[construct]]
 construct = "mir::TerminatorKind::Call: <std::vec::Vec as std::ops::DerefMut>::deref_mut"
+cause = "mir::TerminatorKind::Call"
+functions = 3
+
+[[construct]]
+construct = "mir::TerminatorKind::Call: core::bool::<impl bool>::then"
 cause = "mir::TerminatorKind::Call"
 functions = 3
 
@@ -960,22 +959,12 @@ cause = "mir::Ty"
 functions = 3
 
 [[construct]]
-construct = "mir::Ty: mir::ir::IrPlace"
-cause = "mir::Ty"
-functions = 3
-
-[[construct]]
 construct = "mir::Ty: project::Options"
 cause = "mir::Ty"
 functions = 3
 
 [[construct]]
 construct = "mir::Ty: std::collections::BTreeMap<std::string::String, std::vec::Vec<(std::string::String, lift::Ty)>>"
-cause = "mir::Ty"
-functions = 3
-
-[[construct]]
-construct = "mir::Ty: std::ops::RangeFull"
 cause = "mir::Ty"
 functions = 3
 
@@ -992,6 +981,11 @@ functions = 3
 [[construct]]
 construct = "mir::Ty: std::str::MatchIndices<'_, &str>"
 cause = "mir::Ty"
+functions = 3
+
+[[construct]]
+construct = "signature outside the lift: pattern parameter"
+cause = "signature"
 functions = 3
 
 [[construct]]
@@ -1125,11 +1119,6 @@ cause = "mir::Operand::Constant"
 functions = 2
 
 [[construct]]
-construct = "mir::Operand::Constant: the constant item mir::memory::MEMORY"
-cause = "mir::Operand::Constant"
-functions = 2
-
-[[construct]]
 construct = "mir::Operand::Constant: {alloc264: &std::sync::atomic::Atomic<bool>}"
 cause = "mir::Operand::Constant"
 functions = 2
@@ -1155,17 +1144,7 @@ cause = "mir::TerminatorKind::Call"
 functions = 2
 
 [[construct]]
-construct = "mir::TerminatorKind::Call: <std::slice::Iter as std::iter::Iterator>::position"
-cause = "mir::TerminatorKind::Call"
-functions = 2
-
-[[construct]]
 construct = "mir::TerminatorKind::Call: <u32 as std::string::ToString>::to_string"
-cause = "mir::TerminatorKind::Call"
-functions = 2
-
-[[construct]]
-construct = "mir::TerminatorKind::Call: core::bool::<impl bool>::then"
 cause = "mir::TerminatorKind::Call"
 functions = 2
 
@@ -1176,6 +1155,11 @@ functions = 2
 
 [[construct]]
 construct = "mir::TerminatorKind::Call: core::num::<impl i128>::unsigned_abs"
+cause = "mir::TerminatorKind::Call"
+functions = 2
+
+[[construct]]
+construct = "mir::TerminatorKind::Call: core::num::<impl u32>::checked_sub"
 cause = "mir::TerminatorKind::Call"
 functions = 2
 
@@ -1230,21 +1214,6 @@ cause = "mir::Ty"
 functions = 2
 
 [[construct]]
-construct = "mir::Ty: mir::ir::IrRvalue"
-cause = "mir::Ty"
-functions = 2
-
-[[construct]]
-construct = "mir::Ty: mir::ir::IrTerminator"
-cause = "mir::Ty"
-functions = 2
-
-[[construct]]
-construct = "mir::Ty: mir::lower::Cx<'_>"
-cause = "mir::Ty"
-functions = 2
-
-[[construct]]
 construct = "mir::Ty: serde_json::Value"
 cause = "mir::Ty"
 functions = 2
@@ -1271,6 +1240,11 @@ functions = 2
 
 [[construct]]
 construct = "mir::Ty: std::iter::Enumerate<std::slice::Iter<'_, std::vec::Vec<char>>>"
+cause = "mir::Ty"
+functions = 2
+
+[[construct]]
+construct = "mir::Ty: std::num::TryFromIntError"
 cause = "mir::Ty"
 functions = 2
 
@@ -1305,11 +1279,6 @@ cause = "mir::Verdict"
 functions = 2
 
 [[construct]]
-construct = "signature outside the lift: pattern parameter"
-cause = "signature"
-functions = 2
-
-[[construct]]
 construct = "signature outside the lift: takes &mut self of Walk: the lift reads self and &self as the value, and threads no other receiver"
 cause = "signature"
 functions = 2
@@ -1330,7 +1299,17 @@ cause = "call"
 functions = 1
 
 [[construct]]
-construct = "calls uorust::names::model_module, which is not lifted"
+construct = "calls pointee, which is not lifted"
+cause = "call"
+functions = 1
+
+[[construct]]
+construct = "calls uorust::mir::lower::erase, which is not lifted"
+cause = "call"
+functions = 1
+
+[[construct]]
+construct = "calls uorust::mir::lower::threaded, which is not lifted"
 cause = "call"
 functions = 1
 
@@ -1975,6 +1954,21 @@ cause = "form"
 functions = 1
 
 [[construct]]
+construct = "expression form outside the lift: free name u128::MAX"
+cause = "form"
+functions = 1
+
+[[construct]]
+construct = "expression form outside the lift: match pattern"
+cause = "form"
+functions = 1
+
+[[construct]]
+construct = "expression form outside the lift: method call .adapter"
+cause = "form"
+functions = 1
+
+[[construct]]
 construct = "expression form outside the lift: method call .canonical"
 cause = "form"
 functions = 1
@@ -2010,22 +2004,32 @@ cause = "form"
 functions = 1
 
 [[construct]]
+construct = "expression form outside the lift: method call .valid_ranges"
+cause = "form"
+functions = 1
+
+[[construct]]
+construct = "expression form outside the lift: method call .value_path"
+cause = "form"
+functions = 1
+
+[[construct]]
 construct = "expression form outside the lift: vec! of a repeated value"
 cause = "form"
 functions = 1
 
 [[construct]]
-construct = "mir::AggregateKind::Closure: ast::<impl at crates/uorust/src/ast.rs:1238:1: 1238:14>::scan::{closure#0}: type outside the lift: std::vec::IntoIter<&ast::RustExpr>"
+construct = "mir::AggregateKind::Closure: ast::<impl at crates/uorust/src/ast.rs:1242:1: 1242:14>::scan::{closure#0}: type outside the lift: std::vec::IntoIter<&ast::RustExpr>"
 cause = "mir::AggregateKind::Closure"
 functions = 1
 
 [[construct]]
-construct = "mir::AggregateKind::Closure: ast::<impl at crates/uorust/src/ast.rs:352:1: 352:10>::localized::{closure#0}: type outside the lift: std::slice::Iter<'_, ast::GenericArgument>"
+construct = "mir::AggregateKind::Closure: ast::<impl at crates/uorust/src/ast.rs:356:1: 356:10>::localized::{closure#0}: type outside the lift: std::slice::Iter<'_, ast::GenericArgument>"
 cause = "mir::AggregateKind::Closure"
 functions = 1
 
 [[construct]]
-construct = "mir::AggregateKind::Closure: ast::arm_paths::{closure#0}: type outside the lift: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/ast.rs:1186:53: 1186:56}>"
+construct = "mir::AggregateKind::Closure: ast::arm_paths::{closure#0}: type outside the lift: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/ast.rs:1190:53: 1190:56}>"
 cause = "mir::AggregateKind::Closure"
 functions = 1
 
@@ -2295,11 +2299,6 @@ cause = "mir::AggregateKind::Closure"
 functions = 1
 
 [[construct]]
-construct = "mir::AggregateKind::Closure: mir::int::cast::{closure#0}: mir::Operand::Constant: the constant item core::num::<impl u128>::MAX"
-cause = "mir::AggregateKind::Closure"
-functions = 1
-
-[[construct]]
 construct = "mir::AggregateKind::Closure: mir::layout::<impl at crates/uorust/src/mir/layout.rs:104:1: 104:16>::of::{closure#0}: mir::TerminatorKind::Call: std::option::Option::map"
 cause = "mir::AggregateKind::Closure"
 functions = 1
@@ -2320,12 +2319,32 @@ cause = "mir::AggregateKind::Closure"
 functions = 1
 
 [[construct]]
+construct = "mir::AggregateKind::Closure: mir::lower::reaches_memory::{closure#0}: mir::TerminatorKind::Call: std::option::Option::is_some_and"
+cause = "mir::AggregateKind::Closure"
+functions = 1
+
+[[construct]]
+construct = "mir::AggregateKind::Closure: mir::lower::std_call::{closure#0}: mir::TerminatorKind::Call: std::option::Option::map"
+cause = "mir::AggregateKind::Closure"
+functions = 1
+
+[[construct]]
 construct = "mir::AggregateKind::Closure: mir::lower::threaded::{closure#0}: mir::TerminatorKind::Call: std::boxed::Box::new_uninit"
 cause = "mir::AggregateKind::Closure"
 functions = 1
 
 [[construct]]
-construct = "mir::AggregateKind::Closure: mir::lower::utf8_encoded::{closure#0}: mir::Operand::Constant: mir::lower::utf8_encoded::{closure#0}::promoted[0]: mir::Operand::Constant: the constant item lift::PRELUDE"
+construct = "mir::AggregateKind::Closure: mir::lower::unthreaded::{closure#0}: mir::TerminatorKind::Call: std::option::Option::and_then"
+cause = "mir::AggregateKind::Closure"
+functions = 1
+
+[[construct]]
+construct = "mir::AggregateKind::Closure: mir::lower::utf8_encoded::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>"
+cause = "mir::AggregateKind::Closure"
+functions = 1
+
+[[construct]]
+construct = "mir::AggregateKind::Closure: mir::memory::laws::{closure#0}: type outside the lift: std::iter::Copied<std::slice::Iter<'_, &str>>"
 cause = "mir::AggregateKind::Closure"
 functions = 1
 
@@ -2360,12 +2379,17 @@ cause = "mir::AggregateKind::Closure"
 functions = 1
 
 [[construct]]
-construct = "mir::AggregateKind::Closure: mir::stdlib::scalar_text::{closure#0}: mir::Operand::Constant: mir::stdlib::scalar_text::{closure#0}::promoted[0]: mir::Operand::Constant: the constant item lift::PRELUDE"
+construct = "mir::AggregateKind::Closure: mir::stdlib::scalar_text::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>"
 cause = "mir::AggregateKind::Closure"
 functions = 1
 
 [[construct]]
 construct = "mir::AggregateKind::Closure: mir::stdlib::unify::{closure#2}: type outside the lift: std::str::Split<'_, &str>"
+cause = "mir::AggregateKind::Closure"
+functions = 1
+
+[[construct]]
+construct = "mir::AggregateKind::Closure: mir::trips::trips::{closure#0}: mir::AggregateKind::Closure: mir::trips::trips::{closure#0}::{closure#0}: type outside the lift: std::slice::Iter<'_, mir::ir::IrStatement>"
 cause = "mir::AggregateKind::Closure"
 functions = 1
 
@@ -2376,6 +2400,11 @@ functions = 1
 
 [[construct]]
 construct = "mir::AggregateKind::Closure: order::by_constructors::{closure#0}: type outside the lift: std::ops::Range<usize>"
+cause = "mir::AggregateKind::Closure"
+functions = 1
+
+[[construct]]
+construct = "mir::AggregateKind::Closure: order::has_ordering::{closure#0}: mir::Operand::Constant: the constant item std::string::String::as_str"
 cause = "mir::AggregateKind::Closure"
 functions = 1
 
@@ -2411,6 +2440,11 @@ functions = 1
 
 [[construct]]
 construct = "mir::AggregateKind::Closure: project::library::{closure#0}: mir::AggregateKind::Closure: project::library::{closure#0}::{closure#0}: mir::TerminatorKind::Call: <facts::TargetKind as std::cmp::PartialEq>::eq"
+cause = "mir::AggregateKind::Closure"
+functions = 1
+
+[[construct]]
+construct = "mir::AggregateKind::Closure: project::literal_const::{closure#0}: mir::TerminatorKind::Call: <std::vec::Vec as std::ops::Index>::index"
 cause = "mir::AggregateKind::Closure"
 functions = 1
 
@@ -2470,32 +2504,7 @@ cause = "mir::Operand::Constant"
 functions = 1
 
 [[construct]]
-construct = "mir::Operand::Constant: figures::generate::promoted[0]: mir::Operand::Constant: the constant item figures::GENERATED"
-cause = "mir::Operand::Constant"
-functions = 1
-
-[[construct]]
 construct = "mir::Operand::Constant: lift::Ctx::returning::promoted[0]"
-cause = "mir::Operand::Constant"
-functions = 1
-
-[[construct]]
-construct = "mir::Operand::Constant: lift::default_in::promoted[0]: mir::Operand::Constant: the constant item lift::PRELUDE"
-cause = "mir::Operand::Constant"
-functions = 1
-
-[[construct]]
-construct = "mir::Operand::Constant: lift::loop_exit::promoted[0]: mir::Operand::Constant: the constant item lift::BREAK"
-cause = "mir::Operand::Constant"
-functions = 1
-
-[[construct]]
-construct = "mir::Operand::Constant: lift::prelude_calls::promoted[0]: mir::Operand::Constant: the constant item lift::PRELUDE"
-cause = "mir::Operand::Constant"
-functions = 1
-
-[[construct]]
-construct = "mir::Operand::Constant: mir::lower::max_of::promoted[0]: mir::Operand::Constant: the constant item core::num::<impl u128>::MAX"
 cause = "mir::Operand::Constant"
 functions = 1
 
@@ -2505,27 +2514,12 @@ cause = "mir::Operand::Constant"
 functions = 1
 
 [[construct]]
-construct = "mir::Operand::Constant: names::model_module::promoted[0]: mir::Operand::Constant: the constant item ingest::MODEL_OF"
-cause = "mir::Operand::Constant"
-functions = 1
-
-[[construct]]
 construct = "mir::Operand::Constant: register::Closure::text::promoted[2]"
 cause = "mir::Operand::Constant"
 functions = 1
 
 [[construct]]
-construct = "mir::Operand::Constant: the constant item bridge::PART_TIMEOUT_MS"
-cause = "mir::Operand::Constant"
-functions = 1
-
-[[construct]]
-construct = "mir::Operand::Constant: the constant item core::num::<impl u128>::MAX"
-cause = "mir::Operand::Constant"
-functions = 1
-
-[[construct]]
-construct = "mir::Operand::Constant: the constant item embed::CHILD_TIMEOUT_MS"
+construct = "mir::Operand::Constant: the constant item embed::inline_asm::INTO"
 cause = "mir::Operand::Constant"
 functions = 1
 
@@ -2540,27 +2534,12 @@ cause = "mir::Operand::Constant"
 functions = 1
 
 [[construct]]
-construct = "mir::Operand::Constant: the constant item mir::CANDIDATES"
+construct = "mir::Operand::Constant: the constant item mir::ir::IrOperand::Move"
 cause = "mir::Operand::Constant"
 functions = 1
 
 [[construct]]
 construct = "mir::Operand::Constant: the constant item mir::spec::MirStatementKind::ALL"
-cause = "mir::Operand::Constant"
-functions = 1
-
-[[construct]]
-construct = "mir::Operand::Constant: the constant item order::ORDERING"
-cause = "mir::Operand::Constant"
-functions = 1
-
-[[construct]]
-construct = "mir::Operand::Constant: the constant item order::PROOF_COLUMN"
-cause = "mir::Operand::Constant"
-functions = 1
-
-[[construct]]
-construct = "mir::Operand::Constant: the constant item project::LEXLEAN_TOML"
 cause = "mir::Operand::Constant"
 functions = 1
 
@@ -2655,7 +2634,17 @@ cause = "mir::TerminatorKind::Call"
 functions = 1
 
 [[construct]]
+construct = "mir::TerminatorKind::Call: <std::slice::Iter as std::iter::Iterator>::position"
+cause = "mir::TerminatorKind::Call"
+functions = 1
+
+[[construct]]
 construct = "mir::TerminatorKind::Call: <std::vec::IntoIter as std::iter::Iterator>::collect"
+cause = "mir::TerminatorKind::Call"
+functions = 1
+
+[[construct]]
+construct = "mir::TerminatorKind::Call: <u128 as std::string::ToString>::to_string"
 cause = "mir::TerminatorKind::Call"
 functions = 1
 
@@ -2690,12 +2679,12 @@ cause = "mir::TerminatorKind::Call"
 functions = 1
 
 [[construct]]
-construct = "mir::TerminatorKind::Call: core::num::<impl u128>::wrapping_add"
+construct = "mir::TerminatorKind::Call: core::num::<impl u128>::saturating_mul"
 cause = "mir::TerminatorKind::Call"
 functions = 1
 
 [[construct]]
-construct = "mir::TerminatorKind::Call: core::num::<impl u32>::checked_sub"
+construct = "mir::TerminatorKind::Call: core::num::<impl u128>::wrapping_add"
 cause = "mir::TerminatorKind::Call"
 functions = 1
 
@@ -2865,6 +2854,11 @@ cause = "mir::TerminatorKind::Call"
 functions = 1
 
 [[construct]]
+construct = "mir::TerminatorKind::Call: uorust::embed::place_type, whose translation is not admitted"
+cause = "mir::TerminatorKind::Call"
+functions = 1
+
+[[construct]]
 construct = "mir::TerminatorKind::Call: uorust::layouts::prim, whose translation is not admitted"
 cause = "mir::TerminatorKind::Call"
 functions = 1
@@ -2915,6 +2909,11 @@ cause = "mir::TerminatorKind::Call"
 functions = 1
 
 [[construct]]
+construct = "mir::TerminatorKind::Call: uorust::mir::lower::lower_in, whose translation is not admitted"
+cause = "mir::TerminatorKind::Call"
+functions = 1
+
+[[construct]]
 construct = "mir::TerminatorKind::Call: uorust::mir::parse::split_path, whose translation is not admitted"
 cause = "mir::TerminatorKind::Call"
 functions = 1
@@ -2931,6 +2930,11 @@ functions = 1
 
 [[construct]]
 construct = "mir::TerminatorKind::Call: uorust::order::derived_in, whose translation is not admitted"
+cause = "mir::TerminatorKind::Call"
+functions = 1
+
+[[construct]]
+construct = "mir::TerminatorKind::Call: uorust::order::laid, whose translation is not admitted"
 cause = "mir::TerminatorKind::Call"
 functions = 1
 
@@ -2965,6 +2969,11 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
+construct = "mir::Ty: dyn for<'a> std::ops::Fn(&'a mir::ir::IrConstant) -> std::option::Option<i128>"
+cause = "mir::Ty"
+functions = 1
+
+[[construct]]
 construct = "mir::Ty: dyn for<'a> std::ops::Fn(&'a str) -> std::option::Option<&str>"
 cause = "mir::Ty"
 functions = 1
@@ -2990,11 +2999,6 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: embed::InlineAsm"
-cause = "mir::Ty"
-functions = 1
-
-[[construct]]
 construct = "mir::Ty: impl Into<String>"
 cause = "mir::Ty"
 functions = 1
@@ -3011,21 +3015,6 @@ functions = 1
 
 [[construct]]
 construct = "mir::Ty: ingest::foreign_model::Str"
-cause = "mir::Ty"
-functions = 1
-
-[[construct]]
-construct = "mir::Ty: mir::ir::IrBlock"
-cause = "mir::Ty"
-functions = 1
-
-[[construct]]
-construct = "mir::Ty: mir::ir::IrStatement"
-cause = "mir::Ty"
-functions = 1
-
-[[construct]]
-construct = "mir::Ty: mir::lower::Fun<'_, '_>"
 cause = "mir::Ty"
 functions = 1
 
@@ -3150,7 +3139,7 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:6711:17: 6711:20}>"
+construct = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:6988:17: 6988:20}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -3160,7 +3149,12 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Filter<std::vec::IntoIter<project::FnRef>, {closure@crates/uorust/src/project.rs:6846:47: 6846:51}>"
+construct = "mir::Ty: std::iter::Filter<std::vec::IntoIter<&str>, {closure@crates/uorust/src/mir/parse.rs:925:17: 925:20}>"
+cause = "mir::Ty"
+functions = 1
+
+[[construct]]
+construct = "mir::Ty: std::iter::Filter<std::vec::IntoIter<project::FnRef>, {closure@crates/uorust/src/project.rs:7123:47: 7123:51}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -3185,17 +3179,17 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::FieldValue>, {closure@crates/uorust/src/lift.rs:10035:58: 10035:61}>"
+construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::FieldValue>, {closure@crates/uorust/src/lift.rs:10104:58: 10104:61}>"
 cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:10611:55: 10611:58}>"
+construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:10680:55: 10680:58}>"
 cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:3051:14: 3051:17}>"
+construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:3070:14: 3070:17}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -3205,12 +3199,17 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:4351:55: 4351:58}>"
+construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:2971:18: 2971:21}>"
 cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:6604:53: 6604:56}>"
+construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:4370:55: 4370:58}>"
+cause = "mir::Ty"
+functions = 1
+
+[[construct]]
+construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:6623:53: 6623:56}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -3240,12 +3239,12 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::num::TryFromIntError"
+construct = "mir::Ty: std::ops::RangeInclusive<u32>"
 cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::ops::RangeInclusive<u32>"
+construct = "mir::Ty: std::ops::RangeInclusive<usize>"
 cause = "mir::Ty"
 functions = 1
 
@@ -3295,6 +3294,11 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
+construct = "mir::Ty: std::slice::Iter<'_, mir::ir::IrProjection>"
+cause = "mir::Ty"
+functions = 1
+
+[[construct]]
 construct = "mir::Ty: std::slice::Iter<'_, names::Ty>"
 cause = "mir::Ty"
 functions = 1
@@ -3320,7 +3324,7 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::str::Split<'_, {closure@crates/uorust/src/project.rs:7250:16: 7250:30}>"
+construct = "mir::Ty: std::str::Split<'_, {closure@crates/uorust/src/project.rs:7527:16: 7527:30}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -3485,6 +3489,11 @@ cause = "type"
 functions = 1
 
 [[construct]]
+construct = "type outside the lift: &mut State"
+cause = "type"
+functions = 1
+
+[[construct]]
 construct = "type outside the lift: &mut Types"
 cause = "type"
 functions = 1
@@ -3495,12 +3504,7 @@ cause = "type"
 functions = 1
 
 [[construct]]
-construct = "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-cause = "type"
-functions = 1
-
-[[construct]]
-construct = "type outside the lift: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+construct = "type outside the lift: IrLocal"
 cause = "type"
 functions = 1
 
@@ -3585,7 +3589,7 @@ stops = []
 kappa = "26ea527b07a9cf2b00341f823026d030eb46f881a135a816ea806bceb7658d3c"
 function = "uorust::ast::Path::localized"
 reason = "mir"
-detail = "mir::AggregateKind::Closure: ast::<impl at crates/uorust/src/ast.rs:352:1: 352:10>::localized::{closure#0}: type outside the lift: std::slice::Iter<'_, ast::GenericArgument>"
+detail = "mir::AggregateKind::Closure: ast::<impl at crates/uorust/src/ast.rs:356:1: 356:10>::localized::{closure#0}: type outside the lift: std::slice::Iter<'_, ast::GenericArgument>"
 stops = []
 
 [[residue]]
@@ -3599,7 +3603,7 @@ stops = []
 kappa = "468a5159bc30b26d58d5065159e56e0569d8396526ee61613a5ae97145425fdd"
 function = "uorust::ast::RustExpr::scan"
 reason = "mir"
-detail = "mir::AggregateKind::Closure: ast::<impl at crates/uorust/src/ast.rs:1238:1: 1238:14>::scan::{closure#0}: type outside the lift: std::vec::IntoIter<&ast::RustExpr>"
+detail = "mir::AggregateKind::Closure: ast::<impl at crates/uorust/src/ast.rs:1242:1: 1242:14>::scan::{closure#0}: type outside the lift: std::vec::IntoIter<&ast::RustExpr>"
 stops = []
 
 [[residue]]
@@ -3641,7 +3645,7 @@ stops = []
 kappa = "528bc6b7b9ef8ef81fbb7f4982b3bee9cd9e96a90353e633270cce0d7f1232ad"
 function = "uorust::ast::arm_paths"
 reason = "mir"
-detail = "mir::AggregateKind::Closure: ast::arm_paths::{closure#0}: type outside the lift: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/ast.rs:1186:53: 1186:56}>"
+detail = "mir::AggregateKind::Closure: ast::arm_paths::{closure#0}: type outside the lift: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/ast.rs:1190:53: 1190:56}>"
 stops = []
 
 [[residue]]
@@ -3725,7 +3729,7 @@ stops = []
 kappa = "1b5d69c39de13aa55a36a3b894772e8d75ef91667d5b6cf948c6dc5abec56d9d"
 function = "uorust::bridge::part_budget"
 reason = "mir"
-detail = "mir::Operand::Constant: the constant item bridge::PART_TIMEOUT_MS"
+detail = "mir::Ty: std::num::TryFromIntError"
 stops = []
 
 [[residue]]
@@ -4047,8 +4051,8 @@ stops = []
 kappa = "82cce2e7501eb6d67b8814fa66331dd2828617a86db009f3248a8c976fe81deb"
 function = "uorust::certify::Profile::adapter"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrBody"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::Rvalue::Use"
+stops = []
 
 [[residue]]
 kappa = "a6f0acd7875848fae482fd78593f32df889beb11c75c8554e97a0d49d4c4f89f"
@@ -4125,7 +4129,7 @@ kappa = "6b14a8fb5fbc3be70d39304fc5de7a291f23cd0898498caf2b5e493ea0a5bc1a"
 function = "uorust::certify::Profile::share"
 reason = "mir"
 detail = "mir::Ty: mir::Dumps"
-stops = [["type", "type outside the lift: Dumps.crates: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+stops = [["type", "type outside the lift: Dumps.layouts: layout::DataLayout"]]
 
 [[residue]]
 kappa = "5254c0492c66c0d6e1d4d65055417f6768b087efe314f487ce9caca073a38feb"
@@ -4137,16 +4141,16 @@ stops = []
 [[residue]]
 kappa = "2375adc89d8e69b8ad5e682b91fcc4eaa78c07ca7a46e80abcaafeab71f02cd9"
 function = "uorust::certify::adapter"
-reason = "type"
-detail = "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "form"
+detail = "expression form outside the lift: method call .adapter"
+stops = []
 
 [[residue]]
 kappa = "67859e8020cfcb2dbd460ad1b023eae543b676b06120ee4bb16c32050829dcdf"
 function = "uorust::certify::body_mentions"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrBody"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::TerminatorKind::Goto: a loop nested in a loop, whose helpers would call each other"
+stops = []
 
 [[residue]]
 kappa = "2bc9db4c6d6e36cd3c8dc0545d76c08261665315b10587a26447c7406bb61ad0"
@@ -4300,7 +4304,7 @@ kappa = "97d2fe083204e8eb5ac38d53a7cb39a5287ae993b1cbcf8d2f145d4b65a89e20"
 function = "uorust::certify::reachable_from"
 reason = "mir"
 detail = "mir::Ty: mir::Dumps"
-stops = [["type", "type outside the lift: Dumps.crates: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+stops = [["type", "type outside the lift: Dumps.layouts: layout::DataLayout"]]
 
 [[residue]]
 kappa = "d9aa67d88e188f360aa8bf68da4273dab9cc452315690bf1a12ff02e1155a926"
@@ -4356,7 +4360,7 @@ kappa = "6b82b4ce7c352945602e053c3f70f7c46344cbe9f3c7e3a141b0b8afda3c2b15"
 function = "uorust::embed::Cx<'_>::body"
 reason = "type"
 detail = "type outside the lift: UorustEmbedCx.items: std::cell::RefCell<Vec<String>>"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+stops = []
 
 [[residue]]
 kappa = "d4b7e4a9c4b4634ff47d2650aac8e4d3f8de3e8b441c1b19e55679fe420ac5e3"
@@ -4384,7 +4388,7 @@ kappa = "557649a0fb9066d36eb4651befc7035002574ca3144c6f306ad0d711515e2010"
 function = "uorust::embed::Cx<'_>::cost"
 reason = "type"
 detail = "type outside the lift: UorustEmbedCx.items: std::cell::RefCell<Vec<String>>"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+stops = []
 
 [[residue]]
 kappa = "7d6e3e7b55fd20e3c1ef157da777652c164344ba6f471c526b9f534f225989a8"
@@ -4433,7 +4437,7 @@ kappa = "c1dbe7143cbd0a5683db6da28416937a5d7470ba4d568c1701027415ab728419"
 function = "uorust::embed::Cx<'_>::float_intrinsic"
 reason = "type"
 detail = "type outside the lift: UorustEmbedCx.items: std::cell::RefCell<Vec<String>>"
-stops = [["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+stops = []
 
 [[residue]]
 kappa = "b69d16e5e5644d728da30cc724cc50c94a53d86e940713ea7aa8b5abdde3f2f3"
@@ -4496,21 +4500,21 @@ kappa = "e89436ade2004c3be4bab8faacd7b789f9eb2013ffc1b0b8d29a000a3b34ead3"
 function = "uorust::embed::Cx<'_>::numeric"
 reason = "type"
 detail = "type outside the lift: UorustEmbedCx.items: std::cell::RefCell<Vec<String>>"
-stops = [["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+stops = []
 
 [[residue]]
 kappa = "394a905cde7e80f60ee66e98d072affff88859fdb52b4e7be2a97757922ac7b6"
 function = "uorust::embed::Cx<'_>::operand"
 reason = "type"
 detail = "type outside the lift: UorustEmbedCx.items: std::cell::RefCell<Vec<String>>"
-stops = [["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: &mut Embedded"]]
+stops = [["type", "type outside the lift: &mut Embedded"]]
 
 [[residue]]
 kappa = "df0caf1d311da9bba27e76ca439d8ec088e9bbe322696822ee3b7c55ac01c285"
 function = "uorust::embed::Cx<'_>::operand_ty"
 reason = "type"
 detail = "type outside the lift: UorustEmbedCx.items: std::cell::RefCell<Vec<String>>"
-stops = [["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+stops = []
 
 [[residue]]
 kappa = "7fc1e581a6e3562ee49be395d168c6ee483872a3f5ad5921ccded664f3fd1c5c"
@@ -4538,7 +4542,7 @@ kappa = "e5d1011ed2e0318804a4d1ce857d4dddbe3f17a818ff1145e782292b387d6cb1"
 function = "uorust::embed::Cx<'_>::place"
 reason = "type"
 detail = "type outside the lift: UorustEmbedCx.items: std::cell::RefCell<Vec<String>>"
-stops = [["type", "type outside the lift: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: &mut Embedded"]]
+stops = [["type", "type outside the lift: &mut Embedded"]]
 
 [[residue]]
 kappa = "7d61c879b457b56f37806f1aa6f7634d311bb93623e07c740291b2faa492b28c"
@@ -4622,7 +4626,7 @@ kappa = "fe4ac08e0182b81c3b8caa485a0f2287b13bc67a3d2f006898122ec71eee3c75"
 function = "uorust::embed::Cx<'_>::rvalue"
 reason = "type"
 detail = "type outside the lift: UorustEmbedCx.items: std::cell::RefCell<Vec<String>>"
-stops = [["type", "type outside the lift: IrRvalue::Use.0: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: &mut Embedded"]]
+stops = [["type", "type outside the lift: &mut Embedded"]]
 
 [[residue]]
 kappa = "0b1c7661d0319f619e56d0f26ec43089cf042c7746030b6677ecca1ffc53614b"
@@ -4657,14 +4661,14 @@ kappa = "0d320b5ad989dcd8bcd9befc4a2283fb41d3d174fcfa32d68dcdb76c83e81e8b"
 function = "uorust::embed::Cx<'_>::statement"
 reason = "type"
 detail = "type outside the lift: UorustEmbedCx.items: std::cell::RefCell<Vec<String>>"
-stops = [["type", "type outside the lift: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: &mut Embedded"]]
+stops = [["type", "type outside the lift: &mut Embedded"]]
 
 [[residue]]
 kappa = "4cfb706bdb4aff2e15a06535ed479e0d14628729fe08b3b842733d2880570b58"
 function = "uorust::embed::Cx<'_>::terminator"
 reason = "type"
 detail = "type outside the lift: UorustEmbedCx.items: std::cell::RefCell<Vec<String>>"
-stops = [["type", "type outside the lift: IrTerminator::Switch.0: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: &mut Embedded"]]
+stops = [["type", "type outside the lift: &mut Embedded"]]
 
 [[residue]]
 kappa = "4c66a702e1476043ee5381de6f98a0b9b83e787e878e535286eb953b29349ae7"
@@ -4720,7 +4724,7 @@ kappa = "9476b294f0256151abea98004d3e120f6f53e9537b9a57af70cbc6d708bfef2c"
 function = "uorust::embed::Cx<'_>::written_element"
 reason = "type"
 detail = "type outside the lift: UorustEmbedCx.items: std::cell::RefCell<Vec<String>>"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+stops = []
 
 [[residue]]
 kappa = "48fe5d5a1483e356a1d396a3e4c4ed08a3ba52efdde2a88494073e0c5140bd9c"
@@ -4796,8 +4800,8 @@ stops = []
 kappa = "a32ce1603a98576cf10ae9c4cb02b14c8f3bac6f11922e2cae6b07f72b94997b"
 function = "uorust::embed::arg_type"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrBody"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::TerminatorKind::Call: uorust::embed::place_type, whose translation is not admitted"
+stops = []
 
 [[residue]]
 kappa = "60219cb38baa214c77d2bd34c6f5dfd675847996cc3434e6697184d582fd9d38"
@@ -4866,7 +4870,7 @@ stops = []
 kappa = "345ef0ed5fccb2e012d91c8e8d93443aecbe18c9d474ad4d015acca3ad959c6a"
 function = "uorust::embed::differential_budget"
 reason = "mir"
-detail = "mir::Operand::Constant: the constant item embed::CHILD_TIMEOUT_MS"
+detail = "mir::TerminatorKind::Call: core::num::<impl u128>::saturating_mul"
 stops = []
 
 [[residue]]
@@ -4950,8 +4954,8 @@ stops = []
 kappa = "e2c542d74599237080fead1f41924408fc5c98c3da38eb7cfcca1dafd98c5601"
 function = "uorust::embed::inline_asm"
 reason = "mir"
-detail = "mir::Ty: embed::InlineAsm"
-stops = [["type", "type outside the lift: InlineAsm.inputs: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::Operand::Constant: the constant item embed::inline_asm::INTO"
+stops = []
 
 [[residue]]
 kappa = "73410f59ced19143621a1fcb465498e00f34d5b6df45e677b2e7afeeae446188"
@@ -5048,8 +5052,8 @@ stops = []
 kappa = "407f9819b9e84aabef1f306ab70eddc9ccf4e260852d874731b04d4e60802065"
 function = "uorust::embed::live_successors"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrBlock"
-stops = [["type", "type outside the lift: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::Ty: dyn for<'a> std::ops::Fn(&'a mir::ir::IrConstant) -> std::option::Option<i128>"
+stops = []
 
 [[residue]]
 kappa = "61f863141af92dca95726965e079c128f58646363b3bd32f98285706863592c4"
@@ -5118,8 +5122,8 @@ stops = []
 kappa = "c68eb8b9628300a2a416844399e4dff6c108758f995b8b7861a4be99f743eb4e"
 function = "uorust::embed::place_type"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrBody"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::TerminatorKind::Call: core::bool::<impl bool>::then"
+stops = []
 
 [[residue]]
 kappa = "e80eebef497c1ea58318cbe3fe62e1fc21277f1b390179883fbed54bc78b3646"
@@ -5133,13 +5137,6 @@ kappa = "9748f2e161b31ac106386bd0867c1cd86f1416a7e0f64ec277dabddf9b7e50d9"
 function = "uorust::embed::qualified"
 reason = "mir"
 detail = "mir::Ty: std::str::CharIndices<'_>"
-stops = []
-
-[[residue]]
-kappa = "97ec2c6414d64b6a24b113d967c08b99e9d8708f4171be9ce846dde543d255d9"
-function = "uorust::embed::rank"
-reason = "mir"
-detail = "mir::TerminatorKind::Call: <std::slice::Iter as std::iter::Iterator>::position"
 stops = []
 
 [[residue]]
@@ -5188,8 +5185,8 @@ stops = []
 kappa = "e64c4c948ea798823fc306aa84bfd813c4dfdd0bc78b77e8fa1c108c2737f98e"
 function = "uorust::embed::scalar_signature"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrBody"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::Ty: std::ops::RangeInclusive<usize>"
+stops = []
 
 [[residue]]
 kappa = "dc3617b8e995927759007a6d177c6591faacce9d943a49d3dbc4f6426bb09407"
@@ -5230,8 +5227,8 @@ stops = []
 kappa = "d9dff83d4e65a7c33b4293f8aa24f658dfd2cd4a3a39516ba1f0e38cbb82c0ce"
 function = "uorust::embed::static_body"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrBody"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::Ty: std::str::Lines<'_>"
+stops = []
 
 [[residue]]
 kappa = "fdb61956e3d4a6ef60b79aa500bd6ea767290ed0838ef9b4e4d94eaa4c436365"
@@ -5454,7 +5451,7 @@ stops = []
 kappa = "553d9646327abd7c91ec37a6161ff9690d8b041d22323f2c98469a40b52472e4"
 function = "uorust::figures::generate"
 reason = "mir"
-detail = "mir::Operand::Constant: figures::generate::promoted[0]: mir::Operand::Constant: the constant item figures::GENERATED"
+detail = "mir::Ty: core::fmt::rt::Argument<'_>"
 stops = []
 
 [[residue]]
@@ -6140,7 +6137,7 @@ stops = []
 kappa = "908d4c720768e46449580df96033e99950a2ab33eb0ff15a285696bf3b9d773d"
 function = "uorust::lift::applied_path"
 reason = "mir"
-detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:6604:53: 6604:56}>"
+detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:6623:53: 6623:56}>"
 stops = []
 
 [[residue]]
@@ -6207,7 +6204,7 @@ detail = "mir::Ty: std::collections::BTreeSet<lift::Ty>"
 stops = []
 
 [[residue]]
-kappa = "1808ed8ada2450dfe446e0eee534c56eb0fc0d37c5802d2124925f6752de5406"
+kappa = "8fb0b451c6639b95cf2aa85c010274bc2a28ac2f2559635313dd55390a70386d"
 function = "uorust::lift::body"
 reason = "mir"
 detail = "mir::TerminatorKind::Call: uorust::lift::block, whose translation is not admitted"
@@ -6361,7 +6358,7 @@ detail = "mir::TerminatorKind::Call: core::slice::<impl [lift::Clause]>::split_f
 stops = []
 
 [[residue]]
-kappa = "4dc695b18604a7b075b94c23ba1aae5b55aadc1a37f3283be8f5d4d9abaaffc7"
+kappa = "a408fcebf8d1e27a9424676ab5deec7c89916ce80f463eab09f59696f752c349"
 function = "uorust::lift::compile_bool"
 reason = "mir"
 detail = "mir::TerminatorKind::Call: lift::Split::reach"
@@ -6382,7 +6379,7 @@ detail = "mir::Ty: std::slice::Iter<'_, (lift::Clause<'_>, lift::Head<'_>)>"
 stops = []
 
 [[residue]]
-kappa = "d3a53b102dd37b56ee0e9b8d9c0e55cef4a7be2492019fe9b53d5d636a0de20b"
+kappa = "1c48ed289fd45252842946750eb9f53cd8ebf98996198db9ad364d0ad93b446f"
 function = "uorust::lift::compile_tests"
 reason = "mir"
 detail = "mir::TerminatorKind::Call: lift::refused"
@@ -6427,7 +6424,7 @@ stops = []
 kappa = "c68b20284f189f244f5ba546e0fdb0d29a7a01a8962d23534ffd6ac31c56278f"
 function = "uorust::lift::default_in"
 reason = "mir"
-detail = "mir::Operand::Constant: lift::default_in::promoted[0]: mir::Operand::Constant: the constant item lift::PRELUDE"
+detail = "mir::Ty: core::fmt::rt::Argument<'_>"
 stops = []
 
 [[residue]]
@@ -6798,7 +6795,7 @@ stops = []
 kappa = "7a45ae3515dfce9acfa5c595f856563367bc8da743a10fa83f8f95d88696f9c9"
 function = "uorust::lift::loop_exit"
 reason = "mir"
-detail = "mir::Operand::Constant: lift::loop_exit::promoted[0]: mir::Operand::Constant: the constant item lift::BREAK"
+detail = "mir::Ty: core::fmt::rt::Argument<'_>"
 stops = []
 
 [[residue]]
@@ -6826,14 +6823,14 @@ stops = []
 kappa = "3fd5a2e76e118b6b014781f731327612bea70554bc399226356cb2d0c15d0437"
 function = "uorust::lift::match_rest"
 reason = "mir"
-detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:10611:55: 10611:58}>"
+detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:10680:55: 10680:58}>"
 stops = []
 
 [[residue]]
 kappa = "3251722ebe8700388e3f5c35aa0bb027872a72098a3dd049dc505accaf956360"
 function = "uorust::lift::match_value"
 reason = "mir"
-detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:3051:14: 3051:17}>"
+detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:3070:14: 3070:17}>"
 stops = []
 
 [[residue]]
@@ -7071,14 +7068,14 @@ stops = []
 kappa = "353b47fb1391a78932b480a1a69afe3f470fdb838766ba7a8ec8e9f3a01e2930"
 function = "uorust::lift::path_call"
 reason = "mir"
-detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:4351:55: 4351:58}>"
+detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:4370:55: 4370:58}>"
 stops = []
 
 [[residue]]
-kappa = "db476914ae75cb05a24246dc66ebac30126ccecae6b447be07406ea80ea7e87c"
+kappa = "f4a1889a5e6cd0316b04d387f60ac2e82523bc5d7f462acbe50dfcf55206ed44"
 function = "uorust::lift::path_value"
 reason = "mir"
-detail = "mir::TerminatorKind::Call: <std::option::Option as std::cmp::PartialEq>::eq"
+detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:2971:18: 2971:21}>"
 stops = []
 
 [[residue]]
@@ -7113,7 +7110,7 @@ stops = []
 kappa = "e3ff165ad187adb8700e086ec495c6cba4ab310834cd354e4bc39123c5a3b9a0"
 function = "uorust::lift::prelude_calls"
 reason = "mir"
-detail = "mir::Operand::Constant: lift::prelude_calls::promoted[0]: mir::Operand::Constant: the constant item lift::PRELUDE"
+detail = "mir::Ty: core::fmt::rt::Argument<'_>"
 stops = []
 
 [[residue]]
@@ -7393,7 +7390,7 @@ stops = []
 kappa = "799816964ea0cdda583eb37dfbb25de865f1303fd7a738ef7c5ceba702b2ff33"
 function = "uorust::lift::try_in_struct"
 reason = "mir"
-detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::FieldValue>, {closure@crates/uorust/src/lift.rs:10035:58: 10035:61}>"
+detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::FieldValue>, {closure@crates/uorust/src/lift.rs:10104:58: 10104:61}>"
 stops = []
 
 [[residue]]
@@ -7575,8 +7572,8 @@ stops = [["type", "type outside the lift: register::Register"]]
 kappa = "6ca2855cf1f85379c0e91cdfeac0a3904c96f588f29f1f7fa17cf8364e671acd"
 function = "uorust::mir::closure_type"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrBody"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::Ty: std::ops::RangeFrom<usize>"
+stops = []
 
 [[residue]]
 kappa = "f022af095dd065753c5878ec9d05c0ceaf15d3a987bab9bd65154c58c160897d"
@@ -7673,8 +7670,8 @@ stops = []
 kappa = "58651e23c1f68038f766dfa96e23555bc22c5a8d7c523bc2b5b5feb8c5dc9b1a"
 function = "uorust::mir::core::instantiate_structs"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrBody"
-stops = [["type", "type outside the lift: &mut Types"], ["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::TerminatorKind::Goto: a loop nested in a loop, whose helpers would call each other"
+stops = [["type", "type outside the lift: &mut Types"]]
 
 [[residue]]
 kappa = "14d9734d07cfe6530518768e54514f28fc8d90f24534075353c678b2bc9f0e5c"
@@ -7771,7 +7768,7 @@ stops = []
 kappa = "9363b34c7acd67b94a971f5823a8e48472dbbc116df478fcc2be9120448e23d1"
 function = "uorust::mir::int::cast"
 reason = "mir"
-detail = "mir::AggregateKind::Closure: mir::int::cast::{closure#0}: mir::Operand::Constant: the constant item core::num::<impl u128>::MAX"
+detail = "mir::Ty: core::fmt::rt::Argument<'_>"
 stops = []
 
 [[residue]]
@@ -7820,7 +7817,7 @@ stops = []
 kappa = "b60876f1707a5886a5bd02ad1433a8d33903f8872dc0d23b816c20a6cf222d8b"
 function = "uorust::mir::ir::IrTerminator::successors"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrTerminator"
+detail = "mir::TerminatorKind::Call: std::boxed::Box::new_uninit"
 stops = []
 
 [[residue]]
@@ -7880,501 +7877,459 @@ detail = "mir::Ty: core::fmt::rt::Argument<'_>"
 stops = []
 
 [[residue]]
-kappa = "15246309125ff14a9a8dc5ede623bb8cb983d985f1935990d64d7dfa59deb639"
-function = "uorust::mir::lower::Cx<'a>::within"
-reason = "type"
-detail = "type outside the lift: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
-
-[[residue]]
 kappa = "bb5445f5028cb73f1250bf4c9f660d67a7011dbb52ac6ee1fdce8dab5de11a5a"
 function = "uorust::mir::lower::Fun<'_, '_>::access"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "493adff30da6d0a8260e48079d6279144e866d84d2a21888b5e9b6c988d849a7"
 function = "uorust::mir::lower::Fun<'_, '_>::address_at"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: &mut State"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = [["type", "type outside the lift: &mut State"]]
 
 [[residue]]
 kappa = "937cf350ee8b60e2960d36c01cb4896cc7e4f1e04758ad386dc59c82aa77e893"
 function = "uorust::mir::lower::Fun<'_, '_>::address_of"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: &mut State"], ["type", "type outside the lift: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = [["type", "type outside the lift: &mut State"]]
 
 [[residue]]
 kappa = "aa481be6a912778597341d6e63be55961acec4c46d14d4b07ea5170efc141172"
 function = "uorust::mir::lower::Fun<'_, '_>::aggregate"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "9a029b6879b6cb08ec41bd65849f60aa32f973f65c912bbc0df85d85d98e6ae9"
 function = "uorust::mir::lower::Fun<'_, '_>::binary"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: spec::MirBinOp"], ["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: &mut State"], ["type", "type outside the lift: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = [["type", "type outside the lift: &mut State"]]
 
 [[residue]]
 kappa = "b22dc2650304b992ab7ba6960b26c61d5c2fe2237d4880d877c5152714ea07ae"
 function = "uorust::mir::lower::Fun<'_, '_>::binary_on"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: spec::MirBinOp"], ["type", "type outside the lift: &mut State"], ["type", "type outside the lift: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
-
-[[residue]]
-kappa = "4b0106ae0d28afc9f8a5d82e9b87dd1085ee9e96bf4cf4e4d5a625e0d18cf532"
-function = "uorust::mir::lower::Fun<'_, '_>::bits"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = []
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = [["type", "type outside the lift: &mut State"]]
 
 [[residue]]
 kappa = "913cce4bf8fa28ec6217fce449e0f68561955813eb5b90dc4e7fdbf9ca7ea8b3"
 function = "uorust::mir::lower::Fun<'_, '_>::block"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "7603f519177b9fd9bee3a0a6195834cf41d7781f637783342a0218e992e8057c"
 function = "uorust::mir::lower::Fun<'_, '_>::borrowed"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "call"
+detail = "calls pointee, which is not lifted"
+stops = []
 
 [[residue]]
 kappa = "1b64a99545313b31bcaf4427aab9d49ab1eb44fdc49fc97b6181d1692424b5c9"
 function = "uorust::mir::lower::Fun<'_, '_>::call"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
 stops = [["type", "type outside the lift: &mut State"]]
 
 [[residue]]
 kappa = "cecc096dfcece9aaa0acf3c5acc895bb98343c8f137415d08e800d71adfe658a"
 function = "uorust::mir::lower::Fun<'_, '_>::call_into"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: &mut State"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = [["type", "type outside the lift: &mut State"]]
 
 [[residue]]
 kappa = "8f606f6295cf895e11eb114503c356a21ab876b3e87407d794c42c6c266f2e42"
 function = "uorust::mir::lower::Fun<'_, '_>::cells_of"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
 stops = []
 
 [[residue]]
 kappa = "a41d974c110993a3d5e330189d1c90e30c38bd1c4543199c10c8bfb8ad6d44f1"
 function = "uorust::mir::lower::Fun<'_, '_>::closure_def"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
 stops = []
 
 [[residue]]
 kappa = "5d6d23758ec90e1d3dbfe67d0d0d531d24fc41dd7609539e7e81012b3c26085e"
 function = "uorust::mir::lower::Fun<'_, '_>::closure_value"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "0416a2c693e9e736277b45427983805e26cf7118121cb15c7cce23a602dd8224"
 function = "uorust::mir::lower::Fun<'_, '_>::const_body"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
-kappa = "f2c60822946e8a233b1c26136cda3e16e1cd240468a0fc93b47a0d06d5595a66"
+kappa = "61d2ba294b71e81e4c1de9bfdafb25f9d3025b53f07e96d1220ed7ab2818cfb8"
 function = "uorust::mir::lower::Fun<'_, '_>::constant"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
 stops = []
 
 [[residue]]
 kappa = "d39eef2dc7d41641c70c7fe37a6428afe232c4396a7d7a6fbaefbc37ebf8dc37"
 function = "uorust::mir::lower::Fun<'_, '_>::decreases"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "c6a04c9c21814dfa75994ad87d901e2129bf4a39cc8dde39903778f29885f02e"
 function = "uorust::mir::lower::Fun<'_, '_>::derive_measure"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "420ec1badbd820d95dd3172497e9838dbe257250767a8e0e740c02b6161adeba"
 function = "uorust::mir::lower::Fun<'_, '_>::field"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
 stops = []
 
 [[residue]]
 kappa = "3fde48dab0b40e176cd104eb62a553f2e8056462a1287de82247b046e03b32f8"
 function = "uorust::mir::lower::Fun<'_, '_>::field_ty"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "form"
+detail = "expression form outside the lift: method call .ok_or_else"
 stops = []
 
 [[residue]]
 kappa = "9dd188fadb487fe8a96c9137479a78c8eaa1cd2b30e6c3f5397b91168142e1c3"
 function = "uorust::mir::lower::Fun<'_, '_>::find_loops"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
 stops = []
 
 [[residue]]
 kappa = "cf3d564210de1d6060a56de1c35f24766b15cdb21f9b17d4302570e4837c3642"
 function = "uorust::mir::lower::Fun<'_, '_>::fresh"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
 stops = []
 
 [[residue]]
 kappa = "8047f53c1927f0464d722e1ff9cf3bae84038342bc52d1f5926036bd1b84892f"
 function = "uorust::mir::lower::Fun<'_, '_>::goto"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "7fe4d07941986d356712f796a339ae680b5f5d93a45b2afb5b712c1c3fbcb9b3"
 function = "uorust::mir::lower::Fun<'_, '_>::grow"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
 stops = []
 
 [[residue]]
 kappa = "a6f2a7b641fe82e3475ee4ffd4356b2dff947f8f9a271ca409bc7d7057a6c18c"
 function = "uorust::mir::lower::Fun<'_, '_>::guarded_disc"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "form"
+detail = "expression form outside the lift: match pattern"
+stops = []
 
 [[residue]]
 kappa = "6f5cc7f07aee1fd0e28c0eb71441dfb8e44430c72d123e89bb2d7f5ecef00c1e"
 function = "uorust::mir::lower::Fun<'_, '_>::guarded_switch"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "1f4e4219ee1a9d030155e9fcb35208ae5bcaef847ee948bf01f167afea37e440"
 function = "uorust::mir::lower::Fun<'_, '_>::header_condition"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "a704b686e74a06c0f177368f36ab0864459c311ba504817d880a2b50c6cf0699"
 function = "uorust::mir::lower::Fun<'_, '_>::helper"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "b9e911c7a675addf247efcb49ba47bd591a2099b76dc2d8f388dd5e834ff61de"
 function = "uorust::mir::lower::Fun<'_, '_>::index_aux"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
 stops = []
 
 [[residue]]
 kappa = "2edb4595802011d36398b66412800352e430ed5eb4921c13b36dbe7c650394e3"
 function = "uorust::mir::lower::Fun<'_, '_>::instance_called"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "a785e7c8ccbea28b996c4713b72d4057c35e0ef33d22c409773807d571ea6bdb"
 function = "uorust::mir::lower::Fun<'_, '_>::int_intrinsic"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
 stops = [["type", "type outside the lift: &mut State"]]
 
 [[residue]]
 kappa = "75675d01093d5705ac81272bfb6f0dd18e98ee183e43e18fce30c5eb956fb929"
 function = "uorust::mir::lower::Fun<'_, '_>::intrinsic"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
 stops = [["type", "type outside the lift: &mut State"]]
 
 [[residue]]
 kappa = "353ee447d6a8a497c15c211cb0fc8b30841900a3003666c3b14fe495839e39a1"
 function = "uorust::mir::lower::Fun<'_, '_>::length_fact"
 reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+detail = "type outside the lift: &mut State"
 stops = [["type", "type outside the lift: &mut State"]]
 
 [[residue]]
 kappa = "501a0d158bd63de5dc9f5824a343cf55833ca3c79211f2f915e312f0018074e4"
 function = "uorust::mir::lower::Fun<'_, '_>::lent_cell"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: &mut State"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = [["type", "type outside the lift: &mut State"]]
 
 [[residue]]
 kappa = "927d1fbc753ba70d7d4db2013675fca0fc0c7b32d5659a9095e2a6dcf93c5de2"
 function = "uorust::mir::lower::Fun<'_, '_>::live_at"
 reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+detail = "type outside the lift: IrLocal"
 stops = []
 
 [[residue]]
 kappa = "a7a712724ef743b73050b92f8c42b929347bda688946ac042cd761c4ff131e41"
 function = "uorust::mir::lower::Fun<'_, '_>::load"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "b432d04c6ab3532e2b0c7dc2d37a3e663e9021f05608a0227c9c22637d745f07"
 function = "uorust::mir::lower::Fun<'_, '_>::local_ty"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "form"
+detail = "expression form outside the lift: method call .ok_or_else"
+stops = []
 
 [[residue]]
 kappa = "ebcc1740ec67b4808356c2ee06849f139c3dbc9882ab392ce3061d87f46e4188"
 function = "uorust::mir::lower::Fun<'_, '_>::match_on"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
-
-[[residue]]
-kappa = "2c7e733d1ee24136888230a9760aa754794c8deb128b83047ce1ab069734fa40"
-function = "uorust::mir::lower::Fun<'_, '_>::max_bits"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
 stops = []
 
 [[residue]]
 kappa = "cc9a8aaa021356eced46a2d69db20456344d5a858c551ac4590c09731396526f"
 function = "uorust::mir::lower::Fun<'_, '_>::memory_at"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "form"
+detail = "expression form outside the lift: method call .ok_or_else"
+stops = []
 
 [[residue]]
 kappa = "24aefaf4d2eba9127eb8e38a0e123cfc8392b17cd5d2011f261bca969581c000"
 function = "uorust::mir::lower::Fun<'_, '_>::memory_intrinsic"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
 stops = [["type", "type outside the lift: &mut State"]]
-
-[[residue]]
-kappa = "0a4bbf78e53d1835907b502244ba329828438fc7056aee7df8e60d2a52cbbbec"
-function = "uorust::mir::lower::Fun<'_, '_>::mention"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = []
-
-[[residue]]
-kappa = "20b37c69ce0ac58ca1926bb9176b3cc8bfd54636e4f8c9ce9b7fd19cf5cb1794"
-function = "uorust::mir::lower::Fun<'_, '_>::min_bits"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = []
 
 [[residue]]
 kappa = "dd36e816cfb6d4d6eae11ed9caf0af01a087004f10916b0dae5c7331dbefbc01"
 function = "uorust::mir::lower::Fun<'_, '_>::obligation"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "statements"
+detail = "the body has statements other than let"
+stops = []
 
 [[residue]]
 kappa = "109cd23875101aa2fdb226d7ab8a5681d3c054dccc5702c015dfe7221d5807be"
 function = "uorust::mir::lower::Fun<'_, '_>::offset_pointer"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "8c949e07d39545dcd67ebf62c403844b0f113c59df52fa4744a9a2b700dd676f"
 function = "uorust::mir::lower::Fun<'_, '_>::operand"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "f4ada8c6e0e121333f6af39a30438eb0232f25b43c9fa80f2901bedd7b1b8168"
 function = "uorust::mir::lower::Fun<'_, '_>::place_root"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: &mut State"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = [["type", "type outside the lift: &mut State"]]
 
 [[residue]]
 kappa = "ac7c0fce655970fdf7a368c83945c554588fe1c359fe67ca40810b09c6e9670e"
 function = "uorust::mir::lower::Fun<'_, '_>::pointer_view"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = []
-
-[[residue]]
-kappa = "959e6b3a2365979e8f871a1b6a837ba21dd5ae75edde835d7ab3e505df8adc41"
-function = "uorust::mir::lower::Fun<'_, '_>::pointer_width"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
 stops = []
 
 [[residue]]
 kappa = "0eb46014b8fddac05ed766d6a5e270ff244850f21514070185b34864a10c9547"
 function = "uorust::mir::lower::Fun<'_, '_>::read"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "8818a9e767fcf1505540e127a5b8a898a0e8acbea036459a1990b7003309ec1e"
 function = "uorust::mir::lower::Fun<'_, '_>::replace"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "38e2e6ad622b7fe1781350e6dda57c6a27053e62751f4ed0be56a0977abc74f7"
 function = "uorust::mir::lower::Fun<'_, '_>::replicate_aux"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
 stops = []
 
 [[residue]]
 kappa = "7d4b66481a05870ab4427fa234b68429f1fb3387f9849500fc09fe0ac13dd071"
 function = "uorust::mir::lower::Fun<'_, '_>::returned_memory"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "724d786a14d0371ea2b011b6d6f43ef48ec0a9df6ce820f046451d427b85d577"
 function = "uorust::mir::lower::Fun<'_, '_>::rvalue"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrRvalue::Use.0: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: &mut State"], ["type", "type outside the lift: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = [["type", "type outside the lift: &mut State"]]
 
 [[residue]]
 kappa = "24e777e9f82e56f2cb9df74081917022159e590f06a28ea77114ed55fa9058d5"
 function = "uorust::mir::lower::Fun<'_, '_>::select_into"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: &mut State"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = [["type", "type outside the lift: &mut State"]]
 
 [[residue]]
 kappa = "9b4a724af4dde680040be675eb012c70e23c5ab39fef5c40102bbae601324a61"
 function = "uorust::mir::lower::Fun<'_, '_>::selected"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "call"
+detail = "calls uorust::mir::lower::erase, which is not lifted"
+stops = []
 
 [[residue]]
 kappa = "d2b8174a98299dccc3d0ed1d8a30813c52e7422f38cf2f6bff222544ab7df170"
 function = "uorust::mir::lower::Fun<'_, '_>::shared"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: stdlib::Instance"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "37e861bb922e03f561fb27f21d3baeddd7368b57367d40340926556d193734c7"
 function = "uorust::mir::lower::Fun<'_, '_>::statement"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: &mut State"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = [["type", "type outside the lift: &mut State"]]
 
 [[residue]]
 kappa = "dc5ed717f80f26bfc83516dc5d67b2d147f8cb6d7226d79dc3e04c0746baff41"
 function = "uorust::mir::lower::Fun<'_, '_>::std_instance"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
 stops = []
 
 [[residue]]
 kappa = "1d8ffdc0f1bc56bbcc1d1b9f73bfd6ae3e47da9932d1d1722e2086eee841bdc2"
 function = "uorust::mir::lower::Fun<'_, '_>::store"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: &mut State"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = [["type", "type outside the lift: &mut State"]]
 
 [[residue]]
 kappa = "9436c0532ee55b0f1ead1d6994d09526e9ce983ffcb2858233b99f956acf67bb"
 function = "uorust::mir::lower::Fun<'_, '_>::switch"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "132e94095e38fe04c19ed75dfba6bc3f9e03fc894c90c0e99b50ff58b9fae8ec"
 function = "uorust::mir::lower::Fun<'_, '_>::threads"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "call"
+detail = "calls uorust::mir::lower::threaded, which is not lifted"
 stops = []
 
 [[residue]]
 kappa = "81f24d672f1a86cd6783232981a53a32e43c02e83c5c479239afa0fbf660bc7e"
 function = "uorust::mir::lower::Fun<'_, '_>::transmuted"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
 stops = []
 
 [[residue]]
 kappa = "948635df8681c5c0d4b80b9645ccff7585ce73167a5c1e687d3b8f5522d65920"
 function = "uorust::mir::lower::Fun<'_, '_>::unreachable"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "5cfdd79c13d06663501acd03c23bec56c84f6869c7bdb5958df5f87ac6e1b4c0"
 function = "uorust::mir::lower::Fun<'_, '_>::use_helper"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
 stops = []
 
 [[residue]]
 kappa = "b71910e8b19c7e01abd9f2b9ec90f1cf2f54f9fa27949e8a94b763433e687038"
 function = "uorust::mir::lower::Fun<'_, '_>::valid_facts"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "form"
+detail = "expression form outside the lift: method call .valid_ranges"
 stops = []
 
 [[residue]]
 kappa = "682a9e17a76b8c292f990afde634c6f6deefdfb271b67b610035bc7b3c370f1b"
 function = "uorust::mir::lower::Fun<'_, '_>::valid_ranges"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
+reason = "form"
+detail = "expression form outside the lift: free name u128::MAX"
 stops = []
 
 [[residue]]
 kappa = "fc710efbcaea03864d1900ea245d018f650df6e0e6053c85810f5ce416d2aa3a"
 function = "uorust::mir::lower::Fun<'_, '_>::view_of"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: State.env: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: IrProjection::Other.0: spec::MirProjectionElem"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = []
 
 [[residue]]
 kappa = "4d72d388901e5c2338dd15fb1b54c6b69c8c9d29cbd3e1a43ae85d375a52c9ed"
 function = "uorust::mir::lower::Fun<'_, '_>::write"
-reason = "type"
-detail = "type outside the lift: Fun.cx: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"
-stops = [["type", "type outside the lift: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: Val::Disc.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: &mut State"]]
+reason = "signature"
+detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+stops = [["type", "type outside the lift: &mut State"]]
 
 [[residue]]
 kappa = "2efd00a3e1679d387551b13eb1f1300aeaa8c910480ce838207cd124f7412ff8"
 function = "uorust::mir::lower::address_params"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrBody"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::TerminatorKind::Goto: a loop nested in a loop, whose helpers would call each other"
+stops = []
 
 [[residue]]
 kappa = "e85e9820b20b34dc3602371ee7a2c243372e3ca88ddf4606b463180ba4b3a850"
@@ -8387,8 +8342,8 @@ stops = []
 kappa = "13332a3ce96ec8aa75425c10450fe83135b59e9842b3c401b3032f3b519106b0"
 function = "uorust::mir::lower::const_reads"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrBody"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::Ty: core::fmt::rt::Argument<'_>"
+stops = []
 
 [[residue]]
 kappa = "9bd12e93f4a60eb7a20a771dcc03676145f8e9576a73c6637810dbdc19b9b6af"
@@ -8450,21 +8405,21 @@ stops = []
 kappa = "2d4e0790899502cae0157d1d4a3d033e30869c8e46b4ea63b74106f0766b6fc5"
 function = "uorust::mir::lower::lower"
 reason = "mir"
-detail = "mir::Ty: mir::lower::Cx<'_>"
-stops = [["type", "type outside the lift: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::TerminatorKind::Call: uorust::mir::lower::lower_in, whose translation is not admitted"
+stops = []
 
 [[residue]]
 kappa = "8c070d38f9b8030a7e328227a4e664574de54ec3be23d1a5d8b9954ee6473159"
 function = "uorust::mir::lower::lower_in"
 reason = "mir"
-detail = "mir::Ty: mir::lower::Cx<'_>"
-stops = [["type", "type outside the lift: UorustMirLowerCx.consts: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::TerminatorKind::Call: std::option::Option::is_some_and"
+stops = []
 
 [[residue]]
 kappa = "9a82d78e21149550eacf4482926dca0507cb525c8ad73a84a6e4b0fa95a4f27b"
 function = "uorust::mir::lower::max_of"
 reason = "mir"
-detail = "mir::Operand::Constant: mir::lower::max_of::promoted[0]: mir::Operand::Constant: the constant item core::num::<impl u128>::MAX"
+detail = "mir::TerminatorKind::Call: <u128 as std::string::ToString>::to_string"
 stops = []
 
 [[residue]]
@@ -8482,25 +8437,11 @@ detail = "mir::TerminatorKind::Call: std::option::Option::and_then"
 stops = []
 
 [[residue]]
-kappa = "20b7bb266cba7731854f76663779468fe54df6f733f9c9124096e337610eb07f"
-function = "uorust::mir::lower::operand_reads"
-reason = "mir"
-detail = "mir::Ty: mir::ir::IrOperand"
-stops = [["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
-
-[[residue]]
 kappa = "d45093ebc0123dee3e6647a21c831cc4184e3daf5389a184e1ddbe9e87dbb14a"
 function = "uorust::mir::lower::place_key"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrPlace"
-stops = [["type", "type outside the lift: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
-
-[[residue]]
-kappa = "5a52e0e4724ed5b7a23def11de52e267aa2a6e873169ece18054c77119d0a75e"
-function = "uorust::mir::lower::place_reads"
-reason = "mir"
-detail = "mir::Ty: mir::ir::IrPlace"
-stops = [["type", "type outside the lift: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::Ty: std::slice::Iter<'_, mir::ir::IrProjection>"
+stops = []
 
 [[residue]]
 kappa = "ac169ca4ec80ac10677659dee17a94e549d8deba10de2d7cb8057c471d840c16"
@@ -8513,21 +8454,14 @@ stops = []
 kappa = "0a2e90d1c6588bed0656b0292a7726332ffc07a0359356030fbe35c0991aa07f"
 function = "uorust::mir::lower::reaches_memory"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrBody"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
-
-[[residue]]
-kappa = "8d77076be400cac18e00a95a10169b2e2045e7336de7ee2c8256d7de1ae2e8dc"
-function = "uorust::mir::lower::rvalue_reads"
-reason = "mir"
-detail = "mir::Ty: mir::ir::IrRvalue"
-stops = [["type", "type outside the lift: IrRvalue::Use.0: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::AggregateKind::Closure: mir::lower::reaches_memory::{closure#0}: mir::TerminatorKind::Call: std::option::Option::is_some_and"
+stops = []
 
 [[residue]]
 kappa = "fbd6faed78676d6cf90c7f656bcfa5177d7fa46f5ba9e00eb8fd7d42fb44067c"
 function = "uorust::mir::lower::std_call"
 reason = "mir"
-detail = "mir::Ty: mir::lower::Fun<'_, '_>"
+detail = "mir::AggregateKind::Closure: mir::lower::std_call::{closure#0}: mir::TerminatorKind::Call: std::option::Option::map"
 stops = [["type", "type outside the lift: &mut Fun<'_, '_>"], ["type", "type outside the lift: &mut State"]]
 
 [[residue]]
@@ -8569,21 +8503,21 @@ stops = []
 kappa = "f258b1e07f02db1af3be78db488f9758b580eb7cef9935de10ad6051df7365bc"
 function = "uorust::mir::lower::unthreaded"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrBody"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::AggregateKind::Closure: mir::lower::unthreaded::{closure#0}: mir::TerminatorKind::Call: std::option::Option::and_then"
+stops = []
 
 [[residue]]
 kappa = "0048f963a706f5977e04345fc60e72fa947c63a35822202a5a4c44c54b97ce90"
 function = "uorust::mir::lower::utf8_encoded"
 reason = "mir"
-detail = "mir::AggregateKind::Closure: mir::lower::utf8_encoded::{closure#0}: mir::Operand::Constant: mir::lower::utf8_encoded::{closure#0}::promoted[0]: mir::Operand::Constant: the constant item lift::PRELUDE"
+detail = "mir::AggregateKind::Closure: mir::lower::utf8_encoded::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>"
 stops = []
 
 [[residue]]
 kappa = "0b6ba511392b070b0ee08f0ea0e52bc8b3a5a415c0ab162eb2a6b96e18a3aada"
 function = "uorust::mir::lower::valid_range"
 reason = "mir"
-detail = "mir::Operand::Constant: the constant item core::num::<impl u128>::MAX"
+detail = "mir::TerminatorKind::Call: core::num::<impl u32>::checked_sub"
 stops = []
 
 [[residue]]
@@ -8611,14 +8545,14 @@ stops = []
 kappa = "563844dd5c26e22be795fc078688847681a240c34401dbec0a991ee0ed1496ba"
 function = "uorust::mir::memory::definitions"
 reason = "mir"
-detail = "mir::Operand::Constant: the constant item mir::memory::MEMORY"
+detail = "mir::Ty: core::fmt::rt::Argument<'_>"
 stops = []
 
 [[residue]]
 kappa = "ee8e6c32b2ac27c423d6e7619381cea1c610c19dc96a4b077943b29f90e5c65e"
 function = "uorust::mir::memory::laws"
 reason = "mir"
-detail = "mir::Operand::Constant: the constant item mir::memory::MEMORY"
+detail = "mir::AggregateKind::Closure: mir::memory::laws::{closure#0}: type outside the lift: std::iter::Copied<std::slice::Iter<'_, &str>>"
 stops = []
 
 [[residue]]
@@ -8674,15 +8608,15 @@ stops = []
 kappa = "375b632da014b4a388c3415f02af717f840603d2d9149f9c32b3c02cd8c298f3"
 function = "uorust::mir::parse::bodies"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrBody"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::TerminatorKind::Goto: a loop nested in a loop, whose helpers would call each other"
+stops = []
 
 [[residue]]
 kappa = "72a291b9fb54b6edebd7e8648e84ba5d1488d341631473cda72ea36ef1ef53bb"
 function = "uorust::mir::parse::const_header"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrBody"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::Ty: std::str::CharIndices<'_>"
+stops = []
 
 [[residue]]
 kappa = "3529d67689d386454b6af63491b9431efde8c44950cf3b8fa1152372051387fa"
@@ -8716,8 +8650,8 @@ stops = []
 kappa = "ef1c07e2ba59e7c47439add9373ef655bca61c1905ff8695d9c37a22ab980188"
 function = "uorust::mir::parse::header"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrBody"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::Ty: std::ops::RangeTo<usize>"
+stops = []
 
 [[residue]]
 kappa = "f2a8a8fc99ebd326024f5db6f243d0e33e4f5883e3f3a08ae6677e53d9ff5dae"
@@ -8737,29 +8671,29 @@ stops = []
 kappa = "aa25f01dd373c7b4be82651543b69b58dc4c7e555f7c0ba148b866affc1d6200"
 function = "uorust::mir::parse::operand"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrOperand"
-stops = [["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::Operand::Constant: the constant item mir::ir::IrOperand::Move"
+stops = []
 
 [[residue]]
 kappa = "1d244c5b18165bbc8ec26988605b1f35f9e10ecace2d0f2c11f20b07143a688b"
 function = "uorust::mir::parse::operands"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrOperand"
-stops = [["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::Ty: std::iter::Filter<std::vec::IntoIter<&str>, {closure@crates/uorust/src/mir/parse.rs:925:17: 925:20}>"
+stops = []
 
 [[residue]]
 kappa = "7eb2ef87bcfa3e6ac3b508da48b6eb758b8dca76cd0e78a86bf11f73e77e0dfa"
 function = "uorust::mir::parse::place"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrPlace"
-stops = [["type", "type outside the lift: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::Ty: std::ops::RangeTo<usize>"
+stops = []
 
 [[residue]]
 kappa = "73f72f28818eb942e3b5ae5ad2cef9764576ae250bc6a5bac195be216f33d2c5"
 function = "uorust::mir::parse::rvalue"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrRvalue"
-stops = [["type", "type outside the lift: IrRvalue::Use.0: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::Ty: std::ops::RangeFrom<usize>"
+stops = []
 
 [[residue]]
 kappa = "e48c535e2bfd76faa5ce755fc4e29511f7accc850ba261d0a6e1b85a607f94f3"
@@ -8800,22 +8734,22 @@ stops = []
 kappa = "81b1034529e663385e13c04b2297b009f2cdb77405c30008b308480a3fee2d36"
 function = "uorust::mir::parse::statement"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrStatement"
-stops = [["type", "type outside the lift: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::TerminatorKind::Call: core::str::<impl str>::split_once"
+stops = []
 
 [[residue]]
 kappa = "4a8a2251d545c6baa726dd0aa72f68ef0d5c9f8aa5d3c3580642beba1785d9d7"
 function = "uorust::mir::parse::statement_kind"
 reason = "mir"
 detail = "mir::Ty: std::str::Chars<'_>"
-stops = [["type", "type outside the lift: spec::MirStatementKind"]]
+stops = []
 
 [[residue]]
 kappa = "bf5712dbc8aa91127789d9fc654af08f74e0bd250b532fc63b85cdcc82e9b446"
 function = "uorust::mir::parse::terminator"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrTerminator"
-stops = [["type", "type outside the lift: IrTerminator::Switch.0: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::Ty: std::ops::RangeTo<usize>"
+stops = []
 
 [[residue]]
 kappa = "6832ef66a6c3726603cadb3d0935fd82772fa08210a710a06ddce7b29feb9692"
@@ -8849,7 +8783,7 @@ stops = []
 kappa = "ff3f2c7e1072d0c86bfca2a0cbd3ea29fed032ca7f572690e40f627a06d3a99e"
 function = "uorust::mir::prove::candidates"
 reason = "mir"
-detail = "mir::Operand::Constant: the constant item mir::CANDIDATES"
+detail = "mir::Ty: std::ops::RangeFull"
 stops = []
 
 [[residue]]
@@ -9052,7 +8986,7 @@ stops = []
 kappa = "d93d61e787fe5144ebf10219b5ab2c03d0e05dfccb90b4fc5f26b77cb4d09671"
 function = "uorust::mir::stdlib::scalar_text"
 reason = "mir"
-detail = "mir::AggregateKind::Closure: mir::stdlib::scalar_text::{closure#0}: mir::Operand::Constant: mir::stdlib::scalar_text::{closure#0}::promoted[0]: mir::Operand::Constant: the constant item lift::PRELUDE"
+detail = "mir::AggregateKind::Closure: mir::stdlib::scalar_text::{closure#0}: type outside the lift: core::fmt::rt::Argument<'_>"
 stops = []
 
 [[residue]]
@@ -9098,38 +9032,17 @@ detail = "mir::Ty: std::str::Chars<'_>"
 stops = []
 
 [[residue]]
-kappa = "161938022f82ab521f23b07e2b64c9528b62fd4fb8d065caa4f39a6323ceab78"
-function = "uorust::mir::trips::int_of"
-reason = "mir"
-detail = "mir::Ty: mir::ir::IrOperand"
-stops = [["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
-
-[[residue]]
-kappa = "f728b0f3a3455b43d7980833d0b477573d84ea7dfe052d86d79100a97ab64d7b"
-function = "uorust::mir::trips::local_of"
-reason = "mir"
-detail = "mir::Ty: mir::ir::IrOperand"
-stops = [["type", "type outside the lift: IrOperand::Copy.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
-
-[[residue]]
 kappa = "3bcd2f6c49be29e85f4925909471008e29c9cade0511ecb8748e0722b7d5da29"
 function = "uorust::mir::trips::runs"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrBody"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+detail = "mir::TerminatorKind::Goto: a loop nested in a loop, whose helpers would call each other"
+stops = []
 
 [[residue]]
 kappa = "61855b4d7eb3b904642642b7e395dc9fadbfa0f7021ed9c6342d23a991d13a08"
 function = "uorust::mir::trips::trips"
 reason = "mir"
-detail = "mir::Ty: mir::ir::IrBody"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
-
-[[residue]]
-kappa = "afd45d76c58aed271f0b69dd6bd077437720b38e37b2820b717b9e4b143b359c"
-function = "uorust::mir::trips::unsigned_bits"
-reason = "mir"
-detail = "mir::Ty: std::num::ParseIntError"
+detail = "mir::AggregateKind::Closure: mir::trips::trips::{closure#0}: mir::AggregateKind::Closure: mir::trips::trips::{closure#0}::{closure#0}: type outside the lift: std::slice::Iter<'_, mir::ir::IrStatement>"
 stops = []
 
 [[residue]]
@@ -9182,10 +9095,10 @@ detail = "type outside the lift: FnId"
 stops = []
 
 [[residue]]
-kappa = "84ca5eb9f3aa80cca5310e86ce5d7ac4de5e80152fdf372c3010176ba0b56d0f"
+kappa = "f0582de226bbec0d440e9f35eb72e80c3aa2007144e71faef519c3dcd4326127"
 function = "uorust::names::Resolver<'a>::bare_value"
-reason = "signature"
-detail = "signature outside the lift: pattern parameter"
+reason = "form"
+detail = "expression form outside the lift: method call .value_path"
 stops = []
 
 [[residue]]
@@ -9221,13 +9134,6 @@ kappa = "569ab106b7ed4e42925fdf19e87275dfb665af79aa70864c97e8baceea5b35a7"
 function = "uorust::names::Resolver<'a>::method_call"
 reason = "form"
 detail = "expression form outside the lift: a while let, whose walk the lift reads no measure for"
-stops = []
-
-[[residue]]
-kappa = "b9d27bcfc653fab8c9dd4114e7ff2298185c1df976df598ea42d8beb05b8fd01"
-function = "uorust::names::Resolver<'a>::module"
-reason = "call"
-detail = "calls uorust::names::model_module, which is not lifted"
 stops = []
 
 [[residue]]
@@ -9336,6 +9242,13 @@ detail = "expression form outside the lift: a method that calls itself"
 stops = []
 
 [[residue]]
+kappa = "f7854e1b1747fd2916d9beac9c049d626932605f3000a167a643c65c57bab534"
+function = "uorust::names::Resolver<'a>::value_path"
+reason = "signature"
+detail = "signature outside the lift: pattern parameter"
+stops = []
+
+[[residue]]
 kappa = "40ff38c2b82b0f2e1d270d389fb4b9715792a9df56552439a31b12d919cab4dd"
 function = "uorust::names::Resolver<'a>::visible"
 reason = "form"
@@ -9413,13 +9326,6 @@ detail = "mir::Ty: std::slice::Iter<'_, names::Cfg>"
 stops = []
 
 [[residue]]
-kappa = "9e280208e3d845168dbbf4ee34e1210f1e8bc42d845b2cc5e2add505fcfa08a6"
-function = "uorust::names::model_module"
-reason = "mir"
-detail = "mir::Operand::Constant: names::model_module::promoted[0]: mir::Operand::Constant: the constant item ingest::MODEL_OF"
-stops = []
-
-[[residue]]
 kappa = "225571f49ea53dfb1017b3128ca17952bae0eac4f67f5606ed1a0486281868f7"
 function = "uorust::names::satisfiable"
 reason = "mir"
@@ -9458,7 +9364,7 @@ stops = []
 kappa = "dddf235a568043b56da71813de14f7d501e0ef58a656d03c36aac7d978692669"
 function = "uorust::order::by_cases"
 reason = "mir"
-detail = "mir::Operand::Constant: the constant item order::PROOF_COLUMN"
+detail = "mir::TerminatorKind::Call: uorust::order::laid, whose translation is not admitted"
 stops = []
 
 [[residue]]
@@ -9507,7 +9413,7 @@ stops = []
 kappa = "a9e59ca72ae1a0545e8554a299526864ce2e1168b1b183339f84a0a9484668a9"
 function = "uorust::order::has_ordering"
 reason = "mir"
-detail = "mir::Operand::Constant: the constant item order::ORDERING"
+detail = "mir::AggregateKind::Closure: order::has_ordering::{closure#0}: mir::Operand::Constant: the constant item std::string::String::as_str"
 stops = []
 
 [[residue]]
@@ -9588,10 +9494,17 @@ detail = "mir::Ty: std::collections::BTreeMap<std::string::String, (facts::Span,
 stops = []
 
 [[residue]]
-kappa = "18f49cd8621281f8006d32b431b091c199170babbda5857bdae3dbc4523c0ec7"
+kappa = "d37f38d62009cf29f14464a278c60b474dddaddf0e5f088fcd5d4054c1298451"
 function = "uorust::project::Reads<'_>::call_reading"
 reason = "form"
 detail = "expression form outside the lift: method call .scope_reading"
+stops = []
+
+[[residue]]
+kappa = "68ed40af8292fafe6de34f08873fc08e5a48800dd74286f8793010e0cd74924f"
+function = "uorust::project::Reads<'_>::path_reading"
+reason = "signature"
+detail = "signature outside the lift: pattern parameter"
 stops = []
 
 [[residue]]
@@ -9644,11 +9557,11 @@ detail = "mir::TerminatorKind::Call: project::indexed"
 stops = []
 
 [[residue]]
-kappa = "7db6d77943bb320bdb9937e384322cf12aecc3c10ef3dda698eba8229b394e7b"
+kappa = "11ac0a558de5099a53e9397b3f63002738b4bc3ba4ec85e492348eb7fa56b2d8"
 function = "uorust::project::behavior"
 reason = "mir"
 detail = "mir::Ty: mir::Dumps"
-stops = [["type", "type outside the lift: &mut Notes"], ["type", "type outside the lift: Dumps.crates: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+stops = [["type", "type outside the lift: &mut Notes"], ["type", "type outside the lift: Dumps.layouts: layout::DataLayout"]]
 
 [[residue]]
 kappa = "088e89b79f5e816d55d327e9e51126bbbb5cf6e30e2159626747fc6b0ad9a216"
@@ -9703,7 +9616,7 @@ stops = []
 kappa = "739d48d847057500e34c1d6c823dbd5a0bb7f876620e84cc72b670dd7caf05f6"
 function = "uorust::project::embedding_keys"
 reason = "mir"
-detail = "mir::Ty: std::iter::Filter<std::vec::IntoIter<project::FnRef>, {closure@crates/uorust/src/project.rs:6846:47: 6846:51}>"
+detail = "mir::Ty: std::iter::Filter<std::vec::IntoIter<project::FnRef>, {closure@crates/uorust/src/project.rs:7123:47: 7123:51}>"
 stops = []
 
 [[residue]]
@@ -9724,7 +9637,7 @@ stops = [["type", "type outside the lift: &mut BTreeSet<Ty>"], ["type", "type ou
 kappa = "dfc0d7cab9d26456c3716f11b6f77193223b923bb050d34e875d8a1b9e8c9a22"
 function = "uorust::project::foreign_crate"
 reason = "mir"
-detail = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:6711:17: 6711:20}>"
+detail = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:6988:17: 6988:20}>"
 stops = []
 
 [[residue]]
@@ -9784,11 +9697,18 @@ detail = "mir::AggregateKind::Closure: project::library::{closure#0}: mir::Aggre
 stops = [["type", "type outside the lift: &mut Notes"]]
 
 [[residue]]
-kappa = "91994bcbf930f92e8a8441537eec401c44f6310bb152ae56b99677ead84bd805"
+kappa = "7dd6c4cae953f14ed15681fb8ccdfa3f558f1f4a6098f63b67753724aa8d7823"
+function = "uorust::project::literal_const"
+reason = "mir"
+detail = "mir::AggregateKind::Closure: project::literal_const::{closure#0}: mir::TerminatorKind::Call: <std::vec::Vec as std::ops::Index>::index"
+stops = []
+
+[[residue]]
+kappa = "8af38952d3479c47006511bf7811b914be8cd555a4f3f02fe6891eda58d140a5"
 function = "uorust::project::mir_lift"
 reason = "mir"
 detail = "mir::Ty: mir::Dumps"
-stops = [["type", "type outside the lift: &mut Notes"], ["type", "type outside the lift: Dumps.crates: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"], ["type", "type outside the lift: MirOptions.verdicts: verdict::Verdicts"], ["type", "type outside the lift: Callee: one of several types of this name in its crate, which the file does not tell apart"]]
+stops = [["type", "type outside the lift: &mut Notes"], ["type", "type outside the lift: Dumps.layouts: layout::DataLayout"], ["type", "type outside the lift: MirOptions.verdicts: verdict::Verdicts"], ["type", "type outside the lift: Callee: one of several types of this name in its crate, which the file does not tell apart"]]
 
 [[residue]]
 kappa = "3e41954c33b6faebdd4ccabb1df3b0baa5e41afa4d5b6b8ed8bfd1d4e09399a1"
@@ -9816,7 +9736,7 @@ kappa = "1d112025673fbc025519bf59afb332bbcb55f0b3d8182670328b78d7e956b98e"
 function = "uorust::project::project"
 reason = "mir"
 detail = "mir::Ty: project::Options"
-stops = [["type", "type outside the lift: UorustProjectOptions.mir: MirOptions.verdicts: verdict::Verdicts"], ["type", "type outside the lift: Dumps.crates: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+stops = [["type", "type outside the lift: UorustProjectOptions.mir: MirOptions.verdicts: verdict::Verdicts"], ["type", "type outside the lift: Dumps.layouts: layout::DataLayout"]]
 
 [[residue]]
 kappa = "6d12147342ec8b73ab2f3f9488f65c2075a6309b9986772953e091089e1c4d74"
@@ -9931,8 +9851,22 @@ detail = "mir::Ty: dyn for<'a> std::ops::Fn(usize, &'a ast::RustType) -> ast::Ru
 stops = []
 
 [[residue]]
+kappa = "c8b92ba1ed9a5d16343daf690c6ea970c2987abe4002f9b52d355f17eef435cf"
+function = "uorust::project::value_paths"
+reason = "mir"
+detail = "mir::TerminatorKind::Goto: a loop nested in a loop, whose helpers would call each other"
+stops = []
+
+[[residue]]
 kappa = "1c4fdd4826847694956048ba05485640f05cfa19787fb2c094edb442bc42ba86"
 function = "uorust::project::value_sites"
+reason = "mir"
+detail = "mir::TerminatorKind::Goto: a loop nested in a loop, whose helpers would call each other"
+stops = []
+
+[[residue]]
+kappa = "c2033c811ae50a9e99a228f92651668654519c8115ddfef1e50cf69795a4c828"
+function = "uorust::project::with_literal_consts"
 reason = "mir"
 detail = "mir::TerminatorKind::Goto: a loop nested in a loop, whose helpers would call each other"
 stops = []
@@ -9941,14 +9875,14 @@ stops = []
 kappa = "263075b46fd20f8cd188e4d9a708eee738f6d572bb5ea6f3ca3eea2fca8edaa1"
 function = "uorust::project::within_limit"
 reason = "mir"
-detail = "mir::Operand::Constant: the constant item project::LEXLEAN_TOML"
+detail = "mir::Ty: std::path::Path"
 stops = []
 
 [[residue]]
 kappa = "8dc88bd771106676e5f7cbff4fe0272c5aabb6ba15e27545959fdb18979e67cd"
 function = "uorust::project::words"
 reason = "mir"
-detail = "mir::Ty: std::str::Split<'_, {closure@crates/uorust/src/project.rs:7250:16: 7250:30}>"
+detail = "mir::Ty: std::str::Split<'_, {closure@crates/uorust/src/project.rs:7527:16: 7527:30}>"
 stops = [["type", "type outside the lift: impl Iterator<Item = &str>"]]
 
 [[residue]]
@@ -10362,13 +10296,6 @@ kappa = "41446ba2a55750fec6fb1679d32967cd3c557acc2f935c1c7d254a61bbaee227"
 function = "xtask::audit::TestItem::step"
 reason = "mir"
 detail = "mir::Verdict: LLT4001: phase link: Boolean comparison left operand has type Int64, expected Nat"
-stops = []
-
-[[residue]]
-kappa = "202dc501f184617101ed5dbda1ab387ebcc0a1d04a49c6b21b0450c82389bb1d"
-function = "xtask::audit::char_literal"
-reason = "mir"
-detail = "mir::Ty: std::str::Chars<'_>"
 stops = []
 
 [[residue]]
@@ -12140,7 +12067,7 @@ stops = []
 kappa = "692b2ffc1dba3528606c46a098cf62e32acf3450b216a43a79ca094a1fd2ed2c"
 function = "uorust::certify::sync"
 effect = "Env effect: std::env::current_dir"
-stops = [["type", "type outside the lift: Dumps.crates: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+stops = [["type", "type outside the lift: Dumps.layouts: layout::DataLayout"]]
 
 [[effect]]
 kappa = "22c14ae28fee924a57a61f02104c87c8cbed4e9e0c0e7a4e5e2225717d258d16"
@@ -12206,7 +12133,7 @@ stops = []
 kappa = "68ab46a676446729077c67d9d23db322c8a461276659fde06d1eacccfd97a0ee"
 function = "uorust::embed::crate_sample"
 effect = "calls uorust::embed::read_text, which performs a Fs effect: std::fs::read_to_string"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+stops = []
 
 [[effect]]
 kappa = "11e37ba09afc8e2ce69470637274a5c56ab55d63835d1966f3db9a83bfe4a320"
@@ -12284,7 +12211,7 @@ stops = []
 kappa = "c24adadde38d8f6e18300d01ced1cdf83954f4f097e5c3e47e9f208a51800b70"
 function = "uorust::embed::method_sample"
 effect = "calls uorust::embed::read_text, which performs a Fs effect: std::fs::read_to_string"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+stops = []
 
 [[effect]]
 kappa = "c7dabd6c3f26bf0dacf61b56d8e09d20dadc7c89004017a5eb6d69aa82b3ee8d"
@@ -12338,7 +12265,7 @@ stops = []
 kappa = "5a9024e546384ce7f22379cbfe96de27f2dcd3addffb7d53ab644792eaff033c"
 function = "uorust::embed::sample"
 effect = "calls uorust::embed::module_sources, which performs a Fs effect: Path::is_dir"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+stops = []
 
 [[effect]]
 kappa = "b98921f3cfcca1b1df8a0120a1b0337e8c75f40f7e46a5c9f0c2fe7ade9a1a1c"
@@ -12704,7 +12631,7 @@ stops = []
 kappa = "e10a1235d4d1e03d419a41896edf141bf281f78c64f90afd5d75bc0e3a88e529"
 function = "uorust::mir::load"
 effect = "Fs effect: Path::is_dir"
-stops = [["type", "type outside the lift: Dumps.crates: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+stops = [["type", "type outside the lift: Dumps.layouts: layout::DataLayout"]]
 
 [[effect]]
 kappa = "0e98e9cd7176861b9b1a695c97d718da4a6b188661ff311e9ceafb45e1cd6adc"
@@ -12740,7 +12667,7 @@ stops = []
 kappa = "17b33c7ef229c3968c92dafb4916002c8d3c43dffb9e1af9744311d54aca8506"
 function = "uorust::mir::site::Sources::declared"
 effect = "calls uorust::mir::site::Sources::source, which performs a Fs effect: std::fs::read_to_string"
-stops = [["type", "type outside the lift: IrBody.blocks: IrBlock.statements: IrStatement::Assign.0: IrPlace.projection: IrProjection::Other.0: spec::MirProjectionElem"]]
+stops = []
 
 [[effect]]
 kappa = "c1ce8ae281981065725a1631ec6886fe60e504adfa4b2c18a01a79a2e77993c6"
@@ -13379,7 +13306,7 @@ function = "uorust::ast::Scan::then"
 definition = "Behavior::uorustScanThen"
 
 [[lifted]]
-kappa = "eb213c22977e2c3ba707a44502b9d47ef21dced88a23067d8e971747397394f3"
+kappa = "8643a457f8890e2ef4f08ff0abe9e31df65f56ed5c1a71b8177dbc1655e3c8fb"
 function = "uorust::ast::crate_module"
 definition = "Behavior::crateModule"
 
@@ -13567,6 +13494,11 @@ definition = "Behavior::noSpan"
 kappa = "7de4337c5031df8523d1766b86c55a93b80982e44ed598319478285cbb871bab"
 function = "uorust::embed::pointee"
 definition = "Behavior::embedPointee"
+
+[[lifted]]
+kappa = "97ec2c6414d64b6a24b113d967c08b99e9d8708f4171be9ce846dde543d255d9"
+function = "uorust::embed::rank"
+definition = "Behavior::rank"
 
 [[lifted]]
 kappa = "5baaa24c4b64fd73ea7e545e0260ff1a296a1a7f2b78efd8699cf6355fed6db0"
@@ -14017,6 +13949,11 @@ definition = "Behavior::apart"
 kappa = "c1789c511c30c52fd41fa4c730c25f096d93ce580fe74aea093b3d6435890168"
 function = "uorust::lift::barred"
 definition = "Behavior::barred"
+
+[[lifted]]
+kappa = "202781b0c29587499d584cae028ae2e2f8eaecce1fb3da5da69c37324b8f850b"
+function = "uorust::lift::both_branches"
+definition = "Behavior::bothBranches"
 
 [[lifted]]
 kappa = "fe30d6a8a06cecbbb0b628d0ab30994df543362259d12b73eb2141741a64ce49"
@@ -14539,6 +14476,36 @@ function = "uorust::mir::lower::Called::value"
 definition = "Behavior::calledValue"
 
 [[lifted]]
+kappa = "15246309125ff14a9a8dc5ede623bb8cb983d985f1935990d64d7dfa59deb639"
+function = "uorust::mir::lower::Cx<'a>::within"
+definition = "Behavior::uorustMirLowerCxWithin"
+
+[[lifted]]
+kappa = "4b0106ae0d28afc9f8a5d82e9b87dd1085ee9e96bf4cf4e4d5a625e0d18cf532"
+function = "uorust::mir::lower::Fun<'_, '_>::bits"
+definition = "Behavior::funBits"
+
+[[lifted]]
+kappa = "2c7e733d1ee24136888230a9760aa754794c8deb128b83047ce1ab069734fa40"
+function = "uorust::mir::lower::Fun<'_, '_>::max_bits"
+definition = "Behavior::funMaxBits"
+
+[[lifted]]
+kappa = "0a4bbf78e53d1835907b502244ba329828438fc7056aee7df8e60d2a52cbbbec"
+function = "uorust::mir::lower::Fun<'_, '_>::mention"
+definition = "Behavior::funMention"
+
+[[lifted]]
+kappa = "20b37c69ce0ac58ca1926bb9176b3cc8bfd54636e4f8c9ce9b7fd19cf5cb1794"
+function = "uorust::mir::lower::Fun<'_, '_>::min_bits"
+definition = "Behavior::funMinBits"
+
+[[lifted]]
+kappa = "959e6b3a2365979e8f871a1b6a837ba21dd5ae75edde835d7ab3e505df8adc41"
+function = "uorust::mir::lower::Fun<'_, '_>::pointer_width"
+definition = "Behavior::funPointerWidth"
+
+[[lifted]]
 kappa = "c2e62bf6b25f9bf6791024740493769f9a10c1cc44a723ed30218308d2a058c7"
 function = "uorust::mir::lower::address"
 definition = "Behavior::address"
@@ -14609,6 +14576,16 @@ function = "uorust::mir::lower::needs_memory"
 definition = "Behavior::needsMemory"
 
 [[lifted]]
+kappa = "20b7bb266cba7731854f76663779468fe54df6f733f9c9124096e337610eb07f"
+function = "uorust::mir::lower::operand_reads"
+definition = "Behavior::operandReads"
+
+[[lifted]]
+kappa = "5a52e0e4724ed5b7a23def11de52e267aa2a6e873169ece18054c77119d0a75e"
+function = "uorust::mir::lower::place_reads"
+definition = "Behavior::placeReads"
+
+[[lifted]]
 kappa = "70a5dc8bec23fe7b2456f7f72e21a06ae9def6df8dac10ffadf47797546368e8"
 function = "uorust::mir::lower::plain_cell"
 definition = "Behavior::plainCell"
@@ -14627,6 +14604,11 @@ definition = "Behavior::pointerValue"
 kappa = "5d2dee89d075fbc0b8d3df1433657360e58c6c49539a13076afe082dd847548d"
 function = "uorust::mir::lower::referent"
 definition = "Behavior::referent"
+
+[[lifted]]
+kappa = "8d77076be400cac18e00a95a10169b2e2045e7336de7ee2c8256d7de1ae2e8dc"
+function = "uorust::mir::lower::rvalue_reads"
+definition = "Behavior::rvalueReads"
 
 [[lifted]]
 kappa = "658be6382910603f89063b2260891b4fbfb7aec293ba58a2d6f36cb8dda8c0e6"
@@ -14749,6 +14731,21 @@ function = "uorust::mir::spec::MirUnOp::path"
 definition = "Behavior::mirUnOpPath"
 
 [[lifted]]
+kappa = "161938022f82ab521f23b07e2b64c9528b62fd4fb8d065caa4f39a6323ceab78"
+function = "uorust::mir::trips::int_of"
+definition = "Behavior::intOf"
+
+[[lifted]]
+kappa = "f728b0f3a3455b43d7980833d0b477573d84ea7dfe052d86d79100a97ab64d7b"
+function = "uorust::mir::trips::local_of"
+definition = "Behavior::mirTripsLocalOf"
+
+[[lifted]]
+kappa = "afd45d76c58aed271f0b69dd6bd077437720b38e37b2820b717b9e4b143b359c"
+function = "uorust::mir::trips::unsigned_bits"
+definition = "Behavior::mirTripsUnsignedBits"
+
+[[lifted]]
 kappa = "b52fa5ccd688f38fb2331ab0f0cbfb71ae53e4a9c4eb3c501f3a65fe1037d570"
 function = "uorust::names::Call::recorded"
 definition = "Behavior::callRecorded"
@@ -14789,6 +14786,11 @@ function = "uorust::names::Resolver<'a>::krate"
 definition = "Behavior::resolverKrate"
 
 [[lifted]]
+kappa = "b9d27bcfc653fab8c9dd4114e7ff2298185c1df976df598ea42d8beb05b8fd01"
+function = "uorust::names::Resolver<'a>::module"
+definition = "Behavior::resolverModule"
+
+[[lifted]]
 kappa = "cee175f43691317de905d5edff6f533f6e20b6b84fbdf1ac90e1add6ec04c377"
 function = "uorust::names::Resolver<'a>::names"
 definition = "Behavior::resolverNames"
@@ -14812,6 +14814,11 @@ definition = "Behavior::hold"
 kappa = "9f30b42114d8aa64447a5f82324f02ab6be0571d5993e612b9d6c68f88f177b5"
 function = "uorust::names::join"
 definition = "Behavior::join"
+
+[[lifted]]
+kappa = "9e280208e3d845168dbbf4ee34e1210f1e8bc42d845b2cc5e2add505fcfa08a6"
+function = "uorust::names::model_module"
+definition = "Behavior::modelModule"
 
 [[lifted]]
 kappa = "126be2f0ddd5399c9af7ce7e0a196334940e5b7a9ecaa779890b5e164105a193"
@@ -14967,6 +14974,11 @@ definition = "Behavior::capabilityThreat"
 kappa = "5aac8762f5147ad5909a640b69df20e968a078b6ade8e59fc89990209af98b28"
 function = "uorust::project::compiler_semantics"
 definition = "Behavior::uorustCompilerSemantics"
+
+[[lifted]]
+kappa = "d6a3fdd8a13ea379fd81d53bb77628b1d306911769421379fa54a1e721ea6dcf"
+function = "uorust::project::const_sites"
+definition = "Behavior::constSites"
 
 [[lifted]]
 kappa = "c6951291ecff4927d2b9505a29ccc11dea40f935c633cd4a889d4a9d6da200d9"
@@ -15197,6 +15209,11 @@ definition = "Behavior::partOf"
 kappa = "17c3e138b3a2af3990f29b6020b0337688eaac9b3fe729fc38a896102b430f40"
 function = "xtask::audit::TestItem::at"
 definition = "Behavior::testItemAt"
+
+[[lifted]]
+kappa = "202dc501f184617101ed5dbda1ab387ebcc0a1d04a49c6b21b0450c82389bb1d"
+function = "xtask::audit::char_literal"
+definition = "Behavior::charLiteral"
 
 [[lifted]]
 kappa = "2876a699a9225a73208eef753335a2a693d19e703c6246b41295484b8df0d50d"
