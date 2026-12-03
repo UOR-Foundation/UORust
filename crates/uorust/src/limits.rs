@@ -32,7 +32,8 @@
 //!
 //! Ported from PR #45 (`35a1d2d7`, `031788b3`, `0a91c7bd`), with the reading
 //! folded into the run's one reading function instead of functions of its
-//! own, so the self lift gains no unlifted function.
+//! own, so the self lift gains no unlifted function: this module holds the
+//! data and no function.
 
 /// The SDK scaffold's LexLean project file (`prism-code` v0.5.0,
 /// `templates/text-request/lexlean.toml`), byte for byte.
@@ -58,20 +59,8 @@ pub struct Limits {
     pub(crate) lexlean: Vec<(String, u64)>,
     pub(crate) prismpm: Vec<(String, u64)>,
     pub(crate) source: Source,
-}
-
-impl Limits {
-    /// The value of the LexLean limit `key`.
-    pub fn lexlean(&self, key: &str) -> Option<u64> {
-        self.lexlean.iter().find(|(k, _)| k == key).map(|(_, v)| *v)
-    }
-
-    /// The `[limits]` table of a project file, `key = value` per line.
-    pub(crate) fn table_text(rows: &[(String, u64)]) -> String {
-        let mut out = String::from("[limits]\n");
-        for (key, value) in rows {
-            out.push_str(&format!("{key} = {value}\n"));
-        }
-        out
-    }
+    /// The largest LexLean module the projection may write: the
+    /// `max_file_bytes` of `lexlean`, which the scaffold states and a
+    /// declared file is required to.
+    pub(crate) max_file_bytes: usize,
 }

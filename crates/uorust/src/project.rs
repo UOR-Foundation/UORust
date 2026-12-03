@@ -602,6 +602,14 @@ pub(crate) fn project(
             }
         })
         .collect();
+    // The `[limits]` table of a project file, `key = value` per line.
+    let table_text = |rows: &[(String, u64)]| {
+        let mut out = String::from("[limits]\n");
+        for (key, value) in rows {
+            out.push_str(&format!("{key} = {value}\n"));
+        }
+        out
+    };
     let lexlean = format!(
         "spec = \"lexlean/project/1\"\nname = \"{toml_name}\"\nlanguage = \"1.2\"\n\
          module_prefix = \"{prefix}\"\nsource_roots = [\"src\"]\nentrypoints = [{}]\n\
@@ -618,7 +626,7 @@ pub(crate) fn project(
             .map(|e| format!("\"{e}\""))
             .collect::<Vec<_>>()
             .join(", "),
-        crate::limits::Limits::table_text(&ctx.limits.lexlean)
+        table_text(&ctx.limits.lexlean)
     );
     let lakefile = format!(
         "name = \"{prefix}\"\nversion = \"0.1.0\"\ndefaultTargets = [\"{prefix}\"]\n\n[[lean_lib]]\nname = \"{prefix}\"\n"
@@ -644,7 +652,7 @@ pub(crate) fn project(
     let prismpm = format!(
         "spec = \"prismpm/project/1\"\nproject = \"{prefix}\"\nlexlean_project = \"lexlean.toml\"\n\
          build_root = \".prism\"\n\n{}",
-        crate::limits::Limits::table_text(&ctx.limits.prismpm)
+        table_text(&ctx.limits.prismpm)
     );
     files.insert(LEXLEAN_TOML.into(), lexlean.into_bytes());
     files.insert("lexlean.lock".into(), lock.into_bytes());
@@ -5097,11 +5105,7 @@ fn mir_lift(
             krate: ctx.crate_ident(r),
             taken: &names,
             explicit: &explicit,
-            limit: ctx
-                .limits
-                .lexlean("max_file_bytes")
-                .and_then(|n| usize::try_from(n).ok())
-                .unwrap_or(usize::MAX),
+            limit: ctx.limits.max_file_bytes,
             consts: dumps.consts.get(&ctx.crate_ident(r)).unwrap_or(&no_consts),
             closures: &closures,
             active: &[],
@@ -8487,11 +8491,26 @@ pub fn calls_root(x: u8) -> u8 {
                 })
                 .collect()
         };
+        let lexlean = rows(crate::limits::SDK_LEXLEAN);
+        let max_file_bytes = lexlean
+            .iter()
+            .find(|(key, _)| key == "max_file_bytes")
+            .map_or(usize::MAX, |(_, n)| *n as usize);
         crate::limits::Limits {
-            lexlean: rows(crate::limits::SDK_LEXLEAN),
+            lexlean,
             prismpm: rows(crate::limits::SDK_PRISMPM),
             source: crate::limits::Source::Sdk,
+            max_file_bytes,
         }
+    }
+
+    /// A `[limits]` table as a project file states it.
+    fn limits_table(rows: &[(String, u64)]) -> String {
+        let mut out = String::from("[limits]\n");
+        for (key, value) in rows {
+            out.push_str(&format!("{key} = {value}\n"));
+        }
+        out
     }
 
     /// The queue workspace projected with the limits file `limits` states
@@ -8635,7 +8654,7 @@ pub fn calls_root(x: u8) -> u8 {
             }
         }
         assert!(
-            lexlean.ends_with(&crate::limits::Limits::table_text(&expected.lexlean)),
+            lexlean.ends_with(&limits_table(&expected.lexlean)),
             "in the scaffold's order: {lexlean}"
         );
         assert!(

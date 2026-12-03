@@ -107,8 +107,19 @@ fn project_workspace_here(
                 .map(|(_, key, value)| (key, value))
                 .collect()
         };
+        // The largest module a LexLean table admits: its `max_file_bytes`,
+        // which the scaffold states and a declared file is required to.
+        let max_file_bytes = |lexlean: &[(String, u64)]| {
+            lexlean
+                .iter()
+                .find(|(key, _)| key == "max_file_bytes")
+                .and_then(|(_, n)| usize::try_from(*n).ok())
+                .unwrap_or(usize::MAX)
+        };
+        let lexlean = scaffold(limits::SDK_LEXLEAN);
         let sdk = limits::Limits {
-            lexlean: scaffold(limits::SDK_LEXLEAN),
+            max_file_bytes: max_file_bytes(&lexlean),
+            lexlean,
             prismpm: scaffold(limits::SDK_PRISMPM),
             source: limits::Source::Sdk,
         };
@@ -172,6 +183,7 @@ fn project_workspace_here(
                     )));
                 }
                 limits::Limits {
+                    max_file_bytes: max_file_bytes(&lexlean),
                     lexlean,
                     prismpm,
                     source: limits::Source::Declared(project::sha(&bytes)),
@@ -182,10 +194,7 @@ fn project_workspace_here(
     // Each module is written in parts beyond the `max_file_bytes` the
     // projection states, which a declared file requires and the scaffold
     // states.
-    let part = limits
-        .lexlean("max_file_bytes")
-        .and_then(|n| usize::try_from(n).ok())
-        .unwrap_or(usize::MAX);
+    let part = limits.max_file_bytes;
     let (workspace, syntax) = ingest::workspace(root, options.advisories.as_deref())?;
     let syntax = names::read(root, &workspace, syntax)?;
     let dumps = match &options.mir {
