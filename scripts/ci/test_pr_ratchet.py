@@ -803,7 +803,7 @@ class Workflow(unittest.TestCase):
 
     def test_the_committed_workflow_passes(self):
         self.assertEqual(audit(self.text), [])
-        self.assertEqual(set(jobs(self.text)), {"plan", "export", "diagnose", "land", "gate", "agree", PR_JOB})
+        self.assertEqual(set(jobs(self.text)), {"plan", "export", "diagnose", "land", "land_branch", "gate", "agree", "attest_proposal", PR_JOB})
 
     def plant(self, old, new, expected, count=1):
         self.assertEqual(self.text.count(old), count, old)
@@ -817,7 +817,7 @@ class Workflow(unittest.TestCase):
         self.plant("    needs: plan\n    if: github.event_name != 'pull_request'\n    strategy:",
                    "    needs: plan\n    strategy:", "export: no condition")
         self.plant(f"    if: {guard}needs.plan.outputs.diagnose", "    if: needs.plan.outputs.diagnose", "diagnose: its condition")
-        self.plant(f"if: ${{{{ {guard}!cancelled() && needs.plan.result", "if: ${{ !cancelled() && needs.plan.result", "land: its condition")
+        self.plant(f"if: ${{{{ {guard}!cancelled() && needs.plan.result", "if: ${{ !cancelled() && needs.plan.result", "land: its condition", count=2)
         self.plant("needs.land.result == 'success' && github.ref == 'refs/heads/main' }}",
                    "needs.land.result == 'success' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}",
                    "gate: an `||`")

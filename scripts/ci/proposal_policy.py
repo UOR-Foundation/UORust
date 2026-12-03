@@ -14,6 +14,7 @@ WORKFLOWS = {
     'core': (416740776, '.github/workflows/core.yml'),
     'std': (416814443, '.github/workflows/std.yml'),
     'crates': (416814441, '.github/workflows/crates.yml'),
+    'certified': (417301183, '.github/workflows/certified.yml'),
 }
 
 
@@ -44,13 +45,19 @@ def allows(writer, path, ordinary_paths):
         return (path == 'crates/uorust/ledger/crates.toml'
                 or re.fullmatch(r'crates/uorust/crates/[A-Za-z][A-Za-z0-9_-]{0,63}/[a-z_][A-Za-z0-9_#]{0,127}\.toml', path)
                 is not None)
+    if writer == 'certified':
+        return (path in ('crates/certified/Cargo.toml', 'crates/certified/manifest.toml',
+                         'crates/certified/src/lib.rs', 'crates/uorust/src/certified.rs')
+                or re.fullmatch(r'crates/certified/roots/uorust_certified_[a-zA-Z0-9_]+\.rs', path)
+                is not None)
     return False
 
 
 def change_allowed(writer, path, old_mode, new_mode, status):
     if (old_mode, new_mode, status) == ('100644', '100644', 'M'):
         return True
-    return (writer == 'crates' and path.startswith('crates/uorust/crates/')
+    return (((writer == 'crates' and path.startswith('crates/uorust/crates/'))
+             or (writer == 'certified' and path.startswith('crates/certified/roots/')))
             and (old_mode, new_mode, status) in (
                 ('000000', '100644', 'A'), ('100644', '000000', 'D')))
 
@@ -58,6 +65,6 @@ def change_allowed(writer, path, old_mode, new_mode, status):
 def max_rows(writer, ordinary_paths):
     if writer == 'ordinary':
         return len(ordinary_paths)
-    if writer in ('core', 'std', 'crates'):
+    if writer in ('core', 'std', 'crates', 'certified'):
         return 256
     raise ValueError('unknown writer scope')

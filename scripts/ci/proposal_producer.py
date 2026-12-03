@@ -145,7 +145,7 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--worktree', action='store_true',
                         help='capture the entire working tree at base; candidate must equal base')
-    parser.add_argument('--writer', choices=('ordinary', 'core', 'std', 'crates'), default='ordinary')
+    parser.add_argument('--writer', choices=('ordinary', 'core', 'std', 'crates', 'certified'), default='ordinary')
     args = parser.parse_args()
     if args.worktree:
         require(args.base == args.candidate, 'worktree capture requires base identity')

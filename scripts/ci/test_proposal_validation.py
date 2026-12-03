@@ -291,6 +291,46 @@ class ProposalValidation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'inventory'):
             v.validate(self.repo, base, raw, forged, v.digest(raw), writer='crates')
 
+    def test_certified_scope_roundtrip_and_no_other_source(self):
+        self.git('reset', '--hard', self.base)
+        roots = self.repo / 'crates/certified/roots'
+        roots.mkdir(parents=True)
+        old = roots / 'uorust_certified_old.rs'
+        old.write_bytes(b'old\n')
+        adapter = self.repo / 'crates/uorust/src/certified.rs'
+        adapter.parent.mkdir(parents=True)
+        adapter.write_bytes(b'old\n')
+        base = self.commit()
+        old.unlink()
+        (roots / 'uorust_certified_new.rs').write_bytes(b'new\n')
+        adapter.write_bytes(b'new\n')
+        raw, archive = self.producer().package_worktree(self.repo, base, 'certified')
+        consumer = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        subprocess.check_call(['git', 'init', '-q', '-b', 'main', str(consumer)])
+        subprocess.check_call(['git', '-C', str(consumer), 'fetch', '-q', str(self.repo), base])
+        result = v.validate(consumer, base, raw, archive, v.digest(raw), writer='certified')
+        self.assertEqual(result['candidate'], json.loads(raw)['candidate'])
+        self.assertFalse(result['acceptance'])
+        with self.assertRaisesRegex(ValueError, 'scope'):
+            v.validate(consumer, base, raw, archive, v.digest(raw), writer='ordinary')
+        for relative in ('crates/uorust/src/lib.rs', 'crates/certified/build.rs',
+                         'Cargo.lock', 'crates/certified/targets.json'):
+            path = self.repo / relative
+            path.write_bytes(b'outside\n')
+            with self.assertRaises(ValueError):
+                self.producer().package_worktree(self.repo, base, 'certified')
+            path.unlink()
+
+    def test_certified_adapter_cannot_be_deleted(self):
+        self.git('reset', '--hard', self.base)
+        path = self.repo / 'crates/uorust/src/certified.rs'
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b'old\n')
+        base = self.commit()
+        path.unlink()
+        with self.assertRaises(ValueError):
+            self.producer().package_worktree(self.repo, base, 'certified')
+
     def test_producer_no_change(self):
         raw, archive = self.producer().package(self.repo, self.base, self.base)
         self.assertEqual(v.validate(self.repo, self.base, raw, archive, v.digest(raw))['outcome'],

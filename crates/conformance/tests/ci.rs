@@ -203,7 +203,7 @@ const ELSEWHERE: [(&str, &str); 12] = [
     ),
     (
         "scripts/ci/test_proposal_validation.py",
-        "run by CI-08 (ci_ci_08), with all twenty-one controls required",
+        "run by CI-08 (ci_ci_08), with all twenty-three controls required",
     ),
     ("scripts/ci/test-push.sh", "run by CI-06 (ci_ci_06)"),
     (
@@ -612,8 +612,8 @@ fn ci_ci_08() {
         String::from_utf8_lossy(&output.stderr),
     );
     match verdict(Kind::Python, output.status.success(), &out, &err) {
-        Ok(21) => (),
-        other => panic!("{suite}: expected twenty-one complete controls, got {other:?}\n{out}\n{err}"),
+        Ok(23) => (),
+        other => panic!("{suite}: expected twenty-three complete controls, got {other:?}\n{out}\n{err}"),
     }
 }
 

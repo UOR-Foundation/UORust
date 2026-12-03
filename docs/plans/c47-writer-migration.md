@@ -81,3 +81,19 @@ qualification are not yet established. This does not authorize a live route.
 
 PR metadata identifies the writer, provider conclusion, exact run attempt and
 artifact. A failed census proposal is not relabeled as successful generation.
+
+## Certified export successor
+
+The main export sync now packages a separate certified proposal, allowing the
+existing regular generated manifest, Cargo metadata, lib, adapter and named
+root Rust files only (root additions/deletions permitted). No arbitrary source,
+lock or target definition change. Existing branch dispatch remains separately
+branch-bound. All four amd64/arm64 gate runs reconstruct the exact candidate
+from the base-bound archive and manifest digest; strict ratchet compares a
+changed candidate against the event base. No-change retains the parent ratchet.
+Agreement includes identical proposal identity and output kappa; signing is
+conditional on agreement and rechecks the manifest digest. PR strict ratchet
+remains read-only. Main delivery still refuses failed workflow conclusions:
+partial export/diagnosis behavior, moving-base refresh, manifest reuse and
+representative size limits need qualification/reconciliation before cutover.
+No live run or protected admission established.
