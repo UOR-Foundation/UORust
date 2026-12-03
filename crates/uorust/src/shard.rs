@@ -563,9 +563,9 @@ pub fn mount(
         #[cfg(windows)]
         let made = std::os::windows::fs::symlink_dir(from, &at);
         #[cfg(not(any(unix, windows)))]
-        let made: std::io::Result<()> = {
+        let made = {
             let _ = from;
-            Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+            Err::<(), _>(std::io::Error::from(std::io::ErrorKind::Unsupported))
         };
         made.map_err(|e| io(&at, e))
     };
@@ -811,9 +811,9 @@ fn split_view(shards: &Path, view: &Path, only: &[String]) -> Result<(), UorustE
             std::os::windows::fs::symlink_file(from, at)
         };
         #[cfg(not(any(unix, windows)))]
-        let made: std::io::Result<()> = {
+        let made = {
             let _ = from;
-            Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+            Err::<(), _>(std::io::Error::from(std::io::ErrorKind::Unsupported))
         };
         made.map_err(|x| io(at, x))
     };

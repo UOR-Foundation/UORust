@@ -66,7 +66,7 @@ macro_rules! link_dir {
             let denied = LINKS_DENIED.with(std::cell::Cell::get);
             #[cfg(not(test))]
             let denied = false;
-            let linked: std::io::Result<()> = if denied {
+            let linked = if denied {
                 Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
             } else {
                 #[cfg(unix)]

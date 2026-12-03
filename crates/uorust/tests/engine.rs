@@ -2353,7 +2353,7 @@ fn an_integer_read_as_a_fieldless_enum_is_its_variant_ue_27() {
         "ue27-block-core",
         "/// Not core.\npub mod fake {\n    /// Not mem.\n    pub mod mem {\n        \
          /// Always zero.\n        pub unsafe fn transmute<A, B>(_a: A) -> B {\n            \
-         unimplemented!()\n        }\n    }\n}\n",
+         panic!(\"not mem\")\n        }\n    }\n}\n",
         "#[repr(u8)]\n",
         "/// The code of a byte.\npub fn code(v: u8) -> Option<Code> {\n    use crate::fake as core;\n    \
          match v {\n        5 | 9..=10 => Some(unsafe { core::mem::transmute::<u8, Code>(v) }),\n        \
