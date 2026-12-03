@@ -13,6 +13,8 @@ use std::process::Command;
 use sha2::{Digest, Sha256};
 
 use crate::mir::core::{census, core_regressions, write_register, Scope};
+
+pub mod library;
 use crate::UorustError;
 
 /// The module a crate's own items, outside any module, are recorded in:

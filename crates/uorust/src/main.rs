@@ -846,8 +846,9 @@ fn run(cli: Cli) -> Result<(), UorustError> {
         Command::LibraryMir(args) => {
             let here = std::path::Path::new(".");
             if args.key {
-                let inputs = uorust::library::inputs(&args.krate, here, args.target.as_deref())?;
-                println!("{}", uorust::library::key(&inputs, &args.only));
+                let inputs =
+                    uorust::registry::library::inputs(&args.krate, here, args.target.as_deref())?;
+                println!("{}", uorust::registry::library::key(&inputs, &args.only));
                 return Ok(());
             }
             let toolchain_cache =
@@ -863,9 +864,10 @@ fn run(cli: Cli) -> Result<(), UorustError> {
                 .clone()
                 .unwrap_or_else(|| toolchain_cache(&base));
             if args.modules {
-                let inputs = uorust::library::inputs(&args.krate, here, args.target.as_deref())?;
-                let library = uorust::library::source(&inputs, &cache)?;
-                let found = uorust::library::modules(&library, &args.krate)?;
+                let inputs =
+                    uorust::registry::library::inputs(&args.krate, here, args.target.as_deref())?;
+                let library = uorust::registry::library::source(&inputs, &cache)?;
+                let found = uorust::registry::library::modules(&library, &args.krate)?;
                 println!("{}", serde_json::to_string(&found).unwrap_or_default());
                 return Ok(());
             }
@@ -875,7 +877,7 @@ fn run(cli: Cli) -> Result<(), UorustError> {
                 args.krate,
                 std::process::id()
             ));
-            let done = uorust::library::dump(
+            let done = uorust::registry::library::dump(
                 &args.krate,
                 args.target.as_deref(),
                 out,
