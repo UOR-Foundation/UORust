@@ -303,3 +303,9 @@ Feature: engine
     Given compiler-printed nullary constructors whose owners hold a tuple, an array, a nested Result and a function pointer, and two malformed owners
     When the suite exercises SC-14
     Then each keeps its owner and variant as an aggregate with no fields, and the malformed owners stay unmodeled
+
+  @SB-56 @build
+  Scenario: Overlapping method names retain distinct compiler definition identities
+    Given two impls whose methods erase to one owner/method path, a repeated compiler source identity, and an inherent method sharing a trait method's name
+    When the suite exercises SB-56
+    Then each impl span keeps its own body, the repeated identity keeps none, and only a registered trait method satisfies the trait call's fallback

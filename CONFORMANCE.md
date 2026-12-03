@@ -84,6 +84,7 @@ model does not sanction.
 | `SB-05` | `build` | Surface declarations are emitted after the declarations their expression calls name across source files, preserving mutually recursive groups and ignoring apparent calls inside string literals |
 | `SB-10` | `build` | The MIR dump flags (mir::FLAGS) encode every body into metadata with `--emit=metadata` and `-Zalways-encode-mir`: compiled with those flags alone a target emits its metadata and no native archive, and its pre-LLVM body inventory and bytes equal a linked build's, including private, generic, closure and impl bodies; omitting the forced MIR encoding is detected |
 | `SC-14` | `build` | The MIR reader preserves qualified nullary constructors whose compiler-written type arguments contain compound Rust types and sends them through the existing aggregate model |
+| `SB-56` | `build` | Compiler bodies retain authoritative implementation source sites when erased owner/method paths collide, allowing registered trait and inherent methods to bind to their own unique MIR body without guessing from a shared method name; only a registered trait implementation's method satisfies a qualified trait call's fallback to its owner's path, and duplicate compiler source identities remain ambiguous |
 
 ## factory
 

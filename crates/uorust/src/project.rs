@@ -4753,6 +4753,7 @@ fn behavior(
                     ctx.path(r),
                     crate::mir::lower::Callee {
                         name: c.name.clone(),
+                        trait_method: ctx.func(r).implements.is_some(),
                         params: c.params.iter().map(|(_, _, t)| t.clone()).collect(),
                         result: c.result.clone(),
                         threads: None,
@@ -5092,6 +5093,7 @@ fn mir_lift(
         notes.effects.clone(),
     );
     let consts_of = with_literal_consts(ctx, syntax, &dumps.consts);
+    let definition_keys = embedding_keys(ctx);
     let no_consts = BTreeMap::new();
     let mut reach: BTreeSet<String> = BTreeSet::new();
     let mut isolated: BTreeSet<String> = BTreeSet::new();
@@ -5153,7 +5155,20 @@ fn mir_lift(
                     .unwrap_or(&path)
                     .to_string(),
             };
-            let Some(body) = dumps.crates.get(&krate).and_then(|c| c.get(&local)) else {
+            // A body the path index cannot single out (impls whose erased
+            // owner paths collide) is found by its compiler source identity.
+            let body = dumps
+                .crates
+                .get(&krate)
+                .and_then(|c| c.get(&local))
+                .or_else(|| {
+                    let mut key = definition_keys.get(&path)?.clone();
+                    if let Some((file, _, _)) = &mut key.impl_at {
+                        file.clone_from(&ctx.file(r).rel);
+                    }
+                    dumps.definitions.get(&key)
+                });
+            let Some(body) = body else {
                 continue;
             };
             let f = ctx.func(r);
@@ -5201,6 +5216,7 @@ fn mir_lift(
                         path.clone(),
                         lower::Callee {
                             name: name.clone(),
+                            trait_method: f.implements.is_some(),
                             params,
                             result,
                             threads: (!positions.is_empty()).then_some((full, positions)),
