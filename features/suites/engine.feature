@@ -231,3 +231,9 @@ Feature: engine
     Given functions returning nothing that write literal indexes of a `&mut [u8]` buffer, a field of a `&mut` struct and an index of a `&mut` array under a condition, and functions that move, shadow, capture, pass on, dereference or write the borrow by a method the lift does not read
     When the suite exercises UE-40
     Then each writer lifts as the function to its buffer's new value with every other element kept, each other use is a residue row naming the borrow, and a function that returns a value beside the write or takes two borrows is a residue row naming the type
+
+  @UE-41 @build
+  Scenario: A generic parameter nothing names is erased
+    Given a function bounding a type parameter its parameters, result and body never name, one with an unnamed const parameter beside a lifetime, and functions naming their parameter by a type, a path, a turbofish, a macro or a const value
+    When the suite exercises UE-41
+    Then the unnamed parameters are erased and each such function lifts as a function of its value parameters, and each function naming its parameter is a residue row as generic

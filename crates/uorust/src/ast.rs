@@ -1021,6 +1021,9 @@ pub(crate) struct Signature {
     pub(crate) inputs: Vec<FnArg>,
     /// The result type; `None` for `()` left unwritten.
     pub(crate) output: Option<RustType>,
+    /// The type and const parameters that no parameter, the result or the
+    /// body names, which cannot change the function's value (UE-41).
+    pub(crate) erased: Vec<String>,
 }
 
 /// A generic parameter, by name.

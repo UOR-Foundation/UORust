@@ -1400,11 +1400,11 @@ impl Types {
     ) -> Lift<(Vec<Param>, Ty)> {
         // A lifetime parameter says how long a borrow lives, which a value
         // of LexLean does not have: it is erased. A type or const parameter
-        // is not.
-        let generic = sig
-            .generics
-            .iter()
-            .any(|p| !matches!(p, rs::GenericParam::Lifetime(_)));
+        // is erased only where nothing but its bounds names it (UE-41).
+        let generic = sig.generics.iter().any(|p| match p {
+            rs::GenericParam::Lifetime(_) => false,
+            rs::GenericParam::Type(n) | rs::GenericParam::Const(n) => !sig.erased.contains(n),
+        });
         if generic || sig.asyncness || sig.unsafety || sig.variadic {
             return Err(Residue::Signature(
                 "generic, async, unsafe or variadic".to_string(),
@@ -12423,7 +12423,7 @@ mod tests {
 
     fn lift(src: &str, types: &Types) -> Result<String, Residue> {
         let f: syn::ItemFn = syn::parse_str(src).expect("parses");
-        let sig = crate::convert::signature(&f.sig);
+        let sig = crate::convert::signature_of(&f.sig, Some(&f.block));
         let block = crate::convert::block(&f.block);
         let (params, result) = types.signature(&sig, None)?;
         let c = Candidate {
@@ -12540,6 +12540,40 @@ mod tests {
         assert_eq!(exact_string("\u{feff}"), None);
         // Neighbouring invisible characters LexLean accepts still lift.
         assert!(lift("fn f(c: char) -> bool { c == '\\u{2060}' }", &plain()).is_ok());
+    }
+
+    /// A type or const parameter that no parameter, the result or the body
+    /// names cannot change the function's value, so it is erased and the
+    /// function lifts as one of its value parameters (UE-41): pinocchio's
+    /// `TokenError::to_str<E>` bounds an `E` it never names. A parameter
+    /// named anywhere, a turbofish or a path through it included, keeps the
+    /// function generic.
+    #[test]
+    fn a_generic_parameter_nothing_names_is_erased_ue_41() {
+        let out = lift(
+            "fn to_str<E>(code: u8) -> &'static str where E: 'static + Clone + TryFrom<u32> \
+             { if code == 0 { \"zero\" } else { \"other\" } }",
+            &plain(),
+        )
+        .expect("an unnamed type parameter is erased");
+        assert!(out.contains("parameters: [code : Nat]"), "{out}");
+        assert!(out.contains("result: String"), "{out}");
+        assert!(lift("fn f<'a, const N: usize>(x: &'a u8) -> u8 { *x }", &plain()).is_ok());
+        let generic = Err(Residue::Signature(
+            "generic, async, unsafe or variadic".to_string(),
+        ));
+        for src in [
+            "fn f<T>(t: T) -> T { t }",
+            "fn f<T>() -> Vec<T> { Vec::new() }",
+            "fn f<T: Default>() -> u8 { let _t = T::default(); 1 }",
+            "fn f<T>() -> usize { core::mem::size_of::<T>() }",
+            "fn f<T>(x: u8) -> u8 { g::<T>(x) }",
+            "fn f<T>(x: u8) -> u8 { m!(T, x) }",
+            "fn f<const N: usize>() -> usize { N }",
+            "fn f<T, U>(u: U) -> u8 { 1 }",
+        ] {
+            assert_eq!(lift(src, &plain()), generic, "{src}");
+        }
     }
 
     /// A function that returns nothing and writes through its one `&mut`

@@ -1655,7 +1655,7 @@ fn function(
         scope: 0,
     };
     let syntax = FnSyntax {
-        signature: crate::convert::signature(sig),
+        signature: crate::convert::signature_of(sig, block),
         block: owned,
         asserts: body.asserts,
     };
@@ -1812,7 +1812,9 @@ fn items(
                         if !bound.0.is_empty() {
                             let mut sig = f.sig.clone();
                             syn::visit_mut::VisitMut::visit_signature_mut(&mut bound, &mut sig);
+                            let erased = std::mem::take(&mut fn_syntax.signature.erased);
                             fn_syntax.signature = crate::convert::signature(&sig);
+                            fn_syntax.signature.erased = erased;
                         }
                         file.fns.push(fact);
                         syntax.fns.push(fn_syntax);
