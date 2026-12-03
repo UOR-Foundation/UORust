@@ -27,7 +27,7 @@ mod foreign_model;
 
 /// The name a model file of a dependency carries after its package's
 /// directory: `<model of solana_pubkey>.rs`, which no Rust module path spells.
-const MODEL_OF: &str = "<model of ";
+pub(crate) const MODEL_OF: &str = "<model of ";
 
 /// The attributes that write no code of their own: the built-in ones and
 /// the inert tool attributes (`rustfmt::skip`, `clippy::...`) (UE-27).
@@ -123,14 +123,20 @@ pub(crate) fn is_model(rel: &str) -> bool {
     rel.contains(MODEL_OF)
 }
 
+/// The crate a dependency's model file at `rel` models (`solana_pubkey` of
+/// `<model of solana_pubkey>.rs`), `None` for a file of the crate's own.
+pub(crate) fn modeled_crate(rel: &str) -> Option<&str> {
+    let (_, tail) = rel.rsplit_once(MODEL_OF)?;
+    tail.strip_suffix(">.rs")
+}
+
 /// The text of the model file at `rel`: what `Foreign::foreignModel` of the
 /// model declares for the pin of the dependency it names, `None` for any
 /// other file or a dependency the model does not declare. Ingest writes a
 /// model file only for a dependency bound to the model's pinned package
 /// (UE-28).
 pub(crate) fn model_source(rel: &str) -> Option<String> {
-    let (_, tail) = rel.rsplit_once(MODEL_OF)?;
-    let dep = tail.strip_suffix(">.rs")?;
+    let dep = modeled_crate(rel)?;
     let pin = foreign_model::run(foreign_model::Str::lit(dep));
     let model = foreign_model::run(pin);
     Some(model.text().to_string()).filter(|t| !t.is_empty())
