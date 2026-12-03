@@ -267,3 +267,21 @@ Feature: engine
     Given two owners with an associated function of the same short name, and two packages whose libraries share one crate name
     When the suite exercises UE-45
     Then each qualified assertion binds its own lifted function, an unknown owner is refused, and the shared crate name resolves to the reader's own library or to nothing
+
+  @SB-03 @build
+  Scenario: A library embedding resolves crate-relative impl spans against the defining crate's sources
+    Given dumps of two mounted library crates whose crate-relative impl spans name the same file, and one library-qualified span
+    When the suite exercises SB-03
+    Then each body is named by its own crate's impl type, an unmounted crate borrows no same-named file, and the qualified span reads the library tree
+
+  @SB-04 @build
+  Scenario: A recursive descent names one of the caller's own parameters
+    Given a recursive call with more arguments than the caller has parameters, a valid descent on a slice tail, and the same call with no parameters
+    When the suite exercises SB-04
+    Then the call past the parameters and the parameterless call are typed form residue, and the valid descent records its one parameter without a panic
+
+  @SB-05 @build
+  Scenario: Surface definitions are ordered across files by the calls their expressions name
+    Given definitions from several files, one mutual pair, and a string literal that spells calls
+    When the suite exercises SB-05
+    Then every callee precedes its callers, the mutual pair stays adjacent, nothing is dropped and the string creates no dependency

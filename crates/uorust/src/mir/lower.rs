@@ -9130,6 +9130,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         let link = super::super::link::CoreLink::new(
             super::super::core::core_decls(&root),
             &root,
+            &root,
             std::iter::empty::<(&str, &String)>(),
         );
         let _ = std::fs::remove_dir_all(&root);
@@ -9187,6 +9188,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             .expect("the forwarder's dump");
         let link = super::super::link::CoreLink::new(
             super::super::core::core_decls(&root),
+            &root,
             &root,
             texts.iter().map(|(n, t)| (n.as_str(), t)),
         );

@@ -393,3 +393,21 @@ id = "UE-45"
 level = "build"
 suite = "engine"
 statement = "A closed assertion of a test is accepted under the callee its own Rust scope resolves the written path to, keyed by the path as written, with that callee's lifted signature and axioms from whichever package defines it: an explicitly qualified associated function (`One::empty(..)`) keeps its owner, so a short name two owners share neither loses the library acceptance root nor binds the other owner's function, and a path to an owner that resolves to no lifted function is refused; a crate name that libraries of two workspace packages share resolves, for a reader, to its own package's library, and to nothing where neither is its own"
+
+[[id]]
+id = "SB-03"
+level = "build"
+suite = "engine"
+statement = "A library embedding resolves crate-relative MIR implementation spans against that crate's mounted sources and explicitly library-qualified spans against the library tree, preserving body keys and refusing to borrow a same-named source file from another crate"
+
+[[id]]
+id = "SB-04"
+level = "build"
+suite = "engine"
+statement = "The surface lifter refuses a recursive-descent parameter outside the caller's formal parameters with typed form residue, and preserves valid single-parameter descent without panicking or emitting a definition for the invalid case"
+
+[[id]]
+id = "SB-05"
+level = "build"
+suite = "engine"
+statement = "Surface declarations are emitted after the declarations their expression calls name across source files, preserving mutually recursive groups and ignoring apparent calls inside string literals"
