@@ -217,6 +217,16 @@ fn mir_scratch(name: &str) -> PathBuf {
 /// `<tmp>/lexlean.log` and then runs `answer`. It decides nothing; every
 /// verifier outcome is the pinned SDK's to give.
 fn prove_with_stand_in(tmp: &std::path::Path, answer: &str) -> std::process::Output {
+    prove_workspace_with_stand_in(tmp, "tests/fixtures/mir-path", "walk", answer)
+}
+
+/// `prove_with_stand_in` on the workspace at `workspace`, named `name`.
+fn prove_workspace_with_stand_in(
+    tmp: &std::path::Path,
+    workspace: &str,
+    name: &str,
+    answer: &str,
+) -> std::process::Output {
     use std::os::unix::fs::PermissionsExt;
     let bin = tmp.join("bin");
     std::fs::create_dir_all(&bin).expect("bin");
@@ -238,9 +248,9 @@ fn prove_with_stand_in(tmp: &std::path::Path, answer: &str) -> std::process::Out
     Command::new(env!("CARGO_BIN_EXE_uorust"))
         .args([
             "prove",
-            "tests/fixtures/mir-path",
+            workspace,
             "--name",
-            "walk",
+            name,
             "--last-modified",
             "2026-11-11T00:00:00Z",
             "--out",
@@ -308,6 +318,101 @@ fn a_stale_translation_is_tried_with_its_prior_policy_hints_sb_16() {
         std::fs::read_to_string(tmp.join("verdicts.toml")).expect("verdicts"),
         stale,
         "a policy hint changed the record"
+    );
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+/// SB-32 (ported from #11 UE-54): a verifier location in the trial's root
+/// `src/Behavior.lex.tex` is read against that module, the one the verifier
+/// was given, even when the projection also holds a library's Behavior
+/// module whose path sorts first, so the concrete refusal is recorded at
+/// once instead of the trial being split as inconclusive.
+#[test]
+fn feedback_reads_the_root_behavior_not_a_library_one_sb_32() {
+    let tmp = std::env::temp_dir().join(format!("uorust-cli-root-feedback-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let ws = tmp.join("ws");
+    let manifest = |name: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             rust-version = \"1.70\"\ndescription = \"The {name} part.\"\n\
+             repository = \"https://example.org/{name}\"\n"
+        )
+    };
+    for (path, body) in [
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"alpha\", \"beta\"]\nresolver = \"2\"\n".to_string(),
+        ),
+        ("alpha/Cargo.toml", manifest("alpha")),
+        (
+            "alpha/src/lib.rs",
+            "//! Alpha.\n\n/// Equal items.\npub fn count(xs: &[u8], needle: u8) -> usize {\n    let mut n = 0usize;\n    let mut i = 0usize;\n    while i < xs.len() {\n        if xs[i] == needle {\n            n += 1;\n        }\n        i += 1;\n    }\n    n\n}\n\n/// Big.\npub fn big(n: u8) -> bool {\n    n > 3\n}\n".to_string(),
+        ),
+        (
+            "alpha/tests/claims.rs",
+            "#[test]\nfn big_is_big() {\n    assert!(alpha::big(5));\n}\n".to_string(),
+        ),
+        ("beta/Cargo.toml", manifest("beta")),
+        (
+            "beta/src/lib.rs",
+            "//! Beta.\n\n/// A capped sum.\npub fn capped(xs: &[u32], cap: u32) -> u32 {\n    let mut total = 0u32;\n    let mut i = 0usize;\n    while i < xs.len() {\n        let x = xs[i];\n        if x < cap && total < cap - x {\n            total += x;\n        }\n        i += 1;\n    }\n    total\n}\n".to_string(),
+        ),
+    ] {
+        let path = ws.join(path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+        std::fs::write(path, body).expect("write");
+    }
+    assert!(Command::new("cargo")
+        .args(["generate-lockfile", "--offline", "-q"])
+        .current_dir(&ws)
+        .status()
+        .expect("cargo")
+        .success());
+    let dumped = uorust(&[
+        "mir",
+        &ws.to_string_lossy(),
+        "--out",
+        &tmp.join("mir").to_string_lossy(),
+    ]);
+    assert!(
+        dumped.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dumped.stderr)
+    );
+    // The stand-in reports one refusal at the opening line of a root
+    // obligation of `capped` while it is in the trial, and nothing it
+    // could decide by otherwise.
+    let answer = "line=$(grep -n '^  name: holds_betaCapped_0,$' src/Behavior.lex.tex | cut -d: -f1)\n\
+         if [ \"$1\" = check ] && [ -n \"$line\" ]; then\n\
+         printf '{\"success\": false, \"diagnostics\": [{\"code\": \"LLV7002\", \"message\": \"stand-in refusal\", \"primary\": {\"path\": \"src/Behavior.lex.tex\", \"line_start\": %s}}]}\\n' \"$line\"\n\
+         else echo 'no verifier'; exit 1; fi";
+    let run = prove_workspace_with_stand_in(&tmp, &ws.to_string_lossy(), "w", answer);
+    assert!(!run.status.success());
+    assert!(
+        tmp.join("trial/library/alpha/src/Behavior.lex.tex")
+            .is_file(),
+        "the projection holds no library Behavior module"
+    );
+    let log = std::fs::read_to_string(tmp.join("lexlean.log")).expect("invocations");
+    assert_eq!(
+        log.lines().count(),
+        2,
+        "the refusal was not attributed at once: {log}"
+    );
+    let register = uorust::mir::verdict::Verdicts::read(&tmp.join("verdicts.toml"))
+        .expect("the verdicts the campaign wrote");
+    let decided: Vec<(&str, &uorust::mir::verdict::Decision)> = register
+        .rows
+        .values()
+        .map(|v| (v.function.as_str(), &v.status))
+        .collect();
+    assert_eq!(
+        decided,
+        [(
+            "beta::capped",
+            &uorust::mir::verdict::Decision::Refused("LLV7002: stand-in refusal".to_string())
+        )]
     );
     let _ = std::fs::remove_dir_all(tmp);
 }

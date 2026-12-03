@@ -330,6 +330,12 @@ Feature: engine
     And unchanged proofs require zero verifier calls without claiming full-project SDK acceptance
     But a foreign projection directory is a typed refusal and its files are preserved
 
+  @SB-32 @build
+  Scenario: Feedback uses the exact root trial module
+    Given a root proof obligation and a lexicographically earlier library Behavior module in the trial
+    When the verifier points to the root obligation's opening line
+    Then UORust attributes the feedback to the root declaration and records its refusal at once
+
   @SB-37 @build
   Scenario: A blocked partial caller preserves its complete-context record
     Given decisions of a caller and its transitive callees

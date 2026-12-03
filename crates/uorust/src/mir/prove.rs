@@ -254,11 +254,12 @@ pub fn prove(
         files.remove(CANDIDATES);
         write_scratch(scratch, &files)?;
         summary.runs += 1;
+        // Locations are read against the root Behavior module the verifier
+        // was given, never a library's whose path sorts first (SB-32).
         let behavior = String::from_utf8_lossy(
             files
-                .iter()
-                .find(|(p, _)| p.ends_with("Behavior.lex.tex"))
-                .map_or(&[][..], |(_, b)| b.as_slice()),
+                .get("src/Behavior.lex.tex")
+                .map_or(&[][..], Vec::as_slice),
         )
         .into_owned();
         let Some(diagnostics) = verify(scratch)? else {
