@@ -11815,6 +11815,63 @@ pub fn fb(n: &Node) -> u8 {
         }
     }
 
+    /// A package that states no `package.repository` (and so no homepage
+    /// either) gets no library project but an `undefined-slot` row naming
+    /// each manifest field the SDK's native-library profile requires; a
+    /// description it states is not refused. Ported from PR #45 (its library
+    /// route lane, merged in 82210b6c; the test as at d0b3fca8).
+    #[test]
+    fn library_route_a_package_with_no_repository_is_refused_naming_the_field_ue_43() {
+        let dir =
+            std::env::temp_dir().join(format!("uorust-libroute-norepo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).expect("a workspace");
+        std::fs::create_dir_all(dir.join("tests")).expect("a workspace");
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"eta\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             rust-version = \"1.70\"\ndescription = \"The eta part.\"\n\n[workspace]\n",
+        )
+        .expect("a manifest");
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "//! Eta.\n\n/// Big.\npub fn big(n: u8) -> bool {\n    n > 3\n}\n",
+        )
+        .expect("a library");
+        std::fs::write(
+            dir.join("tests/claims.rs"),
+            "#[test]\nfn big_is_big() {\n    assert!(eta::big(5));\n}\n",
+        )
+        .expect("a test");
+        let options = super::Options {
+            name: "w".to_string(),
+            last_modified: "2026-11-11T00:00:00Z".to_string(),
+            advisories: None,
+            mir: None,
+            limits: None,
+            embedding: None,
+        };
+        let files = crate::project_workspace(&dir, &options).expect("a projection");
+        let _ = std::fs::remove_dir_all(&dir);
+        let frontier = library_route_text(&files, "frontier.toml");
+        assert!(
+            frontier.contains(
+                "its Cargo.toml states no `package.repository`; the SDK's native-library \
+                 profile requires cargoRepository"
+            ),
+            "{frontier}"
+        );
+        assert!(
+            frontier.contains("states no `package.homepage` or `package.repository`"),
+            "{frontier}"
+        );
+        assert!(
+            !frontier.contains("requires cargoDescription"),
+            "{frontier}"
+        );
+        assert!(!files.keys().any(|p| p.starts_with("library/")));
+    }
+
     /// A package whose repository is an `http` URL (Cargo takes it; the
     /// SDK's profile admits only `https`) gets no library project, which
     /// `prismpm check` would refuse, but a row naming the field; so does a
