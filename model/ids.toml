@@ -345,3 +345,9 @@ id = "UE-39"
 level = "build"
 suite = "engine"
 statement = "A vector extended from a slice appends it as `extend` does: `v.extend_from_slice(s)` of a `Vec<T>` rebinds `v` to the list followed by the elements of `s`, so a function that packs bytes by pushing a tag and extending by an integer's little-endian bytes lifts; the method on any other type stays residue"
+
+[[id]]
+id = "UE-40"
+level = "build"
+suite = "engine"
+statement = "A function that writes through its one `&mut` parameter threads it as a local: a function or method that returns nothing, takes no `&mut self` or `mut self` and has exactly one parameter of a `&mut T` type, bound to a plain name, whose `T` the lift reads (a slice, an array, a vector or a struct it names), lifts as the function to that parameter's new value, each write to one of its places rebinding it as UE-22's write of a local does; where the body uses the borrow other than by reading it, writing one of its places by fields, items and literal indexes or updating it whole by push, extend or extend_from_slice (moving it, passing it on, dereferencing it, reborrowing it mutably, capturing it in a closure, shadowing it, or naming it in a macro whose arguments are not expressions) the function is a residue row naming the borrow; a function that returns a value beside the write, or takes two `&mut` parameters, stays a residue row naming the type"

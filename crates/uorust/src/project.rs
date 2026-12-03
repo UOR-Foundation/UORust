@@ -4292,9 +4292,14 @@ fn behavior(
                     block,
                     // A type's own method threads its value; a trait's default
                     // method has none to thread.
-                    threads: method.is_some()
+                    threads: if method.is_some()
                         && f.receiver.as_deref() == Some("&mut self")
-                        && sig.output.is_none(),
+                        && sig.output.is_none()
+                    {
+                        Some("self".to_string())
+                    } else {
+                        lift::threaded_param(sig)
+                    },
                     imports: ctx.file(r).imports.clone(),
                     aliases: overlays[&(r.pkg, r.file)].clone(),
                     homonyms: call_reading(ctx, &homonyms, r),
@@ -4341,7 +4346,7 @@ fn behavior(
                     params: Vec::new(),
                     result,
                     block,
-                    threads: false,
+                    threads: None,
                     imports: file.imports.clone(),
                     aliases: overlays[&(pkg, fi)].clone(),
                     homonyms: homonym_reading(ctx, &homonyms, pkg, fi),
