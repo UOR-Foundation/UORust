@@ -263,6 +263,10 @@ mod tests {
                 UorustError::Disagree(rows(&["a: x, y", "b: x, z"])),
                 "the certified and the hand-written translator disagree: a: x, y; b: x, z",
             ),
+            (
+                UorustError::Figures(rows(&["a: 1, recorded 2", "b: missing"])),
+                "the figures do not hold:\n  a: 1, recorded 2\n  b: missing",
+            ),
         ];
         // An exhaustive match: a new variant does not compile until it has
         // a row.
@@ -279,9 +283,10 @@ mod tests {
             UorustError::Tool(_) => 9,
             UorustError::Grown(_) => 10,
             UorustError::Disagree(_) => 11,
+            UorustError::Figures(_) => 12,
         };
         let covered: Vec<usize> = table.iter().map(|(e, _)| variant(e)).collect();
-        assert_eq!(covered, (0..12).collect::<Vec<_>>(), "one row per variant");
+        assert_eq!(covered, (0..13).collect::<Vec<_>>(), "one row per variant");
         for (error, text) in table {
             assert_eq!(error.to_string(), text, "{error:?}");
         }
