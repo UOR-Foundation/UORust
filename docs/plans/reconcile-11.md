@@ -33,9 +33,9 @@ inventory and workstream record; it grants no admission, scope waiver or ratchet
 | --- | ---: |
 | admitted-equivalent | 0 |
 | staging-equivalent | 3 |
-| implemented in lane E11 | 0 |
+| implemented in lane E11 | 6 |
 | partial | 3 |
-| missing | 102 |
+| missing | 96 |
 | externally blocked | 6 |
 | superseded/conflicting | 1 |
 | total | 115 |
@@ -52,7 +52,11 @@ inline module path (crates/uorust/src/project.rs:10861
 `inline_a_call_reads_the_function_its_own_inline_module_declares`, :10904
 `inline_functions_of_one_name_in_nested_modules_are_three_items`, :10941, :10973, :11114) and
 the per-function construct law is staging UE-16 (`a_lifted_kappa_that_turns_unlifted_is_refused_ue_16`).
-Class: staging-equivalent in behaviour (tests not yet named for UE-16). Staging UE-16 and VR-01 wording is kept; the source's older aggregate wording
+Class: staging-equivalent in behaviour; reconciled in this lane (WS5): staging UE-16 now states
+the clause and `every_function_has_a_row_of_its_own_inline_module_path_ue_16` holds it. VR-01
+wording is kept. The orchestrator assigns the UE-16 statement and implementation to lane E45
+(e81a64e3); at integration E45's statement is kept with this lane's engine test. The source's
+older aggregate wording
 ("never a ceiling") is not imported over VR-01.
 
 ## Row inventory
@@ -60,17 +64,17 @@ Class: staging-equivalent in behaviour (tests not yet named for UE-16). Staging 
 | Source | Target | Statement (source, abridged) | Class | Evidence | Remaining work |
 | --- | --- | --- | --- | --- | --- |
 | UE-21 | SB-01 | Every numeric literal of a workspace gets a home by extraction and rewrite: `uorust figures extract` reads every file the compiler reads, with the ... | staging-equivalent | #11:  (src/figures.rs:4766; src/figures.rs:4824; src/figures.rs:4851; src/figures.rs:4894; src/figures.rs:5015; src/figures.rs:5133; src/figures.rs:5205; src/figures.rs:5784; src/figures.rs:5814; src/figures.rs:5843; src/figures.rs:5919; src/figures.rs:6070; src/figures.rs:6110; src/figures.rs:6208; src/figures.rs:6233; src/figures.rs:6245). Staging: staging UE-21 (model/ids.toml) is the stronger statement; all 17 source tests exist with identical names on staging in crates/uorust/src/figures.rs (e.g. figures_every_numeric_literal_is_a_site_at_its_place_ue_21 at :5611) | none; SB-01 stays reserved pending owner equivalence sign-off (Q18) |
-| UE-22 | SB-02 | Unconditional exported numeric parameter macros of workspace libraries preserve the surface lift: an absolute invocation through a declared Cargo ... | missing | #11: 213ee3d5 (tests/numeric_macros.rs:6). Staging: staging has no literal_macros module; ingest (crates/uorust/src/ingest.rs:420) expands no parameter macro; probe of the source test on staging: fails (calc::direct is residue `expression form outside the lift: expr::macro`) | port 213ee3d5 |
-| UE-23 | SB-03 | A library embedding resolves crate-relative MIR implementation spans against that crate's mounted sources and explicitly library-qualified spans ... | missing | #11: 10c8ef5d (src/mir/link.rs:1492). Staging: staging crates/uorust/src/mir/mod.rs:476 resolve_impls(root, path) reads every impl span against one root; library embeddings cannot prefer the crate's mounted sources | port 10c8ef5d (mir part) |
-| UE-24 | SB-04 | The surface lifter refuses a recursive-descent parameter outside the caller's formal parameters with typed form residue, and preserves valid ... | missing | #11: 10c8ef5d (src/lift.rs:14925). Staging: staging crates/uorust/src/lift.rs:4509 counts `tails.get(v) == params.get(i)` as descent when both are None, and lift.rs:11613 indexes names[i] (panics outside the parameters) | port 10c8ef5d (lift part) |
-| UE-25 | SB-05 | Surface declarations are emitted after the declarations their expression calls name across source files, preserving mutually recursive groups and ... | missing | #11: 10c8ef5d (src/project.rs:9491). Staging: staging crates/uorust/src/project.rs:4830 emits surface definitions per file order (`decls.extend(lifted)`), no cross-file dependency order | port 10c8ef5d (project part) |
+| UE-22 | SB-02 | Unconditional exported numeric parameter macros of workspace libraries preserve the surface lift: an absolute invocation through a declared Cargo ... | implemented in lane E11 | #11: 213ee3d5 (tests/numeric_macros.rs:6). Staging: staging has no literal_macros module; ingest (crates/uorust/src/ingest.rs:420) expands no parameter macro; probe of the source test on staging: fails (calc::direct is residue `expression form outside the lift: expr::macro`); built here: 76439c4c | none in this lane (generated outputs owed below) |
+| UE-23 | SB-03 | A library embedding resolves crate-relative MIR implementation spans against that crate's mounted sources and explicitly library-qualified spans ... | implemented in lane E11 | #11: 10c8ef5d (src/mir/link.rs:1492). Staging: staging crates/uorust/src/mir/mod.rs:476 resolve_impls(root, path) reads every impl span against one root; library embeddings cannot prefer the crate's mounted sources; built here: 1c44cf04 | none in this lane (generated outputs owed below) |
+| UE-24 | SB-04 | The surface lifter refuses a recursive-descent parameter outside the caller's formal parameters with typed form residue, and preserves valid ... | implemented in lane E11 | #11: 10c8ef5d (src/lift.rs:14925). Staging: staging crates/uorust/src/lift.rs:4509 counts `tails.get(v) == params.get(i)` as descent when both are None, and lift.rs:11613 indexes names[i] (panics outside the parameters); built here: 1c44cf04 | none in this lane (generated outputs owed below) |
+| UE-25 | SB-05 | Surface declarations are emitted after the declarations their expression calls name across source files, preserving mutually recursive groups and ... | implemented in lane E11 | #11: 10c8ef5d (src/project.rs:9491). Staging: staging crates/uorust/src/project.rs:4830 emits surface definitions per file order (`decls.extend(lifted)`), no cross-file dependency order; built here: 1c44cf04 | none in this lane (generated outputs owed below) |
 | UE-26 | SB-06 | A dependency resource containing only one string literal cannot define a caller-location reader and does not taint unrelated figure rewrites; ... | staging-equivalent | #11: 3dde9dd1 (src/figures.rs:5956). Staging: staging UE-44; test body identical to source figures.rs:5956 at crates/uorust/src/figures.rs:7982 figures_dependency_string_resource_does_not_taint_calls_ue_44 (inert literal resource, malformed `probe(` stays unknown, tracked reader detected) | none; SB-06 stays reserved (Q18) |
 | UE-27 | SB-07 | A closed assertion calling an explicitly qualified associated function uses that function's lifted signature, preserving its owner and refusing a ... | staging-equivalent | #11: 3dde9dd1 (src/lift.rs:14884). Staging: staging UE-45; crates/uorust/src/project.rs:11615 qualified_acceptance_retains_its_owner_ue_45 asserts the source cases plus unqualified refusal (stronger) | none; SB-07 stays reserved (Q18) |
-| UE-28 | SB-08 | MIR translations of methods with the same owner and short name receive stable source-qualified names, independent of which compiler bodies are ... | missing | #11: 65bbc3bb (tests/engine.rs:2168). Staging: staging project.rs mir_lift names a colliding MIR translation by package prefix only, dependent on the selected dumps; no source-reserved homonym names | port 65bbc3bb (naming part); changes trial names (generated outputs) |
-| UE-29 | SB-09 | MIR proof trials are partitioned by their dependency graph into bounded batches that keep recursive components together, reject zero budgets, ... | missing | #11: 65bbc3bb (tests/engine.rs:2241). Staging: extends `uorust prove` campaign/verdict reuse; staging `crates/uorust/src/mir/prove.rs` (374 lines) has no batch planner, catalogue, rooted bindings or policy-hint reuse; no proof_batches/prove_bounded | port 65bbc3bb (batch part); adds translator functions (UE-18) |
+| UE-28 | SB-08 | MIR translations of methods with the same owner and short name receive stable source-qualified names, independent of which compiler bodies are ... | missing | #11: 65bbc3bb (tests/engine.rs:2168). Staging: staging project.rs mir_lift names a colliding MIR translation by package prefix only, dependent on the selected dumps; no source-reserved homonym names | stopped (owner decision + SDK): renaming colliding MIR translations by kappa changes translation text, so the digests of SDK-proved verdicts in lift-verdicts.toml that use the package-prefix fallback go stale; a lifted function could stop lifting until an SDK re-prove (UE-16/VR-01 risk); staging mir_lift (project.rs:5160-5175) is also restructured (reached/keyed passes) |
+| UE-29 | SB-09 | MIR proof trials are partitioned by their dependency graph into bounded batches that keep recursive components together, reject zero budgets, ... | missing | #11: 65bbc3bb (tests/engine.rs:2241). Staging: extends `uorust prove` campaign/verdict reuse; staging `crates/uorust/src/mir/prove.rs` (374 lines) has no batch planner, catalogue, rooted bindings or policy-hint reuse; no proof_batches/prove_bounded | stopped (owner decision + SDK): 65bbc3bb also changes `uorust prove` semantics (drops non-live verdicts, refuses a whole recursive component on an unattributed failure; later reversed in part by UE-46/UE-59) and adds uorust::mir::prove functions that count under UE-18 until certified; validation needs the SDK verifier |
 | UE-30 | SB-78 | A locked registered number alias retains its admitted type reading before generic registry alias expansion, while an incorrect archive checksum ... | missing | #11: 5522629b (tests/engine.rs:2308). Staging: needs the registry carrier register `crates/uorust/src/registered.rs` and its lift/names readings (source 5522629b, +395/+1260/+1077 lines); staging has no registered.rs, no BigInt/BitVec/JSON carrier in `assets/project/src/Prelude.lex.tex` | REG workstream first; then native carriers |
-| UE-31 | SB-79 | Qualified type paths in fields and signatures are resolved in their declaring module before localization, distinguishing homonymous declarations ... | missing | #11: 58f8f08f (src/project.rs:10538). Staging: probe of the source test on staging: fails (pathed::inner::number is residue `one of several types of this name in its crate, which the file does not tell apart`: sound refusal, no scoped resolution) | port 58f8f08f (ast/project part) |
-| UE-32 | SB-10 | Dumped workspace targets encode every body into metadata without emitting native target objects, retaining the exact pre-LLVM body inventory and ... | missing | #11: 58f8f08f (src/mir/mod.rs:823). Staging: staging crates/uorust/src/mir/mod.rs:100 FLAGS lack `--emit=metadata` and `-Zalways-encode-mir`; dumps still emit target objects | port 58f8f08f (FLAGS part) |
+| UE-31 | SB-79 | Qualified type paths in fields and signatures are resolved in their declaring module before localization, distinguishing homonymous declarations ... | missing | #11: 58f8f08f (src/project.rs:10538). Staging: probe of the source test on staging: fails (pathed::inner::number is residue `one of several types of this name in its crate, which the file does not tell apart`: sound refusal, no scoped resolution) | stopped (owner decision): the port rewrites existing staging expectations (project.rs construct-site test `at("a::Node")` and the `paths::theirs` qualified-path test that asserts non-lifting), i.e. a semantic change to the UE-16 construct-site and name-resolution contract |
+| UE-32 | SB-10 | Dumped workspace targets encode every body into metadata without emitting native target objects, retaining the exact pre-LLVM body inventory and ... | implemented in lane E11 | #11: 58f8f08f (src/mir/mod.rs:823). Staging: staging crates/uorust/src/mir/mod.rs:100 FLAGS lack `--emit=metadata` and `-Zalways-encode-mir`; dumps still emit target objects; built here: c5d8c198 (narrower statement, see below) | none in this lane (generated outputs owed below) |
 | UE-33 | SB-11 | Locked serde_json values and numbers have explicit recursive carrier models for passive transport, preserving numeric storage variants and object ... | missing | #11: 3970cdc3 (src/project/library.rs:1219; tests/engine.rs:2353). Staging: needs the registry carrier register `crates/uorust/src/registered.rs` and its lift/names readings (source 5522629b, +395/+1260/+1077 lines); staging has no registered.rs, no BigInt/BitVec/JSON carrier in `assets/project/src/Prelude.lex.tex` | REG workstream first; then native carriers |
 | UE-34 | SB-12 | Passive Rc and Arc ownership of RefCell and Cell retains allocation identity in explicit reference carriers rather than snapshotting mutable ... | missing | #11: adc11652 (src/project/library.rs:1235; tests/engine.rs:2429). Staging: needs the registry carrier register `crates/uorust/src/registered.rs` and its lift/names readings (source 5522629b, +395/+1260/+1077 lines); staging has no registered.rs, no BigInt/BitVec/JSON carrier in `assets/project/src/Prelude.lex.tex` | REG workstream first; then native carriers |
 | UE-35 | SB-13 | Generated structure fields and recursive size-proof records retain the pinned LexLean canonical layout when qualified and nested type names exceed ... | missing | #11: adc11652 (tests/engine.rs:2474). Staging: staging crates/uorust/src/lex.rs render_decl breaks structure fields only as whole items; no per-field or linear_arithmetic proof wrap; acceptance test runs the pinned SDK (`lexlean verify`/`fmt`), unavailable locally | port adc11652 (lex part); translator scope; owner of SDK formatter run |
@@ -78,7 +82,7 @@ Class: staging-equivalent in behaviour (tests not yet named for UE-16). Staging 
 | UE-37 | SB-15 | The locked default bitvec 1.0.1 BitVec model retains its logical Boolean sequence for transport and logical length; raw backing storage, ... | missing | #11: f6dd5c58 (tests/engine.rs:2543). Staging: needs the registry carrier register `crates/uorust/src/registered.rs` and its lift/names readings (source 5522629b, +395/+1260/+1077 lines); staging has no registered.rs, no BigInt/BitVec/JSON carrier in `assets/project/src/Prelude.lex.tex` | REG workstream first; then native carriers |
 | UE-38 | SB-16 | A changed native translation may reuse prior SDK-observed axiom policies as trial hints, but its new digest always requires actual SDK ... | missing | #11: f6dd5c58 (tests/engine.rs:2610). Staging: extends `uorust prove` campaign/verdict reuse; staging `crates/uorust/src/mir/prove.rs` (374 lines) has no batch planner, catalogue, rooted bindings or policy-hint reuse | PROVE workstream (translator scope; SDK-decided acceptance) |
 | UE-39 | SB-17 | Workspace type aliases retain the scope of their defining module when expanded inside fields and signatures, including nested tuple arguments, ... | partial | #11: f6dd5c58 (tests/engine.rs:2660). Staging: probe of the source test (projection part) on staging: passes on staging (left::keep, holder::keep, holder::retained lift; holder::unread does not; Behavior names LeftNode/RightNode and `List ScopedAliasesRightNode`); acceptance test runs the pinned SDK (`lexlean verify`/`fmt`), unavailable locally | projection behaviour present on staging; only the SDK-verified Behavior and `cargo check` evidence of the source test are not established locally; register SB-17 only with that evidence |
-| UE-40 | SB-18 | Renamed imports of unique workspace types retain their declared type in fields and signatures without rebinding a function's own generic type ... | missing | #11: 3a18116f (tests/engine.rs:5737). Staging: probe of the source test (projection part) on staging: fails (renamed_types::holder::keep does not lift); acceptance test runs the pinned SDK (`lexlean verify`/`fmt`), unavailable locally | port 3a18116f (renamed import part) |
+| UE-40 | SB-18 | Renamed imports of unique workspace types retain their declared type in fields and signatures without rebinding a function's own generic type ... | missing | #11: 3a18116f (tests/engine.rs:5737). Staging: probe of the source test (projection part) on staging: fails (renamed_types::holder::keep does not lift); acceptance test runs the pinned SDK (`lexlean verify`/`fmt`), unavailable locally | stopped (owner decision): the port changes an existing staging construct-site expectation (`at("Alias")`) and couples to the SB-79 scoped-path change |
 | UE-41 | SB-19 | Native field reads and aggregate construction check each operand against its destination field representation before emitting a tuple, array, ... | missing | #11: 3a18116f (tests/engine.rs:5665). Staging: extends native MIR lowering kernels (`mir/lower.rs`, `mir/int.rs`, and new `mir/codec.rs`, `mir/flow.rs`, `mir/views.rs`, all absent on staging) | LOWER workstream (translator scope) |
 | UE-42 | SB-20 | Native type lowering reuses lock-admitted registry carrier readings for passive values, including BigInt, BigRational, JSON and default BitVec; ... | missing | #11: 3a18116f (tests/engine.rs:5587). Staging: needs the registry carrier register `crates/uorust/src/registered.rs` and its lift/names readings (source 5522629b, +395/+1260/+1077 lines); staging has no registered.rs, no BigInt/BitVec/JSON carrier in `assets/project/src/Prelude.lex.tex` | REG workstream first; then native carriers |
 | UE-43 | SB-21 | Native proof trials verify Behavior and its actual dependency closure through the pinned SDK, persist the SDK's structured result for machine ... | missing | #11: 3a18116f (tests/engine.rs:5534). Staging: extends `uorust prove` campaign/verdict reuse; staging `crates/uorust/src/mir/prove.rs` (374 lines) has no batch planner, catalogue, rooted bindings or policy-hint reuse | PROVE workstream (translator scope; SDK-decided acceptance) |
@@ -86,7 +90,7 @@ Class: staging-equivalent in behaviour (tests not yet named for UE-16). Staging 
 | UE-45 | SB-23 | Native standard HashMap and HashSet transport reuses the source lift's unordered collection carriers without requiring a value model for the ... | missing | #11: fb742484 (tests/engine.rs:5441). Staging: needs the registry carrier register `crates/uorust/src/registered.rs` and its lift/names readings (source 5522629b, +395/+1260/+1077 lines); staging has no registered.rs, no BigInt/BitVec/JSON carrier in `assets/project/src/Prelude.lex.tex`; native HashMap/HashSet transport also needs extends native MIR lowering kernels (`mir/lower.rs`, `mir/int.rs`, and new `mir/codec.rs`, `mir/flow.rs`, `mir/views.rs`, all absent on staging) | REG + LOWER |
 | UE-46 | SB-24 | Selecting a subset of compiler bodies preserves historical proved and refused verdicts for other selections, so returning to the full selection ... | missing | #11: fb742484 (tests/engine.rs:5382). Staging: extends `uorust prove` campaign/verdict reuse; staging `crates/uorust/src/mir/prove.rs` (374 lines) has no batch planner, catalogue, rooted bindings or policy-hint reuse | PROVE workstream (translator scope; SDK-decided acceptance) |
 | UE-47 | SB-25 | Ordinary workspace MIR scopes share the source lift's primitive f32 and f64 readings from pinned core constants for transport, literals, bit ... | missing | #11: 9cd04da5 (tests/engine.rs:3948; tests/engine.rs:3993). Staging: extends native MIR lowering kernels (`mir/lower.rs`, `mir/int.rs`, and new `mir/codec.rs`, `mir/flow.rs`, `mir/views.rs`, all absent on staging) | LOWER workstream (translator scope) |
-| UE-48 | SB-26 | Source Result and Option propagation returns the current values of all threaded mutable parameters on early failure as well as success, including ... | missing | #11: d2d1c632 (tests/engine.rs:3801). Staging: probe of the source test (projection part) on staging: fails (propagate::option does not lift); acceptance test runs the pinned SDK (`lexlean verify`/`fmt`), unavailable locally | port d2d1c632 |
+| UE-48 | SB-26 | Source Result and Option propagation returns the current values of all threaded mutable parameters on early failure as well as success, including ... | missing | #11: d2d1c632 (tests/engine.rs:3801). Staging: probe of the source test (projection part) on staging: fails (propagate::option does not lift); acceptance test runs the pinned SDK (`lexlean verify`/`fmt`), unavailable locally | not attempted: d2d1c632 changes the lift of the thermostat fixture (Behavior.lex.tex, uorust.manifest), a generated projection that the SDK must re-accept (lexlean fmt/lock), and its acceptance test runs `lexlean verify` |
 | UE-49 | SB-27 | Native BigInt and BigRational unary observations and identities use their checksum-admitted stored-value readings, including noncanonical raw ... | missing | #11: 5a1ec8f8 (tests/engine.rs:3620). Staging: needs the registry carrier register `crates/uorust/src/registered.rs` and its lift/names readings (source 5522629b, +395/+1260/+1077 lines); staging has no registered.rs, no BigInt/BitVec/JSON carrier in `assets/project/src/Prelude.lex.tex` | REG workstream first; then native carriers |
 | UE-50 | SB-28 | A requested machine report from prove writes the final verdict-backed projection and derives its census, remaining work and ranked blockers from ... | missing | #11: 5a1ec8f8 (tests/cli.rs:374). Staging: extends `uorust prove` campaign/verdict reuse; staging `crates/uorust/src/mir/prove.rs` (374 lines) has no batch planner, catalogue, rooted bindings or policy-hint reuse | PROVE workstream (translator scope; SDK-decided acceptance) |
 | UE-51 | SB-29 | Locked BigInt constructors convert unsigned source values and compiler-derived signed or unsigned words through one width-driven binary integer ... | missing | #11: aa7f6597 (tests/engine.rs:3457). Staging: needs the registry carrier register `crates/uorust/src/registered.rs` and its lift/names readings (source 5522629b, +395/+1260/+1077 lines); staging has no registered.rs, no BigInt/BitVec/JSON carrier in `assets/project/src/Prelude.lex.tex` | REG workstream first; then native carriers |
@@ -171,7 +175,113 @@ Class: staging-equivalent in behaviour (tests not yet named for UE-16). Staging 
 | UE-130 | SC-11 | A caller may recover a locally refused compiler-generated dependency from its catalogue-bound paired implementation in the dependency's own target ... | missing | #11: 2cc50b5e (tests/engine.rs:12984). Staging: residual recovery through `crates/uorust/src/mir/residual.rs` (absent on staging) on top of UE-104/115 compiler pairs | RESID workstream after LINK |
 | UE-131 | SC-12 | Qualified standard-library calls may draw on the retained std compiler capture at its exact source and target binding, preserving prior providers ... | externally blocked | #11: 592636d8 (src/mir/link.rs:2226). Staging: extends the compiler-library graph and identity catalogue (`mir/link.rs`, `mir/core.rs`, new `mir/definitions.rs`, `mir/identity.rs`, absent on staging); consumes Factory-retained compiler captures (alloc/core/std, 17,162 core MIR files) bound to the SDK Factory output digest | needs the Factory-retained capture artifacts from the pinned SDK |
 | UE-132 | SC-13 | A source refusal naming a registry dependency can enter native projection under the same compiler identity, field-view and SDK verdict rules as ... | missing | #11: cd3a02d8 (tests/engine.rs:13056). Staging: residual recovery through `crates/uorust/src/mir/residual.rs` (absent on staging) on top of UE-104/115 compiler pairs | RESID workstream after LINK |
-| UE-133 | SC-14 | The MIR reader preserves qualified nullary constructors whose compiler-written type arguments contain compound Rust types and sends them through ... | missing | #11: 366ac5c5 (src/mir/parse.rs:1221). Staging: staging crates/uorust/src/mir/parse.rs rvalue admits only `[A-Za-z0-9_:<>, &']` owners and split_path closes `<` on `->` | port 366ac5c5 |
+| UE-133 | SC-14 | The MIR reader preserves qualified nullary constructors whose compiler-written type arguments contain compound Rust types and sends them through ... | implemented in lane E11 | #11: 366ac5c5 (src/mir/parse.rs:1221). Staging: staging crates/uorust/src/mir/parse.rs rvalue admits only `[A-Za-z0-9_:<>, &']` owners and split_path closes `<` on `->`; built here: 02744a47 | none in this lane (generated outputs owed below) |
 | UE-134 | SC-15 | The finite native-provider domain retains its greatest dependency-closed set, preferring the earliest viable body. Invalidation visits each ... | missing | #11: 3a47d42d (src/mir/residual.rs:219; src/mir/residual.rs:280). Staging: residual recovery through `crates/uorust/src/mir/residual.rs` (absent on staging) on top of UE-104/115 compiler pairs | RESID workstream after LINK |
 | UE-135 | SC-16 | Native dependencies from literal path modules can carry their source-bound fieldless enums across the compiler ABI. Qualified module identity and ... | missing | #11: e7d21759 (tests/engine.rs:13112). Staging: residual recovery through `crates/uorust/src/mir/residual.rs` (absent on staging) on top of UE-104/115 compiler pairs | RESID workstream after LINK |
+
+## Workstreams implemented in lane E11 (branch lane/e11)
+
+Each port re-implements the source commit on the staging code (the source history is
+separate, so `git cherry-pick -x` does not apply); every commit carries `Ported-from:` and
+credits Alexander Flom. Tests are renamed to the target IDs (CM-02); each new test failed on
+the staging base before the change, except SB-03, whose API change makes the old code fail
+to compile rather than fail the test.
+
+| Workstream | Targets (source) | Commit | Tests |
+| --- | --- | --- | --- |
+| Surface recursion, cross-file order, crate-relative spans | SB-03 (UE-23), SB-04 (UE-24), SB-05 (UE-25) | 1c44cf04 | `crate_relative_impl_spans_use_only_the_defining_crate_sb_03` (mir/link.rs), `recursive_descent_must_name_a_callers_parameter_sb_04` (lift.rs), `surface_dependencies_cross_files_without_splitting_mutual_groups_sb_05` (project.rs) |
+| Exported numeric parameter macros | SB-02 (UE-22) | 76439c4c | `numeric_parameter_macros_lift_without_rewriting_the_sources_sb_02` (tests/numeric_macros.rs) |
+| MIR reader: compound nullary constructor owners | SC-14 (UE-133) | 02744a47 | `qualified_nullary_constructors_keep_compound_types_sc_14` (mir/parse.rs) |
+| MIR dump flags encode every body | SB-10 (UE-32) | c5d8c198 | `metadata_collection_preserves_pre_llvm_bodies_sb_10` (mir/mod.rs) |
+| UE-16 own-path clause | UE-16 (statement + test) | ec46b152 | `every_function_has_a_row_of_its_own_inline_module_path_ue_16` (tests/engine.rs) |
+
+SB-10's registered statement is narrower than source UE-32: under `cargo rustc` rustc merges
+`--emit=metadata` with cargo's own `--emit=...,link`, so dumps still link; only a compile with
+the dump flags alone emits no native archive. The statement says exactly that.
+
+## Host register measurement
+
+Built binary, `uorust mir .`, then `uorust project . --mir --verdicts lift-verdicts.toml`
+(stamp 2026-11-11T00:00:00Z). With `--register frontier.toml` the base itself is refused:
+`uorust::lift::refused` was lifted and is now residue (`mir::Verdict: a translation the
+verifier has not decided yet`), the known SDK re-proof debt, so the counts are taken without
+admission and the lifted-kappa law is checked by comparing the two frontiers directly.
+
+| Measure | Base 29401555 | Lane head | Delta |
+| --- | ---: | ---: | ---: |
+| functions | 1878 | 1884 | +6 |
+| lifted | 465 | 465 | 0 |
+| residue | 947 | 949 | +2 |
+| foreign | 217 | 220 | +3 |
+| effect | 249 | 250 | +1 |
+| translator rows (mir/lift/lex) | 674 | 674 | 0 |
+| translator uncertified (UE-18) | 500 | 500 | 0 |
+
+No lifted kappa of the base is unlifted at the lane head; no translator function was added,
+so the UE-18 delta of every workstream is 0 (modified translator functions were neither
+lifted nor kappa-listed). The six new rows are all outside translator scope:
+`project::expression_calls` and `project::surface_dependency_order` (WS1) are residue
+(`mir::TerminatorKind::Goto: a loop nested in a loop`); `literal_macros::{numeric,
+exported_literals, Expand::visit_expr_mut}` (WS2) are foreign (syn) and
+`literal_macros::expand` is an Fs effect. Per workstream: WS1 +2 residue; WS2 +3 foreign, +1
+effect; WS3, WS4, WS5 0. VR-01's pull-request ratchet refuses more residue or more unlifted
+functions than the base, so WS1 and WS2 as committed would be refused by VR-01 unless an
+owner admits the increase or the helpers are rewritten to lift (WS1's two helpers are the
+candidates; WS2's syn-typed functions cannot lift without a syn model).
+
+## Owner decisions needed
+
+1. VR-01: admit +2 residue/+4 foreign-or-effect from WS1/WS2, or require WS1's helpers to be
+   rewritten to lift before integration (WS2 cannot lift its syn-typed functions).
+2. SB-79 (UE-31) and SB-18 (UE-40): both rewrite existing staging expectations for type
+   construct sites and qualified paths (UE-16 construct-site contract).
+3. SB-08 (UE-28) and SB-09 (UE-29): renaming colliding MIR translations and the bounded
+   prove loop change SDK verdict digests and `uorust prove` refusal semantics.
+4. SB-40 (UE-62): a second delivery-policy authority (model/delivery-policy.json) beside
+   CI-06/CI-08 and GOVERNANCE.md.
+5. SB-01/SB-06/SB-07: confirm equivalence to staging UE-21/UE-44/UE-45 so the reservations
+   can be released or retired (Q18 keeps them reserved).
+
+## External blockers
+
+- Pinned PrismPM/LexLean SDK (`lexlean verify`/`fmt`/`lock`, docker): needed by most native
+  rows' acceptance tests and by any change to generated projections; not available here.
+- Factory/SDK compiler captures: UE-103/104/105 (pinned Rust source archive and compiler body
+  graph) and UE-115/121/131 (Factory-retained alloc/core/std captures).
+- Offline crates.io packages used by UE-113 (serde 1.0.229) and UE-120 (rustc-hash 1.1.0).
+
+## Remaining workstreams (dependency order)
+
+1. REG: registry carrier register (5522629b `registered.rs` plus lift/names readings) for
+   UE-30/33/34/36/37/42/49/51/57/60, then UE-113/UE-120 alias identity. Mostly `lift`/`names`
+   (translator scope for lift).
+2. LOWER: native MIR lowering kernels (codec/flow/views/int) for the 21 LOWER rows. Translator
+   scope: every new `uorust::mir::` function counts under UE-18 until lifted and certified.
+3. SOURCE: `mir/source.rs` semantic import (22 rows), after LOWER and REG.
+4. LINK: compiler-library graph, identity catalogue, definitions (10 rows, plus the 6
+   externally blocked rows).
+5. RESID: residual recovery (9 rows), after LINK.
+6. PROVE: campaign/verdict reuse (14 rows, plus SB-09), SDK-validated.
+7. Surface rows awaiting decisions: SB-08, SB-09, SB-13 (UE-35, SDK formatter), SB-17
+   (UE-39, SDK evidence only), SB-18, SB-26 (UE-48, fixture regeneration), SB-79.
+
+Unregistered reservations stay reserved: every SB/SC target in the table above that is not
+listed as implemented (SB-01, SB-06..SB-09, SB-11..SB-99 except SB-10, SC-01..SC-16 except
+SC-14).
+
+## Generated outputs owed to the final SDK generate
+
+- `frontier.toml` (this workspace's lift register): six new product functions and changed
+  kappas of the modified functions (lift::fn_call, lift::lift_all, mir::resolve_impls,
+  mir::link::CoreLink::new, mir::core::{census, shard}, mir::parse::{rvalue, split_path},
+  embed::{sample, embed_linked}, ingest::{workspace, source}, project::behavior).
+- `lift-verdicts.toml`: re-prove of any MIR translation whose digest moved (not established
+  without the SDK).
+- crates/certified/** and the self projection (`crates/uorust/spec/*.rs`, app self-model):
+  unchanged by hand; regenerate in the SDK generate.
+- The thermostat fixture projection is byte-identical between base and lane binaries in this
+  environment (both differ from the committed golden by the same library-root refusals, an
+  environment effect), so no fixture regeneration is owed by this lane.
+
+No workflow change is needed for these workstreams.
 
