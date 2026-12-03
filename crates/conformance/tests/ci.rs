@@ -194,9 +194,14 @@ impl Kind {
 /// its own `complete_result`, which PG-01 runs, as `test_obligation_plan.py`
 /// does under CI-02, `test_admit_crates.py` and `test_regeneration_shadow.py`
 /// do under CI-03 and CI-05, `test-push.sh` and `test-land-register.sh`
-/// under CI-06, and `test_pr_ratchet.py` under CI-07.
-const ELSEWHERE: [(&str, &str); 9] = [
+/// under CI-06 together with `test_census_delivery.py`, and
+/// `test_pr_ratchet.py` under CI-07.
+const ELSEWHERE: [(&str, &str); 10] = [
     ("scripts/ci/test-push.sh", "run by CI-06 (ci_ci_06)"),
+    (
+        "scripts/ci/test_census_delivery.py",
+        "run by CI-06 (ci_ci_06), with all eight controls required",
+    ),
     (
         "scripts/ci/test-land-register.sh",
         "run by CI-06 (ci_ci_06)",
@@ -527,6 +532,20 @@ fn ci_ci_06() {
         if let Err(why) = verdict(Kind::Shell, output.status.success(), &out, &err) {
             panic!("{suite}: {why}\nstdout:\n{out}\nstderr:\n{err}");
         }
+    }
+    let suite = "scripts/ci/test_census_delivery.py";
+    let output = Command::new("python3")
+        .args(["-I", suite])
+        .current_dir(root())
+        .output()
+        .expect("CI-06 joint census suite is executable");
+    let (out, err) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    match verdict(Kind::Python, output.status.success(), &out, &err) {
+        Ok(8) => (),
+        other => panic!("{suite}: expected eight complete controls, got {other:?}\n{out}\n{err}"),
     }
     let register = std::fs::read_to_string(root().join("model/ci-delivery-outcomes.toml"))
         .expect("CI-06 outcome register is readable");
