@@ -437,6 +437,12 @@ suite = "engine"
 statement = "Locked serde_json values and numbers have explicit recursive carrier models for passive transport, preserving numeric storage variants and object iteration order across feature representations; unmodeled comparisons, representation-dependent operations and wrong-checksum readings stay refused"
 
 [[id]]
+id = "SB-14"
+level = "build"
+suite = "engine"
+statement = "Owned Box, Rc and Arc slice pointers retain their ordered element sequences for transport, reads and cloning, while pointer counts and mutable cell elements without a heap model remain refused"
+
+[[id]]
 id = "SB-78"
 level = "build"
 suite = "engine"

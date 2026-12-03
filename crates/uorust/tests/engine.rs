@@ -3356,3 +3356,39 @@ fn locked_json_carriers_preserve_data_and_refuse_unmodeled_equality_sb_11() {
     );
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// SB-14: an immutable slice owner retains the whole ordered sequence.
+/// Ported-from: f6dd5c58
+/// (`owned_slices_retain_sequences_without_snapshotting_cells_ue_36`); the
+/// source's `lexlean verify` of the projection needs the pinned SDK and is
+/// not run here.
+#[test]
+fn owned_slices_retain_sequences_without_snapshotting_cells_sb_14() {
+    let dir = scratch("owned-slices", &[
+        ("Cargo.toml", "[package]\nname = \"owned_slices\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        ("src/lib.rs", "use std::{cell::Cell, rc::Rc, sync::Arc};\npub struct Held { pub order: Rc<[u8]> }\npub fn keep(x: Box<[u8]>) -> Box<[u8]> { x }\npub fn arc_keep(x: Arc<[u8]>) -> Arc<[u8]> { x }\npub fn len(x: &Held) -> usize { x.order.len() }\npub fn cloned(x: &Held) -> Rc<[u8]> { x.order.clone() }\npub fn counts(x: &Held) -> usize { Rc::strong_count(&x.order) }\npub fn cells(x: Rc<[Cell<u8>]>) -> Rc<[Cell<u8>]> { x }\n"),
+    ]);
+    let files = project(&dir, "owned_slices");
+    let lifted: Vec<String> = frontier_rows(&files, "lifted")
+        .iter()
+        .filter_map(|r| r["function"].as_str().map(str::to_string))
+        .collect();
+    for name in ["keep", "arc_keep", "len", "cloned"] {
+        assert!(
+            lifted.contains(&format!("owned_slices::{name}")),
+            "owned slice did not lift: {name}: {lifted:?}"
+        );
+    }
+    for name in ["counts", "cells"] {
+        assert!(
+            !lifted.contains(&format!("owned_slices::{name}")),
+            "unmodeled owner operation lifted: {name}"
+        );
+    }
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    assert!(
+        behavior.contains("parameters: [x : (List Nat)], result: (List Nat)"),
+        "{behavior}"
+    );
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}

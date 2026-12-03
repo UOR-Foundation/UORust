@@ -301,6 +301,12 @@ Feature: engine
     And recursive JSON native exports are refused individually under the pinned library profile
     And replacing the archive checksum refuses the carrier reading
 
+  @SB-14 @build
+  Scenario: An owned slice pointer keeps its ordered elements
+    Given functions over Box, Rc and Arc slices, an Rc slice field, its owner count and an Rc slice of cells
+    When the suite exercises SB-14
+    Then transport, length and cloning lift over the ordered element list, while the owner count and the cell elements remain refused
+
   @SB-78 @build
   Scenario: A locked registered number alias keeps its admitted type reading
     Given num-bigint 0.4.8 and num-rational 0.4.2 locked to their registered archive checksums
