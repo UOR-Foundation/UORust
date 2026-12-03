@@ -297,45 +297,6 @@ fn named_in(types: &BTreeSet<Ty>) -> BTreeSet<String> {
 #[path = "../spec/place_write.rs"]
 mod place_write_model;
 
-/// The value `whole` with the place `steps` (each a record type, its fields
-/// in declaration order and the one written) and, last, the literal `index`
-/// written to `value`: `Threading::placeWrite` of the model, its list
-/// binders named from `binder`.
-fn place_write(
-    steps: &[(String, Vec<String>, String)],
-    whole: &str,
-    binder: &str,
-    index: Option<u64>,
-    value: &str,
-) -> Lift<String> {
-    use place_write_model::{run, Adt0, List, Str};
-    let list = |items: &[String]| {
-        items
-            .iter()
-            .rev()
-            .fold(List::nil(), |tail, s| List::cons(Str::lit(s), tail))
-    };
-    let path = steps
-        .iter()
-        .rev()
-        .fold(List::nil(), |tail, (ty, fields, field)| {
-            List::cons(Adt0::C0(Str::lit(ty), list(fields), Str::lit(field)), tail)
-        });
-    let outside = || Residue::Form("a write to a place outside the lift".to_string());
-    let written = run(
-        path,
-        Str::lit(whole),
-        Str::lit(binder),
-        index.unwrap_or(0),
-        index.is_some(),
-        Str::lit(value),
-    )
-    .map_err(|_| outside())?;
-    Some(written.text().to_string())
-        .filter(|w| !w.is_empty())
-        .ok_or_else(outside)
-}
-
 /// A struct value from its fields in declaration order: a record, or the
 /// constructor `mk` of a struct of a recursive family.
 pub(crate) fn struct_value(name: &str, fields: &[(&String, String)], types: &Types) -> String {
@@ -1593,16 +1554,7 @@ fn lent_alone(stmts: &[rs::Stmt], name: &str) -> Lift<()> {
             "&mut {name} is used other than by reading it or writing one of its places"
         ))
     };
-    if stmts.iter().all(|s| lent_stmt(s, name)) {
-        Ok(())
-    } else {
-        Err(refused())
-    }
-}
-
-/// Whether a statement uses the lent `name` only as [`lent_alone`] admits.
-fn lent_stmt(s: &rs::Stmt, name: &str) -> bool {
-    match s {
+    let lent = |s: &rs::Stmt| match s {
         rs::Stmt::Local(l) => {
             !pat_binds(&l.pat, name)
                 && l.init.as_ref().is_none_or(|i| {
@@ -1611,66 +1563,55 @@ fn lent_stmt(s: &rs::Stmt, name: &str) -> bool {
                 })
         }
         rs::Stmt::Expr(e, _) => lent_expr(e, name),
-        rs::Stmt::Macro(m) => lent_macro(m, name),
+        // A macro statement is read as the macro expression it holds.
+        rs::Stmt::Macro(m) => lent_expr(&rs::RustExpr::Macro(m.clone()), name),
         rs::Stmt::Other => true,
-    }
-}
-
-/// Whether a macro names the lent `name` only as [`lent_alone`] admits:
-/// its arguments are read as expressions, or it is not admitted.
-fn lent_macro(m: &rs::ExprMacro, name: &str) -> bool {
-    match (&m.args, &m.matches) {
-        (Some(args), _) => args.items.iter().all(|e| lent_expr(e, name)),
-        (None, Some(mm)) => !pat_binds(&mm.pat, name) && lent_expr(&mm.expr, name),
-        (None, None) => false,
-    }
-}
-
-/// The root of a place written by fields, items and indexes: `x` of
-/// `x.f.0[k]`, each index checked by `check`.
-fn place_root<'e>(
-    e: &'e rs::RustExpr,
-    check: &mut dyn FnMut(&rs::RustExpr) -> bool,
-) -> Option<&'e rs::RustExpr> {
-    match e {
-        rs::RustExpr::Field(f) => place_root(&f.base, check),
-        rs::RustExpr::Index(i) if check(&i.index) => place_root(&i.expr, check),
-        rs::RustExpr::Paren(p) => place_root(p, check),
-        rs::RustExpr::Index(_) => None,
-        other => Some(other),
+    };
+    if stmts.iter().all(lent) {
+        Ok(())
+    } else {
+        Err(refused())
     }
 }
 
 /// Whether an expression uses the lent `name` only as [`lent_alone`]
 /// admits.
-fn lent_expr(e: &rs::RustExpr, name: &str) -> bool {
+fn lent_expr<'e>(e: &'e rs::RustExpr, name: &str) -> bool {
     let is_name = |x: &rs::RustExpr| matches!(x, rs::RustExpr::Path(p) if p.is_ident(name));
+    // The root of a place written by fields, items and indexes (`x` of
+    // `x.f.0[k]`), and whether each of its indexes uses `name` only as
+    // admitted.
+    let place_root = |mut p: &'e rs::RustExpr| {
+        let mut ok = true;
+        loop {
+            match p {
+                rs::RustExpr::Field(f) => p = &f.base,
+                rs::RustExpr::Index(i) => {
+                    ok &= lent_expr(&i.index, name);
+                    p = &i.expr;
+                }
+                rs::RustExpr::Paren(q) => p = q,
+                root => return (ok, root),
+            }
+        }
+    };
     match e {
         // The bare borrow: only where it is read whole, never moved.
         rs::RustExpr::Path(p) => !p.is_ident(name),
         // A place of it, read or written: each index is checked.
         rs::RustExpr::Field(_) | rs::RustExpr::Index(_) => {
-            let mut ok = true;
-            let root = place_root(e, &mut |i| {
-                ok &= lent_expr(i, name);
-                true
-            });
-            ok && root.is_some_and(|r| is_name(r) || lent_expr(r, name))
+            let (ok, root) = place_root(e);
+            ok && (is_name(root) || lent_expr(root, name))
         }
         rs::RustExpr::MethodCall(m) => {
-            let mut ok = true;
-            let root = place_root(&m.receiver, &mut |i| {
-                ok &= lent_expr(i, name);
-                true
-            });
-            let on_lent = root.is_some_and(is_name);
+            let (ok, root) = place_root(&m.receiver);
             ok && m.args.iter().all(|a| lent_expr(a, name))
-                && if on_lent {
+                && if is_name(root) {
                     // A method of the borrow itself, or of one of its places.
                     LENT_READS.contains(&m.method.as_str())
                         || is_name(&m.receiver) && LENT_UPDATES.contains(&m.method.as_str())
                 } else {
-                    root.is_some_and(|r| lent_expr(r, name))
+                    lent_expr(root, name)
                 }
         }
         // A shared borrow of the borrow or of a place of it reads it.
@@ -1678,20 +1619,22 @@ fn lent_expr(e: &rs::RustExpr, name: &str) -> bool {
         // A mutable reborrow of the borrow or of a place of it is not
         // threaded; one of another place only reads the borrow's indexes.
         rs::RustExpr::Reference(r) => {
-            let mut ok = true;
-            let root = place_root(&r.expr, &mut |i| {
-                ok &= lent_expr(i, name);
-                true
-            });
-            ok && !root.is_some_and(is_name) && lent_expr(&r.expr, name)
+            let (ok, root) = place_root(&r.expr);
+            ok && !is_name(root) && lent_expr(&r.expr, name)
         }
         rs::RustExpr::Unary(u) if matches!(u.op, rs::UnOp::Deref) && is_name(&u.expr) => false,
         rs::RustExpr::Closure(c) => !mentions_lent(&c.body, name),
-        rs::RustExpr::Macro(m) => lent_macro(m, name),
+        // A macro's arguments are read as expressions, or it is not
+        // admitted.
+        rs::RustExpr::Macro(m) => match (&m.args, &m.matches) {
+            (Some(args), _) => args.items.iter().all(|e| lent_expr(e, name)),
+            (None, Some(mm)) => !pat_binds(&mm.pat, name) && lent_expr(&mm.expr, name),
+            (None, None) => false,
+        },
         rs::RustExpr::ForLoop(f) => {
             !pat_binds(&f.pat, name)
                 && lent_expr(&f.expr, name)
-                && f.body.stmts.iter().all(|s| lent_stmt(s, name))
+                && lent_alone(&f.body.stmts, name).is_ok()
         }
         rs::RustExpr::Let(l) => !pat_binds(&l.pat, name) && lent_expr(&l.expr, name),
         rs::RustExpr::Match(m) => {
@@ -1707,9 +1650,7 @@ fn lent_expr(e: &rs::RustExpr, name: &str) -> bool {
         other => {
             let (exprs, blocks) = other.parts();
             exprs.iter().all(|x| lent_expr(x, name))
-                && blocks
-                    .iter()
-                    .all(|b| b.stmts.iter().all(|s| lent_stmt(s, name)))
+                && blocks.iter().all(|b| lent_alone(&b.stmts, name).is_ok())
         }
     }
 }
@@ -1720,7 +1661,7 @@ fn mentions_lent(e: &rs::RustExpr, name: &str) -> bool {
     match e {
         rs::RustExpr::Path(p) => p.is_ident(name),
         rs::RustExpr::Macro(m) => {
-            !lent_macro(m, name)
+            !lent_expr(e, name)
                 || m.args
                     .as_ref()
                     .is_some_and(|a| a.items.iter().any(|x| mentions_lent(x, name)))
@@ -1737,7 +1678,7 @@ fn mentions_lent(e: &rs::RustExpr, name: &str) -> bool {
                                     .is_some_and(|i| mentions_lent(&i.expr, name))
                         }
                         rs::Stmt::Expr(x, _) => mentions_lent(x, name),
-                        rs::Stmt::Macro(m) => !lent_macro(m, name),
+                        rs::Stmt::Macro(m) => !lent_expr(&rs::RustExpr::Macro(m.clone()), name),
                         rs::Stmt::Other => false,
                     })
                 })
@@ -3086,58 +3027,40 @@ fn transmuted(m: &rs::ExprMatch, env: &Env) -> Option<rs::ExprMatch> {
     let [x] = scrutinee.segments.as_slice() else {
         return None;
     };
+    let x = &x.ident;
     let mut arms = Vec::new();
     let mut changed = false;
     for arm in &m.arms {
-        let Some((target, variants)) = transmute_in(&arm.body, &x.ident, env) else {
-            arms.push(arm.clone());
-            continue;
-        };
-        let values = pattern_values(&arm.pat)?;
-        for v in values {
-            let variant = variants.iter().find(|(d, _)| *d == v).map(|(_, n)| n)?;
-            let mut path = target.clone();
-            path.segments.push(rs::PathSegment {
-                ident: variant.clone(),
-                arguments: rs::PathArguments::None,
-            });
-            path.text = format!("{}::{variant}", target.text);
-            arms.push(rs::MatchArm {
-                pat: rs::Pat::Lit(rs::Lit::Int {
-                    value: Some(v),
-                    suffix: String::new(),
-                }),
-                body: Box::new(without_transmute(&arm.body, &rs::RustExpr::Path(path))?),
-            });
-        }
-        changed = true;
-    }
-    changed.then(|| rs::ExprMatch {
-        expr: m.expr.clone(),
-        arms,
-    })
-}
-
-/// The `unsafe { transmute::<uN, E>(x) }` an arm's value holds, alone or as
-/// the one argument of a call (`Ok(..)`): `E`'s path, and its variants with
-/// their discriminants.
-fn transmute_in(e: &rs::RustExpr, x: &str, env: &Env) -> Option<(rs::Path, Vec<(u128, String)>)> {
-    match e {
-        rs::RustExpr::Call(c) if c.args.len() == 1 => transmute_in(&c.args[0], x, env),
-        rs::RustExpr::Paren(p) => transmute_in(p, x, env),
-        rs::RustExpr::Block(b) => match b.block.stmts.as_slice() {
-            [rs::Stmt::Expr(e, false)] if !b.label => transmute_in(e, x, env),
-            _ => None,
-        },
-        rs::RustExpr::Other(o) if o.kind == "expr::unsafe" => {
+        // The `unsafe { transmute::<uN, E>(x) }` the arm's value holds,
+        // alone or as the one argument of a call (`Ok(..)`): the calls it
+        // is the argument of, outermost first, `E`'s path, and its variants
+        // with their discriminants.
+        let found = 'find: {
+            let mut calls: Vec<&rs::ExprCall> = Vec::new();
+            let mut e: &rs::RustExpr = &arm.body;
+            let o = loop {
+                match e {
+                    rs::RustExpr::Call(c) if c.args.len() == 1 => {
+                        calls.push(c);
+                        e = &c.args[0];
+                    }
+                    rs::RustExpr::Paren(p) => e = p,
+                    rs::RustExpr::Block(b) => match b.block.stmts.as_slice() {
+                        [rs::Stmt::Expr(inner, false)] if !b.label => e = inner,
+                        _ => break 'find None,
+                    },
+                    rs::RustExpr::Other(o) if o.kind == "expr::unsafe" => break o,
+                    _ => break 'find None,
+                }
+            };
             let [b] = o.blocks.as_slice() else {
-                return None;
+                break 'find None;
             };
             let [rs::Stmt::Expr(rs::RustExpr::Call(c), false)] = b.stmts.as_slice() else {
-                return None;
+                break 'find None;
             };
             let rs::RustExpr::Path(f) = &*c.func else {
-                return None;
+                break 'find None;
             };
             // The intrinsic only, by the full path the source writes: a
             // function of the workspace, a module's or a `use`'s that is
@@ -3153,69 +3076,93 @@ fn transmute_in(e: &rs::RustExpr, x: &str, env: &Env) -> Option<(rs::Path, Vec<(
                 }
                 _ => false,
             };
-            let last = f.segments.last()?;
+            let Some(last) = f.segments.last() else {
+                break 'find None;
+            };
             let ([rs::RustExpr::Path(arg)], true) = (c.args.as_slice(), intrinsic) else {
-                return None;
+                break 'find None;
             };
             if !arg.is_ident(x) {
-                return None;
+                break 'find None;
             }
             let rs::PathArguments::AngleBracketed(ga) = &last.arguments else {
-                return None;
+                break 'find None;
             };
             let [rs::GenericArgument::Type(from), rs::GenericArgument::Type(to)] = ga.as_slice()
             else {
-                return None;
+                break 'find None;
             };
-            unsigned_bits(&from.text)?;
+            if unsigned_bits(&from.text).is_none() {
+                break 'find None;
+            }
             // The path is the intrinsic only where nothing in the crate can
             // make `core` or `std` name another item.
             if !env.types.std_paths {
-                return None;
+                break 'find None;
             }
             let rs::TypeKind::Path { qself: false, path } = &to.kind else {
-                return None;
+                break 'find None;
             };
             let lex = env.types.resolve(&to.text);
             // The target's layout is the source's width: `#[repr(uN)]` of
             // the transmuted integer exactly.
             if env.types.reprs.get(&lex).map(String::as_str) != Some(from.text.as_str()) {
-                return None;
+                break 'find None;
             }
-            let names = env.types.enums.get(&lex)?;
+            let Some(names) = env.types.enums.get(&lex) else {
+                break 'find None;
+            };
             let values: Vec<u128> = match env.types.discriminants.get(&lex) {
-                Some(ds) => ds
+                Some(ds) => match ds
                     .iter()
                     .map(|d| u128::try_from(*d).ok())
-                    .collect::<Option<_>>()?,
+                    .collect::<Option<_>>()
+                {
+                    Some(values) => values,
+                    None => break 'find None,
+                },
                 None if !env.types.explicit.contains(&lex) => (0..names.len() as u128).collect(),
-                None => return None,
+                None => break 'find None,
             };
-            Some((
-                path.clone(),
-                values.into_iter().zip(names.iter().cloned()).collect(),
-            ))
+            let variants: Vec<(u128, String)> =
+                values.into_iter().zip(names.iter().cloned()).collect();
+            Some((calls, path, variants))
+        };
+        let Some((calls, target, variants)) = found else {
+            arms.push(arm.clone());
+            continue;
+        };
+        let values = pattern_values(&arm.pat)?;
+        for v in values {
+            let variant = variants.iter().find(|(d, _)| *d == v).map(|(_, n)| n)?;
+            let mut path = target.clone();
+            path.segments.push(rs::PathSegment {
+                ident: variant.clone(),
+                arguments: rs::PathArguments::None,
+            });
+            path.text = format!("{}::{variant}", target.text);
+            // The arm's value with its `unsafe { transmute(..) }` replaced
+            // by the variant, inside the same calls.
+            let mut body = rs::RustExpr::Path(path);
+            for c in calls.iter().rev() {
+                let mut c = (*c).clone();
+                c.args[0] = body;
+                body = rs::RustExpr::Call(c);
+            }
+            arms.push(rs::MatchArm {
+                pat: rs::Pat::Lit(rs::Lit::Int {
+                    value: Some(v),
+                    suffix: String::new(),
+                }),
+                body: Box::new(body),
+            });
         }
-        _ => None,
+        changed = true;
     }
-}
-
-/// The arm's value with its `unsafe { transmute(..) }` replaced by `by`.
-fn without_transmute(e: &rs::RustExpr, by: &rs::RustExpr) -> Option<rs::RustExpr> {
-    match e {
-        rs::RustExpr::Call(c) if c.args.len() == 1 => {
-            let mut c = c.clone();
-            c.args[0] = without_transmute(&c.args[0], by)?;
-            Some(rs::RustExpr::Call(c))
-        }
-        rs::RustExpr::Paren(p) => without_transmute(p, by),
-        rs::RustExpr::Block(b) => match b.block.stmts.as_slice() {
-            [rs::Stmt::Expr(e, false)] if !b.label => without_transmute(e, by),
-            _ => None,
-        },
-        rs::RustExpr::Other(o) if o.kind == "expr::unsafe" => Some(by.clone()),
-        _ => None,
-    }
+    changed.then(|| rs::ExprMatch {
+        expr: m.expr.clone(),
+        arms,
+    })
 }
 
 /// The integers a pattern of literals, closed or half-open ranges and `|`
@@ -6197,7 +6144,12 @@ fn wrapped_method(
             match &failure {
                 None => Ok((
                     (
-                        two(&v, wrap_some(&lam.ty, body), "", Expr::Flat(none(&lam.ty))),
+                        two(
+                            &v,
+                            wrap_ctor(&format!("Option.some [{}]", lam.ty.render()), body),
+                            "",
+                            Expr::Flat(none(&lam.ty)),
+                        ),
                         opt(&lam.ty),
                     ),
                     acc,
@@ -6410,11 +6362,6 @@ fn wrapped_method(
         }
         _ => bad(),
     }
-}
-
-/// `(ctor Option.some [T] body)` around a body that may hold lets.
-fn wrap_some(t: &Ty, body: Expr) -> Expr {
-    wrap_ctor(&format!("Option.some [{}]", t.render()), body)
 }
 
 /// A constructor applied to the tail of a body: lets stay outside.
@@ -8748,33 +8695,6 @@ enum Place {
     Computed,
 }
 
-/// The local a write's place starts from and its steps, outermost first:
-/// `x.f.0[2]` is `x` and field `f`, item 0, index 2; `None` for any other
-/// expression.
-fn place(e: &rs::RustExpr) -> Option<(String, Vec<Place>)> {
-    let (base, step) = match e {
-        rs::RustExpr::Path(p) => return Some((p.get_ident()?.clone(), Vec::new())),
-        rs::RustExpr::Paren(inner) => return place(inner),
-        rs::RustExpr::Field(f) => (
-            &f.base,
-            match &f.member {
-                rs::Member::Named(n) => Place::Field(n.clone()),
-                rs::Member::Unnamed(i) => Place::Item(usize::try_from(*i).ok()?),
-            },
-        ),
-        rs::RustExpr::Index(ix) => match &*ix.index {
-            rs::RustExpr::Lit(rs::Lit::Int { value: Some(k), .. }) => {
-                (&ix.expr, Place::Index(u64::try_from(*k).ok()?))
-            }
-            _ => (&ix.expr, Place::Computed),
-        },
-        _ => return None,
-    };
-    let (root, mut steps) = place(base)?;
-    steps.push(step);
-    Some((root, steps))
-}
-
 fn update_target(e: &rs::RustExpr) -> Option<String> {
     let ident = |e: &rs::RustExpr| match e {
         rs::RustExpr::Path(p) => p.get_ident().cloned(),
@@ -8811,21 +8731,57 @@ fn update_target(e: &rs::RustExpr) -> Option<String> {
     }
 }
 
-/// The local a statement updates: the root of the place an assignment
-/// writes (`x` of `x.f.0[k] = v`), [`update_target`]'s, or the vector
-/// `v.extend_from_slice(s)` extends (UE-39). Kept apart from
-/// `update_target`, whose certified translation stays as it was proved.
-fn statement_target(e: &rs::RustExpr) -> Option<String> {
+/// The local a statement updates, and the place it writes: the root of
+/// the place an assignment writes and its steps, outermost first (`x.f.0[2]
+/// = v` is `x` and field `f`, item 0, index 2), `None` where the place is
+/// not one; [`update_target`]'s, or the vector `v.extend_from_slice(s)`
+/// extends (UE-39), with no steps. Kept apart from `update_target`, whose
+/// certified translation stays as it was proved.
+fn written(e: &rs::RustExpr) -> Option<(String, Vec<Place>)> {
     match e {
-        rs::RustExpr::Assign(a) => place(&a.left).map(|(root, _)| root),
+        rs::RustExpr::Assign(a) => {
+            // From the place written in to its root, each step met in turn.
+            let mut steps = Vec::new();
+            let mut at: &rs::RustExpr = &a.left;
+            loop {
+                let (base, step) = match at {
+                    rs::RustExpr::Path(p) => {
+                        steps.reverse();
+                        return Some((p.get_ident()?.clone(), steps));
+                    }
+                    rs::RustExpr::Paren(inner) => {
+                        at = inner;
+                        continue;
+                    }
+                    rs::RustExpr::Field(f) => (
+                        &f.base,
+                        match &f.member {
+                            rs::Member::Named(n) => Place::Field(n.clone()),
+                            rs::Member::Unnamed(i) => Place::Item(usize::try_from(*i).ok()?),
+                        },
+                    ),
+                    rs::RustExpr::Index(ix) => match &*ix.index {
+                        rs::RustExpr::Lit(rs::Lit::Int { value: Some(k), .. }) => {
+                            (&ix.expr, Place::Index(u64::try_from(*k).ok()?))
+                        }
+                        _ => (&ix.expr, Place::Computed),
+                    },
+                    _ => return None,
+                };
+                steps.push(step);
+                at = base;
+            }
+        }
         rs::RustExpr::MethodCall(m) if m.method == "extend_from_slice" && m.args.len() == 1 => {
             let ident = |x: &rs::RustExpr| match x {
                 rs::RustExpr::Path(p) => p.get_ident().cloned(),
                 _ => None,
             };
-            ident(&m.receiver).or_else(|| ident(&named_field(&m.receiver)?.base))
+            ident(&m.receiver)
+                .or_else(|| ident(&named_field(&m.receiver)?.base))
+                .map(|root| (root, Vec::new()))
         }
-        other => update_target(other),
+        other => update_target(other).map(|root| (root, Vec::new())),
     }
 }
 
@@ -8943,8 +8899,8 @@ fn updated(
         }
         // `x.f.0[k] = v`: a write through fields, tuple items and a last
         // literal index, by `Threading::placeWrite` of the model.
-        (rs::RustExpr::Assign(a), _) if place(&a.left).is_some_and(|(_, s)| !s.is_empty()) => {
-            let Some((_, path)) = place(&a.left) else {
+        (rs::RustExpr::Assign(a), _) if written(e).is_some_and(|(_, s)| !s.is_empty()) => {
+            let Some((_, path)) = written(e) else {
                 return Err(Residue::Form("an update outside the lift".to_string()));
             };
             let outside = || Residue::Form("a write to a place outside the lift".to_string());
@@ -8978,7 +8934,37 @@ fn updated(
             }
             let (v, acc) = value_of(&a.right, &at, acc)?;
             let (binder, acc) = ctx.fresh(env, acc, "written");
-            Ok((place_write(&steps, current, &binder, index, &v)?, acc))
+            // The value `current` with the place `steps` (each a record
+            // type, its fields in declaration order and the one written)
+            // and, last, the literal `index` written to `v`:
+            // `Threading::placeWrite` of the model, its list binders named
+            // from `binder`.
+            use place_write_model::{run, Adt0, List, Str};
+            let list = |items: &[String]| {
+                items
+                    .iter()
+                    .rev()
+                    .fold(List::nil(), |tail, s| List::cons(Str::lit(s), tail))
+            };
+            let path = steps
+                .iter()
+                .rev()
+                .fold(List::nil(), |tail, (ty, fields, field)| {
+                    List::cons(Adt0::C0(Str::lit(ty), list(fields), Str::lit(field)), tail)
+                });
+            let written = run(
+                path,
+                Str::lit(current),
+                Str::lit(&binder),
+                index.unwrap_or(0),
+                index.is_some(),
+                Str::lit(&v),
+            )
+            .map_err(|_| outside())?;
+            let written = Some(written.text().to_string())
+                .filter(|w| !w.is_empty())
+                .ok_or_else(outside)?;
+            Ok((written, acc))
         }
         (rs::RustExpr::Assign(a), _) => value_of(&a.right, ty, acc),
         // `xs.extend(o)` of an option: the one value it holds, if any.
@@ -9264,7 +9250,7 @@ fn scan_exprs(exprs: &[&rs::RustExpr]) -> (BTreeSet<String>, BTreeSet<String>) {
         if matches!(e, rs::RustExpr::Closure(_)) {
             continue;
         }
-        updated.extend(statement_target(e));
+        updated.extend(written(e).map(|(root, _)| root));
         let (inner, blocks) = e.parts();
         let (u, d) = scan_exprs(&inner);
         updated.extend(u);
@@ -9995,135 +9981,113 @@ fn take_try(e: &rs::RustExpr, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)>
             Some((found, inner)) => (found, E::Try(Box::new(inner))),
             None => ((**t).clone(), E::Path(rs::Path::ident(var))),
         }),
-        E::MethodCall(m) => try_in_method(m, var),
-        E::Call(c) => try_in_call(c, var),
-        E::Field(f) => try_in_field(f, var),
+        // A method call's receiver, else its arguments.
+        E::MethodCall(m) => {
+            if let Some((found, receiver)) = take_try(&m.receiver, var) {
+                let mut m = m.clone();
+                m.receiver = Box::new(receiver);
+                return Some((found, E::MethodCall(m)));
+            }
+            let (found, args) = take_first(&m.args, var)?;
+            let mut m = m.clone();
+            m.args = args;
+            Some((found, E::MethodCall(m)))
+        }
+        // A call's arguments.
+        E::Call(c) => {
+            let (found, args) = take_first(&c.args, var)?;
+            let mut c = c.clone();
+            c.args = args;
+            Some((found, E::Call(c)))
+        }
+        // A field's base.
+        E::Field(f) => {
+            let (found, base) = take_try(&f.base, var)?;
+            let mut f = f.clone();
+            f.base = Box::new(base);
+            Some((found, E::Field(f)))
+        }
         E::Paren(p) => {
             let (found, inner) = take_try(p, var)?;
             Some((found, E::Paren(Box::new(inner))))
         }
-        E::Reference(r) => try_in_reference(r, var),
-        E::Unary(u) => try_in_unary(u, var),
-        E::Cast(c) => try_in_cast(c, var),
-        E::Index(i) => try_in_index(i, var),
-        E::Binary(b) => try_in_binary(b, var),
+        // Under a reference.
+        E::Reference(r) => {
+            let (found, inner) = take_try(&r.expr, var)?;
+            let mut r = r.clone();
+            r.expr = Box::new(inner);
+            Some((found, E::Reference(r)))
+        }
+        // Under a unary operator.
+        E::Unary(u) => {
+            let (found, inner) = take_try(&u.expr, var)?;
+            let mut u = u.clone();
+            u.expr = Box::new(inner);
+            Some((found, E::Unary(u)))
+        }
+        // A cast's operand.
+        E::Cast(c) => {
+            let (found, inner) = take_try(&c.expr, var)?;
+            let mut c = c.clone();
+            c.expr = Box::new(inner);
+            Some((found, E::Cast(c)))
+        }
+        // An index: the indexed value's, else the index's.
+        E::Index(i) => {
+            let mut i = i.clone();
+            if let Some((found, inner)) = take_try(&i.expr, var) {
+                i.expr = Box::new(inner);
+                return Some((found, E::Index(i)));
+            }
+            let (found, index) = take_try(&i.index, var)?;
+            i.index = Box::new(index);
+            Some((found, E::Index(i)))
+        }
+        // A binary operation: the left's, else, where the right is always
+        // evaluated, the right's.
+        E::Binary(b) => {
+            let mut b = b.clone();
+            if let Some((found, left)) = take_try(&b.left, var) {
+                b.left = Box::new(left);
+                return Some((found, E::Binary(b)));
+            }
+            if matches!(b.op, rs::BinOp::And | rs::BinOp::Or) {
+                return None;
+            }
+            let (found, right) = take_try(&b.right, var)?;
+            b.right = Box::new(right);
+            Some((found, E::Binary(b)))
+        }
         E::Tuple(items) => {
             let (found, items) = take_first(items, var)?;
             Some((found, E::Tuple(items)))
         }
-        E::Struct(st) => try_in_struct(st, var),
-        E::If(i) => try_in_if(i, var),
-        E::Match(m) => try_in_match(m, var),
+        // A struct literal's field values.
+        E::Struct(st) => {
+            let values: Vec<rs::RustExpr> = st.fields.iter().map(|f| f.expr.clone()).collect();
+            let (found, values) = take_first(&values, var)?;
+            let mut st = st.clone();
+            for (field, value) in st.fields.iter_mut().zip(values) {
+                field.expr = value;
+            }
+            Some((found, E::Struct(st)))
+        }
+        // An `if`'s condition.
+        E::If(i) => {
+            let (found, cond) = take_try(&i.cond, var)?;
+            let mut i = i.clone();
+            i.cond = Box::new(cond);
+            Some((found, E::If(i)))
+        }
+        // A match's scrutinee.
+        E::Match(m) => {
+            let (found, scrutinee) = take_try(&m.expr, var)?;
+            let mut m = m.clone();
+            m.expr = Box::new(scrutinee);
+            Some((found, E::Match(m)))
+        }
         _ => None,
     }
-}
-
-/// The first `?` of a method call: in its receiver, else its arguments.
-fn try_in_method(m: &rs::ExprMethodCall, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    if let Some((found, receiver)) = take_try(&m.receiver, var) {
-        let mut m = m.clone();
-        m.receiver = Box::new(receiver);
-        return Some((found, rs::RustExpr::MethodCall(m)));
-    }
-    let (found, args) = take_first(&m.args, var)?;
-    let mut m = m.clone();
-    m.args = args;
-    Some((found, rs::RustExpr::MethodCall(m)))
-}
-
-/// The first `?` of a call's arguments.
-fn try_in_call(c: &rs::ExprCall, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, args) = take_first(&c.args, var)?;
-    let mut c = c.clone();
-    c.args = args;
-    Some((found, rs::RustExpr::Call(c)))
-}
-
-/// The first `?` of a field's base.
-fn try_in_field(f: &rs::ExprField, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, base) = take_try(&f.base, var)?;
-    let mut f = f.clone();
-    f.base = Box::new(base);
-    Some((found, rs::RustExpr::Field(f)))
-}
-
-/// The first `?` under a reference.
-fn try_in_reference(r: &rs::ExprReference, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, inner) = take_try(&r.expr, var)?;
-    let mut r = r.clone();
-    r.expr = Box::new(inner);
-    Some((found, rs::RustExpr::Reference(r)))
-}
-
-/// The first `?` under a unary operator.
-fn try_in_unary(u: &rs::ExprUnary, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, inner) = take_try(&u.expr, var)?;
-    let mut u = u.clone();
-    u.expr = Box::new(inner);
-    Some((found, rs::RustExpr::Unary(u)))
-}
-
-/// The first `?` of a cast's operand.
-fn try_in_cast(c: &rs::ExprCast, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, inner) = take_try(&c.expr, var)?;
-    let mut c = c.clone();
-    c.expr = Box::new(inner);
-    Some((found, rs::RustExpr::Cast(c)))
-}
-
-/// The first `?` of an index: the indexed value's, else the index's.
-fn try_in_index(i: &rs::ExprIndex, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let mut i = i.clone();
-    if let Some((found, inner)) = take_try(&i.expr, var) {
-        i.expr = Box::new(inner);
-        return Some((found, rs::RustExpr::Index(i)));
-    }
-    let (found, index) = take_try(&i.index, var)?;
-    i.index = Box::new(index);
-    Some((found, rs::RustExpr::Index(i)))
-}
-
-/// The first `?` of a binary operation: the left's, else, where the
-/// right is always evaluated, the right's.
-fn try_in_binary(b: &rs::ExprBinary, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let mut b = b.clone();
-    if let Some((found, left)) = take_try(&b.left, var) {
-        b.left = Box::new(left);
-        return Some((found, rs::RustExpr::Binary(b)));
-    }
-    if matches!(b.op, rs::BinOp::And | rs::BinOp::Or) {
-        return None;
-    }
-    let (found, right) = take_try(&b.right, var)?;
-    b.right = Box::new(right);
-    Some((found, rs::RustExpr::Binary(b)))
-}
-
-/// The first `?` of a struct literal's field values.
-fn try_in_struct(st: &rs::ExprStruct, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let values: Vec<rs::RustExpr> = st.fields.iter().map(|f| f.expr.clone()).collect();
-    let (found, values) = take_first(&values, var)?;
-    let mut st = st.clone();
-    for (field, value) in st.fields.iter_mut().zip(values) {
-        field.expr = value;
-    }
-    Some((found, rs::RustExpr::Struct(st)))
-}
-
-/// The first `?` of an `if`'s condition.
-fn try_in_if(i: &rs::ExprIf, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, cond) = take_try(&i.cond, var)?;
-    let mut i = i.clone();
-    i.cond = Box::new(cond);
-    Some((found, rs::RustExpr::If(i)))
-}
-
-/// The first `?` of a match's scrutinee.
-fn try_in_match(m: &rs::ExprMatch, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, scrutinee) = take_try(&m.expr, var)?;
-    let mut m = m.clone();
-    m.expr = Box::new(scrutinee);
-    Some((found, rs::RustExpr::Match(m)))
 }
 
 /// [`take_try`] on the first of these expressions that has one.
@@ -10345,9 +10309,7 @@ fn block(
             while_loop(w, rest, env, ctx, acc, want)
         }
         // `x = e;`, `x += s;`, `x.push(e);`: the local's next value.
-        [rs::Stmt::Expr(e, true), rest @ ..]
-            if !rest.is_empty() && statement_target(e).is_some() =>
-        {
+        [rs::Stmt::Expr(e, true), rest @ ..] if !rest.is_empty() && written(e).is_some() => {
             update_stmt(e, rest, env, ctx, acc, want)
         }
         // `()` as a statement does nothing, nor does a local's name: what
@@ -10645,7 +10607,7 @@ fn update_stmt(
     acc: Acc,
     want: Option<&Ty>,
 ) -> Lift<((Expr, Ty), Acc)> {
-    let Some(target) = statement_target(e) else {
+    let Some((target, _)) = written(e) else {
         return Err(Residue::Statements);
     };
     let Some((current, ty)) = ctx.locals.get(&target).cloned() else {

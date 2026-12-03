@@ -189,7 +189,66 @@ impl Expr {
             return flat;
         }
         match self {
-            Self::Flat(text) => lay_out(text, depth, col, trail),
+            // Text too wide for its line: each `(match ...)` inside it laid
+            // out as a match is above, as `lexlean fmt` lays out every match
+            // whatever term holds it; text that holds none, unchanged. The
+            // text after each match continues on the column the match ends.
+            Self::Flat(text) => {
+                let mut out = String::new();
+                let (mut text, mut col) = (text.as_str(), col);
+                loop {
+                    // Where the first `(match ...)` of `text` outside a
+                    // string starts and ends.
+                    let found = 'scan: {
+                        let (mut quoted, mut escaped, mut start, mut nesting) =
+                            (false, false, None, 0usize);
+                        for (i, &b) in text.as_bytes().iter().enumerate() {
+                            if quoted {
+                                match b {
+                                    _ if escaped => escaped = false,
+                                    b'\\' => escaped = true,
+                                    b'"' => quoted = false,
+                                    _ => {}
+                                }
+                                continue;
+                            }
+                            match b {
+                                b'"' => quoted = true,
+                                b'(' if start.is_none() && text[i..].starts_with("(match ") => {
+                                    start = Some(i);
+                                    nesting = 1;
+                                }
+                                b'(' | b'[' | b'{' if start.is_some() => nesting += 1,
+                                b')' | b']' | b'}' if start.is_some() => {
+                                    nesting -= 1;
+                                    if nesting == 0 {
+                                        break 'scan start.map(|s| (s, i + 1));
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        None
+                    };
+                    let Some((start, end)) = found else {
+                        out.push_str(text);
+                        break out;
+                    };
+                    let (head, rest) = (&text[..start], &text[end..]);
+                    let mut part = head.to_string();
+                    let at = part.rsplit('\n').next().map_or(0, str::len);
+                    let column = if part.contains('\n') { at } else { col + at };
+                    part.push_str(&Self::read(&text[start..end]).render_at(
+                        depth,
+                        column,
+                        rest.len() + trail,
+                    ));
+                    let at = part.rsplit('\n').next().map_or(0, str::len);
+                    col = if part.contains('\n') { at } else { col + at };
+                    out.push_str(&part);
+                    text = rest;
+                }
+            }
             Self::Match { scrutinee, arms } => {
                 let indent = 4 + 2 * depth;
                 let mut out = format!("(match {scrutinee}");
@@ -227,57 +286,6 @@ impl Expr {
             }
         }
     }
-}
-
-/// Text too wide for its line with each `(match ...)` inside it laid out as
-/// [`Expr::render_at`] lays out a match, as `lexlean fmt` lays out every
-/// match whatever term holds it; text that holds none, unchanged.
-fn lay_out(text: &str, depth: usize, col: usize, trail: usize) -> String {
-    let Some((start, end)) = first_match(text) else {
-        return text.to_string();
-    };
-    let (head, rest) = (&text[..start], &text[end..]);
-    let mut out = head.to_string();
-    let at = out.rsplit('\n').next().map_or(0, str::len);
-    let column = if out.contains('\n') { at } else { col + at };
-    out.push_str(&Expr::read(&text[start..end]).render_at(depth, column, rest.len() + trail));
-    let at = out.rsplit('\n').next().map_or(0, str::len);
-    let column = if out.contains('\n') { at } else { col + at };
-    out.push_str(&lay_out(rest, depth, column, trail));
-    out
-}
-
-/// Where the first `(match ...)` of `text` outside a string starts and ends.
-fn first_match(text: &str) -> Option<(usize, usize)> {
-    let bytes = text.as_bytes();
-    let (mut quoted, mut escaped, mut start, mut depth) = (false, false, None, 0usize);
-    for (i, &b) in bytes.iter().enumerate() {
-        if quoted {
-            match b {
-                _ if escaped => escaped = false,
-                b'\\' => escaped = true,
-                b'"' => quoted = false,
-                _ => {}
-            }
-            continue;
-        }
-        match b {
-            b'"' => quoted = true,
-            b'(' if start.is_none() && text[i..].starts_with("(match ") => {
-                start = Some(i);
-                depth = 1;
-            }
-            b'(' | b'[' | b'{' if start.is_some() => depth += 1,
-            b')' | b']' | b'}' if start.is_some() => {
-                depth -= 1;
-                if depth == 0 {
-                    return start.map(|s| (s, i + 1));
-                }
-            }
-            _ => {}
-        }
-    }
-    None
 }
 
 /// One top-level declaration.
