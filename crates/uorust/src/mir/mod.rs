@@ -32,6 +32,7 @@ pub(crate) mod trips;
 
 #[cfg(test)]
 mod generate;
+pub(crate) mod identity;
 mod int;
 mod intrinsic;
 pub(crate) mod ir;

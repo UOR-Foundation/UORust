@@ -309,3 +309,9 @@ Feature: engine
     Given two impls whose methods erase to one owner/method path, a repeated compiler source identity, and an inherent method sharing a trait method's name
     When the suite exercises SB-56
     Then each impl span keeps its own body, the repeated identity keeps none, and only a registered trait method satisfies the trait call's fallback
+
+  @SB-57 @build
+  Scenario: Compiler trait calls bind through scoped Rust type identities
+    Given trait impls of one generic trait at two arguments (one through an alias), an inherent method and a same-named unrelated trait sharing an owner and method name
+    When the suite exercises SB-57
+    Then each qualified call binds the one definition its owner and trait identities name, the inherent method and the unrelated trait are never chosen, and a shared identity is refused

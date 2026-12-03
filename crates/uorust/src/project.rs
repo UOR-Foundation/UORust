@@ -4753,7 +4753,7 @@ fn behavior(
                     ctx.path(r),
                     crate::mir::lower::Callee {
                         name: c.name.clone(),
-                        trait_method: ctx.func(r).implements.is_some(),
+                        method: compiler_method(ctx, resolver, r),
                         params: c.params.iter().map(|(_, _, t)| t.clone()).collect(),
                         result: c.result.clone(),
                         threads: None,
@@ -4775,6 +4775,7 @@ fn behavior(
         taken.extend(types.datas.keys().cloned());
         let out = mir_lift(
             ctx,
+            resolver,
             notes,
             dumps,
             options,
@@ -4937,6 +4938,20 @@ struct Translation {
     digest: String,
 }
 
+/// A registered trait impl method's identity, its owner and trait read by
+/// the same source resolver that reads its types: method spelling alone
+/// supplies no provider (SB-57).
+fn compiler_method(
+    ctx: &Model,
+    resolver: &crate::names::Resolver<'_>,
+    r: FnRef,
+) -> Option<crate::mir::identity::Method> {
+    let f = ctx.func(r);
+    crate::mir::identity::Method::new(f.owner.as_ref()?, f.trait_ref.as_ref()?, &f.name, |text| {
+        resolver.source_type_identity((r.pkg, r.file, r.idx), text)
+    })
+}
+
 /// The MIR path: every function the surface lift left as residue, whose
 /// body the dump holds, translated from MIR. A translation is admitted when
 /// the verdict register records it proved (or, on the prover's trial run,
@@ -4946,6 +4961,7 @@ struct Translation {
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn mir_lift(
     ctx: &Model,
+    resolver: &crate::names::Resolver<'_>,
     notes: &mut Notes,
     dumps: &crate::mir::Dumps,
     options: &crate::mir::MirOptions,
@@ -5094,6 +5110,23 @@ fn mir_lift(
     );
     let consts_of = with_literal_consts(ctx, syntax, &dumps.consts);
     let definition_keys = embedding_keys(ctx);
+    // The source question owns its Rust generic scope: compiler spellings
+    // from another function never supply it implicitly.
+    let frame = |r: FnRef| crate::register::kappa(&ctx.path(r), &ctx.func(r).tokens);
+    // Each product function by its compiler source identity, where one
+    // function alone has it: the owner of a closure's body.
+    let mut owners: BTreeMap<crate::embedding::Key, Option<FnRef>> = BTreeMap::new();
+    for r in ctx.all_fns().into_iter().filter(|r| ctx.product(*r)) {
+        if let Some(mut key) = definition_keys.get(&ctx.path(r)).cloned() {
+            if let Some((file, _, _)) = &mut key.impl_at {
+                file.clone_from(&ctx.file(r).rel);
+            }
+            owners
+                .entry(key)
+                .and_modify(|held| *held = None)
+                .or_insert(Some(r));
+        }
+    }
     let no_consts = BTreeMap::new();
     let mut reach: BTreeSet<String> = BTreeSet::new();
     let mut isolated: BTreeSet<String> = BTreeSet::new();
@@ -5216,7 +5249,7 @@ fn mir_lift(
                         path.clone(),
                         lower::Callee {
                             name: name.clone(),
-                            trait_method: f.implements.is_some(),
+                            method: compiler_method(ctx, resolver, r),
                             params,
                             result,
                             threads: (!positions.is_empty()).then_some((full, positions)),
@@ -5234,6 +5267,49 @@ fn mir_lift(
             base_callees = callees.clone();
             base_names = names.clone();
         }
+        // Each question's compiler-qualified calls, bound by the owner and
+        // trait identities its own scope reads them as (SB-57); a closure's
+        // calls in the frame of the function it belongs to.
+        let mut requests: BTreeMap<String, (FnRef, BTreeSet<String>)> = todo
+            .iter()
+            .map(|(r, _, body)| (frame(*r), (*r, crate::mir::identity::references(body))))
+            .collect();
+        let mut closure_scopes = BTreeMap::new();
+        for (krate, closures) in &dumps.closures {
+            for (closure, body) in closures {
+                let parent = body.path.split("::{closure").next().unwrap_or(&body.path);
+                let owner = crate::embedding::body_key(krate, parent)
+                    .and_then(|key| owners.get(&key).copied().flatten());
+                if let Some(r) = owner {
+                    let key = frame(r);
+                    requests
+                        .entry(key.clone())
+                        .or_insert_with(|| (r, BTreeSet::new()))
+                        .1
+                        .extend(crate::mir::identity::references(body));
+                    closure_scopes.insert(closure.clone(), key);
+                }
+            }
+        }
+        let bind = |callees: &BTreeMap<String, lower::Callee>| {
+            let index = crate::mir::identity::Index::new(callees);
+            let mut bindings = crate::mir::identity::Bindings::new();
+            for (scope, (r, requests)) in &requests {
+                let imports = requests
+                    .iter()
+                    .filter_map(|request| {
+                        let callee = index.resolve(request, |text| {
+                            resolver.compiler_type_identity((r.pkg, r.file, r.idx), text)
+                        })?;
+                        Some((request.clone(), callee.clone()))
+                    })
+                    .collect();
+                bindings.insert(scope.clone(), imports);
+            }
+            bindings
+        };
+        let compiler_bindings = bind(&callees);
+        let base_bindings = bind(&base_callees);
         // The functions the MIR path translates, by LexLean name.
         let translations: BTreeMap<String, String> = todo
             .iter()
@@ -5246,10 +5322,18 @@ fn mir_lift(
             // An isolated function is translated as it was before any function
             // was reached: with the callees and names of the others alone.
             let isolate = isolated.contains(&path);
+            let question = frame(r);
             let cx = lower::Cx {
                 types: scope(r),
                 widths: &widths,
                 callees: if isolate { &base_callees } else { &callees },
+                compiler_scope: &question,
+                compiler_bindings: if isolate {
+                    &base_bindings
+                } else {
+                    &compiler_bindings
+                },
+                closure_scopes: &closure_scopes,
                 krate: ctx.crate_ident(r),
                 taken: if isolate { &base_names } else { &names },
                 explicit: &explicit,

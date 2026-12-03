@@ -41,9 +41,10 @@ use crate::lift::{self, Lift, Residue, Ty, Types};
 #[derive(Clone, Debug)]
 pub(crate) struct Callee {
     pub(crate) name: String,
-    /// Whether the definition is a method of a registered trait impl: only
-    /// such a method satisfies a trait call's fallback to its owner's path.
-    pub(crate) trait_method: bool,
+    /// For a method of a registered trait impl: its owner, trait and name
+    /// as Rust type identities. Only such a method can be bound by a
+    /// compiler-qualified trait call (SB-56, SB-57).
+    pub(crate) method: Option<super::identity::Method>,
     pub(crate) params: Vec<Ty>,
     /// The forward result: the type of the body's `_0`.
     pub(crate) result: Ty,
@@ -59,6 +60,13 @@ pub(crate) struct Cx<'a> {
     pub(crate) widths: &'a [(u32, Vec<String>)],
     /// Functions by the path MIR prints for them, with the crate prefixed.
     pub(crate) callees: &'a BTreeMap<String, Callee>,
+    /// The frame of the source question being translated: the key of its
+    /// compiler-qualified calls' bindings.
+    pub(crate) compiler_scope: &'a str,
+    /// Each source question's compiler-qualified calls, bound by identity.
+    pub(crate) compiler_bindings: &'a super::identity::Bindings,
+    /// The frame each closure's body belongs to, by the closure's type.
+    pub(crate) closure_scopes: &'a BTreeMap<String, String>,
     /// The crate's identifier, which MIR leaves off its own paths.
     pub(crate) krate: String,
     /// Names a parameter or helper may not take.
@@ -96,6 +104,9 @@ impl<'a> Cx<'a> {
             types: self.types,
             widths: self.widths,
             callees: self.callees,
+            compiler_scope: self.compiler_scope,
+            compiler_bindings: self.compiler_bindings,
+            closure_scopes: self.closure_scopes,
             krate: self.krate.clone(),
             taken: self.taken,
             explicit: self.explicit,
@@ -107,6 +118,19 @@ impl<'a> Cx<'a> {
             layouts: self.layouts,
             backward: false,
         }
+    }
+
+    /// The definition a call of `path` binds: a compiler-qualified trait
+    /// path only through its question's identity bindings (a shared method
+    /// name supplies no provider), any other path by the path MIR prints,
+    /// with the crate prefixed or as printed.
+    fn callee(&self, path: &str) -> Option<&Callee> {
+        if super::identity::qualified(path) {
+            return self.compiler_bindings.get(self.compiler_scope)?.get(path);
+        }
+        self.callees
+            .get(&format!("{}::{path}", self.krate))
+            .or_else(|| self.callees.get(path))
     }
 }
 
@@ -5087,7 +5111,13 @@ impl Fun<'_, '_> {
         if !self.aux.contains_key(&name) {
             let mut active = self.cx.active.to_vec();
             active.push(name.clone());
-            let cx = self.cx.within(&active);
+            let mut cx = self.cx.within(&active);
+            // A closure's calls are bound in its own function's frame.
+            cx.compiler_scope = self
+                .cx
+                .closure_scopes
+                .get(closure)
+                .map_or("", String::as_str);
             let lowered = lower(&cx, body, &name)
                 .map_err(|r| kind(k, &format!("{}: {}", body.path, r.detail())))?;
             for d in lowered.decls {
@@ -5243,6 +5273,11 @@ impl Fun<'_, '_> {
                     let mut active = self.cx.active.to_vec();
                     active.push(back.clone());
                     let mut cx = self.cx.within(&active);
+                    cx.compiler_scope = self
+                        .cx
+                        .closure_scopes
+                        .get(&closure)
+                        .map_or("", String::as_str);
                     cx.backward = true;
                     if let Ok(lowered) = lower(&cx, &cb, &back) {
                         for d in lowered.decls {
@@ -5281,24 +5316,9 @@ impl Fun<'_, '_> {
                 backward: None,
             });
         }
-        let key = format!("{}::{callee}", self.cx.krate);
-        // A trait method of one of the crate's types is its impl's method.
-        let own = callee
-            .strip_prefix('<')
-            .and_then(|r| r.split_once(" as "))
-            .and_then(|(t, rest)| Some((t, rest.rsplit_once(">::")?.1)))
-            .map(|(t, m)| format!("{}::{}::{m}", self.cx.krate, erase(t)));
-        if let Some(c) = self
-            .cx
-            .callees
-            .get(&key)
-            .or_else(|| self.cx.callees.get(callee))
-            .or_else(|| {
-                own.as_ref()
-                    .and_then(|o| self.cx.callees.get(o))
-                    .filter(|c| c.trait_method)
-            })
-        {
+        // A trait method of one of the crate's types is the impl method its
+        // owner and trait identities name in this question's scope.
+        if let Some(c) = self.cx.callee(callee) {
             if c.name == self.name {
                 return Err(kind(
                     k,
@@ -9128,6 +9148,9 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             types: &types,
             widths: &widths,
             callees: &callees,
+            compiler_scope: "",
+            compiler_bindings: &BTreeMap::new(),
+            closure_scopes: &BTreeMap::new(),
             krate: krate.to_string(),
             taken: &none,
             explicit: &none,
@@ -9148,35 +9171,40 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         })
     }
 
-    /// SB-56 (source UE-78 of PR #11, Alexander Flom, 1c23cffc): a
-    /// qualified trait call falls back to its owner's method path only when
-    /// that path's definition is a registered trait impl's method; an
-    /// inherent method sharing the name is never the trait's provider.
+    /// SB-56 (source UE-78 of PR #11, Alexander Flom, 1c23cffc) and SB-57
+    /// (source UE-79, 5121f0ca): a qualified trait call binds a registered
+    /// trait impl's method, which its question's identity bindings name; an
+    /// inherent method sharing the owner's path and the name is never the
+    /// trait's provider.
     #[test]
-    fn trait_fallback_requires_a_registered_trait_method_sb_56() {
-        let text = "fn caller(_1: u8) -> u8 {\n    let mut _0: u8;\n\n    bb0: {\n        _0 = <Mark as std::convert::From<u8>>::from(copy _1) -> [return: bb1, unwind continue];\n    }\n\n    bb1: {\n        return;\n    }\n}\n";
-        let body = super::super::parse::bodies(text).remove(0);
+    fn qualified_trait_calls_bind_only_registered_trait_methods_sb_56() {
+        let callee = "<Mark as std::convert::From<u8>>::from";
+        let text = format!("fn caller(_1: u8) -> u8 {{\n    let mut _0: u8;\n\n    bb0: {{\n        _0 = {callee}(copy _1) -> [return: bb1, unwind continue];\n    }}\n\n    bb1: {{\n        return;\n    }}\n}}\n");
+        let body = super::super::parse::bodies(&text).remove(0);
         let types = Types::default();
         let widths = vec![(64, vec!["x86_64-unknown-linux-gnu".to_string()])];
         let none = BTreeSet::new();
         let consts = BTreeMap::new();
         let closures = BTreeMap::new();
         let active = ["pinsCaller".to_string()];
-        let lower_with = |trait_method: bool| {
-            let callees = BTreeMap::from([(
-                "pins::Mark::from".to_string(),
-                Callee {
-                    name: "pinsMarkFrom".into(),
-                    trait_method,
-                    params: vec![Ty::Nat(Some(8))],
-                    result: Ty::Nat(Some(8)),
-                    threads: None,
-                },
-            )]);
+        let definition = |name: &str| Callee {
+            name: name.into(),
+            method: None,
+            params: vec![Ty::Nat(Some(8))],
+            result: Ty::Nat(Some(8)),
+            threads: None,
+        };
+        // The inherent method at the owner's erased path.
+        let callees =
+            BTreeMap::from([("pins::Mark::from".to_string(), definition("pinsMarkFrom"))]);
+        let lower_with = |bindings: &super::super::identity::Bindings| {
             let cx = Cx {
                 types: &types,
                 widths: &widths,
                 callees: &callees,
+                compiler_scope: "scope",
+                compiler_bindings: bindings,
+                closure_scopes: &BTreeMap::new(),
                 krate: "pins".into(),
                 taken: &none,
                 explicit: &none,
@@ -9195,11 +9223,20 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                     .collect::<String>()
             })
         };
-        let bound = lower_with(true).expect("the trait impl's method binds");
-        assert!(bound.contains("(pinsMarkFrom "), "{bound}");
-        match lower_with(false) {
-            Ok(text) => assert!(!text.contains("pinsMarkFrom"), "{text}"),
-            Err(_) => {}
+        let bound = BTreeMap::from([(
+            "scope".to_string(),
+            BTreeMap::from([(callee.to_string(), definition("pinsMarkFromU8"))]),
+        )]);
+        let text = lower_with(&bound).expect("the bound trait impl's method lowers");
+        assert!(text.contains("(pinsMarkFromU8 "), "{text}");
+        assert!(!text.contains("(pinsMarkFrom "), "{text}");
+        // In another question's scope, or with nothing bound, the inherent
+        // method is not chosen for the trait call.
+        let elsewhere = BTreeMap::from([("other".to_string(), bound["scope"].clone())]);
+        for bindings in [BTreeMap::new(), elsewhere] {
+            if let Ok(text) = lower_with(&bindings) {
+                assert!(!text.contains("pinsMarkFrom"), "{text}");
+            }
         }
     }
 

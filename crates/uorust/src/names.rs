@@ -1393,6 +1393,65 @@ const FLOAT_FALLBACK: &str = "f64";
 /// The crates every build has without a manifest naming them.
 const SYSROOT: [&str; 5] = ["std", "core", "alloc", "proc_macro", "test"];
 
+/// The type and trait names the standard prelude of some edition binds
+/// (`std::prelude::rust_2015` to `rust_2024`), and the primitive types: the
+/// prelude names a closed type identity may hold.
+const PRELUDE_TYPES: &[&str] = &[
+    "AsMut",
+    "AsRef",
+    "Box",
+    "Clone",
+    "Copy",
+    "Default",
+    "DoubleEndedIterator",
+    "Drop",
+    "Eq",
+    "ExactSizeIterator",
+    "Extend",
+    "Fn",
+    "FnMut",
+    "FnOnce",
+    "From",
+    "FromIterator",
+    "Future",
+    "Into",
+    "IntoFuture",
+    "IntoIterator",
+    "Iterator",
+    "Option",
+    "Ord",
+    "PartialEq",
+    "PartialOrd",
+    "Result",
+    "Send",
+    "Sized",
+    "String",
+    "Sync",
+    "ToOwned",
+    "ToString",
+    "TryFrom",
+    "TryInto",
+    "Unpin",
+    "Vec",
+    "bool",
+    "char",
+    "f32",
+    "f64",
+    "i128",
+    "i16",
+    "i32",
+    "i64",
+    "i8",
+    "isize",
+    "str",
+    "u128",
+    "u16",
+    "u32",
+    "u64",
+    "u8",
+    "usize",
+];
+
 /// What a path names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Found {
@@ -1457,6 +1516,10 @@ pub(crate) struct Resolver<'a> {
     /// How many aliases the workspace declares: no chain of aliases that
     /// does not repeat one is longer.
     aliases: usize,
+    /// Per package: whether `std`, `core` and `alloc` name the sysroot
+    /// crates (no dependency renamed to one, no root module rebinding
+    /// one), computed once for every type identity read.
+    sysroot_visibility: Vec<bool>,
 }
 
 fn parent(module: &str) -> Option<String> {
@@ -1593,6 +1656,7 @@ impl<'a> Resolver<'a> {
             registry: BTreeSet::new(),
             configs: Vec::new(),
             aliases: 0,
+            sysroot_visibility: Vec::new(),
         };
         let names = &syntax.names;
         for (pkg, package) in ws.packages.iter().enumerate() {
@@ -1685,6 +1749,9 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
+        resolver.sysroot_visibility = (0..ws.packages.len())
+            .map(|pkg| resolver.calculate_sysroot_visibility(pkg))
+            .collect();
         resolver
     }
 
@@ -2950,9 +3017,192 @@ pub(crate) fn stated(ws: &Workspace, syntax: &Syntax) -> (Workspace, Syntax, Vec
     (ws, syntax, refusals)
 }
 
+/// A closed Rust type identity, before any value-carrier erasure: what a
+/// source definition's owner or trait and a compiler-qualified call's are
+/// compared by (SB-57).
+#[derive(Clone, Debug)]
+pub(crate) struct TypeIdentity {
+    ty: Ty,
+    /// Whether `std`, `core` and `alloc` name the sysroot crates where the
+    /// type was read, so that their paths and the prelude's names agree.
+    sysroot: bool,
+}
+
+impl TypeIdentity {
+    /// Whether two identities are one type: the same resolved names at the
+    /// same shapes, a sysroot path agreeing with the prelude name or the
+    /// other sysroot crate's path of one item only where both readings see
+    /// the sysroot crates.
+    pub(crate) fn matches(&self, other: &Self) -> bool {
+        fn equal(a: &Ty, b: &Ty, sysroot: bool) -> bool {
+            match (a, b) {
+                (Ty::Named(a, aa), Ty::Named(b, ba)) => {
+                    let root = |path: &[String]| {
+                        matches!(
+                            path.first().map(String::as_str),
+                            Some("std" | "core" | "alloc")
+                        )
+                    };
+                    let same = a == b
+                        || sysroot
+                            && match (a, b) {
+                                (TypeId::Prelude(name), TypeId::Extern(path))
+                                | (TypeId::Extern(path), TypeId::Prelude(name)) => {
+                                    root(path) && path.last() == Some(name)
+                                }
+                                (TypeId::Extern(a), TypeId::Extern(b)) => {
+                                    root(a) && root(b) && a[1..] == b[1..]
+                                }
+                                _ => false,
+                            };
+                    same && aa.len() == ba.len()
+                        && aa.iter().zip(ba).all(|(a, b)| equal(a, b, sysroot))
+                }
+                (Ty::Ref(am, a), Ty::Ref(bm, b)) => am == bm && equal(a, b, sysroot),
+                (Ty::Tuple(a), Ty::Tuple(b)) => {
+                    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| equal(a, b, sysroot))
+                }
+                (Ty::Slice(a), Ty::Slice(b)) => equal(a, b, sysroot),
+                (Ty::Array(a, an), Ty::Array(b, bn)) => an == bn && equal(a, b, sysroot),
+                _ => false,
+            }
+        }
+        equal(&self.ty, &other.ty, self.sysroot && other.sysroot)
+    }
+}
+
+impl Resolver<'_> {
+    fn calculate_sysroot_visibility(&self, pkg: usize) -> bool {
+        let names = ["std", "core", "alloc"];
+        if self.ws.packages[pkg]
+            .deps
+            .iter()
+            .any(|d| names.contains(&d.rename.as_ref().unwrap_or(&d.name).as_str()))
+        {
+            return false;
+        }
+        self.modules
+            .keys()
+            .filter(|module| module.0 == pkg && module.2.is_empty())
+            .all(|module| {
+                names.iter().all(|name| {
+                    matches!(
+                        self.path(module, &[(*name).to_string()], false, &mut Vec::new()),
+                        Found::Extern(path) if path == [*name]
+                    )
+                })
+            })
+    }
+
+    /// The closed identity of the type written `text`, read as `reading`
+    /// reads it; `None` for an open type (a parameter, an unresolved or
+    /// unknown name).
+    fn identity_type(&self, reading: &Reading<'_>, text: &str) -> Option<TypeIdentity> {
+        fn closed(ty: &Ty) -> bool {
+            match ty {
+                Ty::Named(TypeId::Param(_), _) | Ty::Open | Ty::Integer | Ty::Float => false,
+                Ty::Named(TypeId::Prelude(name), args) => {
+                    PRELUDE_TYPES.contains(&name.as_str()) && args.iter().all(closed)
+                }
+                Ty::Named(_, args) | Ty::Tuple(args) => args.iter().all(closed),
+                Ty::Ref(_, t) | Ty::Slice(t) | Ty::Array(t, _) => closed(t),
+            }
+        }
+        let parsed = syn::parse_str::<syn::Type>(text).ok()?;
+        let sysroot = self
+            .sysroot_visibility
+            .get(reading.module.0)
+            .copied()
+            .unwrap_or(false);
+        let ty = self.ty(reading, &crate::convert::ty(&parsed), self.aliases);
+        closed(&ty).then_some(TypeIdentity { ty, sysroot })
+    }
+
+    /// The identity of a type written in function `f`'s source scope: its
+    /// module, its type parameters and its `Self`.
+    pub(crate) fn source_type_identity(&self, f: FnId, text: &str) -> Option<TypeIdentity> {
+        self.identity_type(&self.reading(f), text)
+    }
+
+    /// The identity of a type the compiler prints in function `f`'s body:
+    /// a path from the crate root, under `f`'s type parameters.
+    pub(crate) fn compiler_type_identity(&self, f: FnId, text: &str) -> Option<TypeIdentity> {
+        let mut reading = self.reading(f);
+        reading.module.2.clear();
+        self.identity_type(&reading, text)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SB-57 (source UE-79 of PR #11, Alexander Flom, 5121f0ca): a type
+    /// identity keeps the Rust shape: array lengths, references' mutability
+    /// and a named type against an array differ.
+    #[test]
+    fn compiler_type_identities_preserve_rust_shapes_sb_57() {
+        let byte = Ty::Named(TypeId::Prelude("u8".into()), Vec::new());
+        let identity = |ty| TypeIdentity { ty, sysroot: true };
+        let array = identity(Ty::Array(Box::new(byte.clone()), "3".into()));
+        assert!(array.matches(&array));
+        assert!(!array.matches(&identity(Ty::Array(Box::new(byte.clone()), "4".into()))));
+        assert!(!array.matches(&identity(Ty::Named(
+            TypeId::Prelude("Vec".into()),
+            vec![byte.clone()]
+        ))));
+        assert!(!identity(Ty::Ref(false, Box::new(byte.clone())))
+            .matches(&identity(Ty::Ref(true, Box::new(byte)))));
+    }
+
+    /// SB-57: a source spelling (prelude name, alias) and the compiler's
+    /// sysroot path of one trait are one identity, even where locals named
+    /// `std`, `core` or `alloc` exist; a type parameter, an unknown name and
+    /// a different argument type are not.
+    #[test]
+    fn value_names_do_not_hide_sysroot_type_identities_sb_57() {
+        let dir =
+            std::env::temp_dir().join(format!("uorust-identity-namespace-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname=\"w\"\nversion=\"0.1.0\"\nedition=\"2021\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "pub struct Mark; pub fn f(){let core=0;let std=0;let alloc=0;} type Byte=u8; pub struct T; pub fn generic<T>(){}",
+        )
+        .unwrap();
+        let (ws, syntax) = crate::ingest::workspace(&dir, None).unwrap();
+        let syntax = read(&dir, &ws, syntax).unwrap();
+        let resolver = Resolver::new(&ws, &syntax);
+        let source = resolver
+            .source_type_identity((0, 0, 0), "From<Byte>")
+            .unwrap();
+        let target = resolver
+            .compiler_type_identity((0, 0, 0), "std::convert::From<u8>")
+            .unwrap();
+        assert!(source.matches(&target));
+        assert!(resolver
+            .source_type_identity((0, 0, 0), "From<T>")
+            .is_some());
+        assert!(resolver
+            .compiler_type_identity((0, 0, 1), "From<T>")
+            .is_none());
+        assert!(resolver
+            .source_type_identity((0, 0, 0), "From<Unknown>")
+            .is_none());
+        let array = resolver
+            .source_type_identity((0, 0, 0), "From<[u8;3]>")
+            .unwrap();
+        let vector = resolver
+            .compiler_type_identity((0, 0, 0), "std::convert::From<std::vec::Vec<u8>>")
+            .unwrap();
+        assert!(!array.matches(&vector));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     fn cfg(text: &str) -> Vec<Cfg> {
         let item: syn::ItemFn =
