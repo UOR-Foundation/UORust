@@ -1703,7 +1703,7 @@ mod tests {
     }
 
     #[test]
-    fn closure_is_a_measure_apart_and_leaves_every_lift_count_as_it_was() {
+    fn closure_is_a_measure_apart_and_leaves_every_lift_count_as_it_was_ue_42() {
         let (register, closure, text) = closure_fixture();
         let path = Path::new("frontier.toml");
         // The register read from the text with the measure is the register
