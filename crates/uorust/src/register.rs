@@ -64,6 +64,80 @@ const CAUSE: &str = "cause";
 /// is functions of product code.
 const UNIT: &str = "functions";
 
+/// The cause of a residue row whose function a type outside the lift stops.
+const TYPE: &str = "type";
+
+/// The key a type construct row's definition sites are written under.
+pub const DEFINED: &str = "defined";
+
+/// The key a type construct row lists, under, the names its chain writes
+/// that may be types of the workspace and whose declaration the tool
+/// cannot place: a name a glob may bind, or one no declaration, `use` or
+/// macro invocation of its module gives.
+pub const UNSITED: &str = "unsited";
+
+/// A name a type construct writes: a path as the chain writes it (`a::Node`,
+/// `RefCell`, a LexLean name such as `CrateNode`), and whether it owns a
+/// place of the chain (`Node` of `Node.c`, `Enum::Big` of `Enum::Big.0`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Named<'a> {
+    /// The path, `::`-joined, as written.
+    pub name: &'a str,
+    /// Whether a place follows it: the name is a type of the workspace (or
+    /// a type and its variant) whose field the chain reads.
+    pub place: bool,
+}
+
+/// The names a type construct writes, in its order: every path of the
+/// chain after the residue's own words (`type outside the lift: `) except
+/// the name of a field (`leaf` of `Mid.leaf`) and a word that follows a
+/// digit, so the owners of the chain's places, its leaf's types
+/// (`RefCell<Node>` naming `RefCell` and `Node`) and the types its words
+/// name (`Outer, whose field f holds Leaf.x`) are named. A path stays whole
+/// (`holder::Holder`): what it names is read where it is written, not by
+/// its last identifier ([`Named`]).
+pub fn named_types(construct: &str) -> Vec<Named<'_>> {
+    let chain = construct
+        .split_once(": ")
+        .map_or(construct, |(_, chain)| chain);
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let starts = |c: char| c.is_alphabetic() || c == '_';
+    let mut names = Vec::new();
+    let mut rest = chain;
+    while let Some(start) = rest.find(starts) {
+        let mut len = rest[start..]
+            .find(|c: char| !word(c))
+            .unwrap_or(rest.len() - start);
+        // A path goes on past `::` while an identifier follows.
+        while rest[start + len..].starts_with("::") && rest[start + len + 2..].starts_with(starts) {
+            len += 2;
+            len += rest[start + len..]
+                .find(|c: char| !word(c))
+                .unwrap_or(rest.len() - start - len);
+        }
+        let (before, name, after) = (
+            &rest[..start],
+            &rest[start..start + len],
+            &rest[start + len..],
+        );
+        let field = before.ends_with('.');
+        let number = before.ends_with(|c: char| c.is_ascii_digit());
+        if !(field || number) {
+            names.push(Named {
+                name,
+                place: after.starts_with('.'),
+            });
+        }
+        rest = after;
+    }
+    names
+}
+
+/// The sites of a type construct: where the workspace declares each type
+/// it writes (`path:line`), and the names it writes whose declaration the
+/// tool cannot place ([`UNSITED`]).
+pub type Sites = (Vec<String>, Vec<String>);
+
 /// The κ of a function: SHA-256 over [`DOMAIN`], its crate path and its
 /// normalized token stream, one line each, as lowercase hex.
 pub fn kappa(path: &str, tokens: &str) -> String {
@@ -444,6 +518,16 @@ impl Register {
     /// table, then one `[[construct]]` row per row of the queue. A register
     /// file and a projection's `frontier.toml` both carry this text.
     pub fn queue_text(&self) -> String {
+        self.queue_text_with(None)
+    }
+
+    /// [`Register::queue_text`], and where the sites of the type
+    /// constructs are given (by construct, [`Sites`]), each row whose cause
+    /// is a type outside the lift with the sites that define the types its
+    /// construct writes under [`DEFINED`] and the names it cannot place
+    /// under [`UNSITED`]. A projection's `frontier.toml` carries them; a
+    /// register file, written from rows alone, does not.
+    pub fn queue_text_with(&self, sites: Option<&BTreeMap<String, Sites>>) -> String {
         let mut out = format!("\n[{LIFT}]\n");
         for (key, count) in self.totals().fields() {
             out.push_str(&format!("{key} = {count}\n"));
@@ -456,6 +540,13 @@ impl Register {
                 UNIT,
                 row.functions,
             ));
+            if let Some(sites) = sites.filter(|_| row.cause == TYPE) {
+                let (defined, unsited) = sites.get(&row.construct).cloned().unwrap_or_default();
+                for (key, list) in [(DEFINED, defined), (UNSITED, unsited)] {
+                    let quoted: Vec<String> = list.iter().map(|s| quoted(s)).collect();
+                    out.push_str(&format!("{key} = [{}]\n", quoted.join(", ")));
+                }
+            }
         }
         out
     }
@@ -1139,6 +1230,67 @@ mod tests {
         // Without the law per function (the admits a projection runs) the
         // lifted law alone holds: the masked move is admitted.
         assert!(admit(&parent, &masked, false).is_empty());
+    }
+
+    /// A type construct names the types of its chain by their owners and
+    /// its leaf by its paths, kept whole, and marks the owners of places; a
+    /// field is no type. Its row carries the sites and the unplaced names a
+    /// projection found for it, and a row of another cause carries none.
+    #[test]
+    fn a_type_construct_row_carries_the_sites_of_its_types() {
+        let construct = "type outside the lift: Mid.leaf: Enum::Big.0: RefCell<a::Node>";
+        let names =
+            |c| -> Vec<(&str, bool)> { named_types(c).iter().map(|n| (n.name, n.place)).collect() };
+        assert_eq!(
+            names(construct),
+            [
+                ("Mid", true),
+                ("Enum::Big", true),
+                ("RefCell", false),
+                ("a::Node", false)
+            ]
+        );
+        assert_eq!(names("type outside the lift: f64"), [("f64", false)]);
+        assert_eq!(
+            names("type outside the lift: a::Outer, whose field x holds Leaf.y: u8")
+                .iter()
+                .map(|n| n.0)
+                .collect::<Vec<_>>(),
+            ["a::Outer", "whose", "field", "x", "holds", "Leaf", "u8"]
+        );
+        let sites: BTreeMap<String, Sites> = [(
+            construct.to_string(),
+            (
+                vec!["a.rs:3".to_string(), "a.rs:9".to_string()],
+                vec!["Made".to_string()],
+            ),
+        )]
+        .into_iter()
+        .collect();
+        let register = Register {
+            rows: [
+                row("c::f", Status::Residue("type".into(), construct.into())),
+                row("c::g", Status::Residue("form".into(), "Mid.leaf".into())),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let text = register.queue_text_with(Some(&sites));
+        assert!(
+            text.contains(&format!(
+                "cause = \"type\"\nfunctions = 1\n{DEFINED} = [\"a.rs:3\", \"a.rs:9\"]\n\
+                 {UNSITED} = [\"Made\"]\n"
+            )),
+            "{text}"
+        );
+        assert_eq!(text.matches(DEFINED).count(), 1, "{text}");
+        // Without sites the text is the register file's, and a file that
+        // carries the sites reads back to the same rows.
+        assert!(!register.queue_text().contains(DEFINED));
+        let file = register.to_text().replace(&register.queue_text(), &text);
+        assert!(file.contains(DEFINED));
+        let read = Register::read(Path::new("frontier.toml"), &file);
+        assert_eq!(read, Ok(register));
     }
 
     #[test]

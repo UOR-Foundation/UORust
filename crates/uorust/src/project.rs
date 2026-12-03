@@ -169,6 +169,12 @@ struct Notes {
     /// type is a registry crate's). A path of cfg variants holds those of
     /// every variant.
     stops: BTreeMap<String, Vec<(String, String)>>,
+    /// Each LexLean name of a workspace type with the site that declares
+    /// it, and whether it is another name than the type's own: a chain
+    /// names the owners of its places by these.
+    lexed: BTreeMap<String, (Span, bool)>,
+    /// The sites of each type construct of the queue, by construct.
+    sites: BTreeMap<String, crate::register::Sites>,
 }
 
 /// A function row of the register, by the table it is written to.
@@ -533,6 +539,7 @@ pub(crate) fn project(
     // measures is what a reader of the frontier finds.
     let rows = function_rows(&notes, &kappas);
     let lift = Register::parse(std::path::Path::new(FRONTIER), &rows)?;
+    notes.sites = type_sites(&ctx, &notes);
     // The closure measure, apart from the lift (D45-6): the rows the
     // records under `--embedding` show embedded-closed, after the function
     // rows and never among them, so the register read above, its totals
@@ -3766,6 +3773,17 @@ fn behavior(
             d.datas.remove(&key);
         }
     }
+    // Where each LexLean name of a type is declared: a type construct names
+    // the owners of its chain's places by these.
+    for (d, named) in declared.iter().zip(&lexes) {
+        for (key, lex) in named {
+            if let Some(span) = d.spans.get(key) {
+                notes
+                    .lexed
+                    .insert(lex.clone(), (span.clone(), *lex != key.2));
+            }
+        }
+    }
     // Each module scope's reading of its crate's shared names: the type
     // its module declares or one of its own `use` items names, and
     // otherwise none. An inline module is a scope of its own: Rust gives it
@@ -6051,6 +6069,226 @@ fn calls_through_self(block: &crate::ast::Block, out: &mut Vec<String>) {
     }
 }
 
+/// A module of a crate: its package, its target, and its path in the
+/// crate (the file's module, then the inline modules around).
+type ModKey = (usize, usize, String);
+
+/// What a name a type construct writes stands for where it is written.
+enum Found {
+    /// A type of the workspace, declared at these sites.
+    Sites(Vec<String>),
+    /// No type of the workspace: a primitive, the standard library's, an
+    /// extern crate's, or a word of the chain's prose.
+    Outside,
+    /// Perhaps a type of the workspace, whose declaration the tool cannot
+    /// place.
+    Unknown,
+}
+
+/// Every module of the workspace with its bindings and its declarations,
+/// to read the names a type construct writes as Rust reads them.
+struct TypeIndex<'a> {
+    ctx: &'a Model,
+    /// Each module: the file and the scope of it that holds its items.
+    modules: BTreeMap<ModKey, (usize, usize)>,
+    /// The sites of each type a module declares, by module and name.
+    decls: BTreeMap<(ModKey, String), Vec<String>>,
+    /// The module each declaration site stands in.
+    at: BTreeMap<String, ModKey>,
+}
+
+impl<'a> TypeIndex<'a> {
+    fn new(ctx: &'a Model) -> Self {
+        let mut index = TypeIndex {
+            ctx,
+            modules: BTreeMap::new(),
+            decls: BTreeMap::new(),
+            at: BTreeMap::new(),
+        };
+        for (pkg, package) in ctx.ws.packages.iter().enumerate() {
+            for (fi, file) in package.files.iter().enumerate() {
+                let module = |si: usize| -> ModKey { (pkg, file.target, file.item_module(si)) };
+                for si in 0..file.scopes.len() {
+                    index.modules.entry(module(si)).or_insert((fi, si));
+                }
+                for (si, name, span) in &file.declared {
+                    let sites = index.decls.entry((module(*si), name.clone())).or_default();
+                    if !sites.contains(&span.render()) {
+                        sites.push(span.render());
+                    }
+                    index.at.insert(span.render(), module(*si));
+                }
+            }
+        }
+        index
+    }
+
+    /// The module of the function `r`.
+    fn module_of(&self, r: FnRef) -> ModKey {
+        let file = self.ctx.file(r);
+        (r.pkg, file.target, file.item_module(self.ctx.func(r).scope))
+    }
+
+    /// What `path` names in `module` as Rust reads it: `crate::`, `self::`
+    /// and `super::`, a child module, then the last segment as a type the
+    /// module declares, or one a `use` of it binds (followed to its
+    /// declaration, so a renaming `use` names the type it renames), or one
+    /// a macro the module invokes writes into its arguments (the item it
+    /// expands to is declared there). A first segment that is no module of
+    /// the crate is an extern crate's or the standard library's. A name
+    /// the module neither declares nor binds is the prelude's where it
+    /// was written bare and no glob may bind it; where a glob may, or
+    /// inside a module the path walked into, it is not placed.
+    fn resolve(&self, module: &ModKey, path: &str, seen: &mut BTreeSet<(ModKey, String)>) -> Found {
+        let segments: Vec<&str> = path.split("::").collect();
+        let Some((last, prefix)) = segments.split_last() else {
+            return Found::Outside;
+        };
+        let mut cur = module.clone();
+        let mut walked = false;
+        for (i, seg) in prefix.iter().enumerate() {
+            match *seg {
+                "crate" if i == 0 => cur.2 = String::new(),
+                "self" if i == 0 => {}
+                "super" if prefix[..i].iter().all(|s| *s == "super") => {
+                    cur.2 = cur.2.rsplit_once("::").map_or("", |(up, _)| up).to_string();
+                }
+                seg => {
+                    let child = (cur.0, cur.1, join_path(&cur.2, seg));
+                    if self.modules.contains_key(&child) {
+                        cur = child;
+                    } else if i == 0
+                        && self
+                            .scope(&cur)
+                            .is_some_and(|s| !s.uses.iter().any(|(n, _)| n == seg))
+                    {
+                        return Found::Outside;
+                    } else {
+                        return Found::Unknown;
+                    }
+                }
+            }
+            walked = true;
+        }
+        if !seen.insert((cur.clone(), (*last).to_string())) {
+            return Found::Unknown;
+        }
+        if let Some(sites) = self.decls.get(&(cur.clone(), (*last).to_string())) {
+            return Found::Sites(sites.clone());
+        }
+        let Some(scope) = self.scope(&cur) else {
+            return Found::Unknown;
+        };
+        if let Some((_, bound)) = scope.uses.iter().find(|(n, _)| n == last) {
+            return self.resolve(&cur, bound, seen);
+        }
+        let invoked: Vec<String> = scope
+            .invoked
+            .iter()
+            .filter(|(idents, _)| idents.iter().any(|i| i == last))
+            .map(|(_, span)| span.render())
+            .collect();
+        if !invoked.is_empty() {
+            return Found::Sites(invoked);
+        }
+        if walked || scope.glob {
+            Found::Unknown
+        } else {
+            Found::Outside
+        }
+    }
+
+    fn scope(&self, module: &ModKey) -> Option<&'a crate::facts::ScopeFact> {
+        let &(fi, si) = self.modules.get(module)?;
+        self.ctx.ws.packages[module.0].files[fi].scopes.get(si)
+    }
+}
+
+fn join_path(outer: &str, inner: &str) -> String {
+    match (outer, inner) {
+        ("", inner) => inner.to_string(),
+        (outer, "") => outer.to_string(),
+        (outer, inner) => format!("{outer}::{inner}"),
+    }
+}
+
+/// The sites of each type construct of the queue: for every function a
+/// type stops, each name its construct writes ([`crate::register::named_types`])
+/// read where the chain writes it. The owner of a place is a type of the
+/// workspace by its LexLean name, or by its path; a name after a place is
+/// written in the declaration of that place's owner, and is read in its
+/// module; a name before any place is written in the function's
+/// signature, and is read in the function's module ([`TypeIndex::resolve`]),
+/// or as a LexLean name the projection gave a type in place of its own. So
+/// a type is never sited by another type's name: `RefCell` read where a
+/// `use` binds the standard library's has no site, though the workspace
+/// declares a `RefCell` elsewhere. A name the tool cannot place is listed
+/// apart, unless it is one word that begins in lower case (a word of the
+/// chain's prose, or a primitive: Rust's naming convention writes a type
+/// otherwise).
+fn type_sites(ctx: &Model, notes: &Notes) -> BTreeMap<String, crate::register::Sites> {
+    let index = TypeIndex::new(ctx);
+    let product: BTreeMap<String, FnRef> = ctx
+        .all_fns()
+        .into_iter()
+        .filter(|&r| ctx.product(r))
+        .map(|r| (ctx.path(r), r))
+        .collect();
+    let mut out: BTreeMap<String, crate::register::Sites> = BTreeMap::new();
+    for (path, (_, reason)) in &notes.residue {
+        let Residue::Type(_) = reason else {
+            continue;
+        };
+        let construct = reason.detail();
+        let (defined, unsited) = out.entry(construct.clone()).or_default();
+        let Some(&r) = product.get(path) else {
+            continue;
+        };
+        let mut context = index.module_of(r);
+        for named in crate::register::named_types(&construct) {
+            let mut seen = BTreeSet::new();
+            let lexed = notes.lexed.get(named.name);
+            let found = match lexed {
+                Some((span, renamed)) if named.place || *renamed => {
+                    Found::Sites(vec![span.render()])
+                }
+                _ => match index.resolve(&context, named.name, &mut seen) {
+                    Found::Sites(sites) => Found::Sites(sites),
+                    // `Enum::Variant.0`: the place's owner is the enum.
+                    _ if named.place && named.name.contains("::") => {
+                        let owner = named.name.rsplit_once("::").map_or("", |(o, _)| o);
+                        index.resolve(&context, owner, &mut BTreeSet::new())
+                    }
+                    other => other,
+                },
+            };
+            match found {
+                Found::Sites(sites) => {
+                    if named.place {
+                        if let Some(module) = sites.first().and_then(|s| index.at.get(s)) {
+                            context = module.clone();
+                        }
+                    }
+                    for site in sites {
+                        if !defined.contains(&site) {
+                            defined.push(site);
+                        }
+                    }
+                }
+                Found::Unknown => {
+                    let word = !named.name.contains("::")
+                        && named.name.starts_with(|c: char| c.is_lowercase());
+                    if !word && !unsited.iter().any(|u| u == named.name) {
+                        unsited.push(named.name.to_string());
+                    }
+                }
+                Found::Outside => {}
+            }
+        }
+    }
+    out
+}
+
 /// Why the lift does not name the type a method is of, as the file `fi` of
 /// package `pkg` writes it: the shape it is declared in, or the first of
 /// its fields whose type is outside the lift and, where that is another
@@ -6535,7 +6773,7 @@ fn frontier(notes: &Notes, lift: &Register, rows: &str, limits: &crate::limits::
         ),
     });
     out.push_str(&refusal_queue(&notes.refusals));
-    out.push_str(&lift.queue_text());
+    out.push_str(&lift.queue_text_with(Some(&notes.sites)));
     for r in &notes.refusals {
         out.push_str(&format!(
             "\n[[refusal]]\nstatus = \"open\"\nreason = \"{}\"\nroute = \"{}\"\nspan = {}\ndetail = {}\n",
@@ -7266,6 +7504,158 @@ mod tests {
         assert!(crate::register::admit(&parent, &candidate, true).is_empty());
     }
 
+    /// The refuter's sites: each type construct names the declarations its
+    /// chain means, read where the chain writes each name. Two homonyms of
+    /// two inline modules each have their own; std's `RefCell` has none,
+    /// though the workspace declares a `RefCell` elsewhere; a renaming
+    /// `use` leads to the type it renames; a type a macro invocation writes
+    /// is sited at the invocation; a type the projection renamed is sited
+    /// by its new name.
+    #[test]
+    fn register_kai_a_type_construct_is_sited_where_its_names_are_written() {
+        let sites = |frontier: &str| -> std::collections::BTreeMap<String, (String, String)> {
+            frontier
+                .split("\n[[construct]]\n")
+                .skip(1)
+                .map(|row| row.split("\n\n").next().unwrap_or_default())
+                .filter(|row| row.contains("\ncause = \"type\"\n"))
+                .filter_map(|row| {
+                    let line = |key: &str| {
+                        row.lines()
+                            .find_map(|l| l.strip_prefix(key))
+                            .map(str::to_string)
+                    };
+                    let construct = line("construct = ")?;
+                    Some((construct, (line("defined = ")?, line("unsited = ")?)))
+                })
+                .collect()
+        };
+        let one = sites(&frontier_of("kaisites", &[("src/lib.rs", W1)]));
+        let at = |construct: &str| {
+            one.get(&format!("\"type outside the lift: {construct}\""))
+                .cloned()
+                .unwrap_or_else(|| panic!("{construct} in {one:?}"))
+        };
+        let none = "[]".to_string();
+        assert_eq!(at("a::Node"), ("[\"src/lib.rs:25\"]".into(), none.clone()));
+        assert_eq!(at("b::Node"), ("[\"src/lib.rs:34\"]".into(), none.clone()));
+        assert_eq!(
+            at("Q.c: RefCell<u8>"),
+            ("[\"src/lib.rs:11\"]".into(), none.clone())
+        );
+        assert_eq!(at("Alias"), ("[\"src/lib.rs:75\"]".into(), none.clone()));
+        assert_eq!(at("Made"), ("[\"src/lib.rs:65\"]".into(), none.clone()));
+        let four = sites(&frontier_of(
+            "kaifour",
+            &[("src/lib.rs", W4L), ("src/a.rs", W4A), ("src/b.rs", W4B)],
+        ));
+        let renamed: Vec<&(String, String)> = four
+            .iter()
+            .filter(|(c, _)| c.contains("Node.c"))
+            .map(|(_, s)| s)
+            .collect();
+        assert_eq!(renamed.len(), 2, "{four:?}");
+        assert!(
+            renamed.contains(&&("[\"src/a.rs:6\"]".to_string(), none.clone())),
+            "{four:?}"
+        );
+        assert!(
+            renamed.contains(&&("[\"src/b.rs:5\"]".to_string(), none)),
+            "{four:?}"
+        );
+    }
+    /// A type declared once per build configuration (#70's cfg variants)
+    /// is sited at every declaration, whichever configuration the
+    /// projection states, and the function it stops keeps its one row.
+    #[test]
+    fn register_a_type_construct_of_cfg_variants_names_every_declaration_ue_16() {
+        let frontier = frontier_of(
+            "cfgsites",
+            &[(
+                "src/lib.rs",
+                "//! C.\n\n/// One per configuration.\n#[cfg(unix)]\npub struct Held {\n    \
+                 /// The cell.\n    pub cell: std::cell::RefCell<u8>,\n}\n\n\
+                 /// One per configuration.\n#[cfg(not(unix))]\npub struct Held {\n    \
+                 /// The cell.\n    pub cell: std::cell::RefCell<u8>,\n}\n\n\
+                 /// Reads it.\npub fn read(h: &Held) -> u8 {\n    *h.cell.borrow()\n}\n",
+            )],
+        );
+        let row = frontier
+            .split("\n[[construct]]\n")
+            .find(|row| row.contains("\ncause = \"type\"\n") && row.contains("Held"))
+            .unwrap_or_else(|| panic!("a type construct of Held in {frontier}"));
+        assert!(
+            row.contains("\ndefined = [\"src/lib.rs:5\", \"src/lib.rs:12\"]\nunsited = []\n"),
+            "{row}"
+        );
+        assert_eq!(
+            frontier
+                .matches("\nfunction = \"cfgsites::read\"\n")
+                .count(),
+            1,
+            "{frontier}"
+        );
+    }
+
+    /// A workspace whose member lies outside its root (`members =
+    /// ["../member"]`, which Cargo builds) projects, and the member's paths
+    /// keep their absolute native identity (UE-33): no `..` steps stand for
+    /// them, so no relative path is fabricated for a file outside the
+    /// workspace, and the module walk reads the member's target root back.
+    /// Adapted from #45's bff84769, whose relative reading UE-33 declines.
+    #[test]
+    fn projection_a_member_outside_the_root_keeps_its_absolute_paths_ue_33() {
+        let base = std::env::temp_dir().join(format!("uorust-outside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let files = [
+            (
+                "root/Cargo.toml",
+                "[workspace]\nmembers = [\"../member\"]\nresolver = \"2\"\n",
+            ),
+            (
+                "member/Cargo.toml",
+                "[package]\nname = \"omega\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+                 rust-version = \"1.70\"\nworkspace = \"../root\"\n",
+            ),
+            (
+                "member/src/lib.rs",
+                "//! Omega.\n\n/// Last.\npub fn last(n: u8) -> bool {\n    n == 255\n}\n",
+            ),
+            (
+                "member/tests/claims.rs",
+                "#[test]\nfn last_holds() {\n    assert!(omega::last(255));\n}\n",
+            ),
+        ];
+        for (path, body) in files {
+            let path = base.join(path);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+            std::fs::write(path, body).expect("a file");
+        }
+        let options = super::Options {
+            name: "w".to_string(),
+            last_modified: "2026-11-11T00:00:00Z".to_string(),
+            advisories: None,
+            mir: None,
+            limits: None,
+            embedding: None,
+        };
+        let projected = crate::project_workspace(&base.join("root"), &options);
+        let member = std::fs::canonicalize(base.join("member")).expect("the member");
+        let _ = std::fs::remove_dir_all(&base);
+        let projected = projected.expect("a projection");
+        let frontier = String::from_utf8_lossy(&projected["frontier.toml"]);
+        // As cargo reports it: on Windows without the verbatim prefix.
+        let member = member.to_string_lossy().replace('\\', "/");
+        let member = member.strip_prefix("//?/").unwrap_or(&member);
+        let written = format!("\"{member}/src/lib.rs:4\"");
+        assert!(frontier.contains(&written), "{written} in {frontier}");
+        assert!(!frontier.contains("\"../member/"), "{frontier}");
+        assert!(
+            frontier.contains("\nfunction = \"omega::last\"\n"),
+            "{frontier}"
+        );
+    }
+
     /// A synthetic crate of the refuter of the register lane.
     const W2P: &str = r##"//! Synthetic two.
 use std::cell::RefCell;
@@ -7561,6 +7951,237 @@ pub fn calls_root(x: u8) -> u8 {
     h(x)
 }
 "##;
+
+    /// A synthetic crate of the refuter of the register lane.
+    const W1: &str = r##"//! Synthetic.
+use std::cell::RefCell;
+
+/// P: liftable in v1.
+pub struct P {
+    /// v.
+    pub v: u8,
+}
+
+/// Q: outside the lift.
+pub struct Q {
+    /// c.
+    pub c: RefCell<u8>,
+}
+
+/// Uses P then Q.
+pub fn uses_pq(p: &P, q: &Q) -> u8 {
+    p.v + *q.c.borrow()
+}
+
+/// Inline modules with homonym types.
+pub mod a {
+    use std::cell::RefCell;
+    /// Node a.
+    pub struct Node {
+        /// c.
+        pub c: RefCell<u8>,
+    }
+}
+/// b.
+pub mod b {
+    use std::cell::RefCell;
+    /// Node b.
+    pub struct Node {
+        /// c.
+        pub c: RefCell<u8>,
+    }
+}
+
+/// Other: outside.
+pub struct Other {
+    /// c.
+    pub c: RefCell<i8>,
+}
+
+/// Uses a::Node, then Other.
+pub fn fa(n: &a::Node, o: &Other) -> u8 {
+    *n.c.borrow() + (*o.c.borrow() as u8)
+}
+
+/// Uses b::Node.
+pub fn fb(n: &b::Node) -> u8 {
+    *n.c.borrow()
+}
+
+macro_rules! mk {
+    ($n:ident) => {
+        /// made.
+        pub struct $n {
+            /// c.
+            pub c: RefCell<u8>,
+        }
+    };
+}
+mk!(Made);
+
+/// Uses Made.
+pub fn fm(m: &Made) -> u8 {
+    *m.c.borrow()
+}
+
+mod inner {
+    use std::cell::RefCell;
+    /// Deep.
+    pub struct Deep {
+        /// c.
+        pub c: RefCell<u16>,
+    }
+}
+pub use inner::Deep as Alias;
+
+/// Uses the alias.
+pub fn fr(x: &Alias) -> u16 {
+    *x.c.borrow()
+}
+
+/// Generic.
+pub struct Wrap<T> {
+    /// v.
+    pub v: T,
+}
+
+/// Uses Wrap.
+pub fn fw(w: &Wrap<u8>) -> u8 {
+    w.v
+}
+
+/// Twin under x.
+#[cfg(feature = "x")]
+pub struct Twin {
+    /// c.
+    pub c: RefCell<u8>,
+}
+/// Twin otherwise.
+#[cfg(not(feature = "x"))]
+pub struct Twin {
+    /// c.
+    pub c: std::cell::Cell<u8>,
+}
+
+/// Uses Twin.
+pub fn ft(t: &Twin) -> u8 {
+    #[cfg(feature = "x")]
+    return *t.c.borrow();
+    #[cfg(not(feature = "x"))]
+    return t.c.get();
+}
+
+/// Unrelated module that declares its own RefCell.
+pub mod mine {
+    /// A homonym of std's.
+    pub struct RefCell {
+        /// v.
+        pub v: u8,
+    }
+}
+
+"##;
+
+    /// A synthetic crate of the refuter of the register lane.
+    const W4L: &str = r##"//! Synthetic four.
+use std::cell::RefCell;
+
+pub mod a;
+pub mod b;
+
+/// Other: outside.
+pub struct Other {
+    /// c.
+    pub c: RefCell<i8>,
+}
+"##;
+
+    /// A synthetic crate of the refuter of the register lane.
+    const W4A: &str = r##"//! a.
+#[allow(unused_imports)]
+use std::cell::RefCell;
+
+/// Node of a.
+pub struct Node {
+    /// c.
+    pub c: RefCell<u8>,
+}
+
+/// Uses Node, then Other.
+pub fn fa(n: &Node, o: &crate::Other) -> u8 {
+    let _ = n;
+    *o.c.borrow() as u8
+}
+"##;
+
+    /// A synthetic crate of the refuter of the register lane.
+    const W4B: &str = r##"//! b.
+use std::cell::RefCell;
+
+/// Node of b.
+pub struct Node {
+    /// c.
+    pub c: RefCell<u8>,
+}
+
+/// Uses Node.
+pub fn fb(n: &Node) -> u8 {
+    *n.c.borrow()
+}
+"##;
+
+    /// A type construct of the work queue carries the sites that define the
+    /// types it writes: the struct of the chain at the line of its name, in
+    /// whichever file declares it, and nothing for a type of the standard
+    /// library. Planted: a site read off by a line, or a chain read without
+    /// its owner, fails here.
+    #[test]
+    fn register_a_type_construct_names_the_sites_that_define_it() {
+        let frontier = frontier_of(
+            "defined",
+            &[
+                (
+                    "src/lib.rs",
+                    "//! D.\n\npub mod holder;\n\nuse holder::Holder;\n\n/// Holds a holder.\npub struct Outer {\n    /// The holder.\n    pub held: Holder,\n}\n\n/// Reads it.\npub fn read(o: &Outer) -> u8 {\n    *o.held.cell.borrow()\n}\n\n/// Reads one by its path.\npub fn read_at(h: &holder::Holder) -> u8 {\n    *h.cell.borrow()\n}\n",
+                ),
+                (
+                    "src/holder.rs",
+                    "//! H.\n\n/// Holds a cell.\npub struct Holder {\n    /// The cell.\n    pub cell: std::cell::RefCell<u8>,\n}\n",
+                ),
+            ],
+        );
+        let rows: std::collections::BTreeMap<&str, &str> = frontier
+            .split("\n[[construct]]\n")
+            .skip(1)
+            .map(|row| row.split("\n\n").next().unwrap_or_default())
+            .filter(|row| row.contains("\ncause = \"type\"\n"))
+            .filter_map(|row| {
+                let construct = row.lines().next()?.strip_prefix("construct = ")?;
+                let defined = row.lines().find_map(|l| l.strip_prefix("defined = "))?;
+                Some((construct, defined))
+            })
+            .collect();
+        // The chain from the struct of this file down to the cell, and the
+        // struct of the other file the path names: each site at the line of
+        // the type's name, in the chain's order.
+        let chained = rows
+            .iter()
+            .find(|(construct, _)| construct.contains("Outer.held"))
+            .map(|(_, defined)| *defined);
+        assert_eq!(
+            chained,
+            Some("[\"src/lib.rs:8\", \"src/holder.rs:4\"]"),
+            "{frontier}"
+        );
+        let named = rows
+            .iter()
+            .find(|(construct, _)| !construct.contains("Outer") && construct.contains("Holder"))
+            .map(|(_, defined)| *defined);
+        assert_eq!(named, Some("[\"src/holder.rs:4\"]"), "{frontier}");
+        // The register reads such a frontier as it reads any other.
+        let lift = crate::register::Register::read(Path::new(FRONTIER), &frontier);
+        assert!(lift.is_ok(), "{lift:?}");
+    }
 
     /// The frontier of a one-crate workspace of these files, written under
     /// the system's temporary directory and projected.

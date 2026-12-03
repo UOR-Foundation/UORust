@@ -1713,10 +1713,26 @@ fn function(
 
 /// The names one module scope binds for its trait methods: what its `use`
 /// items name, whether one of them is a glob, and the traits it declares.
-fn scope_fact(list: &[syn::Item]) -> ScopeFact {
+fn scope_fact(list: &[syn::Item], rel: &str) -> ScopeFact {
     let mut fact = ScopeFact::default();
     for item in list {
         match item {
+            // An invocation, not a `macro_rules!` definition (which names
+            // the macro it defines).
+            syn::Item::Macro(m) if m.ident.is_none() => {
+                let mut idents = Vec::new();
+                macro_idents(m.mac.tokens.clone(), &mut idents);
+                let span = Span {
+                    file: rel.to_string(),
+                    line: m
+                        .mac
+                        .path
+                        .segments
+                        .first()
+                        .map_or(0, |s| s.ident.span().start().line),
+                };
+                fact.invoked.push((idents, span));
+            }
             syn::Item::Use(u) => scope_uses(&u.tree, &[], u.leading_colon.is_some(), &mut fact),
             syn::Item::Trait(t) => fact.traits.push(t.ident.unraw().to_string()),
             syn::Item::Mod(m) if m.content.is_none() => {
@@ -1726,6 +1742,17 @@ fn scope_fact(list: &[syn::Item]) -> ScopeFact {
         }
     }
     fact
+}
+
+/// Every identifier a macro's arguments write, groups included.
+fn macro_idents(tokens: proc_macro2::TokenStream, out: &mut Vec<String>) {
+    for tree in tokens {
+        match tree {
+            proc_macro2::TokenTree::Ident(i) => out.push(i.unraw().to_string()),
+            proc_macro2::TokenTree::Group(g) => macro_idents(g.stream(), out),
+            _ => {}
+        }
+    }
 }
 
 /// The bindings of one `use` tree, each with the path it names; a path
@@ -1779,8 +1806,15 @@ fn items(
     syntax: &mut FileSyntax,
 ) {
     let scope = file.scopes.len();
-    file.scopes.push(scope_fact(list));
+    file.scopes.push(scope_fact(list, rel));
     for item in list {
+        if let Some(ident) = declared(item) {
+            let span = Span {
+                file: rel.to_string(),
+                line: ident.span().start().line,
+            };
+            file.declared.push((scope, ident.unraw().to_string(), span));
+        }
         match item {
             syn::Item::Fn(f) => {
                 let public = matches!(f.vis, syn::Visibility::Public(_));
@@ -2053,6 +2087,20 @@ fn items(
             scan.visit_item(item);
             file.capabilities.extend(scan.found);
         }
+    }
+}
+
+/// The name an item declares a type under: a struct, enum, union, trait,
+/// trait alias or type alias.
+fn declared(item: &syn::Item) -> Option<&syn::Ident> {
+    match item {
+        syn::Item::Struct(s) => Some(&s.ident),
+        syn::Item::Enum(e) => Some(&e.ident),
+        syn::Item::Union(u) => Some(&u.ident),
+        syn::Item::Trait(t) => Some(&t.ident),
+        syn::Item::TraitAlias(t) => Some(&t.ident),
+        syn::Item::Type(t) => Some(&t.ident),
+        _ => None,
     }
 }
 
@@ -2607,6 +2655,34 @@ mod canonical_path_tests {
             let lossy = Path::new(OsStr::from_bytes(b"C:/work/ws/\xff"));
             assert!(!dependency_inside!(root, lossy, true));
         }
+    }
+
+    // A path on another drive than the root's is outside it: it keeps its
+    // absolute native identity, never a relative path of `..` steps, which
+    // no step sequence from one drive can form for another, and the module
+    // walk reads it back as itself (UE-33; #45's bff84769 relativized it).
+    #[test]
+    fn a_cross_drive_path_stays_absolute_ue_33() {
+        let root = canonical_path_text!(Path::new(r"\\?\C:\work\ws"), true);
+        let file = canonical_path_text!(Path::new(r"D:\dep\src\lib.rs"), true);
+        assert_eq!(file, "D:/dep/src/lib.rs");
+        assert_eq!(super::rel(&root, &file), "D:/dep/src/lib.rs");
+        let verbatim = canonical_path_text!(Path::new(r"\\?\D:\dep\src\lib.rs"), true);
+        assert_eq!(super::rel(&root, &verbatim), "D:/dep/src/lib.rs");
+        // A sibling of the root on its own drive is outside too, absolute.
+        assert_eq!(
+            super::rel(&root, "C:/work/member/src/lib.rs"),
+            "C:/work/member/src/lib.rs"
+        );
+        assert!(!dependency_inside!(
+            Path::new(r"\\?\C:\work\ws"),
+            Path::new(r"D:\work\ws\dep"),
+            true
+        ));
+        // The walk joins a target's source to the root: an absolute source
+        // on another drive replaces the root whole on Windows.
+        #[cfg(windows)]
+        assert_eq!(Path::new(&root).join(&file), Path::new("D:/dep/src/lib.rs"));
     }
 
     // Off Windows membership is the native component test: a literal
