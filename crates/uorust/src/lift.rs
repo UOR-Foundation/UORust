@@ -6144,7 +6144,12 @@ fn wrapped_method(
             match &failure {
                 None => Ok((
                     (
-                        two(&v, wrap_some(&lam.ty, body), "", Expr::Flat(none(&lam.ty))),
+                        two(
+                            &v,
+                            wrap_ctor(&format!("Option.some [{}]", lam.ty.render()), body),
+                            "",
+                            Expr::Flat(none(&lam.ty)),
+                        ),
                         opt(&lam.ty),
                     ),
                     acc,
@@ -6357,11 +6362,6 @@ fn wrapped_method(
         }
         _ => bad(),
     }
-}
-
-/// `(ctor Option.some [T] body)` around a body that may hold lets.
-fn wrap_some(t: &Ty, body: Expr) -> Expr {
-    wrap_ctor(&format!("Option.some [{}]", t.render()), body)
 }
 
 /// A constructor applied to the tail of a body: lets stay outside.
@@ -9981,135 +9981,113 @@ fn take_try(e: &rs::RustExpr, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)>
             Some((found, inner)) => (found, E::Try(Box::new(inner))),
             None => ((**t).clone(), E::Path(rs::Path::ident(var))),
         }),
-        E::MethodCall(m) => try_in_method(m, var),
-        E::Call(c) => try_in_call(c, var),
-        E::Field(f) => try_in_field(f, var),
+        // A method call's receiver, else its arguments.
+        E::MethodCall(m) => {
+            if let Some((found, receiver)) = take_try(&m.receiver, var) {
+                let mut m = m.clone();
+                m.receiver = Box::new(receiver);
+                return Some((found, E::MethodCall(m)));
+            }
+            let (found, args) = take_first(&m.args, var)?;
+            let mut m = m.clone();
+            m.args = args;
+            Some((found, E::MethodCall(m)))
+        }
+        // A call's arguments.
+        E::Call(c) => {
+            let (found, args) = take_first(&c.args, var)?;
+            let mut c = c.clone();
+            c.args = args;
+            Some((found, E::Call(c)))
+        }
+        // A field's base.
+        E::Field(f) => {
+            let (found, base) = take_try(&f.base, var)?;
+            let mut f = f.clone();
+            f.base = Box::new(base);
+            Some((found, E::Field(f)))
+        }
         E::Paren(p) => {
             let (found, inner) = take_try(p, var)?;
             Some((found, E::Paren(Box::new(inner))))
         }
-        E::Reference(r) => try_in_reference(r, var),
-        E::Unary(u) => try_in_unary(u, var),
-        E::Cast(c) => try_in_cast(c, var),
-        E::Index(i) => try_in_index(i, var),
-        E::Binary(b) => try_in_binary(b, var),
+        // Under a reference.
+        E::Reference(r) => {
+            let (found, inner) = take_try(&r.expr, var)?;
+            let mut r = r.clone();
+            r.expr = Box::new(inner);
+            Some((found, E::Reference(r)))
+        }
+        // Under a unary operator.
+        E::Unary(u) => {
+            let (found, inner) = take_try(&u.expr, var)?;
+            let mut u = u.clone();
+            u.expr = Box::new(inner);
+            Some((found, E::Unary(u)))
+        }
+        // A cast's operand.
+        E::Cast(c) => {
+            let (found, inner) = take_try(&c.expr, var)?;
+            let mut c = c.clone();
+            c.expr = Box::new(inner);
+            Some((found, E::Cast(c)))
+        }
+        // An index: the indexed value's, else the index's.
+        E::Index(i) => {
+            let mut i = i.clone();
+            if let Some((found, inner)) = take_try(&i.expr, var) {
+                i.expr = Box::new(inner);
+                return Some((found, E::Index(i)));
+            }
+            let (found, index) = take_try(&i.index, var)?;
+            i.index = Box::new(index);
+            Some((found, E::Index(i)))
+        }
+        // A binary operation: the left's, else, where the right is always
+        // evaluated, the right's.
+        E::Binary(b) => {
+            let mut b = b.clone();
+            if let Some((found, left)) = take_try(&b.left, var) {
+                b.left = Box::new(left);
+                return Some((found, E::Binary(b)));
+            }
+            if matches!(b.op, rs::BinOp::And | rs::BinOp::Or) {
+                return None;
+            }
+            let (found, right) = take_try(&b.right, var)?;
+            b.right = Box::new(right);
+            Some((found, E::Binary(b)))
+        }
         E::Tuple(items) => {
             let (found, items) = take_first(items, var)?;
             Some((found, E::Tuple(items)))
         }
-        E::Struct(st) => try_in_struct(st, var),
-        E::If(i) => try_in_if(i, var),
-        E::Match(m) => try_in_match(m, var),
+        // A struct literal's field values.
+        E::Struct(st) => {
+            let values: Vec<rs::RustExpr> = st.fields.iter().map(|f| f.expr.clone()).collect();
+            let (found, values) = take_first(&values, var)?;
+            let mut st = st.clone();
+            for (field, value) in st.fields.iter_mut().zip(values) {
+                field.expr = value;
+            }
+            Some((found, E::Struct(st)))
+        }
+        // An `if`'s condition.
+        E::If(i) => {
+            let (found, cond) = take_try(&i.cond, var)?;
+            let mut i = i.clone();
+            i.cond = Box::new(cond);
+            Some((found, E::If(i)))
+        }
+        // A match's scrutinee.
+        E::Match(m) => {
+            let (found, scrutinee) = take_try(&m.expr, var)?;
+            let mut m = m.clone();
+            m.expr = Box::new(scrutinee);
+            Some((found, E::Match(m)))
+        }
         _ => None,
     }
-}
-
-/// The first `?` of a method call: in its receiver, else its arguments.
-fn try_in_method(m: &rs::ExprMethodCall, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    if let Some((found, receiver)) = take_try(&m.receiver, var) {
-        let mut m = m.clone();
-        m.receiver = Box::new(receiver);
-        return Some((found, rs::RustExpr::MethodCall(m)));
-    }
-    let (found, args) = take_first(&m.args, var)?;
-    let mut m = m.clone();
-    m.args = args;
-    Some((found, rs::RustExpr::MethodCall(m)))
-}
-
-/// The first `?` of a call's arguments.
-fn try_in_call(c: &rs::ExprCall, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, args) = take_first(&c.args, var)?;
-    let mut c = c.clone();
-    c.args = args;
-    Some((found, rs::RustExpr::Call(c)))
-}
-
-/// The first `?` of a field's base.
-fn try_in_field(f: &rs::ExprField, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, base) = take_try(&f.base, var)?;
-    let mut f = f.clone();
-    f.base = Box::new(base);
-    Some((found, rs::RustExpr::Field(f)))
-}
-
-/// The first `?` under a reference.
-fn try_in_reference(r: &rs::ExprReference, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, inner) = take_try(&r.expr, var)?;
-    let mut r = r.clone();
-    r.expr = Box::new(inner);
-    Some((found, rs::RustExpr::Reference(r)))
-}
-
-/// The first `?` under a unary operator.
-fn try_in_unary(u: &rs::ExprUnary, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, inner) = take_try(&u.expr, var)?;
-    let mut u = u.clone();
-    u.expr = Box::new(inner);
-    Some((found, rs::RustExpr::Unary(u)))
-}
-
-/// The first `?` of a cast's operand.
-fn try_in_cast(c: &rs::ExprCast, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, inner) = take_try(&c.expr, var)?;
-    let mut c = c.clone();
-    c.expr = Box::new(inner);
-    Some((found, rs::RustExpr::Cast(c)))
-}
-
-/// The first `?` of an index: the indexed value's, else the index's.
-fn try_in_index(i: &rs::ExprIndex, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let mut i = i.clone();
-    if let Some((found, inner)) = take_try(&i.expr, var) {
-        i.expr = Box::new(inner);
-        return Some((found, rs::RustExpr::Index(i)));
-    }
-    let (found, index) = take_try(&i.index, var)?;
-    i.index = Box::new(index);
-    Some((found, rs::RustExpr::Index(i)))
-}
-
-/// The first `?` of a binary operation: the left's, else, where the
-/// right is always evaluated, the right's.
-fn try_in_binary(b: &rs::ExprBinary, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let mut b = b.clone();
-    if let Some((found, left)) = take_try(&b.left, var) {
-        b.left = Box::new(left);
-        return Some((found, rs::RustExpr::Binary(b)));
-    }
-    if matches!(b.op, rs::BinOp::And | rs::BinOp::Or) {
-        return None;
-    }
-    let (found, right) = take_try(&b.right, var)?;
-    b.right = Box::new(right);
-    Some((found, rs::RustExpr::Binary(b)))
-}
-
-/// The first `?` of a struct literal's field values.
-fn try_in_struct(st: &rs::ExprStruct, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let values: Vec<rs::RustExpr> = st.fields.iter().map(|f| f.expr.clone()).collect();
-    let (found, values) = take_first(&values, var)?;
-    let mut st = st.clone();
-    for (field, value) in st.fields.iter_mut().zip(values) {
-        field.expr = value;
-    }
-    Some((found, rs::RustExpr::Struct(st)))
-}
-
-/// The first `?` of an `if`'s condition.
-fn try_in_if(i: &rs::ExprIf, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, cond) = take_try(&i.cond, var)?;
-    let mut i = i.clone();
-    i.cond = Box::new(cond);
-    Some((found, rs::RustExpr::If(i)))
-}
-
-/// The first `?` of a match's scrutinee.
-fn try_in_match(m: &rs::ExprMatch, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, scrutinee) = take_try(&m.expr, var)?;
-    let mut m = m.clone();
-    m.expr = Box::new(scrutinee);
-    Some((found, rs::RustExpr::Match(m)))
 }
 
 /// [`take_try`] on the first of these expressions that has one.
