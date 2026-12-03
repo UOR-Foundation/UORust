@@ -213,3 +213,9 @@ Feature: engine
     When the suite exercises UE-37
     Then each defined offset, one past the end included, reads what the native build reads, an offset outside the array or a read one past the end is undefined behavior, and a wrapping offset outside the array is a model limit, never undefined behavior
     And a cast back to the array pointer reads the whole array, a cast back from an interior element is a model limit, and an offset of a zero-sized element keeps its address
+
+  @UE-38 @build
+  Scenario: A literal holding a byte-order mark is residue, never written
+    Given functions comparing a character with U+FEFF and returning a string that starts with it
+    When the suite exercises UE-38
+    Then each is residue with the stated reason, no U+FEFF is written to the projection, and U+2060 still lifts
