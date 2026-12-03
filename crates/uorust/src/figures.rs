@@ -588,31 +588,66 @@ fn checked(f: &Figure) -> bool {
 
 impl Register {
     /// Its counts.
+    ///
+    /// Each count is the length of the list of what it counts, not a `+=`
+    /// tally: a `usize` sum's overflow behaviour is a build setting, which
+    /// the lift does not guess at, while a list's length is exact.
     pub fn counts(&self) -> Counts {
-        let listed = self.listed();
-        let mut c = Counts {
-            sites: self.sites.len(),
-            figures: self.figures.len(),
-            ..Counts::default()
-        };
+        let listed = self.listed_keys();
+        let mut figured: Vec<String> = Vec::new();
+        let mut free: Vec<String> = Vec::new();
+        let mut rewritten: Vec<String> = Vec::new();
+        let mut refused: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for site in &self.sites {
-            if listed.contains_key(site.key.as_str()) {
-                c.figured += 1;
+            if listed.contains(&site.key) {
+                figured.push(site.key.clone());
             } else {
-                c.free += 1;
+                free.push(site.key.clone());
             }
-            if site.form != Form::Literal {
-                c.rewritten += 1;
+            if !matches!(site.form, Form::Literal) {
+                rewritten.push(site.key.clone());
             }
             if let Some(why) = site.place.refusal() {
-                *c.refusals.entry(why.to_string()).or_default() += 1;
+                let mut keys = refused.get(why).cloned().unwrap_or_default();
+                keys.push(site.key.clone());
+                refused.insert(why.to_string(), keys);
             }
         }
-        c.unhomed = self.figures.iter().filter(|f| !homed(f)).count();
-        c.unchecked = self.figures.iter().filter(|f| !checked(f)).count();
-        c.columns = self.columns.clone();
-        c.moved = self.moved.len();
-        c
+        let mut refusals: BTreeMap<String, usize> = BTreeMap::new();
+        for (why, keys) in &refused {
+            refusals.insert(why.clone(), keys.len());
+        }
+        let mut unhomed: Vec<String> = Vec::new();
+        let mut unchecked: Vec<String> = Vec::new();
+        for f in &self.figures {
+            if !homed(f) {
+                unhomed.push(f.name.clone());
+            }
+            if !checked(f) {
+                unchecked.push(f.name.clone());
+            }
+        }
+        Counts {
+            sites: self.sites.len(),
+            free: free.len(),
+            figured: figured.len(),
+            rewritten: rewritten.len(),
+            refusals,
+            figures: self.figures.len(),
+            unhomed: unhomed.len(),
+            unchecked: unchecked.len(),
+            columns: self.columns.clone(),
+            moved: self.moved.len(),
+        }
+    }
+
+    /// Every site key a figure lists.
+    fn listed_keys(&self) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for f in &self.figures {
+            out.extend(f.sites.iter().cloned());
+        }
+        out
     }
 
     /// Each listed site key, with the figure that lists it.
@@ -722,12 +757,13 @@ impl Register {
     /// generated files depend on.
     pub fn figures_digest(&self) -> String {
         let mut text = String::new();
+        // `push_str` of a `format!`, not `writeln!`: the same bytes, and a
+        // form the lift reads (it does not read `fmt::Write`).
         for f in &self.figures {
-            let _ = writeln!(
-                text,
-                "{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}",
+            text.push_str(&format!(
+                "{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\n",
                 f.name, f.value, f.home, f.cites, f.check, f.ty
-            );
+            ));
         }
         hex(&Sha256::digest(text.as_bytes()))
     }
@@ -946,14 +982,20 @@ fn exempt(literal: &str, rules: &Rules) -> bool {
 }
 
 /// The stratum of a file: the one with the longest prefix naming it.
+///
+/// Of prefixes of one length, the last in the rule file's order names it.
+/// Written as loops over the strata and their paths, a form the lift
+/// reads, rather than an iterator chain whose closures it does not.
 fn stratum_of<'r>(file: &str, rules: &'r Rules) -> Option<&'r Stratum> {
-    rules
-        .stratum
-        .iter()
-        .flat_map(|s| s.paths.iter().map(move |p| (p, s)))
-        .filter(|(p, _)| file.starts_with(p.as_str()))
-        .max_by_key(|(p, _)| p.len())
-        .map(|(_, s)| s)
+    let mut best: Option<(usize, &Stratum)> = None;
+    for s in &rules.stratum {
+        for p in &s.paths {
+            if file.starts_with(p.as_str()) && best.is_none_or(|(n, _)| p.len() >= n) {
+                best = Some((p.len(), s));
+            }
+        }
+    }
+    best.map(|(_, s)| s)
 }
 
 /// Byte offsets of line starts, to turn a span's line and column into bytes.
@@ -1623,13 +1665,23 @@ fn rust_block(info: &str) -> bool {
 /// A doc test's line as rustdoc compiles it: a hidden line's `#` (`# x`, a
 /// lone `#`, or the first of `##`) is not compiled, so it is blanked, which
 /// keeps every other character at its column.
+///
+/// The `#` blanked is the line's first: only whitespace precedes it.
 fn doc_code_line(text: &str, at: usize) -> (String, usize) {
     let t = text.trim_start();
-    let lead = text.len() - t.len();
     let hidden = t == "#" || t.starts_with("# ") || t.starts_with("##");
-    let mut line = text.to_string();
-    if hidden {
-        line.replace_range(lead..=lead, " ");
+    if !hidden {
+        return (text.to_string(), at);
+    }
+    let mut line = String::new();
+    let mut blanked = false;
+    for c in text.chars() {
+        if !blanked && c == '#' {
+            blanked = true;
+            line.push(' ');
+        } else {
+            line.push(c);
+        }
     }
     (line, at)
 }
@@ -2266,7 +2318,7 @@ fn bound_macro_names(
             let name = e.ident.to_string();
             let standard = ["std", "core", "alloc"].contains(&name.as_str());
             if e.attrs.iter().any(|a| a.path().is_ident("macro_use")) && !standard {
-                every_standard_name(self.out);
+                self.out.extend(every_standard_name());
             }
         }
         fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
@@ -2332,15 +2384,24 @@ fn without_prelude(file: &syn::File) -> bool {
 }
 
 /// Every name a standard macro, derive or prelude attribute macro has.
-fn every_standard_name(out: &mut BTreeSet<String>) {
-    for name in EXPRESSION_MACROS
-        .iter()
-        .chain(FORMAT_MACROS.iter())
-        .chain(STANDARD_DERIVES.iter())
-        .chain(SHADOWABLE_ATTRIBUTES.iter())
-    {
-        out.insert((*name).to_string());
+///
+/// Returned as a set the caller extends its own by: the lift reads a value,
+/// not a `&mut` parameter written through, nor a chain of iterators.
+fn every_standard_name() -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for name in EXPRESSION_MACROS.iter() {
+        out.insert(name.to_string());
     }
+    for name in FORMAT_MACROS.iter() {
+        out.insert(name.to_string());
+    }
+    for name in STANDARD_DERIVES.iter() {
+        out.insert(name.to_string());
+    }
+    for name in SHADOWABLE_ATTRIBUTES.iter() {
+        out.insert(name.to_string());
+    }
+    out
 }
 
 /// What reads the location of its own call, read from the source of the
@@ -3171,8 +3232,14 @@ struct Source {
 
 impl Source {
     /// The names a rewritten site of this file is read by.
+    // A loop over the map's entries: `values()` is an iterator type the
+    // lift does not name.
+    #[allow(clippy::for_kv_map)]
     fn krates(&self, generated: &str) -> BTreeSet<String> {
-        let mut names: BTreeSet<String> = self.depends.values().flatten().cloned().collect();
+        let mut names: BTreeSet<String> = BTreeSet::new();
+        for (_, bound) in &self.depends {
+            names.extend(bound.iter().cloned());
+        }
         if names.is_empty() {
             names.insert(generated.replace('-', "_"));
         }
@@ -3852,7 +3919,7 @@ fn load(root: &Path, rules: &Rules) -> Result<Loaded, UorustError> {
     // A glob of another crate binds a standard name only where no prelude
     // binds it (`bound_macro_names`).
     if foreign_glob && preludeless {
-        every_standard_name(&mut shadowed);
+        shadowed.extend(every_standard_name());
     }
     // A dependency bound as `std`, `core` or `alloc` makes those paths the
     // workspace's own: no name is then the standard library's for sure.
@@ -3861,7 +3928,7 @@ fn load(root: &Path, rules: &Rules) -> Result<Loaded, UorustError> {
         .iter()
         .any(|(f, _)| standard.iter().any(|n| f.taken.contains(*n)))
     {
-        every_standard_name(&mut shadowed);
+        shadowed.extend(every_standard_name());
         shadowed.extend(standard.map(str::to_string));
     }
     read_dependencies(&mut locating, dependencies.as_deref(), &shadowed);
@@ -3952,16 +4019,19 @@ fn read_loaded(
 /// The moved rows of a register that still stand: those whose site the
 /// source writes as a generated name.
 fn standing(moved: Vec<Moved>, register: &Register) -> Vec<Moved> {
-    let written: BTreeSet<&str> = register
-        .sites
-        .iter()
-        .filter(|s| s.form != Form::Literal)
-        .map(|s| s.key.as_str())
-        .collect();
-    moved
-        .into_iter()
-        .filter(|m| written.contains(m.key.as_str()))
-        .collect()
+    let mut written: BTreeSet<String> = BTreeSet::new();
+    for s in &register.sites {
+        if !matches!(s.form, Form::Literal) {
+            written.insert(s.key.clone());
+        }
+    }
+    let mut out = Vec::new();
+    for m in moved {
+        if written.contains(&m.key) {
+            out.push(m);
+        }
+    }
+    out
 }
 
 /// What [`extract`] did.
@@ -4858,11 +4928,12 @@ fn placeable(source: Option<&Source>, site: &Site) -> Placement {
         _ if site.test => &["normal", "dev"],
         _ => &["normal"],
     };
-    let names: BTreeSet<&String> = kinds
-        .iter()
-        .filter_map(|k| source.depends.get(*k))
-        .flatten()
-        .collect();
+    let mut names: BTreeSet<&String> = BTreeSet::new();
+    for k in kinds {
+        if let Some(bound) = source.depends.get(*k) {
+            names.extend(bound.iter());
+        }
+    }
     let mut names = names.into_iter();
     match (names.next(), names.next()) {
         (None, _) => Placement::Refused(format!(
@@ -5933,7 +6004,7 @@ mod tests {
         if bound_macro_names(&tree, &["p".to_string()].into(), &mut shadowed)
             && without_prelude(&tree)
         {
-            every_standard_name(&mut shadowed);
+            shadowed.extend(every_standard_name());
         }
         figures_sites_with(text, &BTreeMap::new(), &shadowed)
             .into_iter()
@@ -7356,5 +7427,226 @@ mod tests {
         // The constant is no known name: what reads it does not lift.
         assert!(!decided("gone").starts_with("lifted "), "{rows:#?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // The forms the lift reads (loops, lists' lengths, `push_str` of a
+    // `format!`) for functions that were iterator chains, tallies and
+    // `writeln!`: each gives what the earlier form gave. The earlier forms
+    // are kept here, verbatim, as the oracle.
+
+    fn figures_counts_reference(r: &Register) -> Counts {
+        let listed = r.listed();
+        let mut c = Counts {
+            sites: r.sites.len(),
+            figures: r.figures.len(),
+            ..Counts::default()
+        };
+        for site in &r.sites {
+            if listed.contains_key(site.key.as_str()) {
+                c.figured += 1;
+            } else {
+                c.free += 1;
+            }
+            if site.form != Form::Literal {
+                c.rewritten += 1;
+            }
+            if let Some(why) = site.place.refusal() {
+                *c.refusals.entry(why.to_string()).or_default() += 1;
+            }
+        }
+        c.unhomed = r.figures.iter().filter(|f| !homed(f)).count();
+        c.unchecked = r.figures.iter().filter(|f| !checked(f)).count();
+        c.columns = r.columns.clone();
+        c.moved = r.moved.len();
+        c
+    }
+
+    fn figures_digest_reference(r: &Register) -> String {
+        let mut text = String::new();
+        for f in &r.figures {
+            let _ = writeln!(
+                text,
+                "{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}",
+                f.name, f.value, f.home, f.cites, f.check, f.ty
+            );
+        }
+        hex(&Sha256::digest(text.as_bytes()))
+    }
+
+    fn figures_stratum_reference<'r>(file: &str, rules: &'r Rules) -> Option<&'r Stratum> {
+        rules
+            .stratum
+            .iter()
+            .flat_map(|s| s.paths.iter().map(move |p| (p, s)))
+            .filter(|(p, _)| file.starts_with(p.as_str()))
+            .max_by_key(|(p, _)| p.len())
+            .map(|(_, s)| s)
+    }
+
+    fn figures_doc_line_reference(text: &str, at: usize) -> (String, usize) {
+        let t = text.trim_start();
+        let lead = text.len() - t.len();
+        let hidden = t == "#" || t.starts_with("# ") || t.starts_with("##");
+        let mut line = text.to_string();
+        if hidden {
+            line.replace_range(lead..=lead, " ");
+        }
+        (line, at)
+    }
+
+    /// A register with every kind of site and figure the counts tell apart:
+    /// listed and free sites, a rewritten one, refused places, a figure
+    /// with no home and one with no check, a declaration and a moved row.
+    fn figures_counted_register() -> Register {
+        let text = "fn f(x: i32) -> bool {\n    let a = [0u8; 7];\n    \
+                    matches!(x, -5) || matches!(x, 3..=9) || x == 12 || x == 13 || a.len() == 7\n}\n";
+        let mut sites = figures_sites(text);
+        assert!(sites.len() >= 6, "{sites:#?}");
+        sites[1].form = Form::Macro("twelve".to_string());
+        let mut unhomed = figures_figure("seven", "7", &[&sites[0]]);
+        unhomed.home = String::new();
+        let mut checked = figures_figure("twelve", "12", &[&sites[1], &sites[2]]);
+        checked.check = "UE-21".to_string();
+        let unchecked = figures_figure("nine", "9", &[&sites[3]]);
+        Register {
+            figures: vec![unhomed, checked, unchecked],
+            sites,
+            columns: Some(Locations {
+                columns: COLUMNS_NOT_BEHAVIOUR.to_string(),
+                reason: "a synthetic reason".to_string(),
+            }),
+            moved: vec![Moved {
+                key: "k".to_string(),
+                file: "p/src/lib.rs".to_string(),
+                line: 3,
+                column: 4,
+                by: 9,
+            }],
+            ..Register::default()
+        }
+    }
+
+    #[test]
+    fn figures_lifted_form_counts_and_digest_are_the_tallies_they_were_ue_21() {
+        let full = figures_counted_register();
+        for r in [Register::default(), full.clone()] {
+            assert_eq!(r.counts(), figures_counts_reference(&r));
+            assert_eq!(r.figures_digest(), figures_digest_reference(&r));
+        }
+        let c = full.counts();
+        assert!(c.figured > 0 && c.free > 0 && c.rewritten == 1, "{c:#?}");
+        assert!(
+            !c.refusals.is_empty() && c.unhomed == 1 && c.unchecked == 2,
+            "{c:#?}"
+        );
+        // A register's bytes are its counts' and digest's: unchanged.
+        let rendered = full.render("d");
+        assert_eq!(rendered, full.render("d"));
+        assert!(rendered.contains(&format!(
+            "figures = \"{}\"",
+            figures_digest_reference(&full)
+        )));
+    }
+
+    #[test]
+    fn figures_lifted_form_stratum_doc_line_and_standard_names_are_unchanged_ue_21() {
+        let rules: Rules = toml::from_str(
+            "spec = \"uorust/figure-rules/1\"\ncount_tests = false\n\
+             [package]\nname = \"figs\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             [[stratum]]\nname = \"all\"\npaths = [\"\", \"crates/a\"]\n\
+             [[stratum]]\nname = \"core\"\npaths = [\"crates/\"]\n\
+             [[stratum]]\nname = \"same\"\npaths = [\"crates/a\", \"x\"]\n",
+        )
+        .expect("the rules parse");
+        for file in [
+            "crates/a/src/lib.rs",
+            "crates/b/lib.rs",
+            "src/main.rs",
+            "x/y.rs",
+        ] {
+            assert_eq!(
+                stratum_of(file, &rules).map(|s| s.name.as_str()),
+                figures_stratum_reference(file, &rules).map(|s| s.name.as_str()),
+                "{file}"
+            );
+        }
+        // Of two prefixes of one length, the later names the file.
+        assert_eq!(
+            stratum_of("crates/a/x", &rules).map(|s| s.name.as_str()),
+            Some("same")
+        );
+        let none: Rules = toml::from_str(
+            "spec = \"uorust/figure-rules/1\"\ncount_tests = false\n\
+             [package]\nname = \"figs\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .expect("the rules parse");
+        assert!(stratum_of("a.rs", &none).is_none());
+        for line in [
+            "# x",
+            "    # x",
+            "#",
+            "  #",
+            "##y",
+            "  ## a # b",
+            "#x",
+            "x # y",
+            "",
+            "\t# é",
+        ] {
+            assert_eq!(
+                doc_code_line(line, 4),
+                figures_doc_line_reference(line, 4),
+                "{line:?}"
+            );
+        }
+        let chained: BTreeSet<String> = EXPRESSION_MACROS
+            .iter()
+            .chain(FORMAT_MACROS.iter())
+            .chain(STANDARD_DERIVES.iter())
+            .chain(SHADOWABLE_ATTRIBUTES.iter())
+            .map(|n| (*n).to_string())
+            .collect();
+        assert_eq!(every_standard_name(), chained);
+    }
+
+    #[test]
+    fn figures_lifted_form_krates_standing_and_placing_are_unchanged_ue_21() {
+        let mut source = figures_source();
+        source.depends = BTreeMap::new();
+        assert_eq!(source.krates("my-figs"), ["my_figs".to_string()].into());
+        source.depends = [
+            (
+                "normal".to_string(),
+                ["a".to_string(), "b".to_string()].into(),
+            ),
+            ("dev".to_string(), ["b".to_string(), "c".to_string()].into()),
+        ]
+        .into();
+        let flat: BTreeSet<String> = source.depends.values().flatten().cloned().collect();
+        assert_eq!(source.krates("my-figs"), flat);
+        // Placing: two names, one taken name, none, and one.
+        let site = &figures_sites("fn f() -> u8 { 5 }")[0];
+        assert!(figures_placed(placeable(Some(&source), site)).contains("both a and b"));
+        source.depends = [("normal".to_string(), ["z".to_string()].into())].into();
+        source.taken = ["z".to_string()].into();
+        assert!(figures_placed(placeable(Some(&source), site)).contains("binds another crate as z"));
+        source.taken = BTreeSet::new();
+        assert_eq!(figures_placed(placeable(Some(&source), site)), "z");
+        source.kind = "build".to_string();
+        assert!(figures_placed(placeable(Some(&source), site)).contains("does not depend"));
+        assert!(figures_placed(placeable(None, site)).contains("no package"));
+        // Standing: a moved row stays while its site is written as a name.
+        let r = figures_counted_register();
+        let row = |key: &str| Moved {
+            key: key.to_string(),
+            file: "f".to_string(),
+            line: 1,
+            column: 2,
+            by: 3,
+        };
+        let written = r.sites[1].key.clone();
+        let literal = r.sites[0].key.clone();
+        let kept = standing(vec![row(&literal), row(&written), row("gone")], &r);
+        assert_eq!(kept, vec![row(&written)]);
     }
 }
