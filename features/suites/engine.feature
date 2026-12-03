@@ -243,3 +243,9 @@ Feature: engine
     Given a function bounding a type parameter its parameters, result and body never name, one with an unnamed const parameter beside a lifetime, and functions naming their parameter by a type, a path, a turbofish, a macro or a const value
     When the suite exercises UE-41
     Then the unnamed parameters are erased and each such function lifts as a function of its value parameters, and each function naming its parameter is a residue row as generic
+
+  @UE-42 @build
+  Scenario: Embedded-closed bodies are a measure apart from the lift
+    Given a projection with `--embedding` over records of every declared configuration, bodies closed in all of them, a body open in one, one that drops or calls a value, and registers misstating an embedded row's κ, function, count or digest
+    When the suite exercises UE-42
+    Then the register states the closure counts and one embedded row per closed function, every row keeps its table and the lift counts, totals and queue are identical without `--embedding`, the open bodies are not embedded, and each misstated register is refused

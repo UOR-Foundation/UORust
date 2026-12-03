@@ -363,3 +363,9 @@ id = "UE-41"
 level = "build"
 suite = "engine"
 statement = "A type or const parameter that no token of a function's parameters, result or body names, in a macro's tokens included, is erased: its bounds and where clauses only restrict which types a caller may pick and cannot change the function's value, so the function lifts as a function of its value parameters (pinocchio's `TokenError::to_str<E>`), its κ still that of its signature as written; a parameter named anywhere else, by a parameter or result type, a path, a turbofish or a macro, keeps the function a residue row as generic, and a declaration without a body erases nothing"
+
+[[id]]
+id = "UE-42"
+level = "build"
+suite = "engine"
+statement = "`project --embedding` states a closure measure apart from the lift: a `[closure]` table of counts, broken down by the table of each row it covers, and one `[[embedded]]` row per function whose body is embedded-closed in every declared configuration, naming a κ and the function the register holds for it; the measure never changes a row's table, the register's rows, totals, queue or `[lift]` counts, is counted neither a lift nor a proof, and is written only when asked; the register refuses an embedded row whose κ no row holds, whose function is not that κ's, or that repeats a κ, a misstated count, embedded rows without `[closure]`, and a digest that is not SHA-256, and the join leaves open a body that is open in any configuration, a configuration that does not cover its modules, a declared configuration with no record, a record of another source tree, and a body that drops or calls a value"
