@@ -1539,12 +1539,12 @@ pub(crate) fn summary(doc: &str) -> String {
         .take_while(|l| !l.trim().is_empty())
         .map(str::trim)
         .collect();
-    para.join(" ")
-        .replace('`', "")
-        .replace('[', "")
-        .replace(']', "")
-        .trim()
-        .to_string()
+    let text = para
+        .join(" ")
+        .chars()
+        .filter(|c| !matches!(c, '`' | '[' | ']'))
+        .collect::<String>();
+    text.trim().to_string()
 }
 
 fn doctests(doc: &str) -> usize {
