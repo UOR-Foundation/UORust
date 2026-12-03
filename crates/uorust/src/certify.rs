@@ -2390,7 +2390,7 @@ impl Profile {
 }
 
 /// Whether a definition's text takes a function: a parameter of a `Fn` type.
-fn higher_order(text: &str) -> bool {
+pub(crate) fn higher_order(text: &str) -> bool {
     // Neither "result:" nor "(Fn " can begin inside "parameters: [", so
     // what follows the marker is searched as the text from it was.
     match text.split_once("parameters: [") {

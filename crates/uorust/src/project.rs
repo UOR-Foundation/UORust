@@ -13,6 +13,8 @@ use crate::lift::{self, Candidate, Residue, Ty, Types};
 use crate::register::{queue_row, ranked, Register};
 use crate::UorustError;
 
+mod library;
+
 /// What a projection is parameterised by beyond the workspace.
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -503,7 +505,14 @@ pub(crate) fn project(
     let mir = dumps.zip(options.mir.as_ref());
     let (behavior, candidates) = behavior(&ctx, syntax, &resolver, &mut notes, mir);
     let supply = supply(&ctx);
-    let library = library(ws, &prefix, &behavior, &mut notes);
+    // What a library package offers by Rust's own rule: its `pub` functions.
+    let public: BTreeSet<String> = ctx
+        .all_fns()
+        .into_iter()
+        .filter(|&r| ctx.func(r).public)
+        .map(|r| ctx.path(r))
+        .collect();
+    let libraries = library::libraries(ws, &prefix, &behavior, &public, &mut notes);
     // The κ of every function path of product code: the question its row
     // answers. A path one definition names has `kappa(path, tokens)`. A path
     // in `multi` frames its definitions' token texts, sorted by bytes, each
@@ -565,14 +574,28 @@ pub(crate) fn project(
     modules.push(quality);
     modules.push(behavior);
     modules.push(supply);
-    modules.extend(library);
     // LexLean refuses a semantic module with no declaration (LLT4001), and a
     // workspace with nothing to lift (a fresh `cargo new`) leaves Behavior so.
     modules.retain(|m| !m.decls.is_empty());
 
     let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    // The library profile's type belongs to the library projects alone: a
+    // project with no library value states no library.
+    let source = |name: &str| {
+        Module {
+            name: name.into(),
+            glossaries: Vec::new(),
+            imports: Vec::new(),
+            title: "",
+            decls: Vec::new(),
+        }
+        .path()
+    };
+    let (library_model, prelude) = (source(library::LIBRARY_MODEL), source(lift::PRELUDE));
     for (path, bytes) in crate::assets::FIXED {
-        files.insert((*path).to_string(), bytes.as_bytes().to_vec());
+        if *path != library_model {
+            files.insert((*path).to_string(), bytes.as_bytes().to_vec());
+        }
     }
     let mut entrypoints: Vec<String> = files
         .keys()
@@ -581,7 +604,7 @@ pub(crate) fn project(
         .collect();
     // Each module within the limit the project file below states, in parts
     // where it is beyond it and its declarations can be written apart.
-    let (written, parted) = sized(&modules, part);
+    let (written, mut parted) = sized(&modules, part);
     // The files that cite a record by its ID name the part it moved to: the
     // feature register names each feature, call and acceptance row, and the
     // frontier names the record a refused collision would have been.
@@ -632,8 +655,68 @@ pub(crate) fn project(
         files.insert(path, text.into_bytes());
     }
     entrypoints.sort();
-    let toml_name: String = options
-        .name
+    let toolchain = files.get("lean-toolchain").cloned().unwrap_or_default();
+    files.extend(config(
+        &prefix,
+        &options.name,
+        &entrypoints,
+        &toolchain,
+        &ctx.limits,
+    ));
+    // Each library project beside the workspace project: the fixed files a
+    // LexLean project of the engine's lexicon needs, its closure and its
+    // value, each module within the same limit.
+    for lib in &libraries {
+        let dir = format!("{}/{}/", library::LIBRARIES, lib.package);
+        let mut own: BTreeMap<String, Vec<u8>> = crate::assets::FIXED
+            .iter()
+            .filter(|(path, _)| {
+                !path.starts_with("src/") || *path == library_model || *path == prelude
+            })
+            .map(|(path, bytes)| ((*path).to_string(), bytes.as_bytes().to_vec()))
+            .collect();
+        let mut entrypoints: Vec<String> = own
+            .keys()
+            .filter(|p| p.ends_with(MODULE_SUFFIX))
+            .cloned()
+            .collect();
+        let modules = [lib.behavior.clone(), lib.value.clone()];
+        let (written, lib_parted) = sized(&modules, part);
+        for (path, text) in written {
+            entrypoints.push(path.clone());
+            own.insert(path, text.into_bytes());
+        }
+        parted.extend(lib_parted);
+        entrypoints.sort();
+        own.extend(config(
+            &prefix,
+            &lib.package,
+            &entrypoints,
+            &toolchain,
+            &ctx.limits,
+        ));
+        files.extend(
+            own.into_iter()
+                .map(|(path, bytes)| (format!("{dir}{path}"), bytes)),
+        );
+    }
+    within_limit(&files, &parted)?;
+    Ok(files)
+}
+
+/// The project files of one LexLean and PrismPM project named `name` (in
+/// TOML, each character outside ASCII letters and digits a hyphen) over
+/// `entrypoints`, with the engine's lexicon sources and the Lean toolchain
+/// pin `toolchain`: the workspace project and each library project are
+/// written by this one function.
+fn config(
+    prefix: &str,
+    name: &str,
+    entrypoints: &[String],
+    toolchain: &[u8],
+    limits: &crate::limits::Limits,
+) -> Vec<(String, Vec<u8>)> {
+    let toml_name: String = name
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() {
@@ -667,7 +750,7 @@ pub(crate) fn project(
             .map(|e| format!("\"{e}\""))
             .collect::<Vec<_>>()
             .join(", "),
-        table_text(&ctx.limits.lexlean)
+        table_text(&limits.lexlean)
     );
     let lakefile = format!(
         "name = \"{prefix}\"\nversion = \"0.1.0\"\ndefaultTargets = [\"{prefix}\"]\n\n[[lean_lib]]\nname = \"{prefix}\"\n"
@@ -675,7 +758,6 @@ pub(crate) fn project(
     let manifest = format!(
         "{{\"version\":\"1.2.0\",\"packagesDir\":\".lake/packages\",\"packages\":[],\"name\":\"{prefix}\",\"lakeDir\":\".lake\",\"fixedToolchain\":false}}\n"
     );
-    let toolchain = files.get("lean-toolchain").cloned().unwrap_or_default();
     let lock = format!(
         "spec = \"lexlean/lock/2\"\nlanguage = \"1.2\"\n\
          compiler_semantics = \"{}\"\n\
@@ -687,26 +769,26 @@ pub(crate) fn project(
         sha(lexlean.as_bytes()),
         sha(manifest.as_bytes()),
         sha(lakefile.as_bytes()),
-        sha(&toolchain),
+        sha(toolchain),
         crate::assets::LOCK_PACKAGES
     );
     let prismpm = format!(
         "spec = \"prismpm/project/1\"\nproject = \"{prefix}\"\nlexlean_project = \"lexlean.toml\"\n\
          build_root = \".prism\"\n\n{}",
-        table_text(&ctx.limits.prismpm)
+        table_text(&limits.prismpm)
     );
-    files.insert(LEXLEAN_TOML.into(), lexlean.into_bytes());
-    files.insert("lexlean.lock".into(), lock.into_bytes());
-    files.insert("lakefile.toml".into(), lakefile.into_bytes());
-    files.insert("lake-manifest.json".into(), manifest.into_bytes());
-    files.insert("prismpm.toml".into(), prismpm.into_bytes());
-    files.insert(".gitattributes".into(), b"* -text\n".to_vec());
-    files.insert(
-        ".gitignore".into(),
-        b"/.lexlean/\n/.prism/\n/.lake/\n".to_vec(),
-    );
-    within_limit(&files, &parted)?;
-    Ok(files)
+    vec![
+        (LEXLEAN_TOML.into(), lexlean.into_bytes()),
+        ("lexlean.lock".into(), lock.into_bytes()),
+        ("lakefile.toml".into(), lakefile.into_bytes()),
+        ("lake-manifest.json".into(), manifest.into_bytes()),
+        ("prismpm.toml".into(), prismpm.into_bytes()),
+        (".gitattributes".into(), b"* -text\n".to_vec()),
+        (
+            ".gitignore".into(),
+            b"/.lexlean/\n/.prism/\n/.lake/\n".to_vec(),
+        ),
+    ]
 }
 
 /// The LexLean compiler semantics a projection locks to, copied from
@@ -716,168 +798,6 @@ pub(crate) fn project(
 fn compiler_semantics() -> &'static str {
     include_str!("../assets/compiler-semantics.txt").trim_end()
 }
-
-/// The native-library profile's bound on each root list (SPEC 12.6: 1..1024
-/// roots), which PrismPM's projection enforces.
-const LIBRARY_ROOTS: usize = 1024;
-
-/// The crate's profile when it is a library (SPEC 12.6): the one
-/// `Foundation.Library.V1.Model::NativeLibrary` value of the project, its
-/// metadata from Cargo, its exports every lifted definition and its
-/// acceptance roots the closed Boolean claims its tests make (UR-R29).
-///
-/// A slot Cargo leaves empty is inferred where Cargo itself defines the
-/// default: the homepage is the repository when only that is declared
-/// (Cargo's manifest reference: a homepage distinct from the source
-/// repository), and the description is the crate doc's summary line, the
-/// text rustdoc and crates.io show for the crate. A slot no rule defines is
-/// an undefined slot in the register, and no profile is written.
-fn library(ws: &Workspace, prefix: &str, behavior: &Module, notes: &mut Notes) -> Option<Module> {
-    let libraries: Vec<&Package> = ws
-        .packages
-        .iter()
-        .filter(|p| p.targets.iter().any(|t| t.kind == TargetKind::Lib))
-        .collect();
-    let [package] = libraries.as_slice() else {
-        if libraries.len() > 1 {
-            for package in libraries {
-                notes.refusals.insert(Refusal::UndefinedSlot {
-                    package: package.name.clone(),
-                    slot: "library",
-                    reason: "a project holds one NativeLibrary value and the workspace has \
-                             more than one library package"
-                        .to_string(),
-                });
-            }
-        }
-        return None;
-    };
-    let crate_doc = package
-        .targets
-        .iter()
-        .find(|t| t.kind == TargetKind::Lib)
-        .and_then(|t| package.files.iter().find(|f| f.rel == t.src))
-        .map(|f| summary(&f.doc))
-        .unwrap_or_default();
-    let description = if package.description.trim().is_empty() {
-        crate_doc
-    } else {
-        package.description.clone()
-    };
-    let homepage = if package.homepage.is_empty() {
-        package.repository.clone()
-    } else {
-        package.homepage.clone()
-    };
-    // The library's exports are the definitions its own functions lifted to
-    // (their crate path begins with the lib target's crate name) and its
-    // acceptance roots; every acceptance root is an export (SPEC 12.6).
-    let lib_crate = package
-        .targets
-        .iter()
-        .find(|t| t.kind == TargetKind::Lib)
-        .map(|t| format!("{}::", t.name.replace('-', "_")))
-        .unwrap_or_default();
-    let defined: BTreeSet<&str> = behavior
-        .decls
-        .iter()
-        .filter_map(|decl| match decl {
-            Decl::Definition { name, .. } => Some(name.as_str()),
-            _ => None,
-        })
-        .collect();
-    let in_behavior = |q: &str| q.strip_prefix(&qualified(BEHAVIOR, "")).map(str::to_string);
-    let mut acceptance: Vec<String> = notes
-        .roots
-        .get(&package.name)
-        .into_iter()
-        .flatten()
-        .filter(|root| defined.contains(root.as_str()))
-        .map(|root| format!("{prefix}.{BEHAVIOR}.{root}"))
-        .collect();
-    let mut exports: Vec<String> = notes
-        .lifted
-        .iter()
-        .filter(|(path, _)| path.starts_with(&lib_crate))
-        .filter_map(|(_, (_, q, _))| in_behavior(q))
-        .filter(|name| defined.contains(name.as_str()))
-        .map(|name| format!("{prefix}.{BEHAVIOR}.{name}"))
-        .chain(acceptance.iter().cloned())
-        .collect();
-    exports.dedup();
-    exports.sort();
-    exports.dedup();
-    acceptance.sort();
-    let mut undefined = Vec::new();
-    for (slot, value) in [
-        ("description", &description),
-        ("repository", &package.repository),
-        ("homepage", &homepage),
-    ] {
-        if value.trim().is_empty() {
-            undefined.push((
-                slot,
-                format!("Cargo declares no {slot} and no rule infers one"),
-            ));
-        }
-    }
-    for (slot, roots) in [("exportRoots", &exports), ("acceptanceRoots", &acceptance)] {
-        if roots.is_empty() {
-            undefined.push((slot, format!("the crate yields no {slot}")));
-        } else if roots.len() > LIBRARY_ROOTS {
-            undefined.push((
-                slot,
-                format!(
-                    "the crate yields {} {slot}, past the profile's {LIBRARY_ROOTS}",
-                    roots.len()
-                ),
-            ));
-        }
-    }
-    if !undefined.is_empty() {
-        for (slot, reason) in undefined {
-            notes.refusals.insert(Refusal::UndefinedSlot {
-                package: package.name.clone(),
-                slot,
-                reason,
-            });
-        }
-        return None;
-    }
-    let list = |roots: &[String]| {
-        crate::embed::term_list(
-            &roots.iter().map(|r| string(r)).collect::<Vec<_>>(),
-            "String",
-        )
-    };
-    let body = format!(
-        "(record {LIBRARY_MODEL}::NativeLibrary {{profile := \"prismpm/native-library/1\", \
-         name := {}, cargoName := {}, cargoVersion := {}, cargoDescription := {}, \
-         cargoRepository := {}, cargoHomepage := {}, exportRoots := {}, acceptanceRoots := {}}})",
-        string(&package.name),
-        string(&package.name),
-        string(&package.version),
-        string(&description),
-        string(&package.repository),
-        string(&homepage),
-        list(&exports),
-        list(&acceptance),
-    );
-    Some(Module {
-        name: "Library".into(),
-        glossaries: vec![BOOL, NAT],
-        imports: vec![LIBRARY_MODEL.into()],
-        title: "Boolean",
-        decls: vec![Decl::value(
-            "library",
-            format!("{LIBRARY_MODEL}::NativeLibrary"),
-            body,
-        )],
-    })
-}
-
-/// The SDK module that declares the native-library profile's type.
-const LIBRARY_MODEL: &str = "Foundation.Library.V1.Model";
 
 pub(crate) fn sha(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
@@ -11275,5 +11195,440 @@ pub fn fb(n: &Node) -> u8 {
         );
         let run = definition(&behavior, "run");
         assert!(run.contains("body: (helper)"), "{run}");
+    }
+
+    // Class: the library route (one library project per library package).
+
+    /// The projection of a workspace of library packages, each `(name, lib
+    /// source, test source)`, every package with a description and a
+    /// repository so that only roots decide its profile.
+    fn library_route_projection(
+        tag: &str,
+        packages: &[(&str, &str, &str)],
+    ) -> BTreeMap<String, Vec<u8>> {
+        let dir =
+            std::env::temp_dir().join(format!("uorust-libroute-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let members: Vec<String> = packages
+            .iter()
+            .map(|(n, _, _)| format!("\"{n}\""))
+            .collect();
+        let mut files = vec![(
+            "Cargo.toml".to_string(),
+            format!(
+                "[workspace]\nmembers = [{}]\nresolver = \"2\"\n",
+                members.join(", ")
+            ),
+        )];
+        for (name, lib, test) in packages {
+            files.push((
+                format!("{name}/Cargo.toml"),
+                format!(
+                    "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+                     rust-version = \"1.70\"\ndescription = \"The {name} part.\"\n\
+                     repository = \"https://example.org/{name}\"\n"
+                ),
+            ));
+            files.push((format!("{name}/src/lib.rs"), (*lib).to_string()));
+            if !test.is_empty() {
+                files.push((format!("{name}/tests/claims.rs"), (*test).to_string()));
+            }
+        }
+        for (path, body) in &files {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+            std::fs::write(path, body).expect("a file");
+        }
+        let options = super::Options {
+            name: "w".to_string(),
+            last_modified: "2026-11-11T00:00:00Z".to_string(),
+            advisories: None,
+            mir: None,
+            limits: None,
+            embedding: None,
+        };
+        let projected = crate::project_workspace(&dir, &options).expect("a projection");
+        let _ = std::fs::remove_dir_all(&dir);
+        projected
+    }
+
+    fn library_route_text(files: &BTreeMap<String, Vec<u8>>, path: &str) -> String {
+        String::from_utf8(files.get(path).cloned().unwrap_or_default()).expect("text")
+    }
+
+    #[test]
+    fn library_route_each_library_package_is_a_project_of_its_own_closure_ue_43() {
+        let files = library_route_projection(
+            "two",
+            &[
+                (
+                    "alpha",
+                    "//! Alpha.\n\n/// Big.\npub fn big(n: u8) -> bool {\n    n > 3\n}\n",
+                    "#[test]\nfn big_is_big() {\n    assert!(alpha::big(5));\n}\n",
+                ),
+                (
+                    "beta",
+                    "//! Beta.\n\n/// Small.\npub fn small(n: u8) -> bool {\n    n < 3\n}\n",
+                    "#[test]\nfn small_is_small() {\n    assert!(beta::small(1));\n}\n",
+                ),
+            ],
+        );
+        let frontier = library_route_text(&files, "frontier.toml");
+        assert!(!frontier.contains("undefined-slot"), "{frontier}");
+        // The workspace project states no library; each package's does.
+        assert!(!files.contains_key("src/Library.lex.tex"));
+        assert!(!files.contains_key("src/Foundation/Library/V1/Model.lex.tex"));
+        assert!(!library_route_text(&files, "lexlean.toml").contains("Library"));
+        for (name, own, other) in [("alpha", "big", "small"), ("beta", "small", "big")] {
+            let dir = format!("library/{name}");
+            let value = library_route_text(&files, &format!("{dir}/src/Library.lex.tex"));
+            assert!(
+                value.contains(&format!("cargoName := \"{name}\"")),
+                "{value}"
+            );
+            assert!(value.contains(&format!("\"W.Behavior.{own}\"")), "{value}");
+            assert!(
+                !value.contains(&format!("\"W.Behavior.{other}\"")),
+                "{value}"
+            );
+            let behavior = library_route_text(&files, &format!("{dir}/src/Behavior.lex.tex"));
+            assert!(behavior.contains(&format!("name: {own},")), "{behavior}");
+            assert!(!behavior.contains(&format!("name: {other},")), "{behavior}");
+            for file in [
+                "prismpm.toml",
+                "lexlean.lock",
+                "lakefile.toml",
+                "lean-toolchain",
+            ] {
+                assert!(files.contains_key(&format!("{dir}/{file}")), "{dir}/{file}");
+            }
+            let config = library_route_text(&files, &format!("{dir}/lexlean.toml"));
+            assert!(config.contains("src/Library.lex.tex"), "{config}");
+            assert!(!config.contains("src/Architecture.lex.tex"), "{config}");
+        }
+    }
+
+    #[test]
+    fn library_route_a_package_with_no_claim_says_which_root_list_is_empty_ue_43() {
+        let files = library_route_projection(
+            "noclaim",
+            &[(
+                "gamma",
+                "//! Gamma.\n\n/// Big.\npub fn big(n: u8) -> bool {\n    n > 3\n}\n",
+                "",
+            )],
+        );
+        let frontier = library_route_text(&files, "frontier.toml");
+        assert!(
+            frontier.contains(
+                "the library profile's acceptanceRoots is undefined: its tests state no \
+                 closed claim over its lifted functions"
+            ),
+            "{frontier}"
+        );
+        assert!(!files.keys().any(|p| p.starts_with("library/")));
+    }
+
+    #[test]
+    fn library_route_a_refused_root_is_a_row_and_the_rest_is_kept_ue_43() {
+        let files = library_route_projection(
+            "refused",
+            &[(
+                "delta",
+                "//! Delta.\n\n/// Big.\npub fn big(n: u8) -> bool {\n    n > 3\n}\n\n\
+                 /// Applied.\npub fn applied(f: &dyn Fn(u8) -> u8, n: u8) -> u8 {\n    f(n)\n}\n",
+                "#[test]\nfn big_is_big() {\n    assert!(delta::big(5));\n}\n",
+            )],
+        );
+        let frontier = library_route_text(&files, "frontier.toml");
+        let value = library_route_text(&files, "library/delta/src/Library.lex.tex");
+        assert!(value.contains("\"W.Behavior.big\""), "{value}\n{frontier}");
+        assert!(!value.contains("\"W.Behavior.applied\""), "{value}");
+        assert!(frontier.contains("reason = \"library-root\""), "{frontier}");
+        assert!(
+            frontier.contains("does not take the root applied: it reaches Behavior::applied"),
+            "{frontier}"
+        );
+    }
+
+    /// The projection of a workspace written from `files` (path, text) under
+    /// `dir`, named `w`.
+    fn library_route_written(dir: &Path, files: &[(&str, &str)]) -> BTreeMap<String, Vec<u8>> {
+        let _ = std::fs::remove_dir_all(dir);
+        for (path, body) in files {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+            std::fs::write(path, body).expect("a file");
+        }
+        let options = super::Options {
+            name: "w".to_string(),
+            last_modified: "2026-11-11T00:00:00Z".to_string(),
+            advisories: None,
+            mir: None,
+            limits: None,
+            embedding: None,
+        };
+        let projected = crate::project_workspace(dir, &options).expect("a projection");
+        let _ = std::fs::remove_dir_all(dir);
+        projected
+    }
+
+    /// A package manifest of the library route's tests, with `extra` lines.
+    fn library_route_manifest(name: &str, extra: &str) -> String {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             rust-version = \"1.70\"\ndescription = \"The {name} part.\"\n\
+             repository = \"https://example.org/{name}\"\n{extra}"
+        )
+    }
+
+    /// Two packages whose libraries share one crate name (Cargo builds them,
+    /// warning of an output filename collision) are two libraries: each
+    /// exports only the functions its own files define, and only the claims
+    /// over them (a test of `twin-b` calling `twin::left` does not compile).
+    #[test]
+    fn library_route_two_packages_of_one_library_name_are_told_apart_ue_43() {
+        let dir =
+            std::env::temp_dir().join(format!("uorust-libroute-twins-{}", std::process::id()));
+        let a = library_route_manifest("twin-a", "\n[lib]\nname = \"twin\"\n");
+        let b = library_route_manifest("twin-b", "\n[lib]\nname = \"twin\"\n");
+        let files = library_route_written(
+            &dir,
+            &[
+                (
+                    "Cargo.toml",
+                    "[workspace]\nmembers = [\"twin-a\", \"twin-b\"]\nresolver = \"2\"\n",
+                ),
+                ("twin-a/Cargo.toml", &a),
+                (
+                    "twin-a/src/lib.rs",
+                    "//! Twin a.\n\n/// Left.\npub fn left(n: u8) -> bool {\n    n < 10\n}\n",
+                ),
+                (
+                    "twin-a/tests/claims.rs",
+                    "#[test]\nfn left_holds() {\n    assert!(twin::left(1));\n}\n",
+                ),
+                ("twin-b/Cargo.toml", &b),
+                (
+                    "twin-b/src/lib.rs",
+                    "//! Twin b.\n\n/// Right.\npub fn right(n: u8) -> bool {\n    n > 10\n}\n",
+                ),
+                (
+                    "twin-b/tests/claims.rs",
+                    "#[test]\nfn right_holds() {\n    assert!(twin::right(20));\n}\n",
+                ),
+            ],
+        );
+        for (package, own, other, claim) in [
+            ("twin-a", "left", "right", "acceptTwinBRightHolds"),
+            ("twin-b", "right", "left", "acceptTwinALeftHolds"),
+        ] {
+            let dir = format!("library/{package}");
+            let value = library_route_text(&files, &format!("{dir}/src/Library.lex.tex"));
+            assert!(value.contains(&format!("\"W.Behavior.{own}\"")), "{value}");
+            assert!(
+                !value.contains(&format!("\"W.Behavior.{other}\"")),
+                "{value}"
+            );
+            assert!(!value.contains(claim), "{value}");
+            let behavior = library_route_text(&files, &format!("{dir}/src/Behavior.lex.tex"));
+            assert!(!behavior.contains(&format!("name: {other},")), "{behavior}");
+        }
+    }
+
+    /// A binary's functions are in no library: not those of the package's
+    /// own `src/main.rs` (the binary takes the library's crate name), nor
+    /// those of another package's `[[bin]]` named like the library.
+    #[test]
+    fn library_route_a_binary_named_like_a_library_adds_nothing_to_it_ue_43() {
+        let dir = std::env::temp_dir().join(format!("uorust-libroute-bins-{}", std::process::id()));
+        let mu = library_route_manifest("mu", "");
+        let kappa = library_route_manifest("kappa", "");
+        let tool = library_route_manifest(
+            "kappa-tool",
+            "\n[[bin]]\nname = \"kappa\"\npath = \"src/main.rs\"\n",
+        );
+        let files = library_route_written(
+            &dir,
+            &[
+                (
+                    "Cargo.toml",
+                    "[workspace]\nmembers = [\"mu\", \"kappa\", \"kappa-tool\"]\n\
+                     resolver = \"2\"\n",
+                ),
+                ("mu/Cargo.toml", &mu),
+                (
+                    "mu/src/lib.rs",
+                    "//! Mu.\n\n/// Low.\npub fn low(n: u8) -> bool {\n    n < 4\n}\n",
+                ),
+                (
+                    "mu/src/main.rs",
+                    "//! Mu tool.\n\n/// Wide.\npub fn wide(n: u8) -> bool {\n    n > 100\n}\n\n\
+                     fn main() {\n    println!(\"{}\", wide(200));\n}\n",
+                ),
+                (
+                    "mu/tests/claims.rs",
+                    "#[test]\nfn low_holds() {\n    assert!(mu::low(1));\n}\n",
+                ),
+                ("kappa/Cargo.toml", &kappa),
+                (
+                    "kappa/src/lib.rs",
+                    "//! Kappa.\n\n/// One.\npub fn one(n: u8) -> bool {\n    n == 1\n}\n",
+                ),
+                (
+                    "kappa/tests/claims.rs",
+                    "#[test]\nfn one_holds() {\n    assert!(kappa::one(1));\n}\n",
+                ),
+                ("kappa-tool/Cargo.toml", &tool),
+                (
+                    "kappa-tool/src/main.rs",
+                    "//! Kappa tool.\n\n/// Two.\npub fn two(n: u8) -> bool {\n    n == 2\n}\n\n\
+                     fn main() {\n    println!(\"{}\", two(2));\n}\n",
+                ),
+            ],
+        );
+        assert!(!files.keys().any(|p| p.starts_with("library/kappa-tool/")));
+        for (package, own, other) in [("mu", "low", "wide"), ("kappa", "one", "two")] {
+            let dir = format!("library/{package}");
+            let value = library_route_text(&files, &format!("{dir}/src/Library.lex.tex"));
+            assert!(value.contains(&format!("\"W.Behavior.{own}\"")), "{value}");
+            assert!(
+                !value.contains(&format!("\"W.Behavior.{other}\"")),
+                "{value}"
+            );
+            let behavior = library_route_text(&files, &format!("{dir}/src/Behavior.lex.tex"));
+            assert!(!behavior.contains(&format!("name: {other},")), "{behavior}");
+        }
+    }
+
+    /// A package whose repository is an `http` URL (Cargo takes it; the
+    /// SDK's profile admits only `https`) gets no library project, which
+    /// `prismpm check` would refuse, but a row naming the field; so does a
+    /// pre-release version.
+    #[test]
+    fn library_route_a_value_the_profile_does_not_admit_is_refused_naming_the_field_ue_43() {
+        let dir = std::env::temp_dir().join(format!("uorust-libroute-http-{}", std::process::id()));
+        let zeta = "[package]\nname = \"zeta\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+                    rust-version = \"1.70\"\ndescription = \"The zeta part.\"\n\
+                    repository = \"http://example.org/zeta\"\n";
+        let iota = library_route_manifest("iota", "").replace("0.1.0", "0.1.0-alpha.1");
+        let files = library_route_written(
+            &dir,
+            &[
+                (
+                    "Cargo.toml",
+                    "[workspace]\nmembers = [\"zeta\", \"iota\"]\nresolver = \"2\"\n",
+                ),
+                ("zeta/Cargo.toml", zeta),
+                (
+                    "zeta/src/lib.rs",
+                    "//! Zeta.\n\n/// Zero.\npub fn zero(n: u8) -> bool {\n    n == 0\n}\n",
+                ),
+                (
+                    "zeta/tests/claims.rs",
+                    "#[test]\nfn zero_holds() {\n    assert!(zeta::zero(0));\n}\n",
+                ),
+                ("iota/Cargo.toml", &iota),
+                (
+                    "iota/src/lib.rs",
+                    "//! Iota.\n\n/// One.\npub fn one(n: u8) -> bool {\n    n == 1\n}\n",
+                ),
+                (
+                    "iota/tests/claims.rs",
+                    "#[test]\nfn one_holds() {\n    assert!(iota::one(1));\n}\n",
+                ),
+            ],
+        );
+        let frontier = library_route_text(&files, "frontier.toml");
+        assert!(
+            frontier.contains(
+                "its Cargo.toml states `package.repository` as a value no library project \
+                 can hold as cargoRepository: the SDK admits"
+            ),
+            "{frontier}"
+        );
+        assert!(
+            frontier.contains(
+                "its Cargo.toml states `package.homepage` or `package.repository` as a value"
+            ),
+            "{frontier}"
+        );
+        assert!(
+            frontier.contains(
+                "its Cargo.toml states `package.version` as a value no library project \
+                 can hold as cargoVersion: the SDK admits"
+            ),
+            "{frontier}"
+        );
+        assert!(
+            !files.keys().any(|p| p.starts_with("library/")),
+            "{frontier}"
+        );
+    }
+
+    /// Each library project is held to the limit its own project file
+    /// states, the workspace project's, as the workspace's modules are
+    /// (UE-30): a library project states the same `[limits]`, each of its
+    /// modules is within `max_file_bytes`, parting the workspace's facets
+    /// leaves the library projects byte for byte as they were, and a
+    /// library module beyond the limit is the typed `ModuleTooLarge` naming
+    /// its path under `library/`.
+    #[test]
+    fn library_projects_are_held_to_the_stated_limit_ue_43() {
+        let normal = thermostat_parted(MAX_FILE_BYTES);
+        let libraries: Vec<&String> = normal
+            .keys()
+            .filter(|p| p.starts_with("library/") && p.ends_with(LEXLEAN_TOML))
+            .collect();
+        assert!(!libraries.is_empty(), "the fixture's library project");
+        let limits = toml_of(&normal, LEXLEAN_TOML)["limits"].clone();
+        let limit = limits["max_file_bytes"]
+            .as_integer()
+            .and_then(|n| usize::try_from(n).ok())
+            .expect("a stated max_file_bytes");
+        for config in &libraries {
+            assert_eq!(toml_of(&normal, config)["limits"], limits, "{config}");
+            let dir = config.trim_end_matches(LEXLEAN_TOML);
+            let modules: Vec<(&String, usize)> = normal
+                .iter()
+                .filter(|(p, _)| p.starts_with(dir) && p.ends_with(super::MODULE_SUFFIX))
+                .map(|(p, bytes)| (p, bytes.len()))
+                .collect();
+            assert!(!modules.is_empty(), "{dir}");
+            for (path, bytes) in modules {
+                assert!(bytes <= limit, "{path}: {bytes} > {limit}");
+            }
+        }
+        // Parting the workspace's Interface facet changes no library file.
+        let iface = normal["src/Interface.lex.tex"].len();
+        let parted = thermostat_parted(iface / 3);
+        assert!(parted.contains_key("src/Interface2.lex.tex"));
+        let library = |files: &BTreeMap<String, Vec<u8>>| -> BTreeMap<String, Vec<u8>> {
+            files
+                .iter()
+                .filter(|(p, _)| p.starts_with("library/"))
+                .map(|(p, b)| (p.clone(), b.clone()))
+                .collect()
+        };
+        assert_eq!(library(&parted), library(&normal));
+        // Negative control: a library module one byte beyond the limit.
+        let path = "library/thermo-core/src/Behavior.lex.tex".to_string();
+        let files: BTreeMap<String, Vec<u8>> = [
+            (
+                LEXLEAN_TOML.to_string(),
+                "[limits]\nmax_file_bytes = 8\n".to_string().into_bytes(),
+            ),
+            (path.clone(), vec![b'x'; 9]),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            within_limit(&files, &[]),
+            Err(UorustError::ModuleTooLarge {
+                module: path,
+                bytes: 9,
+                limit: 8,
+            })
+        );
     }
 }
