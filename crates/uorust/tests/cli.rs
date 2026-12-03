@@ -193,6 +193,125 @@ fn the_cli_dumps_mir_and_proves_on_the_verdicts_ue_17() {
     let _ = std::fs::remove_dir_all(tmp);
 }
 
+/// A fresh directory for one test, with the MIR fixture's dumps in `mir`.
+fn mir_scratch(name: &str) -> PathBuf {
+    let tmp = std::env::temp_dir().join(format!("uorust-cli-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).expect("scratch");
+    let dumped = uorust(&[
+        "mir",
+        "tests/fixtures/mir-path",
+        "--out",
+        &tmp.join("mir").to_string_lossy(),
+    ]);
+    assert!(
+        dumped.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dumped.stderr)
+    );
+    tmp
+}
+
+/// A stand-in for `lexlean` on the prover's PATH, to observe what the
+/// prover hands the verifier: it appends each invocation's arguments to
+/// `<tmp>/lexlean.log` and then runs `answer`. It decides nothing; every
+/// verifier outcome is the pinned SDK's to give.
+fn prove_with_stand_in(tmp: &std::path::Path, answer: &str) -> std::process::Output {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = tmp.join("bin");
+    std::fs::create_dir_all(&bin).expect("bin");
+    let script = bin.join("lexlean");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n{answer}\n",
+            tmp.join("lexlean.log").display()
+        ),
+    )
+    .expect("stand-in");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    Command::new(env!("CARGO_BIN_EXE_uorust"))
+        .args([
+            "prove",
+            "tests/fixtures/mir-path",
+            "--name",
+            "walk",
+            "--last-modified",
+            "2026-11-11T00:00:00Z",
+            "--out",
+            &tmp.join("out").to_string_lossy(),
+            "--scratch",
+            &tmp.join("trial").to_string_lossy(),
+            "--mir",
+            &tmp.join("mir").to_string_lossy(),
+            "--verdicts",
+            &tmp.join("verdicts.toml").to_string_lossy(),
+        ])
+        .env("PATH", path)
+        .current_dir(manifest_dir())
+        .output()
+        .expect("uorust runs")
+}
+
+/// The text of the declaration `name` in a module's text, through its
+/// closing brace.
+fn declaration<'a>(module: &'a str, name: &str) -> &'a str {
+    let at = module
+        .find(&format!("name: {name},"))
+        .unwrap_or_else(|| panic!("{name} is not declared:\n{module}"));
+    let end = module[at..].find("\n}").map_or(module.len(), |e| at + e);
+    &module[at..end]
+}
+
+/// SB-16 (ported from #11 UE-38): a proved translation whose digest went
+/// stale is put on trial with the axioms the SDK observed for it before as
+/// policy hints, and the hints confer nothing: the record keeps its stale
+/// digest until the verifier decides the new bytes.
+#[test]
+fn a_stale_translation_is_tried_with_its_prior_policy_hints_sb_16() {
+    let tmp = mir_scratch("policy-hints-sb-16");
+    let mut register = uorust::mir::verdict::Verdicts::read(
+        &manifest_dir().join("tests/fixtures/mir-path/lift-verdicts.toml"),
+    )
+    .expect("actual committed SDK verdicts");
+    let (kappa, prior) = register
+        .rows
+        .iter()
+        .find(|(_, v)| v.function == "walk::capped_sum")
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .expect("a proved row");
+    assert!(matches!(
+        prior.status,
+        uorust::mir::verdict::Decision::Proved
+    ));
+    assert!(!prior.axioms.is_empty());
+    register.rows.get_mut(&kappa).expect("row").digest = "0".repeat(64);
+    let stale = register.to_text();
+    std::fs::write(tmp.join("verdicts.toml"), &stale).expect("verdicts");
+    let run = prove_with_stand_in(&tmp, "echo 'not a verifier result'\nexit 1");
+    assert!(!run.status.success(), "a stand-in decided a trial");
+    let behavior =
+        std::fs::read_to_string(tmp.join("trial/src/Behavior.lex.tex")).expect("trial module");
+    for (decl, axioms) in &prior.axioms {
+        let text = declaration(&behavior, decl);
+        assert!(
+            text.contains(&format!("axioms: [{}]", axioms.join(", "))),
+            "{decl} is not tried with its prior policy {axioms:?}:\n{text}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(tmp.join("verdicts.toml")).expect("verdicts"),
+        stale,
+        "a policy hint changed the record"
+    );
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
 /// `certify agree` states each pair's κ when the certified and the
 /// hand-written translator wrote the same bytes, and refuses a pair one byte
 /// apart (UE-18).

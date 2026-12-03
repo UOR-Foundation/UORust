@@ -431,6 +431,12 @@ suite = "engine"
 statement = "The MIR dump flags (mir::FLAGS) encode every body into metadata with `--emit=metadata` and `-Zalways-encode-mir`: compiled with those flags alone a target emits its metadata and no native archive, and its pre-LLVM body inventory and bytes equal a linked build's, including private, generic, closure and impl bodies; omitting the forced MIR encoding is detected"
 
 [[id]]
+id = "SB-16"
+level = "build"
+suite = "engine"
+statement = "A changed native translation may reuse prior SDK-observed axiom policies as trial hints, but its new digest always requires actual SDK verification; incorrect hints are corrected by verifier diagnostics and never confer proof status"
+
+[[id]]
 id = "SB-24"
 level = "build"
 suite = "engine"

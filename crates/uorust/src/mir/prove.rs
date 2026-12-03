@@ -193,8 +193,17 @@ pub fn prove(
 ) -> Result<Summary, UorustError> {
     let mut register = Verdicts::read(verdicts)?;
     let mut summary = Summary::default();
-    // Axioms learned for declarations of translations still on trial.
-    let mut learned: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
+    // Axioms learned for declarations of translations still on trial,
+    // starting from those the verifier observed for each proved record
+    // (SB-16). They are policy hints for a translation whose digest went
+    // stale, never proof of its new bytes: the verifier checks each exact
+    // policy again and its observation replaces a wrong hint.
+    let mut learned: BTreeMap<String, BTreeMap<String, Vec<String>>> = register
+        .rows
+        .iter()
+        .filter(|(_, v)| v.status == Decision::Proved)
+        .map(|(k, v)| (k.clone(), v.axioms.clone()))
+        .collect();
     let mut groups: VecDeque<Trial> = VecDeque::from([Trial::All]);
     while let Some(trial) = groups.pop_front() {
         let current = register.clone();
@@ -247,7 +256,15 @@ pub fn prove(
                         function: c.function.clone(),
                         digest: c.digest.clone(),
                         status: Decision::Proved,
-                        axioms: learned.get(&c.kappa).cloned().unwrap_or_default(),
+                        // Only declarations of this translation: a hint
+                        // for a declaration it no longer has was not observed.
+                        axioms: learned
+                            .get(&c.kappa)
+                            .into_iter()
+                            .flatten()
+                            .filter(|(d, _)| c.decls.contains(d))
+                            .map(|(d, a)| (d.clone(), a.clone()))
+                            .collect(),
                     },
                 );
                 summary.proved += 1;

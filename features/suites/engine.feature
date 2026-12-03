@@ -298,6 +298,14 @@ Feature: engine
     When the suite exercises SB-10
     Then the dump flags write metadata and no native archive with the linked inventory byte for byte, and the build without forced encoding differs
 
+  @SB-16 @build
+  Scenario: Proof refresh reuses observations without trusting stale proofs
+    Given SDK-proved translations whose prior records contain observed axiom policies
+    When one translation digest is made stale
+    Then the prover puts it on trial with the prior policies as hints and the record keeps its stale digest
+    And the actual SDK decides its refreshed proof, and unchanged replay uses zero verifier calls
+    But incorrect policy hints require corrective SDK diagnostics and another verification
+
   @SB-24 @build
   Scenario: Compiler-input selection preserves proof history
     Given an SDK-decided register with proved and refused translations
