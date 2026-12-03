@@ -291,3 +291,9 @@ Feature: engine
     Given definitions from several files, one mutual pair, and a string literal that spells calls
     When the suite exercises SB-05
     Then every callee precedes its callers, the mutual pair stays adjacent, nothing is dropped and the string creates no dependency
+
+  @SC-14 @build
+  Scenario: The MIR reader keeps nullary constructors whose owners hold compound types
+    Given compiler-printed nullary constructors whose owners hold a tuple, an array, a nested Result and a function pointer, and two malformed owners
+    When the suite exercises SC-14
+    Then each keeps its owner and variant as an aggregate with no fields, and the malformed owners stay unmodeled

@@ -417,3 +417,9 @@ id = "SB-05"
 level = "build"
 suite = "engine"
 statement = "Surface declarations are emitted after the declarations their expression calls name across source files, preserving mutually recursive groups and ignoring apparent calls inside string literals"
+
+[[id]]
+id = "SC-14"
+level = "build"
+suite = "engine"
+statement = "The MIR reader preserves qualified nullary constructors whose compiler-written type arguments contain compound Rust types and sends them through the existing aggregate model"
