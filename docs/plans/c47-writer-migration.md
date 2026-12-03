@@ -97,3 +97,10 @@ remains read-only. Main delivery still refuses failed workflow conclusions:
 partial export/diagnosis behavior, moving-base refresh, manifest reuse and
 representative size limits need qualification/reconciliation before cutover.
 No live run or protected admission established.
+
+Local qualification at candidate a8121a99: the producer, validation and policy
+blobs were reconstructed byte-for-byte (Git blob IDs verified) and exercised
+with the original 13 transport controls and 12 certified scope/transport smoke
+checks, all passing. This is not execution of the expanded 23-control suite,
+formal model verification, or actual SDK/provider qualification. The successor
+adds exact matrix-artifact inventory and static CI-07 wiring assertions.

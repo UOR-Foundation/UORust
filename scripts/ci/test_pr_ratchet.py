@@ -803,7 +803,27 @@ class Workflow(unittest.TestCase):
 
     def test_the_committed_workflow_passes(self):
         self.assertEqual(audit(self.text), [])
-        self.assertEqual(set(jobs(self.text)), {"plan", "export", "diagnose", "land", "land_branch", "gate", "agree", "attest_proposal", PR_JOB})
+        found = jobs(self.text)
+        self.assertEqual(set(found), {"plan", "export", "diagnose", "land", "land_branch", "gate", "agree", "attest_proposal", PR_JOB})
+        self.assertEqual(block(found["land"], 4, "permissions"), ["contents: read", "actions: read"])
+        self.assertIn("--worktree --writer certified", "\n".join(found["land"]))
+        self.assertNotIn("land-certified.sh", "\n".join(found["land"]))
+        self.assertIn("github.ref != 'refs/heads/main'", key(found["land_branch"], 4, "if"))
+        gate = "\n".join(found["gate"])
+        self.assertIn('proposal_qualify.py . "$GITHUB_SHA"', gate)
+        self.assertLess(gate.index('git checkout --detach "$candidate"'),
+                        gate.index('just ratchet $GITHUB_SHA strict'))
+        self.assertLess(gate.index('just ratchet $GITHUB_SHA strict'),
+                        gate.index('just certified-gate'))
+        self.assertIn('identity.json', gate)
+        self.assertIn('runner: [ubuntu-24.04, ubuntu-24.04-arm]', gate)
+        self.assertIn('run: [1, 2]', gate)
+        agree = "\n".join(found["agree"])
+        self.assertIn('for runner in ubuntu-24.04 ubuntu-24.04-arm', agree)
+        self.assertIn('cmp "$(dirname "$f")/identity.json"', agree)
+        self.assertEqual(key(found["attest_proposal"], 4, "needs"), "[land, agree]")
+        self.assertIn("needs.agree.result == 'success'", key(found["attest_proposal"], 4, "if"))
+        self.assertIn('sha256sum --check -', "\n".join(found["attest_proposal"]))
 
     def plant(self, old, new, expected, count=1):
         self.assertEqual(self.text.count(old), count, old)

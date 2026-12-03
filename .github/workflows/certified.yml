@@ -3,11 +3,11 @@
 # the certified translator from the generated self register (`just certified`:
 # the lifted translator functions exported through `lexlean production`,
 # kernel-checked, replayed with verify-artifact, taken into crates/certified)
-# and pushes it when it changed. The gate then runs on amd64 and on arm64, each
-# twice: the ratchet against the parent commit on registers generated from both
-# commits (`just ratchet`), and the differential and fixpoint (`just
-# certified-gate`), whose outputs are compared by their κ, never by an exit
-# code. The last job requires both architectures' κ to be equal.
+# and packages an inert proposal. The gate runs on its reconstructed commit
+# on amd64 and arm64, twice each: strict ratchet against the event base and
+# differential/fixpoint. Agreement binds the four candidate identities and κ.
+# Only the manifest that passed that agreement is signed; the protected PR
+# adapter, not this workflow, can create a proposal PR. No admission here.
 #
 # On a branch, generate.yml dispatches this with land_branch only when it was
 # itself dispatched there with `export` and the branch's translator has more
@@ -204,10 +204,7 @@ jobs:
   land:
     name: Prepare certified proposal
     needs: [plan, export]
-    # main lands on main. A dispatch on another branch exports its shards for
-    # a local `just certified-sync` of that branch and pushes nothing, unless
-    # it was dispatched with land_branch: then it lands on that branch only
-    # (never a tag, never main).
+    # Main only: prepare an inert exact-event candidate without a repository write token.
     if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.plan.result == 'success' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -270,10 +267,7 @@ jobs:
   land_branch:
     name: Land certified export on dispatched branch only
     needs: [plan, export]
-    # main lands on main. A dispatch on another branch exports its shards for
-    # a local `just certified-sync` of that branch and pushes nothing, unless
-    # it was dispatched with land_branch: then it lands on that branch only
-    # (never a tag, never main).
+    # The existing explicit non-main branch dispatch remains branch-only.
     if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.plan.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.land_branch && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -430,6 +424,13 @@ jobs:
             printf 'expected four runs, found %d\n' "${#files[@]}" >&2
             exit 1
           fi
+          for runner in ubuntu-24.04 ubuntu-24.04-arm; do
+            for n in 1 2; do
+              expected="kappa/certified-kappa-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$runner-$n"
+              test -s "$expected/kappa.txt"
+              test -s "$expected/identity.json"
+            done
+          done
           for f in "${files[@]}"; do
             test -f "$(dirname "$f")/identity.json"
             cmp "$(dirname "$f")/identity.json" "$(dirname "${files[0]}")/identity.json"

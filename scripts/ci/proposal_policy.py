@@ -1,8 +1,9 @@
 """Trusted C47 writer-scope registry. No scope comes from a proposal manifest.
 
 Ordinary keeps its exact explicit list; library scopes permit only existing
-regular flat TOML module registers and their own ledger. Only the crates scope permits regular module additions/deletions. No executable,
-lock, workflow, source, or cross-writer output is allowed.
+regular flat TOML module registers and their own ledger. The crates and
+certified scopes permit their own regular generated file additions/deletions.
+No executable, lock, workflow, arbitrary source or cross-writer output is allowed.
 The producer and consumer each enforce the complete Git diff independently.
 """
 import re
