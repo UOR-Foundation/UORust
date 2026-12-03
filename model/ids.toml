@@ -251,6 +251,12 @@ suite = "engine"
 statement = "A string or character literal whose scalar sequence Unicode NFC would change has no LexLean spelling (LexLean source is NFC, LLL1003, and its canonical form writes characters raw), so its function is residue with the stated reason that it is not NFC, and no scalar is normalized or escaped; an NFC literal of any plane still lifts character for character"
 
 [[id]]
+id = "UE-33"
+level = "build"
+suite = "engine"
+statement = "A path the facts hold reads the same on Windows as the paths cargo reports: a verbatim disk or UNC root is read without its prefix, another device namespace keeps it, and spans are relative to the workspace as on Linux; on Windows a path dependency is inside the workspace only by its normalized components, never as a sibling sharing a text prefix and never from a lossy path, and off Windows membership is the native component test, never collapsing a literal backslash or a distinct non-UTF-8 component"
+
+[[id]]
 id = "CI-06"
 level = "build"
 suite = "ci"

@@ -138,3 +138,9 @@ Feature: engine
     Given functions with a literal NFC would change, as a character, a string and a match-range bound, and functions with NFC literals of several planes
     When the suite exercises UE-31
     Then each literal NFC would change is residue stating it is not NFC, no scalar is altered, and every NFC literal lifts character for character
+
+  @UE-33 @build
+  Scenario: A path the facts hold reads the same on Windows as the paths cargo reports: a verbatim disk or UNC root is read without its prefix, another device namespace keeps it, and spans are relative to the workspace as on Linux; on Windows a path dependency is inside the workspace only by its normalized components, never as a sibling sharing a text prefix and never from a lossy path, and off Windows membership is the native component test, never collapsing a literal backslash or a distinct non-UTF-8 component
+    Given verbatim disk, UNC and device-namespace roots, workspace descendants and siblings, and Unix paths with a literal backslash or non-UTF-8 components
+    When the suite exercises UE-33
+    Then verbatim disk and UNC roots read as cargo's paths with spans relative to the workspace, a device namespace keeps its prefix, siblings and lossy paths are never inside, and Unix membership keeps every literal component
