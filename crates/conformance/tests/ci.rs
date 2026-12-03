@@ -544,8 +544,8 @@ fn ci_ci_06() {
         String::from_utf8_lossy(&output.stderr),
     );
     match verdict(Kind::Python, output.status.success(), &out, &err) {
-        Ok(8) => (),
-        other => panic!("{suite}: expected eight complete controls, got {other:?}\n{out}\n{err}"),
+        Ok(9) => (),
+        other => panic!("{suite}: expected nine complete controls, got {other:?}\n{out}\n{err}"),
     }
     let register = std::fs::read_to_string(root().join("model/ci-delivery-outcomes.toml"))
         .expect("CI-06 outcome register is readable");
