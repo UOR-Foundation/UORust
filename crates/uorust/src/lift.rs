@@ -2957,6 +2957,25 @@ fn path_value(
             return flat_lift(format!("({})", sig.name), sig.result.clone(), acc);
         }
     }
+    // A constant written by its path (`crate::ingest::MODEL_OF`): the
+    // constant the candidate's scope resolves the whole path to, which its
+    // `homonyms` name by the path as written; no other path reads as one.
+    if p.segments.len() > 1
+        && p.segments
+            .iter()
+            .all(|s| matches!(s.arguments, rs::PathArguments::None))
+    {
+        let key = p
+            .segments
+            .iter()
+            .map(|s| s.ident.as_str())
+            .collect::<Vec<_>>()
+            .join("::");
+        if let Some(sig) = env.fns.get(&key).filter(|s| s.params.is_empty()) {
+            let acc = acc.called(key);
+            return flat_lift(format!("({})", sig.name), sig.result.clone(), acc);
+        }
+    }
     if wrapper(p) == Some("None") {
         return match want {
             Some(t @ Ty::Option(inner)) => flat_lift(
@@ -12592,6 +12611,132 @@ mod tests {
             );
             n *= 2;
         }
+    }
+
+    /// A constant and a function that reads it, the function's `homonyms`
+    /// as given: the function's lift.
+    fn reading_constant(
+        reader: &str,
+        homonyms: BTreeMap<String, Option<String>>,
+    ) -> Result<String, Residue> {
+        let parse = |src: &str| -> (rs::Signature, rs::Block) {
+            let f: syn::ItemFn = syn::parse_str(src).expect("parses");
+            (
+                crate::convert::signature_of(&f.sig, Some(&f.block)),
+                crate::convert::block(&f.block),
+            )
+        };
+        let (csig, cblock) = parse("fn MODEL_OF() -> &'static str { \"<model of \" }");
+        let (fsig, fblock) = parse(reader);
+        let types = plain();
+        let candidate = |sig: &rs::Signature, block, homonyms| -> Candidate<'_> {
+            let (params, result) = types.signature(sig, None).expect("signature");
+            Candidate {
+                rust: sig.ident.clone(),
+                name: camel(&[&sig.ident]),
+                params,
+                result,
+                block,
+                threads: None,
+                imports: BTreeMap::new(),
+                aliases: BTreeMap::new(),
+                homonyms,
+                called: sig.ident.clone(),
+                formatter: None,
+            }
+        };
+        let cs = [
+            candidate(&csig, &cblock, BTreeMap::new()),
+            candidate(&fsig, &fblock, homonyms),
+        ];
+        let out = lift_all(&cs, &types, &pointer_widths(&[]), &BTreeSet::new());
+        match out.failed.get("f") {
+            Some(r) => Err(r.clone()),
+            None => Ok(out
+                .decls
+                .iter()
+                .map(crate::lex::render_decl)
+                .collect::<Vec<_>>()
+                .join("\n")),
+        }
+    }
+
+    /// A constant written by its path reads as the constant the reader's
+    /// scope resolves the whole path to (its `homonyms` entry for the path
+    /// as written), in an expression and in a `format!` argument alike;
+    /// with no such entry, the path is a free name, as before.
+    #[test]
+    fn a_constant_written_by_its_path_reads_as_the_constant_it_resolves_to() {
+        let src = "fn f(k: &str) -> String { format!(\"{}{k}>\", crate::ingest::MODEL_OF) }";
+        assert_eq!(
+            reading_constant(src, BTreeMap::new()),
+            Err(Residue::Form(
+                "free name crate::ingest::MODEL_OF".to_string()
+            ))
+        );
+        let resolved = BTreeMap::from([(
+            "crate::ingest::MODEL_OF".to_string(),
+            Some("MODEL_OF".to_string()),
+        )]);
+        let out = reading_constant(src, resolved.clone()).expect("lifts");
+        let read = format!("({})", camel(&["MODEL_OF"]));
+        assert!(
+            out.contains(&format!("(cons {read} (nil String))")),
+            "{out}"
+        );
+        let out = reading_constant(
+            "fn f() -> bool { \"x\".starts_with(crate::ingest::MODEL_OF) }",
+            resolved,
+        )
+        .expect("lifts");
+        assert!(out.contains("textStartsWith"), "{out}");
+        // A path the scope resolves to no constant stays a free name.
+        assert_eq!(
+            reading_constant(
+                "fn f() -> &'static str { other::MODEL_OF }",
+                BTreeMap::from([(
+                    "crate::ingest::MODEL_OF".to_string(),
+                    Some("MODEL_OF".to_string()),
+                )]),
+            ),
+            Err(Residue::Form("free name other::MODEL_OF".to_string()))
+        );
+    }
+
+    /// A type written through a module the file imports by a path that
+    /// stays in the crate (`spec::MirProjectionElem` beside `use
+    /// super::spec`) reads as the crate's type of its last segment, as one
+    /// through `use crate::mir::spec` does; through a module of another
+    /// crate it stays outside.
+    #[test]
+    fn a_type_through_a_module_imported_by_a_relative_path_reads_as_the_crates() {
+        let written: syn::Type = syn::parse_str("spec::MirProjectionElem").expect("parses");
+        let t = crate::convert::ty(&written);
+        let mut types = plain();
+        types.enums.insert(
+            "MirProjectionElem".to_string(),
+            vec!["Deref".to_string(), "Field".to_string()],
+        );
+        let read = |imports: &[(&str, &str)]| {
+            let imports: BTreeMap<String, String> = imports
+                .iter()
+                .map(|(n, p)| (n.to_string(), p.to_string()))
+                .collect();
+            types.ty(&t.localized(&imports))
+        };
+        let named = Ok(Ty::Named("MirProjectionElem".to_string()));
+        for path in [
+            "super::spec",
+            "self::spec",
+            "super::super::mir::spec",
+            "crate::mir::spec",
+        ] {
+            assert_eq!(read(&[("spec", path)]), named, "{path}");
+        }
+        let outside = Err(Residue::Type("spec::MirProjectionElem".to_string()));
+        assert_eq!(read(&[]), outside);
+        assert_eq!(read(&[("spec", "other::spec")]), outside);
+        assert_eq!(read(&[("spec", "superb::spec")]), outside);
     }
 
     #[test]
