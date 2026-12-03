@@ -105,5 +105,47 @@ class ProposalValidation(unittest.TestCase):
             v.validate(self.repo, self.base, raw, self.archive, v.digest(raw))
 
 
+    def test_producer_roundtrip_deterministic(self):
+        producer = self.producer()
+        raw, archive = producer.package(self.repo, self.base, self.head)
+        self.assertEqual((raw, archive), producer.package(self.repo, self.base, self.head))
+        self.assertEqual(v.validate(self.repo, self.base, raw, archive, v.digest(raw))['outcome'],
+                         'VALIDATED_PROPOSAL')
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.head)
+
+    def producer(self):
+        spec = importlib.util.spec_from_file_location('proposal_producer', HERE / 'proposal_producer.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_producer_no_change(self):
+        raw, archive = self.producer().package(self.repo, self.base, self.base)
+        self.assertEqual(v.validate(self.repo, self.base, raw, archive, v.digest(raw))['outcome'],
+                         'NO_CHANGE')
+
+    def test_producer_scope_and_history(self):
+        producer = self.producer()
+        for path in ('template.lock', 'app/src/Brand.lex.tex', 'CONFORMANCE.md'):
+            self.git('reset', '--hard', self.base)
+            (self.repo / path).write_bytes(b'new\n')
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                producer.package(self.repo, self.base, self.commit())
+        self.git('reset', '--hard', self.head)
+        (self.repo / 'frontier.toml').write_bytes(b'newer\n')
+        with self.assertRaisesRegex(ValueError, 'direct'):
+            producer.package(self.repo, self.base, self.commit())
+
+    def test_producer_refuses_symbolic_and_nonregular(self):
+        producer = self.producer()
+        with self.assertRaises(ValueError):
+            producer.package(self.repo, self.base, 'HEAD')
+        self.git('reset', '--hard', self.base)
+        (self.repo / 'frontier.toml').unlink()
+        (self.repo / 'frontier.toml').symlink_to('template.lock')
+        with self.assertRaises(ValueError):
+            producer.package(self.repo, self.base, self.commit())
+
+
 if __name__ == '__main__':
     unittest.main()
