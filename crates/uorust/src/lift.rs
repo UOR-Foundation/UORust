@@ -1749,13 +1749,15 @@ struct Ctx {
     formatter: Option<String>,
 }
 
-/// A closure a `let` binds: its parameters, its body, and the locals in
-/// scope where it is written, which its body reads.
+/// A closure a `let` binds: its parameters, its body, and the locals and
+/// closures in scope where it is written, which its body reads. The
+/// closure is not in its own scope: a name in its body is one bound before.
 #[derive(Clone)]
 struct Closure {
     inputs: Vec<rs::Pat>,
     body: rs::RustExpr,
     locals: BTreeMap<String, (String, Ty)>,
+    closures: BTreeMap<String, Closure>,
 }
 
 /// What lifting a body gathers as it goes. Each step takes it and gives
@@ -1980,6 +1982,8 @@ impl Ctx {
             (name, acc)
         };
         let mut next = self.clone();
+        // A local over a closure's name shadows the closure.
+        next.closures.remove(ident);
         if let Some((old, _)) = next.locals.insert(ident.to_string(), (name.clone(), ty)) {
             next.hidden.push(old);
         }
@@ -2522,6 +2526,7 @@ fn expr_inner(
             });
             let scope = Ctx {
                 locals: closure.locals.clone(),
+                closures: closure.closures.clone(),
                 ..ctx.clone()
             };
             function_value(&written, env, &scope, acc, want)
@@ -3810,6 +3815,7 @@ fn applied_closure(
     }
     let mut scope = ctx.clone();
     scope.locals = closure.locals.clone();
+    scope.closures = closure.closures.clone();
     // The binders of the call's scope stay taken, so a parameter's binder
     // does not shadow one an argument names.
     scope
@@ -10517,6 +10523,7 @@ fn let_stmt(
                 inputs: c.inputs.clone(),
                 body: (*c.body).clone(),
                 locals: ctx.locals.clone(),
+                closures: ctx.closures.clone(),
             },
         );
         return block(rest, env, &scope, acc, want);
@@ -13841,6 +13848,19 @@ mod tests {
             out.contains("| Result.error error1 => (ctor Option.some [String] error1)"),
             "{out}"
         );
+    }
+
+    #[test]
+    fn a_closure_shadowing_another_calls_the_one_it_was_written_after() {
+        // Rust resolves `f` in the second closure's body to the first
+        // closure; lifting it in a scope holding itself recursed forever.
+        let out = lifted(
+            "fn g(n: u32) -> u32 { let f = |x: u32| x.min(3); let f = |x: u32| x.max(f(x)); f(n) }",
+        );
+        assert!(out.contains("3"), "{out}");
+        // A local binding over a closure's name is the local, not the closure.
+        let out = lifted("fn g(n: u32) -> u32 { let f = |x: u32| x.min(3); let f = n; f.max(1) }");
+        assert!(!out.contains("3"), "{out}");
     }
 
     #[test]
