@@ -6,9 +6,13 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from proposal_policy import allows, max_rows
 
 # Deliberately independent of the privileged consumer. Keep this narrow
 # ordinary-output contract aligned by round-trip and refusal controls.
@@ -33,7 +37,7 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def package(repo, base, candidate):
+def package(repo, base, candidate, writer='ordinary'):
     """Return inert manifest and ZIP bytes from exact commits, with no writes."""
     def git(*args):
         return subprocess.check_output(['git', '--no-replace-objects', '-C', str(repo), *args], timeout=30)
@@ -47,10 +51,11 @@ def package(repo, base, candidate):
     raw = git('diff-tree', '--no-commit-id', '--no-renames', '-r', '--raw', '-z', '--abbrev=40', base, candidate)
     fields = raw.split(b'\0')
     require(fields[-1] == b'' and len(fields) % 2 == 1, 'invalid diff')
+    require(len(fields) // 2 <= max_rows(writer, PATHS), 'proposal row ceiling')
     rows, payload, total = [], {}, 0
     for header, path_bytes in zip(fields[0:-1:2], fields[1:-1:2]):
         path = path_bytes.decode('ascii')
-        require(path in PATHS and path not in payload, 'path outside ordinary output scope')
+        require(allows(writer, path, PATHS) and path not in payload, 'path outside ordinary output scope')
         old_mode, mode, old, new, status = header[1:].decode('ascii').split()
         require(header.startswith(b':') and old_mode == mode == '100644' and status == 'M', 'only existing regular file modifications allowed')
         size = int(git('cat-file', '-s', new))
@@ -85,12 +90,12 @@ def canonical_commit(git, base, tree):
     return git('hash-object', '-t', 'commit', '-w', '--stdin', data=raw).decode().strip()
 
 
-def package_transport(repo, base, candidate):
+def package_transport(repo, base, candidate, writer='ordinary'):
     """Package a reconstructible commit without modifying a branch or index."""
     # Validate the original commit before constructing its transport identity.
-    package(repo, base, candidate)
+    package(repo, base, candidate, writer)
     if candidate == base:
-        return package(repo, base, base)
+        return package(repo, base, base, writer)
 
     def git(*args, data=None):
         return subprocess.check_output(
@@ -99,11 +104,11 @@ def package_transport(repo, base, candidate):
 
     tree = git('rev-parse', candidate + '^{tree}').decode().strip()
     if tree == git('rev-parse', base + '^{tree}').decode().strip():
-        return package(repo, base, base)
-    return package(repo, base, canonical_commit(git, base, tree))
+        return package(repo, base, base, writer)
+    return package(repo, base, canonical_commit(git, base, tree), writer)
 
 
-def package_worktree(repo, base):
+def package_worktree(repo, base, writer='ordinary'):
     """Capture the entire non-ignored working tree against an exact base.
 
     Use a private index. Never hide an out-of-scope change by staging only
@@ -123,8 +128,8 @@ def package_worktree(repo, base):
         git('add', '-A', '--', '.', env=env)
         tree = git('write-tree', env=env).decode().strip()
     if tree == git('rev-parse', base + '^{tree}').decode().strip():
-        return package(repo, base, base)
-    return package(repo, base, canonical_commit(git, base, tree))
+        return package(repo, base, base, writer)
+    return package(repo, base, canonical_commit(git, base, tree), writer)
 
 
 def main():
@@ -135,12 +140,13 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--worktree', action='store_true',
                         help='capture the entire working tree at base; candidate must equal base')
+    parser.add_argument('--writer', choices=('ordinary', 'core', 'std'), default='ordinary')
     args = parser.parse_args()
     if args.worktree:
         require(args.base == args.candidate, 'worktree capture requires base identity')
-        manifest, archive = package_worktree(args.repo, args.base)
+        manifest, archive = package_worktree(args.repo, args.base, args.writer)
     else:
-        manifest, archive = package_transport(args.repo, args.base, args.candidate)
+        manifest, archive = package_transport(args.repo, args.base, args.candidate, args.writer)
     require(len(manifest) <= 64 * 1024 and len(manifest) + len(archive) <= LIMIT - 4096,
             'provider envelope byte ceiling')
     args.output.mkdir(mode=0o700)

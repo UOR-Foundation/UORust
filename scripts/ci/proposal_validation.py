@@ -10,9 +10,13 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from proposal_policy import allows, max_rows
 
 # Ordinary regeneration only. Brand authority, release versions, SDK and
 # translator export have separate authorization; never accept directory globs.
@@ -55,19 +59,19 @@ def canonical_commit(git, base, tree):
     return git('hash-object', '-t', 'commit', '-w', '--stdin', data=raw).decode().strip()
 
 
-def restore_candidate(git, base, candidate, rows, archive):
+def restore_candidate(git, base, candidate, rows, archive, writer):
     """Reconstruct only an ordinary transport object in a temporary index.
 
     No extraction, checkout, producer execution, ref or PR write occurs.
     The caller has already checked the manifest digest and current base.
     """
-    require(isinstance(rows, list) and 0 < len(rows) <= len(PATHS), 'transport inventory')
+    require(isinstance(rows, list) and 0 < len(rows) <= max_rows(writer, PATHS), 'transport inventory')
     paths = []
     for row in rows:
         require(isinstance(row, dict) and set(row) ==
                 {'path', 'old', 'next', 'oldMode', 'newMode', 'bytes'}, 'transport row shape')
         path = row['path']
-        require(isinstance(path, str) and path in PATHS and path not in paths
+        require(isinstance(path, str) and allows(writer, path, PATHS) and path not in paths
                 and row['oldMode'] == row['newMode'] == '100644'
                 and type(row['bytes']) is int and 0 <= row['bytes'] <= LIMIT,
                 'transport scope or mode')
@@ -108,8 +112,9 @@ def restore_candidate(git, base, candidate, rows, archive):
         require(canonical_commit(git, base, tree) == candidate, 'transport candidate mismatch')
 
 
-def validate(repo, current_main, manifest_bytes, archive, expected_digest):
+def validate(repo, current_main, manifest_bytes, archive, expected_digest, writer='ordinary'):
     """Return immutable proposal identity; never an admission/acceptance receipt."""
+    max_rows(writer, PATHS)
     require(isinstance(manifest_bytes, bytes) and len(manifest_bytes) <= MANIFEST_LIMIT,
             'manifest size or type')
     require(isinstance(archive, bytes) and len(archive) <= LIMIT, 'archive size or type')
@@ -139,7 +144,7 @@ def validate(repo, current_main, manifest_bytes, archive, expected_digest):
          'cat-file', '-e', candidate], stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL, timeout=30).returncode
     if exists != 0:
-        restore_candidate(git, base, candidate, m['files'], archive)
+        restore_candidate(git, base, candidate, m['files'], archive, writer)
     require(git('cat-file', '-t', candidate) == b'commit\n', 'not a commit')
     if candidate != base:
         require(git('rev-list', '--parents', '-n', '1', candidate).decode().split() == [candidate, base],
@@ -147,10 +152,11 @@ def validate(repo, current_main, manifest_bytes, archive, expected_digest):
     raw = git('diff-tree', '--no-commit-id', '--no-renames', '-r', '--raw', '-z', '--abbrev=40', base, candidate)
     fields = raw.split(b'\0')
     require(fields[-1] == b'' and len(fields) % 2 == 1, 'invalid diff')
+    require(len(fields) // 2 <= max_rows(writer, PATHS), 'proposal row ceiling')
     rows, payload, total = [], {}, 0
     for header, name in zip(fields[0:-1:2], fields[1:-1:2]):
         path = name.decode('ascii')
-        require(path in PATHS and path not in payload, 'path outside ordinary output scope')
+        require(allows(writer, path, PATHS) and path not in payload, 'path outside ordinary output scope')
         old_mode, mode, old, new, status = header[1:].decode('ascii').split()
         require(header.startswith(b':') and old_mode == mode == '100644' and status == 'M',
                 'only existing regular file modifications allowed')

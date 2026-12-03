@@ -105,7 +105,7 @@ def parse(src):
 defs = definitions(open(MODEL, encoding="utf-8").read())
 data = {k: parse(v) for k, v in defs.items()
         if k in ("runner", "secrets", "workloads", "stages", "writeScopes", "pushPaths", "actions", "retentions",
-                 "ledgerFixture", "idleAttemptsFixture", "movedAttemptsFixture", "crateShards", "matrixCap")}
+                 "proposalWorkloads", "ledgerFixture", "idleAttemptsFixture", "movedAttemptsFixture", "crateShards", "matrixCap")}
 
 # The ledger's adapter (scripts/mir/ledger.py) applies Engine::staleModules;
 # on the model's own fixtures it must answer what the model's theorems
@@ -123,6 +123,8 @@ RUNNER = data["runner"]
 USES = {a["name"]: f'{a["name"]}@{a["revision"]}' for a in data["actions"]}
 KEEP = {r["artifact"]: r["days"] for r in data["retentions"]}
 WRITES = data["writeScopes"]
+PROPOSALS = data['proposalWorkloads']
+assert set(PROPOSALS) == {'core', 'std'}, 'unrecognized proposal workload scope'
 
 
 def stage(workload, sid):
@@ -163,6 +165,7 @@ HEADER = "# Rendered from app/src/Engine.lex.tex by scripts/self-model/engine.py
 # ---------------------------------------------------------------- core, std
 def library(w):
     krate = w["id"]
+    assert krate in PROPOSALS, "library producer scope not modeled"
     first, shard, merge = stage_ids(krate)
     return HEADER + f"""# Keeps the {krate} register current: every body of Rust's `{krate}`, at the
 # rust-src of the pinned toolchain, translated by the MIR path and recorded
@@ -332,13 +335,15 @@ jobs:
           retention-days: {KEEP['register']}
 
   {merge}:
-    name: merge the {krate} register and push it
+    name: merge the {krate} register and produce a proposal
     needs: [{first}, {shard}]
     if: ${{{{ always() && needs.{first}.result == 'success' && needs.{first}.outputs.modules != '[]' }}}}
     runs-on: {RUNNER}
     timeout-minutes: {stage(krate, merge)['budget']}
     permissions:
-{writer_permissions()}    steps:
+      contents: read
+      actions: read
+    steps:
 {checkout()}      # A partial set of shards writes no row: a shard that failed may
       # have left others translating against what it lacked, so the
       # register is merged and pushed only when every shard succeeded.
@@ -389,17 +394,39 @@ jobs:
             cat "crates/uorust/$CRATE/frontier.toml" 2>/dev/null || echo "no register yet"
             echo '```'
           }} >>"$GITHUB_STEP_SUMMARY"
-      # A newer commit under an input refuses the push; the census is then
-      # taken again on main's head and the verified columns carried onto it
-      # (scripts/ci/land-register.sh), so the register lands while other
-      # commits keep moving main.
-      - name: Push the merged register and regenerate the model from it
+      - name: Package the entire register proposal at the exact event revision
         shell: bash
-        env:
-          GH_TOKEN: ${{{{ github.token }}}}
-          REBASE: '1'
-          INPUTS: '{" ".join(data["pushPaths"] + [w["file"]])}'
-        run: scripts/ci/land-register.sh "$CRATE" "$DEADLINE"
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -I scripts/ci/proposal_producer.py . "$GITHUB_SHA" "$GITHUB_SHA" "$RUNNER_TEMP/register-proposal" --worktree --writer {krate}
+      - name: Keep the exact attempt's register proposal
+        uses: {USES['actions/upload-artifact']}
+        with:
+          name: {krate}-proposal-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}
+          path: ${{{{ runner.temp }}}}/register-proposal
+          if-no-files-found: error
+          retention-days: {KEEP['proposal']}
+
+  attest_proposal:
+    name: Sign the exact attempt's register manifest
+    needs: {merge}
+    runs-on: {RUNNER}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the exact attempt's register proposal
+        uses: {USES['actions/download-artifact']}
+        with:
+          name: {krate}-proposal-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}
+          path: ${{{{ runner.temp }}}}/register-proposal
+      - name: Attest the register manifest
+        uses: {USES['actions/attest']}
+        with:
+          subject-path: ${{{{ runner.temp }}}}/register-proposal/manifest.json
 """
 
 

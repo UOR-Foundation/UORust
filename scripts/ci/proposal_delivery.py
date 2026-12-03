@@ -23,6 +23,7 @@ import urllib.request
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from proposal_custody import bind, LIMIT, require
 from proposal_validation import validate
+from proposal_policy import WORKFLOWS, policy as writer_policy
 
 REPO = 'UOR-Foundation/UORust'
 POLICY = dict(repository=REPO, repository_id=1454313193,
@@ -110,7 +111,7 @@ class Provider:
         self.git(repo, self.read_token, 'fetch', '--no-tags', '--no-write-fetch-head',
                  REMOTE, base)
 
-    def verify(self, manifest, base, run_id, attempt):
+    def verify(self, manifest, base, run_id, attempt, policy=POLICY):
         with tempfile.TemporaryDirectory(prefix='uorust-attestation-') as tmp:
             path = Path(tmp) / 'manifest.json'
             path.write_bytes(manifest)
@@ -118,7 +119,7 @@ class Provider:
                        GH_CONFIG_DIR=tmp, GH_PROMPT_DISABLED='1')
             result = subprocess.run(
                 ['gh', 'attestation', 'verify', str(path), '--repo', REPO,
-                 '--signer-workflow', REPO + '/' + POLICY['path'],
+                 '--signer-workflow', REPO + '/' + policy['path'],
                  '--signer-digest', base, '--source-digest', base,
                  '--source-ref', 'refs/heads/main', '--deny-self-hosted-runners',
                  '--format', 'json'], env=env, capture_output=True,
@@ -195,7 +196,8 @@ class Replay:
             require(cursor.rowcount == 1, 'reservation missing or already completed')
 
 
-def deliver(provider, replay, repo, run_id, attempt, artifact_id):
+def deliver(provider, replay, repo, run_id, attempt, artifact_id, writer='ordinary'):
+    policy = writer_policy(writer)
     for n in (run_id, attempt, artifact_id):
         require(type(n) is int and n > 0, 'invalid provider ID')
     base = provider.main()
@@ -207,11 +209,14 @@ def deliver(provider, replay, repo, run_id, attempt, artifact_id):
             and type(artifact.get('size_in_bytes')) is int
             and 0 < artifact['size_in_bytes'] <= LIMIT, 'requested identity or size mismatch')
     archive = provider.request(f'/actions/artifacts/{artifact_id}/zip', limit=LIMIT)
-    identity, files = bind(POLICY, latest, exact, artifact, archive, base)
-    provider.verify(files['manifest.json'], base, run_id, attempt)
+    identity, files = bind(policy, latest, exact, artifact, archive, base)
+    if writer == 'ordinary':
+        provider.verify(files['manifest.json'], base, run_id, attempt)
+    else:
+        provider.verify(files['manifest.json'], base, run_id, attempt, policy=policy)
     provider.fetch_base(repo, base)
     proposal = validate(repo, base, files['manifest.json'], files['payload.zip'],
-                        identity['manifest_digest'])
+                        identity['manifest_digest'], writer=writer)
     require(provider.main() == base, 'main moved during validation')
     require(provider.get(f'/actions/runs/{run_id}').get('run_attempt') == attempt,
             'producer attempt superseded')
@@ -230,10 +235,11 @@ def main():
     p.add_argument('state_db', type=Path)
     for arg in ('run_id', 'attempt', 'artifact_id'):
         p.add_argument(arg, type=int)
+    p.add_argument('--writer', choices=tuple(WORKFLOWS), default='ordinary')
     args = p.parse_args()
     provider = Provider(os.environ['C47_READ_TOKEN'], os.environ['C47_APP_TOKEN'])
     print(json.dumps(deliver(provider, Replay(args.state_db), args.repo,
-                             args.run_id, args.attempt, args.artifact_id), sort_keys=True))
+                             args.run_id, args.attempt, args.artifact_id, writer=args.writer), sort_keys=True))
 
 
 if __name__ == '__main__':

@@ -191,6 +191,49 @@ class ProposalValidation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'pre-staged'):
             producer.package_worktree(self.repo, self.base)
 
+    def test_library_scopes_are_disjoint_and_base_bound(self):
+        self.git('reset', '--hard', self.base)
+        core = 'crates/uorust/core/num.toml'
+        std = 'crates/uorust/std/num.toml'
+        ledger = 'crates/uorust/ledger/core.toml'
+        for path in (core, std, ledger):
+            f = self.repo / path
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(b'old\n')
+        base = self.commit()
+        producer = self.producer()
+        for path in (core, ledger):
+            (self.repo / path).write_bytes(b'new\n')
+        raw, archive = producer.package_worktree(self.repo, base, 'core')
+        self.assertEqual(v.validate(self.repo, base, raw, archive, v.digest(raw),
+                                    writer='core')['outcome'], 'VALIDATED_PROPOSAL')
+        for scope in ('ordinary', 'std'):
+            with self.assertRaisesRegex(ValueError, 'scope'):
+                v.validate(self.repo, base, raw, archive, v.digest(raw), writer=scope)
+        (self.repo / std).write_bytes(b'new\n')
+        with self.assertRaisesRegex(ValueError, 'scope'):
+            producer.package_worktree(self.repo, base, 'core')
+
+    def test_library_scope_refuses_new_deleted_and_nested_files(self):
+        self.git('reset', '--hard', self.base)
+        path = self.repo / 'crates/uorust/core/num.toml'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'old\n')
+        base = self.commit()
+        producer = self.producer()
+        path.unlink()
+        with self.assertRaises(ValueError):
+            producer.package_worktree(self.repo, base, 'core')
+        path.write_bytes(b'old\n')
+        for relative in ('crates/uorust/core/new.toml',
+                         'crates/uorust/core/sub/num.toml'):
+            f = self.repo / relative
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(b'new\n')
+            with self.assertRaises(ValueError):
+                producer.package_worktree(self.repo, base, 'core')
+            f.unlink()
+
     def test_producer_no_change(self):
         raw, archive = self.producer().package(self.repo, self.base, self.base)
         self.assertEqual(v.validate(self.repo, self.base, raw, archive, v.digest(raw))['outcome'],

@@ -9,6 +9,11 @@ and attempt custody, re-read main and reserve replay identity before PR writes.
 import hashlib
 import io
 import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from proposal_policy import artifact_name, scope_for_path
 import zipfile
 
 LIMIT = 16 * 1024 * 1024
@@ -28,8 +33,9 @@ def bind(policy, latest, attempt, artifact, archive, current_main):
     """Check provider-shaped evidence; return inert payload bytes and identity."""
     repo_id, repo, workflow_id, path = (policy[k] for k in
                                        ('repository_id', 'repository', 'workflow_id', 'path'))
+    writer = scope_for_path(path)
     require(type(repo_id) is int and repo_id > 0 and type(workflow_id) is int and workflow_id > 0
-            and repo == 'UOR-Foundation/UORust' and path == '.github/workflows/generate.yml',
+            and repo == 'UOR-Foundation/UORust' and writer is not None,
             'unapproved producer policy')
     require(isinstance(current_main, str) and re.fullmatch(r'[0-9a-f]{40}', current_main),
             'invalid base identity')
@@ -49,7 +55,7 @@ def bind(policy, latest, attempt, artifact, archive, current_main):
                     'repository identity mismatch')
     artifact_id = artifact.get('id')
     require(type(artifact_id) is int and artifact_id > 0 and artifact.get('expired') is False
-            and artifact.get('name') == f'ordinary-proposal-{run_id}-{run_attempt}',
+            and artifact.get('name') == artifact_name(writer, run_id, run_attempt),
             'artifact identity mismatch')
     origin = artifact.get('workflow_run') or {}
     require(origin.get('id') == run_id and origin.get('repository_id') == repo_id
@@ -75,6 +81,6 @@ def bind(policy, latest, attempt, artifact, archive, current_main):
             require(len(data) == info.file_size, 'artifact entry length mismatch')
             out[info.filename] = data
         require(sum(map(len, out.values())) <= LIMIT, 'artifact payload ceiling')
-    return {'repository_id': repo_id, 'run_id': run_id, 'attempt': run_attempt,
+    return {'writer': writer, 'repository_id': repo_id, 'run_id': run_id, 'attempt': run_attempt,
             'artifact_id': artifact_id, 'base': current_main, 'artifact_digest': sha(archive),
             'manifest_digest': sha(out['manifest.json']), 'acceptance': False}, out

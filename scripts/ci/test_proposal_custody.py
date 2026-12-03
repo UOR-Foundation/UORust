@@ -85,6 +85,18 @@ class Custody(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'artifact identity'):
             self.check()
 
+    def test_library_artifact_identity_cannot_cross_scope(self):
+        path = '.github/workflows/core.yml'
+        self.policy.update(path=path)
+        for run in (self.run, self.attempt):
+            run['path'] = path
+        self.artifact['name'] = 'core-proposal-10-2'
+        identity, _ = self.check()
+        self.assertEqual(identity['writer'], 'core')
+        self.artifact['name'] = 'std-proposal-10-2'
+        with self.assertRaisesRegex(ValueError, 'artifact identity'):
+            self.check()
+
     def test_digest(self):
         self.artifact['digest'] = 'sha256:' + '0' * 64
         with self.assertRaisesRegex(ValueError, 'bytes'):

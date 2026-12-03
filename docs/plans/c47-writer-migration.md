@@ -40,3 +40,17 @@ from app/src/Engine.lex.tex. Change the model and renderer together and regenera
 under the pinned SDK, not by hand-editing generated workflow files. The existing
 direct-main paths outside generate are not yet migrated. Do not advance this
 candidate to admission until the remaining paths and final acceptance are satisfied.
+
+## Library writer successor
+
+Core and std now have a shared model-driven proposal route in the renderer and
+separate trusted provider/workflow scopes. Scope is selected by the protected
+adapter invocation, not a manifest field. Existing flat TOML register files
+and the exact writer ledger are the only permitted changes. New/deleted module
+files are deliberately refused and require an explicit route. The rendered
+workflow files are NOT regenerated in this source-only commit; use the canonical
+model writer before integration. The formal model must verify. Existing
+CI-06 and #22 local census delivery tests are retained, not represented as
+proof of the new path. Strict event-base delivery refuses any moved main;
+restore moving-main progress via a reviewed retry/refresh design before
+replacing the live census routes. No provider deployment or hosted test run.

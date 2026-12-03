@@ -199,11 +199,11 @@ impl Kind {
 const ELSEWHERE: [(&str, &str); 12] = [
     (
         "scripts/ci/test_proposal_custody.py",
-        "run by CI-09 (ci_ci_09), with all twelve controls required",
+        "run by CI-09 (ci_ci_09), with all thirteen controls required",
     ),
     (
         "scripts/ci/test_proposal_validation.py",
-        "run by CI-08 (ci_ci_08), with all sixteen controls required",
+        "run by CI-08 (ci_ci_08), with all eighteen controls required",
     ),
     ("scripts/ci/test-push.sh", "run by CI-06 (ci_ci_06)"),
     (
@@ -612,8 +612,8 @@ fn ci_ci_08() {
         String::from_utf8_lossy(&output.stderr),
     );
     match verdict(Kind::Python, output.status.success(), &out, &err) {
-        Ok(16) => (),
-        other => panic!("{suite}: expected sixteen complete controls, got {other:?}\n{out}\n{err}"),
+        Ok(18) => (),
+        other => panic!("{suite}: expected eighteen complete controls, got {other:?}\n{out}\n{err}"),
     }
 }
 
@@ -631,8 +631,8 @@ fn ci_ci_09() {
         String::from_utf8_lossy(&output.stderr),
     );
     match verdict(Kind::Python, output.status.success(), &out, &err) {
-        Ok(12) => (),
-        other => panic!("{suite}: expected twelve complete controls, got {other:?}\n{out}\n{err}"),
+        Ok(13) => (),
+        other => panic!("{suite}: expected thirteen complete controls, got {other:?}\n{out}\n{err}"),
     }
 }
 
