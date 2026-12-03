@@ -3494,7 +3494,11 @@ impl Cx<'_> {
                             // keeps its address, an unknown size cannot
                             // claim undefined behavior.
                             let callee_name = if p == "offset" || p == "arith_offset" {
-                                let pointee_ty = type_argument(callee).and_then(|t| {
+                                // `offset::<*const T, D>` has two type
+                                // arguments and `arith_offset::<T>` one: the
+                                // first names the pointer or its pointee.
+                                let first = generic_parts(callee.trim()).1.first().cloned();
+                                let pointee_ty = first.and_then(|t| {
                                     if p == "offset" {
                                         pointee(t.trim()).map(str::to_string)
                                     } else {
