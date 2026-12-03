@@ -1440,8 +1440,9 @@ pub(crate) struct Resolver<'a> {
     owners: BTreeMap<FnId, TypeId>,
     /// Each trait a type implements: the type, and the trait's name.
     implemented: BTreeSet<(TypeId, String)>,
-    /// The workspace's libraries by crate name: package and target.
-    libs: BTreeMap<String, (usize, usize)>,
+    /// The workspace's libraries by crate name: package and target, more
+    /// than one where packages give their libraries one name.
+    libs: BTreeMap<String, Vec<(usize, usize)>>,
     /// The crates outside the workspace a path can start with.
     outside: BTreeSet<String>,
     /// Each package's bound dependency models (`Foreign::foreignModel`),
@@ -1605,7 +1606,9 @@ impl<'a> Resolver<'a> {
                 if target.kind == TargetKind::Lib {
                     resolver
                         .libs
-                        .insert(target.name.replace('-', "_"), (pkg, t));
+                        .entry(target.name.replace('-', "_"))
+                        .or_default()
+                        .push((pkg, t));
                 }
             }
             for dep in package.deps.iter().filter(|d| d.path.is_none()) {
@@ -1809,10 +1812,24 @@ impl<'a> Resolver<'a> {
 
     /// A crate a path read in package `reader` names by its first segment:
     /// a library of the workspace, the model `reader` binds for a registry
-    /// crate, or a crate outside the workspace.
+    /// crate, or a crate outside the workspace. A name libraries of several
+    /// packages share is `reader`'s own library, and nothing where none is
+    /// its own (UE-45).
     fn krate(&self, reader: usize, name: &str) -> Found {
-        if let Some(&(pkg, target)) = self.libs.get(name) {
-            return Found::Module((pkg, target, String::new()));
+        if let Some(libraries) = self.libs.get(name) {
+            let own: Vec<(usize, usize)> = libraries
+                .iter()
+                .copied()
+                .filter(|(pkg, _)| *pkg == reader)
+                .collect();
+            let selected = match (own.as_slice(), libraries.as_slice()) {
+                ([only], _) | ([], [only]) => Some(*only),
+                _ => None,
+            };
+            return match selected {
+                Some((pkg, target)) => Found::Module((pkg, target, String::new())),
+                None => Found::Unknown,
+            };
         }
         if let Some(model) = self.models.get(&(reader, name.to_string())) {
             return Found::Module(model.clone());
@@ -3054,9 +3071,15 @@ mod tests {
         )
         .unwrap();
         std::fs::write(dir.join("src/lib.rs"), source).unwrap();
-        let (ws, syntax) = crate::ingest::workspace(&dir, None).expect("a workspace");
-        let syntax = read(&dir, &ws, syntax).expect("its names");
-        let _ = std::fs::remove_dir_all(&dir);
+        resolved(&dir)
+    }
+
+    /// What each call of each function of the workspace at `dir` resolves
+    /// to, as [`resolutions`] writes it; `dir` is removed.
+    fn resolved(dir: &Path) -> Vec<String> {
+        let (ws, syntax) = crate::ingest::workspace(dir, None).expect("a workspace");
+        let syntax = read(dir, &ws, syntax).expect("its names");
+        let _ = std::fs::remove_dir_all(dir);
         let resolver = Resolver::new(&ws, &syntax);
         let named = |g: &FnId| {
             let f = &ws.packages[g.0].files[g.1].fns[g.2];
@@ -3147,6 +3170,69 @@ mod tests {
         assert!(
             got.iter()
                 .any(|g| g.starts_with("unknown: A::from -> open ")),
+            "{got:#?}"
+        );
+    }
+
+    /// A crate name that libraries of two workspace packages share (Cargo
+    /// builds them, warning of an output filename collision) names, for a
+    /// reader, its own package's library, and nothing where neither is its
+    /// own, never whichever package was read last (from 3dde9dd1, UE-45).
+    #[test]
+    fn a_crate_name_two_libraries_share_resolves_to_the_readers_own_ue_45() {
+        let dir = std::env::temp_dir().join(format!("uorust-names-twins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let manifest = |name: &str, lib: &str| {
+            format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+                 \n[lib]\nname = \"{lib}\"\n"
+            )
+        };
+        let files = [
+            (
+                "Cargo.toml",
+                "[workspace]\nmembers = [\"twin-a\", \"twin-b\", \"user\"]\nresolver = \"2\"\n"
+                    .to_string(),
+            ),
+            ("twin-a/Cargo.toml", manifest("twin-a", "twin")),
+            (
+                "twin-a/src/lib.rs",
+                "pub fn shared() -> u8 {\n    1\n}\n".to_string(),
+            ),
+            (
+                "twin-a/tests/claims.rs",
+                "fn from_a() -> u8 {\n    twin::shared()\n}\n".to_string(),
+            ),
+            ("twin-b/Cargo.toml", manifest("twin-b", "twin")),
+            (
+                "twin-b/src/lib.rs",
+                "\n\npub fn shared() -> u8 {\n    2\n}\n".to_string(),
+            ),
+            (
+                "twin-b/tests/claims.rs",
+                "fn from_b() -> u8 {\n    twin::shared()\n}\n".to_string(),
+            ),
+            ("user/Cargo.toml", manifest("user", "user")),
+            (
+                "user/src/lib.rs",
+                "pub fn from_user() -> u8 {\n    twin::shared()\n}\n".to_string(),
+            ),
+        ];
+        for (path, body) in &files {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+            std::fs::write(path, body).expect("a file");
+        }
+        let got = resolved(&dir);
+        for want in [
+            "from_a: twin::shared -> shared@1",
+            "from_b: twin::shared -> shared@3",
+        ] {
+            assert!(got.iter().any(|g| g == want), "{want} not in {got:#?}");
+        }
+        assert!(
+            got.iter()
+                .any(|g| g.starts_with("from_user: twin::shared -> ") && !g.contains("shared@")),
             "{got:#?}"
         );
     }

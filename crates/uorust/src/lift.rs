@@ -12412,7 +12412,14 @@ fn applied(
     let rs::RustExpr::Path(p) = &*c.func else {
         return None;
     };
-    let name = p.segments.last()?.ident.to_string();
+    // Keyed by the path as written: an associated function's owner keeps a
+    // short name from losing its root or binding another owner's (UE-45).
+    let name = p
+        .segments
+        .iter()
+        .map(|s| s.ident.as_str())
+        .collect::<Vec<_>>()
+        .join("::");
     let sig = lifted.get(&name)?;
     if sig.params.len() != c.args.len() {
         return None;
