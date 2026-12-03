@@ -467,6 +467,12 @@ suite = "engine"
 statement = "A partial compiler selection whose caller is blocked by a missing transitive callee cannot invalidate the caller's reusable SDK verdict; cached history never admits the blocked caller, restoring complete inputs replays without verifier calls, and changed eligible translations still require current SDK decisions"
 
 [[id]]
+id = "SB-58"
+level = "build"
+suite = "engine"
+statement = "Shared auxiliary proof kernels retain exact-input SDK axiom observations independently of their owners' emission order; current observations transfer only between identical declaration contents; retained observations are policy hints requiring SDK revalidation and never change the kernel's statement or proof"
+
+[[id]]
 id = "SC-14"
 level = "build"
 suite = "engine"

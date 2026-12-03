@@ -5376,6 +5376,24 @@ fn mir_lift(
             types: BTreeSet::new(),
             listing: None,
         };
+        // A kernel several translations share is declared once, yet any of
+        // its owners may carry the verifier's observation of it (SB-58).
+        // The observations of proved records are policy hints for its first
+        // declaration, never evidence admitting another function: the
+        // verifier checks the exact policy again.
+        let mut kernel_hints: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for row in options
+            .verdicts
+            .rows
+            .values()
+            .filter(|row| row.status == Decision::Proved)
+        {
+            for (name, policy) in &row.axioms {
+                kernel_hints
+                    .entry(name.clone())
+                    .or_insert_with(|| policy.clone());
+            }
+        }
         let mut aux: BTreeMap<String, Decl> = BTreeMap::new();
         let mut body_decls = Vec::new();
         let mut listing = String::from("spec = \"uorust/mir-candidates/1\"\n");
@@ -5390,8 +5408,24 @@ fn mir_lift(
                 .or_else(|| options.learned.get(&t.kappa).cloned())
                 .unwrap_or_default();
             for (k, d) in &t.lowered.aux {
-                aux.entry(k.clone())
-                    .or_insert_with(|| with_axioms(d.clone(), &learned));
+                match aux.get(k) {
+                    None => {
+                        let hinted = with_axioms(d.clone(), &kernel_hints);
+                        aux.insert(k.clone(), with_axioms(hinted, &learned));
+                    }
+                    // A later owner's own observation replaces the first
+                    // declaration only when the two are the same apart from
+                    // their policies; default metadata is no observation.
+                    Some(first) if learned.contains_key(d.name()) => {
+                        let bare = BTreeMap::from([(d.name().to_string(), Vec::new())]);
+                        if crate::lex::render_decl(&with_axioms(first.clone(), &bare))
+                            == crate::lex::render_decl(&with_axioms(d.clone(), &bare))
+                        {
+                            aux.insert(k.clone(), with_axioms(d.clone(), &learned));
+                        }
+                    }
+                    Some(_) => {}
+                }
             }
             for d in &t.lowered.decls {
                 body_decls.push(with_axioms(d.clone(), &learned));

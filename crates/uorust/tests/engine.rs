@@ -2080,6 +2080,100 @@ fn blocked_partial_callers_keep_their_records_sb_37() {
     let _ = std::fs::remove_dir_all(work);
 }
 
+/// SB-58 (ported from #11 UE-80): a kernel two translations share is
+/// declared once, with the policy the verifier observed for it whichever of
+/// its owners is emitted first. The observations here are trial hints
+/// (`MirOptions::learned`), which state no proof.
+#[test]
+fn shared_kernel_observations_survive_owner_order_sb_58() {
+    let dir = scratch(
+        "shared-kernel-sb-58",
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"kernels\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n",
+            ),
+            (
+                "src/lib.rs",
+                "pub fn one(a: &str) -> usize {\n    let mut seen = std::collections::BTreeSet::new();\n    seen.insert(a.to_string());\n    seen.len()\n}\n\npub fn two(a: &str, b: &str) -> usize {\n    let mut seen = std::collections::BTreeSet::new();\n    seen.insert(a.to_string());\n    seen.insert(b.to_string());\n    seen.len()\n}\n",
+            ),
+        ],
+    );
+    assert!(std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .status()
+        .expect("cargo")
+        .success());
+    let dumps = dumped(&dir, "shared-kernel-sb-58");
+    let project = |learned: BTreeMap<String, BTreeMap<String, Vec<String>>>| {
+        let mut opts = options("kernels");
+        let mut mir = mir_options(dumps.clone(), Default::default(), uorust::mir::Trial::All);
+        mir.learned = learned;
+        opts.mir = Some(mir);
+        uorust::project_workspace(&dir, &opts).expect("projects")
+    };
+    let plain = project(BTreeMap::new());
+    let doc: toml::Value = toml::from_str(&text(&plain, uorust::mir::CANDIDATES)).expect("listing");
+    let owners: Vec<(String, Vec<String>)> = doc["candidate"]
+        .as_array()
+        .expect("candidates")
+        .iter()
+        .map(|r| {
+            (
+                r["kappa"].as_str().expect("kappa").to_string(),
+                r["decls"]
+                    .as_array()
+                    .expect("decls")
+                    .iter()
+                    .filter_map(|d| d.as_str().map(str::to_string))
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(owners.len(), 2, "{owners:?}");
+    let shared: Vec<&String> = owners[0]
+        .1
+        .iter()
+        .filter(|d| owners[1].1.contains(d) && d.starts_with("std"))
+        .collect();
+    let kernel = shared.first().expect("a shared kernel").to_string();
+    let observed = vec![
+        "Classical.choice".to_string(),
+        "Quot.sound".to_string(),
+        "propext".to_string(),
+    ];
+    let policy = format!("axioms: [{}]", observed.join(", "));
+    let declared = |files: &BTreeMap<String, Vec<u8>>| {
+        let behavior = text(files, "src/Behavior.lex.tex");
+        let at = behavior
+            .find(&format!("name: {kernel},"))
+            .expect("the kernel is declared");
+        assert_eq!(
+            behavior.matches(&format!("name: {kernel},")).count(),
+            1,
+            "the kernel is declared twice"
+        );
+        let end = behavior[at..]
+            .find("\n}")
+            .map_or(behavior.len(), |e| at + e);
+        behavior[at..end].to_string()
+    };
+    assert!(!declared(&plain).contains(&policy));
+    for (owner, _) in &owners {
+        let learned = BTreeMap::from([(
+            owner.clone(),
+            BTreeMap::from([(kernel.clone(), observed.clone())]),
+        )]);
+        let text = declared(&project(learned));
+        assert!(
+            text.contains(&policy),
+            "the observation of the owner {owner} was lost:\n{text}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A planted defect: a shard whose rust-src is absent. Its census refuses,
 /// so the shard and the run are red, rather than translating every body
 /// against no declarations and recording what it got.

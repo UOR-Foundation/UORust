@@ -344,6 +344,14 @@ Feature: engine
     And restoring complete compiler inputs requires zero verifier calls
     But an eligible translation of another digest is on trial again
 
+  @SB-58 @build
+  Scenario: A shared kernel keeps its observed policy whichever owner comes first
+    Given two translations sharing one generated kernel
+    When only one owner carries the verifier's observation of that kernel
+    Then the kernel is declared once with that observation, in either emission order
+    And its statement and proof stay as generated
+    But an observation transfers only to a declaration of identical content, and the SDK still checks it
+
   @SC-14 @build
   Scenario: The MIR reader keeps nullary constructors whose owners hold compound types
     Given compiler-printed nullary constructors whose owners hold a tuple, an array, a nested Result and a function pointer, and two malformed owners
