@@ -2523,21 +2523,6 @@ definition{
 }
 
 definition{
-  name: sizeUnknownOutcome,
-  parameters: [outcome : Outcome],
-  result: Outcome,
-  body: (match outcome
-    | Outcome.ub cause => (ctor Outcome.undefined "an offset of a pointer whose pointee size the memory model does not hold")
-    | Outcome.running p => outcome
-    | Outcome.returned p => outcome
-    | Outcome.panicked p => outcome
-    | Outcome.undefined p => outcome
-    | Outcome.unlinked p => outcome
-    | Outcome.aborted => outcome
-    | Outcome.exhausted => outcome)
-}
-
-definition{
   name: offsetCall,
   parameters: [frames : (List Frame), name : String, values : (List Value), destination : Place, target : (Option Nat)],
   result: Outcome,
@@ -2549,9 +2534,11 @@ definition{
         | List.cons extra others => (ctor Outcome.unlinked name)
         | List.nil => (if ((prim equal name "offset_zero_sized" : Bool) || (prim equal name "arith_offset_zero_sized" : Bool)) then (match (scalarOf count)
           | Option.none => (ctor Outcome.ub "a pointer offset by a value that is not an integer")
-          | Option.some by => (finishCall frames destination target pointer)) else (match (offsetPointer frames ((prim equal name "arith_offset" : Bool) || (prim equal name "arith_offset_unknown_size" : Bool)) pointer count)
-          | Evaluated.stop outcome => (if ((prim equal name "offset_unknown_size" : Bool) || (prim equal name "arith_offset_unknown_size" : Bool)) then (sizeUnknownOutcome outcome) else outcome)
-          | Evaluated.found value => (finishCall frames destination target value))))))
+          | Option.some by => (finishCall frames destination target pointer)) else (if ((prim equal name "offset_unknown_size" : Bool) || (prim equal name "arith_offset_unknown_size" : Bool)) then (match (scalarOf count)
+          | Option.none => (ctor Outcome.ub "a pointer offset by a value that is not an integer")
+          | Option.some by => (if ((project by magnitude) =? 0) then (finishCall frames destination target pointer) else (ctor Outcome.undefined "an offset of a pointer whose pointee size the memory model does not hold"))) else (match (offsetPointer frames (prim equal name "arith_offset" : Bool) pointer count)
+          | Evaluated.stop outcome => outcome
+          | Evaluated.found value => (finishCall frames destination target value)))))))
 }
 
 definition{

@@ -3112,6 +3112,83 @@ impl Cx<'_> {
                             ],
                         ),
                     )
+                } else if *k == spec::MirCastKind::PtrToPtr && {
+                    // A view of a pointee as one of another known, nonzero
+                    // size (`*const u32 as *const u8`) steps by the other
+                    // size, which the memory model does not place: refused
+                    // as a model limit, never claimed undefined (review of
+                    // #97). A size the body does not give leaves the cast,
+                    // and an offset of it then refuses.
+                    let mut bytes: [Option<u64>; 2] = [None, None];
+                    let from = self.operand_ty(o).unwrap_or_default();
+                    for (slot, side) in [from.as_str(), ty.as_str()].into_iter().enumerate() {
+                        let Some(pointee_ty) = pointee(side.trim()) else {
+                            continue;
+                        };
+                        let mut t = pointee_ty.trim().to_string();
+                        let mut count = 1u64;
+                        while let Some(rest) = t
+                            .strip_prefix('[')
+                            .and_then(|r| r.strip_suffix(']'))
+                            .map(str::to_string)
+                        {
+                            let mut nest = 0i64;
+                            let mut split = None;
+                            for (i, c) in rest.char_indices() {
+                                match c {
+                                    '[' | '(' | '<' => nest += 1,
+                                    ']' | ')' | '>' => nest -= 1,
+                                    ';' if nest == 0 => split = Some(i),
+                                    _ => {}
+                                }
+                            }
+                            let Some(i) = split else {
+                                count = 0;
+                                break;
+                            };
+                            match rest[i + 1..].trim().parse::<u64>() {
+                                Ok(n) => count = count.saturating_mul(n),
+                                Err(_) => {
+                                    count = 0;
+                                    break;
+                                }
+                            }
+                            t = rest[..i].trim().to_string();
+                        }
+                        if count == 0 && t.starts_with('[') {
+                            continue;
+                        }
+                        let unit = if t == "()" {
+                            Some(0)
+                        } else if let Some((bits, _)) = int_ty(&t, self.width) {
+                            Some(u64::from(bits / 8))
+                        } else if let Some(f) = self.float(&t) {
+                            Some(u64::from((1 + f.exp + f.frac) / 8))
+                        } else if t == "bool" {
+                            Some(1)
+                        } else if t == "char" {
+                            Some(4)
+                        } else {
+                            self.layout(&t, layout_depth(self.structs))
+                                .filter(|l| l.assumed.is_none())
+                                .map(|l| l.size)
+                        };
+                        bytes[slot] = unit.map(|u| u.saturating_mul(count));
+                    }
+                    matches!(bytes, [Some(a), Some(b)] if a != b && b != 0)
+                } {
+                    (
+                        R::Cast,
+                        mir_ctor(
+                            "Rvalue.other",
+                            &[
+                                mir_string(
+                                    "a pointer cast to a pointee of another size, which the memory model does not place",
+                                ),
+                                mir_string(""),
+                            ],
+                        ),
+                    )
                 } else {
                     let ty = self.ty(ty);
                     if *k == spec::MirCastKind::IntToInt && ty.contains("Ty.other") {
@@ -7042,7 +7119,7 @@ mod platform_tests {
         ),
         (
             "src/Mir.lex.tex",
-            "7b66fd400a07ad9afff1da1268e8ed0d20536b7bef406180fe03db9f04abf96a",
+            "bb277c32545caa3848558bfea386ceda2ace943c75bb9c994d1ab84964ecbe44",
         ),
         (
             "src/Prelude.lex.tex",
