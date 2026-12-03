@@ -3501,13 +3501,59 @@ impl Cx<'_> {
                                         Some(t.trim().to_string())
                                     }
                                 });
-                                let size = pointee_ty
-                                    .and_then(|t| self.layout(&t, layout_depth(self.structs)))
-                                    .filter(|l| l.assumed.is_none())
-                                    .map(|l| l.size);
-                                match size {
-                                    Some(0) => format!("{p}_zero_sized"),
-                                    Some(_) => p.clone(),
+                                // The size class needs no byte order: peel the
+                                // array levels (a zero length is zero-sized),
+                                // then `()` is zero-sized and a scalar or a
+                                // pointer is not; anything else is read from
+                                // the layout table, or is unknown.
+                                let mut zero: Option<bool> = None;
+                                if let Some(t) = pointee_ty {
+                                    let mut t = t.trim().to_string();
+                                    while let Some(rest) = t
+                                        .strip_prefix('[')
+                                        .and_then(|r| r.strip_suffix(']'))
+                                        .map(str::to_string)
+                                    {
+                                        let mut nest = 0i64;
+                                        let mut split = None;
+                                        for (i, c) in rest.char_indices() {
+                                            match c {
+                                                '[' | '(' | '<' => nest += 1,
+                                                ']' | ')' | '>' => nest -= 1,
+                                                ';' if nest == 0 => split = Some(i),
+                                                _ => {}
+                                            }
+                                        }
+                                        let Some(i) = split else {
+                                            break;
+                                        };
+                                        if rest[i + 1..].trim() == "0" {
+                                            zero = Some(true);
+                                            break;
+                                        }
+                                        t = rest[..i].trim().to_string();
+                                    }
+                                    if zero.is_none() {
+                                        zero = if t == "()" {
+                                            Some(true)
+                                        } else if int_ty(&t, self.width).is_some()
+                                            || self.float(&t).is_some()
+                                            || t == "bool"
+                                            || t == "char"
+                                            || t.starts_with('*')
+                                            || t.starts_with('&')
+                                        {
+                                            Some(false)
+                                        } else {
+                                            self.layout(&t, layout_depth(self.structs))
+                                                .filter(|l| l.assumed.is_none())
+                                                .map(|l| l.size == 0)
+                                        };
+                                    }
+                                }
+                                match zero {
+                                    Some(true) => format!("{p}_zero_sized"),
+                                    Some(false) => p.clone(),
                                     None => format!("{p}_unknown_size"),
                                 }
                             } else {
