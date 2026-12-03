@@ -14,3 +14,13 @@ message = "The pull-request ratchet refused to compare across a changed toolchai
 code = "CI_RATCHET_EVIDENCE_REFUSED"
 kind = "unverified-evidence"
 message = "The pull-request ratchet refused a comparison without its evidence: a revision lacks a readable frontier.toml or crates/certified/manifest.toml"
+
+[[refusal]]
+code = "CI_RATCHET_FRONTIER_REFUSED"
+kind = "failed-acceptance"
+message = "The pull-request ratchet refused the merge's workspace frontier: against the bound base's source-generated register it has fewer lifted functions, more residue functions or more unlifted functions"
+
+[[refusal]]
+code = "CI_RATCHET_FRONTIER_EVIDENCE_REFUSED"
+kind = "unverified-evidence"
+message = "The pull-request ratchet refused a frontier comparison without its evidence: a source-generated lift register is absent, unreadable, empty, or its [lift] counts are missing or disagree with its rows"

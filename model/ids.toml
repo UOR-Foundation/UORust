@@ -158,7 +158,7 @@ statement = "Iterator chains over slices and vectors (iter, map, filter, any, al
 id = "UE-16"
 level = "build"
 suite = "engine"
-statement = "A lifted function never turns unlifted: every function of product code has exactly one row of the lift register, keyed by the κ of its crate path and normalized tokens and typed as lifted, residue (with its cause), foreign (naming the registry crate of its type) or effect (naming the operating-system effect), a lifted row may carry a divergence saying where its definition parts from the Rust function (such as a Unicode table LexLean does not bind) and no other row carries one, and a projection that decides a κ the committed register records as lifted exactly as diverging, or a κ it records as lifted (the fixture's frontier.toml, this workspace's frontier.toml) as anything else is refused; a changed function is a new question, and the unlifted rows are the distance to the requirement that every function lifts, reported as an open claim and never a ceiling"
+statement = "A lifted function never turns unlifted: every function of product code has exactly one row of the lift register, keyed by the κ of its crate path and normalized tokens and typed as lifted, residue (with its cause), foreign (naming the registry crate of its type) or effect (naming the operating-system effect), a lifted row may carry a divergence saying where its definition parts from the Rust function (such as a Unicode table LexLean does not bind) and no other row carries one, and a projection that decides a κ the committed register records as lifted exactly as diverging, or a κ it records as lifted (the fixture's frontier.toml, this workspace's frontier.toml) as anything else is refused; a changed function is a new question, and the unlifted rows are the distance to the requirement that every function lifts, reported as an open claim; UE-16 protects each function by its κ, and VR-01 separately constrains the aggregate counts"
 
 [[id]]
 id = "UE-17"
@@ -255,3 +255,9 @@ id = "CI-07"
 level = "build"
 suite = "ci"
 statement = "A pull request into main runs the translator ratchet before merge in one read-only job of certified.yml: the checkout is bound as GitHub's prospective merge commit whose first parent is the event's base and second the event's head, each a full commit id in the history, a changed SDK image or Rust toolchain between base and merge is refused with modeled CI_RATCHET_BOUNDARY_REFUSED, any other binding failure with CI_RATCHET_BINDING_REFUSED, and a base or merge without a readable register or manifest with CI_RATCHET_EVIDENCE_REFUSED before anything is built; the merge's source-generated register is measured against the base's, never the head's own or its fork point's, and every export, diagnosis, land and gate job refuses the pull_request event"
+
+[[id]]
+id = "VR-01"
+level = "build"
+suite = "ci"
+statement = "The pull-request ratchet of CI-07 holds the workspace frontier, the Verdant parametric ratchet adapted to UORust as a comparison with the bound base: in the same read-only pr-ratchet job, with the binding verified again, the lift registers the strict ratchet generated from the base's and the merge's sources are compared, and the merge may not have fewer lifted functions, more residue functions or more unlifted (residue, foreign and effect) functions than the base, each measure refused on its own with modeled CI_RATCHET_FRONTIER_REFUSED naming every measure that worsened even when another improves; a generated register that is absent, not TOML, without integer [lift] counts, empty, or whose counts do not sum to its functions or do not match its rows is refused with modeled CI_RATCHET_FRONTIER_EVIDENCE_REFUSED and never passes"

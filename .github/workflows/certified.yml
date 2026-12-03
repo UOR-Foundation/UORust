@@ -395,3 +395,21 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: scripts/ci/sdk.sh "just ratchet $BASE_SHA strict"
+      # VR-01: the workspace frontier of the registers the strict ratchet just
+      # generated for the bound base and merge, the binding verified again;
+      # it reads them and builds nothing.
+      - name: The workspace frontier of the merge against the bound base
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MERGE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          {
+            echo '## Workspace frontier before merge'
+            echo
+            echo '```json'
+            python3 -I scripts/ci/pr_ratchet.py frontier --base "$BASE_SHA" --head "$HEAD_SHA" --merge "$MERGE_SHA"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

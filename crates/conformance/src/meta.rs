@@ -187,7 +187,8 @@ pub fn check_honesty(root: &Path, tests: &BTreeSet<String>) -> std::io::Result<H
 
     // An open claim: the excess of the lift register over the requirement
     // that every function of product code lifts. The gate is UE-16 (no lifted
-    // κ turns unlifted); this number is a distance, not a gate.
+    // κ turns unlifted); this number is a distance, not a gate here: the
+    // aggregate counts are constrained separately, before merge, by VR-01.
     if let Ok(text) = std::fs::read_to_string(root.join("frontier.toml")) {
         let rows = |table: &str| {
             let head = format!("[[{table}]]");

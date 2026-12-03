@@ -42,3 +42,12 @@ Feature: ci
     And the strict ratchet refuses a base without its evidence before it builds anything, compares the base's own register otherwise, and main's ratchet keeps its fallback
     And a merge whose sides each pass against their own parents is refused when it grows the translator past the base
     And every job other than pr-ratchet refuses the pull_request event and pr-ratchet holds contents: read alone with no persisted credential
+
+  @VR-01 @build
+  Scenario: The workspace frontier of the merge can only improve on the bound base's
+    Given the lift registers the strict ratchet generated from the bound base's and the prospective merge's sources, and certified.yml's pr-ratchet job
+    When the suite exercises VR-01
+    Then fewer lifted functions, more residue functions and more unlifted functions are each refused with CI_RATCHET_FRONTIER_REFUSED even when another measure improves
+    And an absent, unreadable, uncounted, empty or misstated register on either side is refused with CI_RATCHET_FRONTIER_EVIDENCE_REFUSED and never passes
+    And the comparison runs only after the binding is verified again, in the pr-ratchet job after the strict ratchet, with its permissions unchanged
+    And disabling any one of the comparisons or evidence checks is caught by a planted-defect control
