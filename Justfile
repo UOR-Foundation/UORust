@@ -63,6 +63,7 @@ app:
 uorust:
     cargo run -q --locked -p uorust -- check crates/uorust/tests/fixtures/thermostat --out crates/uorust/tests/fixtures/thermostat-prism --name thermostat --last-modified 2026-11-11T00:00:00Z
     cd crates/uorust/tests/fixtures/thermostat-prism && lexlean fmt --check && lexlean lock --check && lexlean verify && prismpm check
+    for lib in crates/uorust/tests/fixtures/thermostat-prism/library/*/; do (cd "$lib" && lexlean fmt --check && lexlean lock --check && prismpm check && prismpm verify) || exit 1; done
     rm -rf target/uorust-self
     cargo run -q --locked -p uorust -- mir . --out target/mir
     cargo run -q --locked -p uorust -- project . --out target/uorust-self --name uorust --last-modified 2026-11-11T00:00:00Z {{mir}}
