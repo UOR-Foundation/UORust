@@ -1539,10 +1539,12 @@ pub(crate) fn summary(doc: &str) -> String {
         .take_while(|l| !l.trim().is_empty())
         .map(str::trim)
         .collect();
-    para.join(" ")
-        .replace(['`', '[', ']'], "")
-        .trim()
-        .to_string()
+    let text = para
+        .join(" ")
+        .chars()
+        .filter(|c| !matches!(c, '`' | '[' | ']'))
+        .collect::<String>();
+    text.trim().to_string()
 }
 
 fn doctests(doc: &str) -> usize {
@@ -2146,12 +2148,13 @@ impl CapabilityScan<'_> {
     }
 
     fn classify(segments: &[String]) -> Option<Capability> {
-        let tail: Vec<&str> = if segments.first().is_some_and(|s| s == "std") {
-            segments[1..].iter().map(String::as_str).collect()
+        // The first segment past a leading `std`.
+        let head = if segments.first().is_some_and(|s| s == "std") {
+            segments.get(1)
         } else {
-            segments.iter().map(String::as_str).collect()
+            segments.first()
         };
-        match tail.first().copied() {
+        match head.map(String::as_str) {
             Some("fs") | Some("File") | Some("OpenOptions") => Some(Capability::Fs),
             Some("net") | Some("TcpStream") | Some("TcpListener") | Some("UdpSocket") => {
                 Some(Capability::Net)
@@ -2342,6 +2345,16 @@ pub(crate) fn read_text(text: &str) -> (SourceFile, FileSyntax) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A doc's summary is its first paragraph on one line, without code
+    /// and link marks.
+    #[test]
+    fn summary_joins_the_first_paragraph_without_marks() {
+        assert_eq!(
+            summary("The `Foo` [type].\nSecond line\n\nNext para"),
+            "The Foo type. Second line"
+        );
+    }
 
     // Types outside the lift.
 

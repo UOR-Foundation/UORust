@@ -59,10 +59,9 @@ pub(crate) fn call(ty: &Ty, left: &str, right: &str) -> String {
 
 /// Whether the projection declares `Ordering` as `std::cmp::Ordering`.
 pub(crate) fn has_ordering(types: &Types) -> bool {
-    types
-        .enums
-        .get(ORDERING)
-        .is_some_and(|vs| vs.iter().map(String::as_str).eq(ORDERINGS))
+    types.enums.get(ORDERING).is_some_and(|vs| {
+        vs.len() == ORDERINGS.len() && vs.iter().zip(ORDERINGS).all(|(v, o)| v == o)
+    })
 }
 
 /// The derives under which a type's equality and order are structural.
@@ -451,7 +450,7 @@ pub(crate) fn tests() -> Vec<Decl> {
                     .iter()
                     .map(|w| Arm {
                         pattern: format!("{ORDERING}.{w}"),
-                        body: Expr::Flat((v == w).to_string()),
+                        body: Expr::Flat(format!("{}", v == w)),
                     })
                     .collect(),
             },
@@ -468,15 +467,15 @@ pub(crate) fn tests() -> Vec<Decl> {
 pub(crate) fn operator(op: &str, ty: &Ty, left: &str, right: &str) -> Option<String> {
     let c = call(ty, left, right);
     let test = |v: &str| format!("({} {c})", is(v));
-    Some(match op {
-        "==" => test("Equal"),
-        "!=" => format!("(not {})", test("Equal")),
-        "<" => test("Less"),
-        ">" => test("Greater"),
-        "<=" => format!("(not {})", test("Greater")),
-        ">=" => format!("(not {})", test("Less")),
-        _ => return None,
-    })
+    match op {
+        "==" => Some(test("Equal")),
+        "!=" => Some(format!("(not {})", test("Equal"))),
+        "<" => Some(test("Less")),
+        ">" => Some(test("Greater")),
+        "<=" => Some(format!("(not {})", test("Greater"))),
+        ">=" => Some(format!("(not {})", test("Less"))),
+        _ => None,
+    }
 }
 
 /// The reversal of an `Ordering`: `Ordering::reverse`.

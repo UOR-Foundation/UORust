@@ -211,10 +211,22 @@ pub fn check_honesty(root: &Path, tests: &BTreeSet<String>) -> std::io::Result<H
 /// `-`. `UE-01` is one token, distinct from `XUE-01` and `UE-010`, and a
 /// snake_case test name splits into its words.
 fn tokens(text: &str) -> Vec<String> {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-        .filter(|t| !t.is_empty())
-        .map(str::to_lowercase)
-        .collect()
+    let mut out = Vec::new();
+    let mut token = String::new();
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() || c == '-' {
+            // A token holds only ASCII, whose lowercase is its ASCII
+            // lowercase.
+            token.push(c.to_ascii_lowercase());
+        } else if !token.is_empty() {
+            out.push(token);
+            token = String::new();
+        }
+    }
+    if !token.is_empty() {
+        out.push(token);
+    }
+    out
 }
 
 /// Whether `text` names `id` as a whole token.
@@ -381,6 +393,17 @@ fn ledger_features(root: &Path, model: &Model, report: &mut HonestyReport) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tokens are the lowercased maximal runs of ASCII alphanumerics and `-`.
+    #[test]
+    fn tokens_are_lowercased_runs() {
+        assert_eq!(
+            tokens("UE-01: the ue_02 Test;XUE-010"),
+            ["ue-01", "the", "ue", "02", "test", "xue-010"]
+        );
+        assert!(mentions("Covers ue-01.", "UE-01"));
+        assert!(!mentions("Covers XUE-01.", "UE-01"));
+    }
 
     /// The gate's own vocabulary check must be able to fire, or every clean
     /// run above means nothing.
