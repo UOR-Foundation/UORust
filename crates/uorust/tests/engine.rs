@@ -3245,3 +3245,37 @@ fn native_aggregates_check_field_representations_sb_19() {
     );
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// SB-33 (source UE-55): compiler temporaries preserve matched enum values
+/// across reference copies and tuple-pattern aliases.
+#[test]
+fn native_tuple_reference_matches_preserve_value_identity_sb_33() {
+    let dir=scratch("native-match-aliases",&[("Cargo.toml","[package]\nname=\"match_aliases\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),("src/lib.rs",r#"
+#[derive(Clone, Copy)] pub enum Choice { A(bool), B }
+pub fn paired(mut n:u8,left:&Choice,right:&Choice)->bool {while n>0 {n-=1;} match(left,right) {(Choice::A(a),Choice::A(b))=>*a==*b,_=>false}}
+pub fn optional(mut n:u8,gate:bool,value:&Option<bool>)->bool {while n>0 {n-=1;} match(gate,value) {(true,Some(flag))=>*flag,_=>false}}
+pub fn updated(mut n:u8,mut value:Choice)->bool {while n>0 {n-=1;} let before=match &value {Choice::A(flag)=>*flag,Choice::B=>false};value=Choice::A(!before);match(&value,&Choice::B) {(Choice::A(flag),_)=>*flag,_=>false}}
+"#)]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock");
+    assert!(lock.status.success());
+    let mut trial = options("match_aliases");
+    trial.mir = Some(mir_options(
+        dumped(&dir, "native-match-aliases"),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let proposed = uorust::project_workspace(&dir, &trial).expect("compiler-derived candidates");
+    for function in ["paired", "optional", "updated"] {
+        assert!(
+            text(&proposed, uorust::mir::CANDIDATES)
+                .contains(&format!("match_aliases::{function}\"")),
+            "{function}: {:?}",
+            residue_detail(&proposed, &format!("match_aliases::{function}"))
+        );
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
