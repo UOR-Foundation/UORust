@@ -13,7 +13,7 @@
 //! does. The verdicts are written after every decision, so an interrupted
 //! run keeps what it decided.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::process::Command;
 
