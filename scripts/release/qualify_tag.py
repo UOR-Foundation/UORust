@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 NATIVE = {"acceptance / ubuntu-24.04", "acceptance / ubuntu-24.04-arm"}
@@ -88,6 +89,16 @@ def require_main_ancestry(repo, sha, token):
         not isinstance(merge_base, dict) or merge_base.get("sha") != sha):
         raise Refused("tagged commit is not established as an ancestor of main")
 
+def require_current_tag(repo, tag, raw, head, token):
+    """The provider must still hold the exact tag object checked out locally."""
+    ref = get_api("repos/" + repo + "/git/ref/tags/" + quote(tag, safe=""), token)
+    obj = ref.get("object") if isinstance(ref, dict) else None
+    kind = "commit" if raw == head else "tag"
+    if (not isinstance(ref, dict) or ref.get("ref") != "refs/tags/" + tag or
+        not isinstance(obj, dict) or obj.get("type") != kind or obj.get("sha") != raw):
+        raise Refused("remote release tag no longer matches the qualified tag object")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", required=True)
@@ -96,8 +107,12 @@ def main():
     if not REPO.fullmatch(args.repo) or not TAG.fullmatch(args.tag):
         raise Refused("invalid tag or repository")
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    raw = subprocess.check_output(["git", "rev-parse", "-q", "--verify",
+                                   "refs/tags/" + args.tag], text=True).strip()
+    if not SHA.fullmatch(raw):
+        raise Refused("invalid local tag object identity")
     tagged = subprocess.check_output(["git", "rev-parse", "-q", "--verify",
-                                      "refs/tags/" + args.tag + "^{commit}"], text=True).strip()
+                                      raw + "^{commit}"], text=True).strip()
     version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
     if not SHA.fullmatch(head) or tagged != head or args.tag != "v" + version:
         raise Refused("tag, workspace version and checked-out source do not agree")
@@ -109,6 +124,7 @@ def main():
     runs = get_api(root + "/actions/workflows/bootstrap.yml/runs?head_sha=" + head + "&per_page=100", token)
     receipt = select_receipt(runs, lambda run, attempt: get_api(root + "/actions/runs/" + str(run) +
                              "/attempts/" + str(attempt) + "/jobs?per_page=100", token), args.repo, args.tag, head)
+    require_current_tag(args.repo, args.tag, raw, head, token)
     print("tag accepted at " + head + " by complete native bootstrap run #" + str(receipt))
 
 if __name__ == "__main__":

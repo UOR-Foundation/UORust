@@ -189,9 +189,15 @@ class AttemptReceiptTest(unittest.TestCase):
                 mock.patch.object(q.subprocess, "check_output", return_value=SHA + "\n"), \
                 mock.patch.object(q.Path, "read_text", return_value='[workspace.package]\nversion = "0.4.0"\n'), \
                 mock.patch.dict(q.os.environ, {"GH_TOKEN": "test-token"}), \
-                mock.patch.object(q, "get_api", side_effect=[{"ref": "refs/heads/main", "object": {"type": "commit", "sha": SHA}}, data, jobs]) as api:
+                mock.patch.object(q, "get_api", side_effect=[{"ref": "refs/heads/main", "object": {"type": "commit", "sha": SHA}}, data, jobs, {"ref": "refs/tags/" + TAG, "object": {"type": "commit", "sha": SHA}}]) as api:
             q.main()
-            self.assertEqual(api.call_args_list[-1], mock.call(root + "/actions/runs/123/attempts/2/jobs?per_page=100", "test-token"))
+            self.assertEqual(api.call_args_list[-2], mock.call(root + "/actions/runs/123/attempts/2/jobs?per_page=100", "test-token"))
+
+
+# Load the tag-object controls through the existing release gate.
+def load_tests(loader, tests, pattern):
+    tests.addTests(loader.discover(str(Path(__file__).parent), pattern="test_tag_binding.py"))
+    return tests
 
 
 if __name__ == "__main__":
