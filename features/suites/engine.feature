@@ -307,6 +307,14 @@ Feature: engine
     When the suite exercises SB-14
     Then transport, length and cloning lift over the ordered element list, while the owner count and the cell elements remain refused
 
+  @SB-15 @build
+  Scenario: A locked default bit vector keeps its logical bits
+    Given bitvec 1.0.1 pinned to its registered archive checksum
+    When the suite exercises SB-15
+    Then transport and logical length lift over the Boolean sequence, by the prelude path and the vec path
+    And capacity, raw backing storage and a non-default storage parameter remain refused
+    And replacing the archive checksum refuses the reading
+
   @SB-78 @build
   Scenario: A locked registered number alias keeps its admitted type reading
     Given num-bigint 0.4.8 and num-rational 0.4.2 locked to their registered archive checksums

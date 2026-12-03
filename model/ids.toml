@@ -443,6 +443,12 @@ suite = "engine"
 statement = "Owned Box, Rc and Arc slice pointers retain their ordered element sequences for transport, reads and cloning, while pointer counts and mutable cell elements without a heap model remain refused"
 
 [[id]]
+id = "SB-15"
+level = "build"
+suite = "engine"
+statement = "The locked default bitvec 1.0.1 BitVec model retains its logical Boolean sequence for transport and logical length; raw backing storage, allocation capacity and wrong archive checksums remain refused"
+
+[[id]]
 id = "SB-78"
 level = "build"
 suite = "engine"

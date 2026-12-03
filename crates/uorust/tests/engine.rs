@@ -3392,3 +3392,63 @@ fn owned_slices_retain_sequences_without_snapshotting_cells_sb_14() {
     );
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// SB-15: default BitVec's logical sequence excludes capacity and dead bits.
+/// Ported-from: f6dd5c58
+/// (`locked_bit_vectors_retain_logical_bits_without_raw_storage_ue_37`); the
+/// source's `lexlean verify` of the projection needs the pinned SDK and is
+/// not run here.
+#[test]
+fn locked_bit_vectors_retain_logical_bits_without_raw_storage_sb_15() {
+    let dir = scratch("locked-bit-vector", &[
+        ("Cargo.toml", "[package]\nname = \"logical_bits\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nbitvec = \"=1.0.1\"\n"),
+        ("src/lib.rs", "use bitvec::prelude::BitVec;\npub fn keep(x: BitVec) -> BitVec { x }\npub fn len(x: &BitVec) -> usize { x.len() }\npub fn full(x: bitvec::vec::BitVec) -> bitvec::vec::BitVec { x }\npub fn capacity(x: &BitVec) -> usize { x.capacity() }\npub fn raw(x: &BitVec) -> &[usize] { x.as_raw_slice() }\npub fn bytes(x: BitVec<u8>) -> BitVec<u8> { x }\n"),
+    ]);
+    let locked = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock bitvec");
+    assert!(
+        locked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&locked.stderr)
+    );
+    let files = project(&dir, "logical_bits");
+    let functions = |files: &BTreeMap<String, Vec<u8>>| -> Vec<String> {
+        frontier_rows(files, "lifted")
+            .iter()
+            .filter_map(|r| r["function"].as_str().map(str::to_string))
+            .collect()
+    };
+    let lifted = functions(&files);
+    for name in ["keep", "len", "full"] {
+        assert!(
+            lifted.contains(&format!("logical_bits::{name}")),
+            "bit vector did not lift: {name}: {lifted:?}"
+        );
+    }
+    // Storage, capacity and a non-default storage parameter are no part of
+    // the logical sequence.
+    for name in ["capacity", "raw", "bytes"] {
+        assert!(
+            !lifted.contains(&format!("logical_bits::{name}")),
+            "unmodeled storage operation lifted: {name}"
+        );
+    }
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    assert!(
+        behavior.contains("parameters: [x : (List Bool)], result: (List Bool)"),
+        "{behavior}"
+    );
+    let lock = dir.join("Cargo.lock");
+    let source = std::fs::read_to_string(&lock).expect("lock text");
+    let checksum = "1bc2832c24239b0141d5674bb9174f9d68a8b5b3f2753311927c172ca46f7e9c";
+    assert!(source.contains(checksum));
+    std::fs::write(&lock, source.replace(checksum, &"0".repeat(64))).expect("wrong checksum");
+    assert!(
+        functions(&project(&dir, "logical_bits")).is_empty(),
+        "another archive acquired the bit-vector model"
+    );
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
