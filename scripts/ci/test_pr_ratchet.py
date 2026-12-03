@@ -418,7 +418,7 @@ DISABLED = (
      "    except OSError:\n        return \"\", dict(functions=8, lifted=4, residue=2, foreign=1, effect=1)\n        raise Refused(FRONTIER_EVIDENCE",
      UNREADABLE["absent merge"]),
     ("readable TOML", "    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:\n        raise Refused(FRONTIER_EVIDENCE",
-     "    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:\n        doc = {}\n        raise Refused(FRONTIER_EVIDENCE",
+     "    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:\n        return dict(functions=8, lifted=4, residue=2, foreign=1, effect=1)\n        raise Refused(FRONTIER_EVIDENCE",
      UNREADABLE["not toml"]),
     ("the [lift] table", "if not isinstance(lift, dict):", "if False:", UNREADABLE["no lift table"]),
     ("integer counts", "if type(value) is not int or value < 0:", "if False:", UNREADABLE["boolean count"]),
@@ -458,7 +458,7 @@ class FrontierControls(unittest.TestCase):
             git(fx.dir, "checkout", "--quiet", "--detach", fx.base)
             self.assertEqual(frontier_refusal(fx)[0], pr.BINDING)
             module = mutant("    binding = bind(repo, base, head, merge)\n",
-                            '    binding = {"base": base, "head": head, "merge": merge}\n')
+                            '    binding = {"base": base, "head": head, "merge": merge, "tree": None}\n')
             self.assertIsNone(frontier_refusal(fx, module))
         finally:
             fx.close()
@@ -831,7 +831,7 @@ class Workflow(unittest.TestCase):
         self.plant("          persist-credentials: false\n      - name: Bind", "          persist-credentials: true\n      - name: Bind",
                    "without persisted credentials")
         self.plant("          MERGE_SHA: ${{ github.sha }}\n", "          MERGE_SHA: ${{ github.sha }}\n          GH_TOKEN: ${{ github.token }}\n",
-                   "it names GH_TOKEN")
+                   "it names GH_TOKEN", count=2)
         self.plant("  pull_request:\n    branches: [main]", "  pull_request_target:\n    branches: [main]", "pull_request_target")
         self.plant("  pull_request:\n    branches: [main]", "  pull_request:\n    branches: ['**']", "not confined to main")
         self.plant("      - 'Justfile'\n      - '.github/workflows/certified.yml'\n  workflow_dispatch:",
@@ -841,8 +841,8 @@ class Workflow(unittest.TestCase):
         self.plant('scripts/ci/sdk.sh "just ratchet $BASE_SHA strict"', 'scripts/ci/sdk.sh "just ratchet $BASE_SHA"',
                    "does not run the strict ratchet")
         self.plant("          BASE_SHA: ${{ github.event.pull_request.base.sha }}\n          HEAD_SHA",
-                   "          BASE_SHA: ${{ github.event.pull_request.head.sha }}\n          HEAD_SHA", "BASE_SHA is not")
-        self.plant("          MERGE_SHA: ${{ github.sha }}", "          MERGE_SHA: ${{ github.event.pull_request.head.sha }}", "MERGE_SHA is not")
+                   "          BASE_SHA: ${{ github.event.pull_request.head.sha }}\n          HEAD_SHA", "BASE_SHA is not", count=2)
+        self.plant("          MERGE_SHA: ${{ github.sha }}", "          MERGE_SHA: ${{ github.event.pull_request.head.sha }}", "MERGE_SHA is not", count=2)
         self.plant("      - name: Check out the prospective merge commit\n        uses: " + CHECKOUT,
                    "      - name: Check out the prospective merge commit\n        uses: actions/checkout@v4", "not the pinned checkout")
         self.plant("    if: github.event_name == 'pull_request'\n", "    if: always()\n", "pull_request event alone")
