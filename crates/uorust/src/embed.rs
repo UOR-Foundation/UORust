@@ -3016,17 +3016,115 @@ impl Cx<'_> {
             IrRvalue::Cast(k, o, ty) => {
                 e.uses.insert(k.path().to_string());
                 gap(k.path(), e);
-                let ty = self.ty(ty);
-                if *k == spec::MirCastKind::IntToInt && ty.contains("Ty.other") {
-                    gap("CastKind::IntToInt to a type that is not an integer", e);
+                // A pointer to an array or a slice cast to a pointer to its
+                // element type addresses the array's element 0, one level
+                // per array the pointee nests, so an offset of it moves
+                // along the array (I2); the types are the ones the body
+                // prints.
+                // And a pointer to an element cast back to a pointer to its
+                // array or slice addresses that whole array again (review
+                // of #97), so a read through it indexes the array.
+                // levels[0]: the arrays `from` nests over `to`; levels[1]:
+                // those `to` nests over `from`.
+                let mut levels = [0usize; 2];
+                // The lengths of the levels `to` nests over `from`,
+                // outermost first; `None` for a slice or a length the body
+                // does not print as a number.
+                let mut lengths: Vec<Option<usize>> = Vec::new();
+                if *k == spec::MirCastKind::PtrToPtr {
+                    let from = self.operand_ty(o).unwrap_or_default();
+                    if let (Some(from), Some(to)) = (pointee(from.trim()), pointee(ty.trim())) {
+                        for (slot, (outer, inner)) in
+                            [(from, to), (to, from)].into_iter().enumerate()
+                        {
+                            let inner = inner.trim();
+                            let mut element = outer;
+                            let mut nested = 0usize;
+                            loop {
+                                let p = element.trim();
+                                if nested > 0 && p == inner {
+                                    levels[slot] = nested;
+                                    break;
+                                }
+                                let Some(rest) = p.strip_prefix('[') else {
+                                    break;
+                                };
+                                let Some(rest) = rest.strip_suffix(']') else {
+                                    break;
+                                };
+                                // An array's element is before its last `;`
+                                // at the top level; a slice's is the whole.
+                                let mut nest = 0i64;
+                                let mut split = None;
+                                for (i, c) in rest.char_indices() {
+                                    match c {
+                                        '[' | '(' | '<' => nest += 1,
+                                        ']' | ')' | '>' => nest -= 1,
+                                        ';' if nest == 0 => split = Some(i),
+                                        _ => {}
+                                    }
+                                }
+                                if slot == 1 {
+                                    lengths.push(
+                                        split.and_then(|i| rest[i + 1..].trim().parse().ok()),
+                                    );
+                                }
+                                element = match split {
+                                    Some(i) => &rest[..i],
+                                    None => rest,
+                                };
+                                nested += 1;
+                            }
+                        }
+                    }
                 }
-                (
-                    R::Cast,
-                    mir_ctor(
-                        "Rvalue.cast",
-                        &[mir_ctor(&kind_ctor(k.path()), &[]), self.operand(o, e), ty],
-                    ),
-                )
+                let (depth, back) = (levels[0], levels[1]);
+                if depth > 0 {
+                    (
+                        R::Cast,
+                        mir_ctor(
+                            "Rvalue.elementPointer",
+                            &[depth.to_string(), self.operand(o, e)],
+                        ),
+                    )
+                } else if back > 0
+                    && lengths.len() >= back
+                    && lengths[..back].iter().all(Option::is_some)
+                {
+                    // The target's shape travels with the cast, so only the
+                    // array it is in is addressed whole (review of #97).
+                    let mut shape = "(nil Nat)".to_string();
+                    for n in lengths[..back].iter().rev().flatten() {
+                        shape = format!("(cons {n} {shape})");
+                    }
+                    (
+                        R::Cast,
+                        mir_ctor("Rvalue.arrayPointer", &[shape, self.operand(o, e)]),
+                    )
+                } else if back > 0 {
+                    (
+                        R::Cast,
+                        mir_ctor(
+                            "Rvalue.other",
+                            &[
+                                mir_string("an array pointer cast whose length the memory model does not hold"),
+                                mir_string(""),
+                            ],
+                        ),
+                    )
+                } else {
+                    let ty = self.ty(ty);
+                    if *k == spec::MirCastKind::IntToInt && ty.contains("Ty.other") {
+                        gap("CastKind::IntToInt to a type that is not an integer", e);
+                    }
+                    (
+                        R::Cast,
+                        mir_ctor(
+                            "Rvalue.cast",
+                            &[mir_ctor(&kind_ctor(k.path()), &[]), self.operand(o, e), ty],
+                        ),
+                    )
+                }
             }
             IrRvalue::RawPtr(_, p) | IrRvalue::MetadataPtr(p) => {
                 (R::RawPtr, mir_ctor("Rvalue.rawPtr", &[self.place(p, e)]))
@@ -3389,7 +3487,83 @@ impl Cx<'_> {
                                 e.blocked.insert(gap);
                             }
                             typed = Some(p.clone());
-                            mir_ctor("Callee.intrinsic", &[mir_string(&p)])
+                            // An offset's step is its pointee's size, read
+                            // from the type argument the call prints, never
+                            // from the value in memory, which a cast does not
+                            // change (review of #97): a zero-sized pointee
+                            // keeps its address, an unknown size cannot
+                            // claim undefined behavior.
+                            let callee_name = if p == "offset" || p == "arith_offset" {
+                                // `offset::<*const T, D>` has two type
+                                // arguments and `arith_offset::<T>` one: the
+                                // first names the pointer or its pointee.
+                                let first = generic_parts(callee.trim()).1.first().cloned();
+                                let pointee_ty = first.and_then(|t| {
+                                    if p == "offset" {
+                                        pointee(t.trim()).map(str::to_string)
+                                    } else {
+                                        Some(t.trim().to_string())
+                                    }
+                                });
+                                // The size class needs no byte order: peel the
+                                // array levels (a zero length is zero-sized),
+                                // then `()` is zero-sized and a scalar or a
+                                // pointer is not; anything else is read from
+                                // the layout table, or is unknown.
+                                let mut zero: Option<bool> = None;
+                                if let Some(t) = pointee_ty {
+                                    let mut t = t.trim().to_string();
+                                    while let Some(rest) = t
+                                        .strip_prefix('[')
+                                        .and_then(|r| r.strip_suffix(']'))
+                                        .map(str::to_string)
+                                    {
+                                        let mut nest = 0i64;
+                                        let mut split = None;
+                                        for (i, c) in rest.char_indices() {
+                                            match c {
+                                                '[' | '(' | '<' => nest += 1,
+                                                ']' | ')' | '>' => nest -= 1,
+                                                ';' if nest == 0 => split = Some(i),
+                                                _ => {}
+                                            }
+                                        }
+                                        let Some(i) = split else {
+                                            break;
+                                        };
+                                        if rest[i + 1..].trim() == "0" {
+                                            zero = Some(true);
+                                            break;
+                                        }
+                                        t = rest[..i].trim().to_string();
+                                    }
+                                    if zero.is_none() {
+                                        zero = if t == "()" {
+                                            Some(true)
+                                        } else if int_ty(&t, self.width).is_some()
+                                            || self.float(&t).is_some()
+                                            || t == "bool"
+                                            || t == "char"
+                                            || t.starts_with('*')
+                                            || t.starts_with('&')
+                                        {
+                                            Some(false)
+                                        } else {
+                                            self.layout(&t, layout_depth(self.structs))
+                                                .filter(|l| l.assumed.is_none())
+                                                .map(|l| l.size == 0)
+                                        };
+                                    }
+                                }
+                                match zero {
+                                    Some(true) => format!("{p}_zero_sized"),
+                                    Some(false) => p.clone(),
+                                    None => format!("{p}_unknown_size"),
+                                }
+                            } else {
+                                p.clone()
+                            };
+                            mir_ctor("Callee.intrinsic", &[mir_string(&callee_name)])
                         }
                         Callee::Bound(n) => {
                             e.bound.insert(n.clone());
@@ -6868,7 +7042,7 @@ mod platform_tests {
         ),
         (
             "src/Mir.lex.tex",
-            "a20b728a18a622e2431be933f56bbd1a3a669dc9308fedd083759ab332bda723",
+            "7b66fd400a07ad9afff1da1268e8ed0d20536b7bef406180fe03db9f04abf96a",
         ),
         (
             "src/Prelude.lex.tex",
