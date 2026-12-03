@@ -12592,6 +12592,13 @@ mod tests {
             assert_eq!(lift(src, &plain()), escapes, "{src}");
         }
         assert!(lift("fn f(dst: &mut [u8], i: usize) { dst[i] = 1; }", &plain()).is_err());
+        // An early return leaves the buffer as it is then, which the lift
+        // does not thread: it stays residue, never the unit value.
+        assert!(lift(
+            "fn f(dst: &mut [u8], c: bool) { if c { return; } dst[0] = 1; }",
+            &plain()
+        )
+        .is_err());
     }
 
     /// `v.extend_from_slice(s)` of a vector appends the slice's elements, as
