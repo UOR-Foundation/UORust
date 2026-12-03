@@ -312,6 +312,58 @@ fn a_stale_translation_is_tried_with_its_prior_policy_hints_sb_16() {
     let _ = std::fs::remove_dir_all(tmp);
 }
 
+/// SB-21 (ported from #11 UE-43): a trial is submitted to the verifier as
+/// the Behavior module and its dependency closure, type-checked before it
+/// is proved, and the verifier's structured result is kept beside the trial
+/// for machine feedback. Proving only follows a successful check.
+#[test]
+fn trials_check_then_verify_behavior_and_keep_the_result_sb_21() {
+    let tmp = mir_scratch("scoped-trials-sb-21");
+    let mut register = uorust::mir::verdict::Verdicts::read(
+        &manifest_dir().join("tests/fixtures/mir-path/lift-verdicts.toml"),
+    )
+    .expect("actual committed SDK verdicts");
+    let kappa = register
+        .rows
+        .iter()
+        .find(|(_, v)| v.function == "walk::capped_sum")
+        .map(|(k, _)| k.clone())
+        .expect("a row");
+    register.rows.get_mut(&kappa).expect("row").digest = "0".repeat(64);
+    let stale = register.to_text();
+    let scoped = "src/Behavior.lex.tex --diagnostic-format json";
+    // A failed check is the verifier's last word on the trial.
+    std::fs::write(tmp.join("verdicts.toml"), &stale).expect("verdicts");
+    let run = prove_with_stand_in(&tmp, "echo 'check result'\nexit 1");
+    assert!(!run.status.success());
+    let log = std::fs::read_to_string(tmp.join("lexlean.log")).expect("invocations");
+    assert_eq!(log, format!("check {scoped}\n"));
+    assert_eq!(
+        std::fs::read_to_string(tmp.join("trial/uorust-proof-result.json")).expect("result"),
+        "check result\n"
+    );
+    // After a successful check the same module is proved.
+    std::fs::remove_file(tmp.join("lexlean.log")).expect("log");
+    std::fs::write(tmp.join("verdicts.toml"), &stale).expect("verdicts");
+    let run = prove_with_stand_in(
+        &tmp,
+        "case \"$1\" in check) echo '{\"success\": true}';; *) echo 'verify result'; exit 1;; esac",
+    );
+    assert!(!run.status.success());
+    let log = std::fs::read_to_string(tmp.join("lexlean.log")).expect("invocations");
+    assert_eq!(log, format!("check {scoped}\nverify {scoped}\n"));
+    assert_eq!(
+        std::fs::read_to_string(tmp.join("trial/uorust-proof-result.json")).expect("result"),
+        "verify result\n"
+    );
+    assert!(String::from_utf8_lossy(&run.stderr).contains("lexlean verify"));
+    assert_eq!(
+        std::fs::read_to_string(tmp.join("verdicts.toml")).expect("verdicts"),
+        stale
+    );
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
 /// `certify agree` states each pair's κ when the certified and the
 /// hand-written translator wrote the same bytes, and refuses a pair one byte
 /// apart (UE-18).

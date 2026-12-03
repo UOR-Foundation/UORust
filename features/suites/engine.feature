@@ -306,6 +306,15 @@ Feature: engine
     And the actual SDK decides its refreshed proof, and unchanged replay uses zero verifier calls
     But incorrect policy hints require corrective SDK diagnostics and another verification
 
+  @SB-21 @build
+  Scenario: Verification produces scoped reusable feedback
+    Given candidates on trial
+    When the prover submits their trial to the verifier
+    Then it type-checks and then proves only the Behavior module and its dependency closure
+    And it keeps the verifier's structured result beside the trial
+    And the actual SDK proves compatible candidates and refuses an overflowing one
+    And unchanged replay performs no new verification and retains the same verdicts
+
   @SB-24 @build
   Scenario: Compiler-input selection preserves proof history
     Given an SDK-decided register with proved and refused translations

@@ -437,6 +437,12 @@ suite = "engine"
 statement = "A changed native translation may reuse prior SDK-observed axiom policies as trial hints, but its new digest always requires actual SDK verification; incorrect hints are corrected by verifier diagnostics and never confer proof status"
 
 [[id]]
+id = "SB-21"
+level = "build"
+suite = "engine"
+statement = "Native proof trials verify Behavior and its actual dependency closure through the pinned SDK, persist the SDK's structured result for machine feedback, and reuse unchanged proved and refused translation digests without new verifier calls; full-project acceptance remains a separate complete gate"
+
+[[id]]
 id = "SB-24"
 level = "build"
 suite = "engine"
