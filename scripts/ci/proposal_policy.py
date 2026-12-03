@@ -1,8 +1,8 @@
 """Trusted C47 writer-scope registry. No scope comes from a proposal manifest.
 
 Ordinary keeps its exact explicit list; library scopes permit only existing
-regular flat TOML module registers and their own ledger. No new module,
-deletion, executable, lock, workflow, source, or cross-writer output is allowed.
+regular flat TOML module registers and their own ledger. Only the crates scope permits regular module additions/deletions. No executable,
+lock, workflow, source, or cross-writer output is allowed.
 The producer and consumer each enforce the complete Git diff independently.
 """
 import re
@@ -13,6 +13,7 @@ WORKFLOWS = {
     'ordinary': (416277722, '.github/workflows/generate.yml'),
     'core': (416740776, '.github/workflows/core.yml'),
     'std': (416814443, '.github/workflows/std.yml'),
+    'crates': (416814441, '.github/workflows/crates.yml'),
 }
 
 
@@ -39,12 +40,24 @@ def allows(writer, path, ordinary_paths):
         return (path == f'crates/uorust/ledger/{writer}.toml'
                 or re.fullmatch(rf'crates/uorust/{writer}/[A-Za-z0-9_]+\.toml', path)
                 is not None)
+    if writer == 'crates':
+        return (path == 'crates/uorust/ledger/crates.toml'
+                or re.fullmatch(r'crates/uorust/crates/[A-Za-z][A-Za-z0-9_-]{0,63}/[a-z_][A-Za-z0-9_#]{0,127}\.toml', path)
+                is not None)
     return False
+
+
+def change_allowed(writer, path, old_mode, new_mode, status):
+    if (old_mode, new_mode, status) == ('100644', '100644', 'M'):
+        return True
+    return (writer == 'crates' and path.startswith('crates/uorust/crates/')
+            and (old_mode, new_mode, status) in (
+                ('000000', '100644', 'A'), ('100644', '000000', 'D')))
 
 
 def max_rows(writer, ordinary_paths):
     if writer == 'ordinary':
         return len(ordinary_paths)
-    if writer in ('core', 'std'):
+    if writer in ('core', 'std', 'crates'):
         return 256
     raise ValueError('unknown writer scope')

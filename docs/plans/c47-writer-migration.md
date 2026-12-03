@@ -54,3 +54,12 @@ CI-06 and #22 local census delivery tests are retained, not represented as
 proof of the new path. Strict event-base delivery refuses any moved main;
 restore moving-main progress via a reviewed retry/refresh design before
 replacing the live census routes. No provider deployment or hosted test run.
+
+## Crates transport scope
+
+The crates writer has its own pinned workflow identity and permits only regular
+flat TOML register modifications/additions/deletions and modification of its
+existing ledger. Ordinary/core/std remain modification-only. Deletion carries
+no ZIP entry, and reconstruction checks exact base objects and final commit.
+This commit does not switch the crates workflow; partial refusal, admitted
+receipt and failed-run custody still need a separate integration change.

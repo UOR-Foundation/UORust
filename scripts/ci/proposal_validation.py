@@ -16,7 +16,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from proposal_policy import allows, max_rows
+from proposal_policy import allows, change_allowed, max_rows
 
 # Ordinary regeneration only. Brand authority, release versions, SDK and
 # translator export have separate authorization; never accept directory globs.
@@ -66,48 +66,69 @@ def restore_candidate(git, base, candidate, rows, archive, writer):
     The caller has already checked the manifest digest and current base.
     """
     require(isinstance(rows, list) and 0 < len(rows) <= max_rows(writer, PATHS), 'transport inventory')
-    paths = []
+    paths, stored, payload = [], [], {}
     for row in rows:
         require(isinstance(row, dict) and set(row) ==
                 {'path', 'old', 'next', 'oldMode', 'newMode', 'bytes'}, 'transport row shape')
         path = row['path']
+        mode_pair = (row['oldMode'], row['newMode'])
+        status = {('100644', '100644'): 'M', ('000000', '100644'): 'A',
+                  ('100644', '000000'): 'D'}.get(mode_pair) if all(isinstance(m, str) for m in mode_pair) else None
         require(isinstance(path, str) and allows(writer, path, PATHS) and path not in paths
-                and row['oldMode'] == row['newMode'] == '100644'
-                and type(row['bytes']) is int and 0 <= row['bytes'] <= LIMIT,
-                'transport scope or mode')
+                and change_allowed(writer, path, *mode_pair, status)
+                and type(row['bytes']) is int and 0 <= row['bytes'] <= LIMIT
+                and (row['old'] is None if status == 'A' else isinstance(row['old'], str))
+                and (row['next'] is None and row['bytes'] == 0 if status == 'D'
+                     else isinstance(row['next'], str)), 'transport scope or mode')
         paths.append(path)
+        if status != 'D':
+            stored.append(path)
     require(paths == sorted(paths), 'transport order')
-    payload = {}
     total = 0
     with zipfile.ZipFile(io.BytesIO(archive)) as z:
         infos = z.infolist()
-        require([i.filename for i in infos] == paths, 'transport archive inventory')
-        for row, info in zip(rows, infos):
+        require([i.filename for i in infos] == stored, 'transport archive inventory')
+        by_path = {i.filename: i for i in infos}
+        for row in rows:
             path = row['path']
-            require(info.create_system == 3 and info.external_attr >> 16 == 0o100644
-                    and info.compress_type == zipfile.ZIP_DEFLATED and not info.flag_bits & 1
-                    and info.file_size == row['bytes'], 'transport entry type or size')
             line = git('ls-tree', base, '--', path).decode('ascii').rstrip('\n')
             fields = line.split()
-            require(len(fields) == 4 and fields[:2] == ['100644', 'blob']
-                    and fields[3] == path, 'transport base path or mode')
-            old_size = int(git('cat-file', '-s', fields[2]))
-            total += old_size + info.file_size
-            require(total <= LIMIT, 'transport byte ceiling')
-            before = git('cat-file', 'blob', fields[2])
-            with z.open(info) as source:
-                after = source.read(info.file_size + 1)
-            require(len(before) == old_size and len(after) == info.file_size
-                    and digest(before) == row['old'] and digest(after) == row['next']
-                    and before != after, 'transport blob mismatch')
+            before = None
+            if row['oldMode'] == '000000':
+                require(not line, 'transport addition already exists')
+            else:
+                require(len(fields) == 4 and fields[:2] == ['100644', 'blob']
+                        and fields[3] == path, 'transport base path or mode')
+                old_size = int(git('cat-file', '-s', fields[2]))
+                total += old_size
+                require(total <= LIMIT, 'transport byte ceiling')
+                before = git('cat-file', 'blob', fields[2])
+                require(len(before) == old_size and digest(before) == row['old'],
+                        'transport old blob mismatch')
+            after = None
+            if row['newMode'] != '000000':
+                info = by_path[path]
+                require(info.create_system == 3 and info.external_attr >> 16 == 0o100644
+                        and info.compress_type == zipfile.ZIP_DEFLATED and not info.flag_bits & 1
+                        and info.file_size == row['bytes'], 'transport entry type or size')
+                total += info.file_size
+                require(total <= LIMIT, 'transport byte ceiling')
+                with z.open(info) as source:
+                    after = source.read(info.file_size + 1)
+                require(len(after) == info.file_size and digest(after) == row['next'],
+                        'transport new blob mismatch')
+            require(before != after, 'transport unchanged blob')
             payload[path] = after
 
     with tempfile.TemporaryDirectory(prefix='uorust-proposal-') as temp:
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(temp) / 'index'))
         git('read-tree', base, env=env)
         for path, data in payload.items():
-            oid = git('hash-object', '-w', '--stdin', data=data).decode().strip()
-            git('update-index', '--cacheinfo', f'100644,{oid},{path}', env=env)
+            if data is None:
+                git('update-index', '--force-remove', '--', path, env=env)
+            else:
+                oid = git('hash-object', '-w', '--stdin', data=data).decode().strip()
+                git('update-index', '--add', '--cacheinfo', f'100644,{oid},{path}', env=env)
         tree = git('write-tree', env=env).decode().strip()
         require(canonical_commit(git, base, tree) == candidate, 'transport candidate mismatch')
 
@@ -158,15 +179,19 @@ def validate(repo, current_main, manifest_bytes, archive, expected_digest, write
         path = name.decode('ascii')
         require(allows(writer, path, PATHS) and path not in payload, 'path outside ordinary output scope')
         old_mode, mode, old, new, status = header[1:].decode('ascii').split()
-        require(header.startswith(b':') and old_mode == mode == '100644' and status == 'M',
-                'only existing regular file modifications allowed')
-        old_size, size = (int(git('cat-file', '-s', oid)) for oid in (old, new))
+        require(header.startswith(b':') and change_allowed(writer, path, old_mode, mode, status),
+                'file change outside writer scope or regular mode')
+        old_size = 0 if status == 'A' else int(git('cat-file', '-s', old))
+        size = 0 if status == 'D' else int(git('cat-file', '-s', new))
         total += old_size + size
         require(total <= LIMIT, 'Git payload byte ceiling')
-        before, after = git('cat-file', 'blob', old), git('cat-file', 'blob', new)
-        require(len(before) == old_size and len(after) == size, 'Git blob size mismatch')
-        payload[path] = after
-        rows.append(dict(path=path, old=digest(before), next=digest(after), oldMode=old_mode,
+        before = None if status == 'A' else git('cat-file', 'blob', old)
+        after = None if status == 'D' else git('cat-file', 'blob', new)
+        require(len(before or b'') == old_size and len(after or b'') == size, 'Git blob size mismatch')
+        if after is not None:
+            payload[path] = after
+        rows.append(dict(path=path, old=None if before is None else digest(before),
+                         next=None if after is None else digest(after), oldMode=old_mode,
                          newMode=mode, bytes=size))
     require(m['files'] == sorted(rows, key=lambda row: row['path']), 'manifest differs from Git diff')
     with zipfile.ZipFile(io.BytesIO(archive)) as z:

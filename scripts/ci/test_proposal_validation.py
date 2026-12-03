@@ -234,6 +234,63 @@ class ProposalValidation(unittest.TestCase):
                 producer.package_worktree(self.repo, base, 'core')
             f.unlink()
 
+    def test_crates_add_delete_and_modify_roundtrip(self):
+        self.git('reset', '--hard', self.base)
+        root = self.repo / 'crates/uorust/crates/example'
+        root.mkdir(parents=True)
+        (root / 'frontier.toml').write_bytes(b'old\n')
+        (root / 'removed.toml').write_bytes(b'old\n')
+        base = self.commit()
+        (root / 'frontier.toml').write_bytes(b'new\n')
+        (root / 'removed.toml').unlink()
+        (root / 'new#1.toml').write_bytes(b'new\n')
+        raw, archive = self.producer().package_worktree(self.repo, base, 'crates')
+        consumer = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        subprocess.check_call(['git', 'init', '-q', '-b', 'main', str(consumer)])
+        subprocess.check_call(['git', '-C', str(consumer), 'fetch', '-q', str(self.repo), base])
+        result = v.validate(consumer, base, raw, archive, v.digest(raw), writer='crates')
+        self.assertEqual(result['outcome'], 'VALIDATED_PROPOSAL')
+        self.assertFalse(result['acceptance'])
+        self.assertEqual(result['candidate'], json.loads(raw)['candidate'])
+        with self.assertRaisesRegex(ValueError, 'scope'):
+            v.validate(consumer, base, raw, archive, v.digest(raw), writer='core')
+
+    def test_crates_scope_refuses_nonregister_and_ledger_deletion(self):
+        self.git('reset', '--hard', self.base)
+        ledger = self.repo / 'crates/uorust/ledger/crates.toml'
+        ledger.parent.mkdir(parents=True)
+        ledger.write_bytes(b'old\n')
+        base = self.commit()
+        ledger.unlink()
+        with self.assertRaises(ValueError):
+            self.producer().package_worktree(self.repo, base, 'crates')
+        ledger.write_bytes(b'old\n')
+        for rel in ('crates/uorust/crates/example/run.sh',
+                    'crates/uorust/crates/example/nested/file.toml',
+                    'crates/uorust/ledger/core.toml'):
+            p = self.repo / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b'x')
+            with self.assertRaises(ValueError):
+                self.producer().package_worktree(self.repo, base, 'crates')
+            p.unlink()
+
+    def test_crates_deleted_entry_cannot_carry_archive_bytes(self):
+        self.git('reset', '--hard', self.base)
+        path = 'crates/uorust/crates/example/removed.toml'
+        f = self.repo / path
+        f.parent.mkdir(parents=True)
+        f.write_bytes(b'old\n')
+        base = self.commit()
+        f.unlink()
+        raw, archive = self.producer().package_worktree(self.repo, base, 'crates')
+        forged = self.zip([(path, b'old\n')])
+        manifest = json.loads(raw)
+        manifest.update(archiveDigest=v.digest(forged), archiveBytes=len(forged))
+        raw = json.dumps(manifest).encode()
+        with self.assertRaisesRegex(ValueError, 'inventory'):
+            v.validate(self.repo, base, raw, forged, v.digest(raw), writer='crates')
+
     def test_producer_no_change(self):
         raw, archive = self.producer().package(self.repo, self.base, self.base)
         self.assertEqual(v.validate(self.repo, self.base, raw, archive, v.digest(raw))['outcome'],

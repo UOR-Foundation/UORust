@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from proposal_policy import allows, max_rows
+from proposal_policy import allows, change_allowed, max_rows
 
 # Deliberately independent of the privileged consumer. Keep this narrow
 # ordinary-output contract aligned by round-trip and refusal controls.
@@ -57,15 +57,20 @@ def package(repo, base, candidate, writer='ordinary'):
         path = path_bytes.decode('ascii')
         require(allows(writer, path, PATHS) and path not in payload, 'path outside ordinary output scope')
         old_mode, mode, old, new, status = header[1:].decode('ascii').split()
-        require(header.startswith(b':') and old_mode == mode == '100644' and status == 'M', 'only existing regular file modifications allowed')
-        size = int(git('cat-file', '-s', new))
-        old_size = int(git('cat-file', '-s', old))
+        require(header.startswith(b':') and change_allowed(writer, path, old_mode, mode, status),
+                'file change outside writer scope or regular mode')
+        size = 0 if status == 'D' else int(git('cat-file', '-s', new))
+        old_size = 0 if status == 'A' else int(git('cat-file', '-s', old))
         total += size + old_size
         require(total <= LIMIT, 'byte ceiling')
-        before, after = git('cat-file', 'blob', old), git('cat-file', 'blob', new)
-        require(len(before) == old_size and len(after) == size, 'size mismatch')
-        payload[path] = after
-        rows.append(dict(path=path, old=digest(before), next=digest(after), oldMode=old_mode, newMode=mode, bytes=size))
+        before = None if status == 'A' else git('cat-file', 'blob', old)
+        after = None if status == 'D' else git('cat-file', 'blob', new)
+        require(len(before or b'') == old_size and len(after or b'') == size, 'size mismatch')
+        if after is not None:
+            payload[path] = after
+        rows.append(dict(path=path, old=None if before is None else digest(before),
+                         next=None if after is None else digest(after),
+                         oldMode=old_mode, newMode=mode, bytes=size))
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w') as z:
         for path in sorted(payload):
@@ -140,7 +145,7 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--worktree', action='store_true',
                         help='capture the entire working tree at base; candidate must equal base')
-    parser.add_argument('--writer', choices=('ordinary', 'core', 'std'), default='ordinary')
+    parser.add_argument('--writer', choices=('ordinary', 'core', 'std', 'crates'), default='ordinary')
     args = parser.parse_args()
     if args.worktree:
         require(args.base == args.candidate, 'worktree capture requires base identity')
