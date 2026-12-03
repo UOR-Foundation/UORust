@@ -3513,31 +3513,37 @@ fn behavior(
     // `super::P`) not at all: the lift reads a type path by its last segment
     // in the reader's scope, which names the type the path names only where
     // that scope happens to bind the name to it (`written_through_paths`).
-    let shared: Vec<BTreeSet<String>> = ws
-        .packages
-        .iter()
-        .map(|package| {
-            let mut at: BTreeMap<&str, BTreeSet<(usize, String)>> = BTreeMap::new();
-            for file in &package.files {
-                if !matches!(
-                    package.targets[file.target].kind,
-                    TargetKind::Lib | TargetKind::Bin
-                ) {
-                    continue;
+    // With `own`, only the crate's own modules count, not a dependency's
+    // model (`Foreign::foreignModel`) read beside them.
+    let shared_of = |own: bool| -> Vec<BTreeSet<String>> {
+        ws.packages
+            .iter()
+            .map(|package| {
+                let mut at: BTreeMap<&str, BTreeSet<(usize, String)>> = BTreeMap::new();
+                for file in &package.files {
+                    if !matches!(
+                        package.targets[file.target].kind,
+                        TargetKind::Lib | TargetKind::Bin
+                    ) || (own && crate::ingest::is_model(&file.rel))
+                    {
+                        continue;
+                    }
+                    let enums = file.enums.iter().map(|e| (&e.name, e.scope));
+                    let structs = file.structs.iter().map(|st| (&st.name, st.scope));
+                    for (name, scope) in enums.chain(structs) {
+                        let module = (file.target, file.item_module(scope));
+                        at.entry(name.as_str()).or_default().insert(module);
+                    }
                 }
-                let enums = file.enums.iter().map(|e| (&e.name, e.scope));
-                let structs = file.structs.iter().map(|st| (&st.name, st.scope));
-                for (name, scope) in enums.chain(structs) {
-                    let module = (file.target, file.item_module(scope));
-                    at.entry(name.as_str()).or_default().insert(module);
-                }
-            }
-            at.into_iter()
-                .filter(|(_, modules)| modules.len() > 1)
-                .map(|(name, _)| name.to_string())
-                .collect()
-        })
-        .collect();
+                at.into_iter()
+                    .filter(|(_, modules)| modules.len() > 1)
+                    .map(|(name, _)| name.to_string())
+                    .collect()
+            })
+            .collect()
+    };
+    let shared = shared_of(false);
+    let own_shared = shared_of(true);
     // Each crate's type aliases, which its types and signatures are read
     // through. An alias spelled like a type the crate declares names one
     // thing in its module and another elsewhere: it is not read; nor is one
@@ -3834,6 +3840,27 @@ fn behavior(
                 for ((target, m, name), lex) in &lexes[pkg] {
                     if *target == file.target && *m == reader && names.contains_key(name) {
                         names.insert(name.clone(), lex.clone());
+                    }
+                }
+                // A type of a module inside the scope's, written by its path
+                // from the scope (`local::Pubkey` beside `mod local`): Rust
+                // reads the path's first segment as the scope's child
+                // module, which a crate outside the workspace, a dependency's
+                // model among them, does not shadow (UE-28). A name two of
+                // the crate's own modules declare stays no type when written
+                // through a path, as above.
+                for ((target, m, name), lex) in &lexes[pkg] {
+                    if own_shared[pkg].contains(name) {
+                        continue;
+                    }
+                    let inner = match reader.as_str() {
+                        "" => Some(m.as_str()),
+                        outer => m
+                            .strip_prefix(outer)
+                            .and_then(|rest| rest.strip_prefix("::")),
+                    };
+                    if let Some(inner) = inner.filter(|i| !i.is_empty() && *target == file.target) {
+                        names.insert(format!("{inner}::{name}"), lex.clone());
                     }
                 }
                 overlays.insert((pkg, fi, scope), names);

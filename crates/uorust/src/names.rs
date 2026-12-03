@@ -593,6 +593,18 @@ fn idents(path: &syn::Path) -> Vec<String> {
     out
 }
 
+/// The module the resolver reads a file's items in: the file's own, and for
+/// a dependency's model (`Foreign::foreignModel`) a module of its own that
+/// stands for the modeled crate (`<model of solana_pubkey>`), so that its
+/// items are named through that crate's paths and the crate's own root
+/// names none of them (UE-28).
+fn model_module(file: &crate::facts::SourceFile) -> String {
+    match crate::ingest::modeled_crate(&file.rel) {
+        Some(krate) => format!("{}{krate}>", crate::ingest::MODEL_OF),
+        None => file.module.clone(),
+    }
+}
+
 fn join(module: &str, name: &str) -> String {
     match (module.is_empty(), name.is_empty()) {
         (true, _) => name.to_string(),
@@ -1432,6 +1444,11 @@ pub(crate) struct Resolver<'a> {
     libs: BTreeMap<String, (usize, usize)>,
     /// The crates outside the workspace a path can start with.
     outside: BTreeSet<String>,
+    /// Each package's bound dependency models (`Foreign::foreignModel`),
+    /// by package and the crate each models: the module that stands for
+    /// that crate ([`model_module`]). A path through the crate reads its
+    /// model, as the lift does, and never the crate's own items (UE-28).
+    models: BTreeMap<(usize, String), ModKey>,
     /// The registry crates among them.
     registry: BTreeSet<String>,
     /// Each package's projected configuration.
@@ -1571,6 +1588,7 @@ impl<'a> Resolver<'a> {
             implemented: BTreeSet::new(),
             libs: BTreeMap::new(),
             outside: SYSROOT.iter().map(|s| (*s).to_string()).collect(),
+            models: BTreeMap::new(),
             registry: BTreeSet::new(),
             configs: Vec::new(),
             aliases: 0,
@@ -1597,8 +1615,14 @@ impl<'a> Resolver<'a> {
                 let Some(read) = names.files.get(&file.rel) else {
                     continue;
                 };
+                if let Some(krate) = crate::ingest::modeled_crate(&file.rel) {
+                    resolver.models.insert(
+                        (pkg, krate.to_string()),
+                        (pkg, file.target, model_module(file)),
+                    );
+                }
                 for (inline, scope) in &read.modules {
-                    let key = (pkg, file.target, join(&file.module, inline));
+                    let key = (pkg, file.target, join(&model_module(file), inline));
                     resolver.modules.entry(key).or_insert((fi, inline.clone()));
                     resolver.aliases += scope
                         .types
@@ -1680,7 +1704,7 @@ impl<'a> Resolver<'a> {
     fn module(&self, f: FnId) -> ModKey {
         let file = self.file(f);
         let inline = self.names(f).map(|n| n.module.as_str()).unwrap_or("");
-        (f.0, file.target, join(&file.module, inline))
+        (f.0, file.target, join(&model_module(file), inline))
     }
 
     fn scope(&self, module: &ModKey) -> Option<&'a Scope> {
@@ -1783,10 +1807,15 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// A crate a path names by its first segment.
-    fn krate(&self, name: &str) -> Found {
+    /// A crate a path read in package `reader` names by its first segment:
+    /// a library of the workspace, the model `reader` binds for a registry
+    /// crate, or a crate outside the workspace.
+    fn krate(&self, reader: usize, name: &str) -> Found {
         if let Some(&(pkg, target)) = self.libs.get(name) {
             return Found::Module((pkg, target, String::new()));
+        }
+        if let Some(model) = self.models.get(&(reader, name.to_string())) {
+            return Found::Module(model.clone());
         }
         if self.outside.contains(name) {
             return Found::Extern(vec![name.to_string()]);
@@ -1959,7 +1988,18 @@ impl<'a> Resolver<'a> {
     ) -> Option<(String, String)> {
         let at = (pkg, target, module.to_string());
         match self.path(&at, &[name.to_string()], true, &mut Vec::new()) {
-            Found::Fn((p, t, declared), item) if (p, t) == (pkg, target) => Some((declared, item)),
+            // A model's module is named as the lift names it: its items
+            // stand at the crate's root (`SourceFile::item_module`).
+            Found::Fn((p, t, declared), item) if (p, t) == (pkg, target) => {
+                let declared = match declared.strip_prefix(crate::ingest::MODEL_OF) {
+                    Some(model) => match model.split_once("::") {
+                        Some((_, inner)) => inner.to_string(),
+                        None => String::new(),
+                    },
+                    None => declared,
+                };
+                Some((declared, item))
+            }
             _ => None,
         }
     }
@@ -1983,7 +2023,7 @@ impl<'a> Resolver<'a> {
                     return Found::Unknown;
                 };
                 rest = tail;
-                self.krate(krate)
+                self.krate(m.0, krate)
             }
             "crate" => Found::Module((m.0, m.1, String::new())),
             "self" => Found::Module(m.clone()),
@@ -2008,7 +2048,7 @@ impl<'a> Resolver<'a> {
                 Some(found) => found,
                 // Nothing the module binds: a crate, or a name of the
                 // prelude.
-                None => match self.krate(name) {
+                None => match self.krate(m.0, name) {
                     Found::Unknown => Found::Prelude(name.to_string()),
                     krate => krate,
                 },
