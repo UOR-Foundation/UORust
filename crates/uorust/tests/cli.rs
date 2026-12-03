@@ -1,6 +1,6 @@
 //! The `uorust` binary end to end: `project`, `check`, `routes`, `mir`,
-//! `prove`, `core`, `std`, `embed`, `merge`, `crate` and `certify`
-//! `production`, `sync` and `agree`.
+//! `prove`, `core`, `std`, `embed`, `merge`, `crate`, `certify`
+//! `production`, `sync` and `agree`, and `figures`.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -645,4 +645,68 @@ fn project_and_check_print_what_they_did() {
         String::from_utf8_lossy(&checked.stdout),
         "tests/fixtures/thermostat-prism is the current projection\n"
     );
+}
+
+/// `figures extract` writes the register of a synthetic workspace's
+/// numeric literals, and `figures rewrite` with no figure in it replaces
+/// nothing.
+#[test]
+fn the_cli_extracts_and_rewrites_the_figures_of_a_workspace() {
+    let tmp = std::env::temp_dir().join(format!("uorust-figures-cli-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let ws = tmp.join("ws");
+    std::fs::create_dir_all(ws.join("src")).expect("a workspace");
+    std::fs::write(
+        ws.join("Cargo.toml"),
+        "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    )
+    .expect("a manifest");
+    let source = "/// Seven.\npub fn seven() -> u32 {\n    7\n}\n";
+    std::fs::write(ws.join("src/lib.rs"), source).expect("a source");
+    let rules = tmp.join("rules.toml");
+    std::fs::write(
+        &rules,
+        "spec = \"uorust/figure-rules/1\"\nexempt = [\"0\", \"1\"]\ncount_tests = false\n\
+         [package]\nname = \"figs\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+         [[stratum]]\nname = \"all\"\npaths = [\"\"]\n",
+    )
+    .expect("the rules");
+    let register = tmp.join("figures.toml");
+    let (ws, rules, register) = (
+        ws.to_string_lossy().to_string(),
+        rules.to_string_lossy().to_string(),
+        register.to_string_lossy().to_string(),
+    );
+    let extracted = uorust(&[
+        "figures",
+        "extract",
+        &ws,
+        "--rules",
+        &rules,
+        "--register",
+        &register,
+    ]);
+    assert!(extracted.status.success(), "{extracted:?}");
+    assert!(
+        String::from_utf8_lossy(&extracted.stdout).contains("figures: 1 counted sites"),
+        "{extracted:?}"
+    );
+    assert!(std::path::Path::new(&register).is_file());
+    let rewritten = uorust(&[
+        "figures",
+        "rewrite",
+        &ws,
+        "--rules",
+        &rules,
+        "--register",
+        &register,
+    ]);
+    assert!(rewritten.status.success(), "{rewritten:?}");
+    assert!(
+        String::from_utf8_lossy(&rewritten.stdout).contains("figures: 0 sites replaced"),
+        "{rewritten:?}"
+    );
+    let after = std::fs::read_to_string(tmp.join("ws/src/lib.rs")).expect("the source");
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert_eq!(after, source);
 }

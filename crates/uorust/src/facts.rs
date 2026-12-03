@@ -17,8 +17,6 @@ impl Span {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Workspace {
-    /// The workspace directory name, the project's name.
-    pub(crate) name: String,
     pub(crate) packages: Vec<Package>,
     pub(crate) lock: Vec<LockedPackage>,
     pub(crate) has_deny: bool,
@@ -74,6 +72,8 @@ pub(crate) struct Package {
     pub(crate) homepage: String,
     pub(crate) license: String,
     pub(crate) rust_version: Option<String>,
+    /// The Rust edition the package's manifest states.
+    pub(crate) edition: String,
     pub(crate) authors: Vec<String>,
     /// The package directory relative to the workspace root.
     pub(crate) dir: String,
@@ -141,6 +141,9 @@ pub(crate) struct SourceFile {
     pub(crate) target: usize,
     /// The module path inside the target, `""` for the root.
     pub(crate) module: String,
+    /// Whether the whole file is test code: a test target's file, or a
+    /// file only test code declares as a module.
+    pub(crate) test: bool,
     pub(crate) parse_error: Option<String>,
     pub(crate) doc: String,
     pub(crate) forbids_unsafe: bool,
@@ -160,6 +163,23 @@ pub(crate) struct SourceFile {
     pub(crate) capabilities: Vec<(Capability, Span, String)>,
     /// `use` imports: the imported name -> the path it names.
     pub(crate) imports: BTreeMap<String, String>,
+}
+
+impl SourceFile {
+    /// The module an item of the scope `scope` (an index of `scopes`)
+    /// stands in, inside its target: the file's module joined with the
+    /// scope's inline modules. It is the module Rust names the item
+    /// through, so two items of one kind and name are one item only where
+    /// this is the same: `go` of the crate root and `go` of an inline
+    /// `mod inner` beside it are two.
+    pub(crate) fn item_module(&self, scope: usize) -> String {
+        let inline = self.scopes.get(scope).map_or("", |s| s.module.as_str());
+        match (self.module.as_str(), inline) {
+            (outer, "") => outer.to_string(),
+            ("", inner) => inner.to_string(),
+            (outer, inner) => format!("{outer}::{inner}"),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -217,6 +237,10 @@ pub(crate) struct FnFact {
 /// inherits no name from the module around it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ScopeFact {
+    /// The scope's module path inside its file: `""` for the file's own
+    /// items, `a::b` for an inline `mod b` inside an inline `mod a`. Rust
+    /// names every item of the scope through it (`SourceFile::item_module`).
+    pub(crate) module: String,
     /// Each name a `use` of the scope binds, with the path it names.
     pub(crate) uses: Vec<(String, String)>,
     /// Whether a `use` of the scope ends in `*`: it may bind any name.
@@ -234,6 +258,9 @@ pub(crate) struct EnumFact {
     /// repr, none without one.
     pub(crate) repr: Option<String>,
     pub(crate) span: Span,
+    /// Which of its file's module scopes (`SourceFile::scopes`) declares
+    /// the enum.
+    pub(crate) scope: usize,
     pub(crate) derives: Vec<String>,
     /// Whether a variant sets its discriminant (`A = 5`): the values MIR
     /// switches on are then not the variants' positions.
@@ -251,6 +278,9 @@ pub(crate) struct EnumFact {
 pub(crate) struct StructFact {
     pub(crate) name: String,
     pub(crate) span: Span,
+    /// Which of its file's module scopes (`SourceFile::scopes`) declares
+    /// the struct.
+    pub(crate) scope: usize,
     /// The traits a `#[derive(...)]` names.
     pub(crate) derives: Vec<String>,
 }
@@ -263,6 +293,10 @@ pub(crate) struct Syntax {
     /// What name resolution reads of the workspace: each module's bindings
     /// and each body's calls.
     pub(crate) names: crate::names::Names,
+    /// The generated figure packages each package reaches, by the
+    /// package's directory: every reader of its files reads a figure's call
+    /// as the literal it expands to.
+    pub(crate) figures: BTreeMap<String, crate::figures::Reached>,
 }
 
 impl Syntax {
@@ -271,6 +305,16 @@ impl Syntax {
         &self.files[rel].fns[idx]
     }
 }
+
+/// A constant as [`FileSyntax::consts`] holds it.
+pub(crate) type ConstSyntax = (
+    String,
+    crate::ast::RustType,
+    crate::ast::Block,
+    usize,
+    String,
+    usize,
+);
 
 /// One file's syntax, in the order of its [`SourceFile`]'s facts.
 #[derive(Clone, Debug, Default)]
@@ -282,9 +326,11 @@ pub(crate) struct FileSyntax {
     /// The payload of each variant of each of [`SourceFile::enums`]: its
     /// fields, named or positional, in order. Empty for a generic enum.
     pub(crate) enums: Vec<crate::lift::RawVariants>,
-    /// The constants of product code outside tests: name, type, and the
-    /// value as a block, which lifts like a function of no parameters.
-    pub(crate) consts: Vec<(String, crate::ast::RustType, crate::ast::Block)>,
+    /// The constants of product code outside tests: name, type, the value
+    /// as a block, which lifts like a function of no parameters, the module
+    /// scope (`SourceFile::scopes`) that declares it, its tokens, and the
+    /// line of its name.
+    pub(crate) consts: Vec<ConstSyntax>,
     /// The type aliases: `type Name<P, ..> = Type;`.
     pub(crate) aliases: Vec<(String, crate::ast::Alias)>,
 }

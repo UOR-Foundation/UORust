@@ -22,10 +22,12 @@ pub mod embed;
 mod error;
 mod expand;
 mod facts;
+pub mod figures;
 mod ingest;
 pub mod layouts;
 mod lex;
 mod lift;
+pub mod limits;
 pub mod mir;
 mod names;
 mod order;
@@ -34,6 +36,7 @@ pub mod queue;
 pub mod register;
 pub mod registry;
 mod route;
+pub mod shard;
 mod wf;
 
 use std::collections::BTreeMap;
@@ -77,19 +80,128 @@ fn project_workspace_here(
     if !is_timestamp(&options.last_modified) {
         return Err(UorustError::BadTimestamp(options.last_modified.clone()));
     }
+    // The limits the projection states ([`limits`]), read before the
+    // workspace so that a refused limits file ends the run before anything
+    // else is read. Without `--limits`, the SDK scaffold's.
+    let limits = {
+        // The `[limits]` table of one of the SDK scaffold's files, in its
+        // order. The scaffold is a fixed asset a test reads whole, so a
+        // table it lacks is a defect of the asset, not of an input.
+        let scaffold = |text: &str| -> Vec<(String, u64)> {
+            let value: toml::Value = toml::from_str(text).unwrap_or(toml::Value::Boolean(false));
+            let mut keys: Vec<(usize, String, u64)> = value
+                .get("limits")
+                .and_then(toml::Value::as_table)
+                .map(|table| {
+                    table
+                        .iter()
+                        .filter_map(|(key, value)| {
+                            let at = text.find(&format!("\n{key} = "))?;
+                            Some((at, key.clone(), u64::try_from(value.as_integer()?).ok()?))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            keys.sort();
+            keys.into_iter()
+                .map(|(_, key, value)| (key, value))
+                .collect()
+        };
+        // The largest module a LexLean table admits: its `max_file_bytes`,
+        // which the scaffold states and a declared file is required to.
+        let max_file_bytes = |lexlean: &[(String, u64)]| {
+            lexlean
+                .iter()
+                .find(|(key, _)| key == "max_file_bytes")
+                .and_then(|(_, n)| usize::try_from(*n).ok())
+                .unwrap_or(usize::MAX)
+        };
+        let lexlean = scaffold(limits::SDK_LEXLEAN);
+        let sdk = limits::Limits {
+            max_file_bytes: max_file_bytes(&lexlean),
+            lexlean,
+            prismpm: scaffold(limits::SDK_PRISMPM),
+            source: limits::Source::Sdk,
+        };
+        match &options.limits {
+            None => sdk,
+            // The limits the workspace declares: each of the two tables
+            // holds exactly the keys the scaffold lists, each a positive
+            // integer, and a refusal names the table and the key.
+            Some(path) => {
+                let bytes = std::fs::read(path).map_err(|e| error::io(path, e))?;
+                let refused = |reason: String| UorustError::Limits {
+                    path: path.clone(),
+                    reason,
+                };
+                // TOML is UTF-8: a file that is not is no TOML document, and
+                // reading it lossily would take a file no TOML reader takes.
+                let text = std::str::from_utf8(&bytes).map_err(|e| {
+                    refused(format!("the file is not UTF-8, as TOML requires: {e}"))
+                })?;
+                let value: toml::Value =
+                    toml::from_str(text).map_err(|e| refused(format!("{e}")))?;
+                let table = |name: &str,
+                             keys: &[(String, u64)]|
+                 -> Result<Vec<(String, u64)>, UorustError> {
+                    let Some(table) = value.get(name).and_then(toml::Value::as_table) else {
+                        return Err(refused(format!("it states no [{name}] table")));
+                    };
+                    if let Some(key) = table.keys().find(|k| !keys.iter().any(|(s, _)| s == *k)) {
+                        return Err(refused(format!(
+                            "[{name}] states `{key}`, which the SDK's project schema does not list"
+                        )));
+                    }
+                    keys.iter()
+                        .map(|(key, _)| {
+                            let stated = table.get(key).ok_or_else(|| {
+                                refused(format!(
+                                    "[{name}] states no `{key}`, which the SDK requires"
+                                ))
+                            })?;
+                            stated
+                                .as_integer()
+                                .and_then(|n| u64::try_from(n).ok())
+                                .filter(|n| *n > 0)
+                                .map(|n| (key.clone(), n))
+                                .ok_or_else(|| {
+                                    refused(format!(
+                                        "[{name}] `{key}` is {stated}, not a positive integer"
+                                    ))
+                                })
+                        })
+                        .collect()
+                };
+                let lexlean = table("lexlean", &sdk.lexlean)?;
+                let prismpm = table("prismpm", &sdk.prismpm)?;
+                if let Some(other) = value
+                    .as_table()
+                    .and_then(|top| top.keys().find(|k| *k != "lexlean" && *k != "prismpm"))
+                {
+                    return Err(refused(format!(
+                        "it has a table `{other}`; a limits file has only [lexlean] and [prismpm]"
+                    )));
+                }
+                limits::Limits {
+                    max_file_bytes: max_file_bytes(&lexlean),
+                    lexlean,
+                    prismpm,
+                    source: limits::Source::Declared(project::sha(&bytes)),
+                }
+            }
+        }
+    };
+    // Each module is written in parts beyond the `max_file_bytes` the
+    // projection states, which a declared file requires and the scaffold
+    // states.
+    let part = limits.max_file_bytes;
     let (workspace, syntax) = ingest::workspace(root, options.advisories.as_deref())?;
     let syntax = names::read(root, &workspace, syntax)?;
     let dumps = match &options.mir {
         Some(m) => Some(mir::load(root, &m.dumps)?),
         None => None,
     };
-    let mut files = project::project(
-        &workspace,
-        &syntax,
-        options,
-        dumps.as_ref(),
-        project::MAX_FILE_BYTES,
-    )?;
+    let mut files = project::project(&workspace, &syntax, options, dumps.as_ref(), &limits, part)?;
     let manifest: String = files
         .iter()
         .map(|(path, bytes)| format!("{}  {path}\n", project::sha(bytes)))
@@ -98,8 +210,33 @@ fn project_workspace_here(
     Ok(files)
 }
 
-/// The workspace's name: its directory name.
-pub fn default_name(root: &Path) -> Result<String, UorustError> {
+/// The workspace's name, read one of two ways, kept in one function.
+///
+/// With `declared`, the name a projection takes when no `--name` is given:
+/// the `name` of the `[package]` the workspace's root manifest declares, a
+/// fact of the workspace that does not change with the directory it is
+/// checked out under. A virtual workspace (no root package) declares no
+/// name, and [`UorustError::NoName`] asks for one; the directory's name is
+/// never taken instead.
+///
+/// Without it, the workspace's directory name, which the certified export's
+/// package name derives from (`certify::profile`); a projection never takes
+/// it.
+pub fn default_name(root: &Path, declared: bool) -> Result<String, UorustError> {
+    if declared {
+        let manifest = root.join("Cargo.toml");
+        let text = std::fs::read_to_string(&manifest).map_err(|e| error::io(&manifest, e))?;
+        let doc: toml::Value = toml::from_str(&text).map_err(|e| UorustError::Malformed {
+            path: manifest.clone(),
+            reason: format!("{e}"),
+        })?;
+        return doc
+            .get("package")
+            .and_then(|p| p.get("name"))
+            .and_then(toml::Value::as_str)
+            .map(str::to_string)
+            .ok_or(UorustError::NoName(manifest));
+    }
     let root = root.canonicalize().map_err(|e| error::io(root, e))?;
     Ok(root
         .file_name()
@@ -175,7 +312,7 @@ pub fn admit(path: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<(), Uorus
     }
     let text = std::fs::read_to_string(path).map_err(|e| error::io(path, e))?;
     let incumbent = register::Register::read(path, &text)?;
-    let regressed = register::admit(&incumbent, &lift_register(files)?);
+    let regressed = register::admit(&incumbent, &lift_register(files)?, false);
     if regressed.is_empty() {
         Ok(())
     } else {
@@ -372,5 +509,42 @@ mod tests {
             "the engine's output is replaced"
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Without `--name` a projection takes the root package's name, the
+    /// same under any directory name (the refuter's two copies, `w1` and
+    /// `x`), and a virtual workspace has none: the name is asked for, never
+    /// taken from the directory.
+    #[test]
+    fn a_projection_without_a_name_takes_the_root_package_never_the_directory() {
+        let base = std::env::temp_dir().join(format!("uorust-name-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for dir in ["w1", "x"] {
+            let root = base.join(dir);
+            std::fs::create_dir_all(&root).expect("a workspace");
+            std::fs::write(
+                root.join("Cargo.toml"),
+                "[package]\nname = \"omega\"\nversion = \"0.1.0\"\n\n[workspace]\n",
+            )
+            .expect("a manifest");
+            assert_eq!(default_name(&root, true), Ok("omega".to_string()));
+        }
+        let virtual_root = base.join("v");
+        std::fs::create_dir_all(&virtual_root).expect("a workspace");
+        std::fs::write(
+            virtual_root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"a\"]\n",
+        )
+        .expect("a manifest");
+        let got = default_name(&virtual_root, true);
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(
+            got,
+            Err(UorustError::NoName(virtual_root.join("Cargo.toml")))
+        );
+        assert!(got
+            .expect_err("no name")
+            .to_string()
+            .starts_with("no project name: pass --name"));
     }
 }

@@ -30,6 +30,7 @@ fn options(name: &str) -> Options {
         last_modified: STAMP.to_string(),
         advisories: None,
         mir: None,
+        limits: None,
     }
 }
 
@@ -58,7 +59,7 @@ fn dumped(root: &Path, name: &str) -> PathBuf {
         .entry(name.to_string())
         .or_insert_with(|| {
             let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("mir-{name}"));
-            uorust::mir::dump(root, &out).expect("the MIR dumps");
+            uorust::mir::dump(root, &out, &Default::default()).expect("the MIR dumps");
             out
         })
         .clone()
@@ -379,6 +380,7 @@ fn every_failure_is_a_typed_variant_ue_06() {
         last_modified: "yesterday".into(),
         advisories: None,
         mir: None,
+        limits: None,
     };
     assert!(matches!(
         uorust::project_workspace(&fixture(), &bad_stamp),
@@ -452,7 +454,8 @@ fn pub_trait_methods_are_interface_calls_ue_08() {
     assert!(feature.contains("\"Interface::callThermoCoreSensorSensorRead\""));
     assert!(feature.contains("\"Interface::callThermoCoreSensorSensorCalibrated\""));
     assert!(
-        feature.contains("\"Interface::acThermoCoreThermoCoreSensorAFixedSensorReadsItsValue\""),
+        feature
+            .contains("\"Interface::acThermoCoreThermoCoreSensorTestsAFixedSensorReadsItsValue\""),
         "{feature}"
     );
 }
@@ -994,7 +997,7 @@ fn no_lifted_kappa_turns_unlifted_ue_16() {
         let committed = std::fs::read_to_string(&incumbent).expect("the committed register");
         let incumbent =
             Register::parse(&incumbent, &committed).expect("the committed register parses");
-        let regressed = admit(&incumbent, &candidate);
+        let regressed = admit(&incumbent, &candidate, false);
         assert!(
             regressed.is_empty(),
             "{name}: lifted κ decided otherwise:\n{}",
@@ -1420,7 +1423,7 @@ fn a_lifted_kappa_that_turns_unlifted_is_refused_ue_16() {
         "{:?}",
         candidate.rows[kappa]
     );
-    let refused = admit(&incumbent, &candidate);
+    let refused = admit(&incumbent, &candidate, false);
     assert!(
         refused.len() == 1 && refused[0].contains(kappa.as_str()),
         "{refused:?}"
@@ -1525,7 +1528,7 @@ fn the_mir_path_translates_and_admits_on_verdicts_ue_17() {
     use uorust::mir::Trial;
     // The dump: one file per body of the library.
     let fresh = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mir-walk-fresh");
-    uorust::mir::dump(&mir_fixture(), &fresh).expect("the MIR dumps");
+    uorust::mir::dump(&mir_fixture(), &fresh, &Default::default()).expect("the MIR dumps");
     assert!(std::fs::read_dir(fresh.join("lib-walk"))
         .expect("the library's dumps")
         .filter_map(|e| e.ok()?.file_name().into_string().ok())

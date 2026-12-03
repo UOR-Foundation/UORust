@@ -624,6 +624,7 @@ fn translator(functions: &[&str]) -> Register {
                     function,
                     status: Status::Residue("mir".into(), "planted".into()),
                     divergence: None,
+                    stops: None,
                 },
             )
         })

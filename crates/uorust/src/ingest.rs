@@ -178,7 +178,11 @@ pub(crate) fn workspace(
     let mut packages = Vec::new();
     let mut syntax = Syntax::default();
     for member in members {
-        let (mut package, files) = package(&root, member, &workspace_lints)?;
+        let reached = crate::figures::Reached::of(&root, member);
+        let (mut package, files) = package(&root, member, &workspace_lints, &reached)?;
+        if !reached.is_empty() {
+            syntax.figures.insert(package.dir.clone(), reached);
+        }
         // A file of the crate's own whose path spells a dependency's model
         // would be read as that model, and its functions would have no row.
         for file in &package.files {
@@ -408,11 +412,6 @@ pub(crate) fn workspace(
         packages.push(package);
     }
     packages.sort_by(|a, b| a.name.cmp(&b.name));
-    let name = root
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("workspace")
-        .to_string();
     let deny = root.join("deny.toml");
     let deny_ignores = if deny.is_file() {
         ignores(&read_toml(&deny)?)
@@ -431,7 +430,6 @@ pub(crate) fn workspace(
     };
     Ok((
         Workspace {
-            name,
             lock,
             has_deny: deny.is_file(),
             deny_ignores,
@@ -624,7 +622,8 @@ fn advisory(
     }))
 }
 
-fn metadata(root: &Path) -> Result<Value, UorustError> {
+/// `cargo metadata` of a workspace, without its dependencies.
+pub(crate) fn metadata(root: &Path) -> Result<Value, UorustError> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = Command::new(cargo)
         .args([
@@ -753,6 +752,7 @@ fn package(
     root: &Path,
     meta: &Value,
     workspace_lints: &BTreeMap<String, String>,
+    reached: &crate::figures::Reached,
 ) -> Result<(Package, BTreeMap<String, FileSyntax>), UorustError> {
     // Paths as the facts hold them: normalized separators and Windows roots.
     let path_text = |path: &Path| canonical_path_text!(path, cfg!(windows));
@@ -949,7 +949,11 @@ fn package(
             }
             Err(_) => std_paths = false,
         }
-        read.push((path, rel_path, target, module, syn::parse_file(&text)));
+        let parsed = syn::parse_file(&text).map(|mut tree| {
+            reached.resolve(&mut tree);
+            tree
+        });
+        read.push((path, rel_path, target, module, parsed));
     }
     let roots: Vec<PathBuf> = targets.iter().map(|t| root.join(&t.src)).collect();
     let trees: BTreeMap<&Path, &syn::File> = read
@@ -969,6 +973,7 @@ fn package(
             ),
             Err(error) => unparsed(rel_path.clone(), *target, module.clone(), error),
         };
+        let file_syntax = figures_refused(reached, &file, file_syntax);
         syntax.insert(file.rel.clone(), file_syntax);
         files.push(file);
     }
@@ -983,6 +988,7 @@ fn package(
             .get("rust_version")
             .and_then(Value::as_str)
             .map(str::to_string),
+        edition: text(meta, "edition"),
         authors: meta
             .get("authors")
             .and_then(Value::as_array)
@@ -1000,6 +1006,41 @@ fn package(
         std_paths,
     };
     Ok((package, syntax))
+}
+
+/// `syntax` with the body of each function and constant of `file` that
+/// calls a generated figure package's macro no literal is read for made one
+/// form outside the lift, named by why: what it computes is not known, and
+/// no default stands in for the literal (`figures::Reached::unresolved`).
+fn figures_refused(
+    reached: &crate::figures::Reached,
+    file: &SourceFile,
+    mut syntax: FileSyntax,
+) -> FileSyntax {
+    if reached.is_empty() {
+        return syntax;
+    }
+    let refused = |cause: String| crate::ast::Block {
+        stmts: vec![crate::ast::Stmt::Expr(
+            crate::ast::RustExpr::Other(crate::ast::ExprOther {
+                kind: cause,
+                exprs: Vec::new(),
+                blocks: Vec::new(),
+            }),
+            false,
+        )],
+    };
+    for (fact, fn_syntax) in file.fns.iter().zip(&mut syntax.fns) {
+        if let (Some(_), Some(cause)) = (&fn_syntax.block, reached.unresolved(&fact.tokens)) {
+            fn_syntax.block = Some(refused(cause));
+        }
+    }
+    for (_, _, block, _, tokens, _) in &mut syntax.consts {
+        if let Some(cause) = reached.unresolved(tokens) {
+            *block = refused(cause);
+        }
+    }
+    syntax
 }
 
 /// Every `.rs` file under `dir`, not descending into a nested package or a
@@ -1114,15 +1155,15 @@ fn lock(path: &Path) -> Result<Vec<LockedPackage>, UorustError> {
 
 /// A file a `mod` declaration names, as the walk over a package's module
 /// tree meets it.
-struct ModFile {
-    file: PathBuf,
+pub(crate) struct ModFile {
+    pub(crate) file: PathBuf,
     /// The directory its own out-of-line modules are found from.
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
     /// The directory under `dir` that holds them where the file is neither
     /// a `mod.rs` nor named by a `#[path]`: its own name.
-    own: Option<String>,
+    pub(crate) own: Option<String>,
     /// Whether the declaration that names it stands in test code.
-    test: bool,
+    pub(crate) test: bool,
 }
 
 /// The files of a package that are test code as a whole: each file an
@@ -1173,7 +1214,7 @@ fn test_files(roots: &[PathBuf], trees: &BTreeMap<&Path, &syn::File>) -> BTreeSe
 /// the way; and a `#[path]` names the file itself, or an inline module's
 /// directory. Both files a plain declaration could mean are given: the one
 /// that exists is the module.
-fn declared_files(
+pub(crate) fn declared_files(
     items: &[syn::Item],
     dir: &Path,
     own: Option<&str>,
@@ -1239,14 +1280,14 @@ fn path_attr(list: &[syn::Attribute]) -> Option<String> {
 }
 
 /// The directory of a file.
-fn parent(file: &Path) -> PathBuf {
+pub(crate) fn parent(file: &Path) -> PathBuf {
     file.parent().map(Path::to_path_buf).unwrap_or_default()
 }
 
 /// A path without its `.` and `..` components, each `..` taking the
 /// component before it: the path a `#[path]` that climbs out of its
 /// directory names.
-fn normal(path: &Path) -> PathBuf {
+pub(crate) fn normal(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
         match part {
@@ -1353,6 +1394,7 @@ fn source(
     let product = matches!(kind, TargetKind::Lib | TargetKind::Bin);
     let lib = matches!(kind, TargetKind::Lib);
     let test_target = matches!(kind, TargetKind::Test);
+    file.test = test_target || test_file;
     items(
         &parsed.items,
         &rel,
@@ -1471,6 +1513,12 @@ fn named(attr: &Attr, name: &str) -> bool {
 /// several `#[cfg]` attributes hold together, so one such is enough.
 fn is_cfg_test(attrs: &[Attr]) -> bool {
     attrs.iter().any(|a| a.test_only)
+}
+
+/// Whether attributes make their item test code, by the one reading the
+/// facts use.
+pub(crate) fn test_only(list: &[syn::Attribute]) -> bool {
+    is_cfg_test(&attrs(list))
 }
 
 fn doc_of(attrs: &[Attr]) -> String {
@@ -1879,6 +1927,7 @@ fn items(
                         file: rel.to_string(),
                         line: e.ident.span().start().line,
                     },
+                    scope,
                     derives: derives(&attrs(&e.attrs)),
                     explicit: e.variants.iter().any(|v| v.discriminant.is_some()),
                     discriminants: written_discriminants(e),
@@ -1904,6 +1953,7 @@ fn items(
                         file: rel.to_string(),
                         line: st.ident.span().start().line,
                     },
+                    scope,
                     derives: derives(&attrs(&st.attrs)),
                 });
                 syntax.structs.push(match &st.fields {
@@ -1949,6 +1999,9 @@ fn items(
                     c.ident.to_string(),
                     crate::convert::ty(&c.ty),
                     crate::convert::block(&value),
+                    scope,
+                    c.to_token_stream().to_string(),
+                    c.ident.span().start().line,
                 ));
             }
             syn::Item::Use(u) => {
@@ -1963,7 +2016,16 @@ fn items(
                 }
                 if let Some((_, inner)) = &m.content {
                     let test = in_test || is_cfg_test(&marks);
+                    // The scopes the module's items push are named inside
+                    // it; each module around them puts its name before.
+                    let own = file.scopes.len();
                     items(inner, rel, None, test, product, lib, file, syntax);
+                    for inside in &mut file.scopes[own..] {
+                        inside.module = match inside.module.as_str() {
+                            "" => m.ident.unraw().to_string(),
+                            below => format!("{}::{below}", m.ident.unraw()),
+                        };
+                    }
                 }
             }
             _ => {}

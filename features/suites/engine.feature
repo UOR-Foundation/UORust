@@ -101,7 +101,7 @@ Feature: engine
   Scenario: A lifted function never turns unlifted
     Given this workspace, the thermostat fixture and their committed lift registers
     When the suite exercises UE-16
-    Then every function of product code counted from the source has exactly one typed row keyed by its κ, a divergence appears on lifted rows only and the register keeps it, no κ a committed register records as lifted is decided otherwise, this workspace's register is current, and a planted function whose callee stops lifting is refused by the register, by uorust write and by uorust check
+    Then every function of product code counted from the source has exactly one typed row keyed by its κ, a divergence appears on lifted rows only and the register keeps it, no κ a committed register records as lifted is decided otherwise, this workspace's register is current, a planted function whose callee stops lifting is refused by the register, by uorust write and by uorust check, and an unchanged function counted under another construct while the candidate does not show its own gone for it is refused against its parent's register, while one whose construct is shown gone moves on
 
   @UE-17 @build
   Scenario: The lift translates MIR mechanically
@@ -213,6 +213,12 @@ Feature: engine
     When the suite exercises UE-37
     Then each defined offset, one past the end included, reads what the native build reads, an offset outside the array or a read one past the end is undefined behavior, and a wrapping offset outside the array is a model limit, never undefined behavior
     And a cast back to the array pointer reads the whole array, a cast back from an interior element is a model limit, and an offset of a zero-sized element keeps its address
+
+  @UE-21 @build
+  Scenario: Every numeric literal of a workspace gets a home by extraction and rewrite
+    Given small synthetic workspaces and figure registers written for them
+    When the suite exercises UE-21
+    Then every numeric literal is a site at its place with a key an unrelated edit keeps, the writer expands each figure to its own token, a rewrite names the figure and a second changes nothing, what cannot be placed is refused with its reason, a line that reads its column is refused unless the rules declare columns not behaviour, when the site is placed and the columns it moves are recorded, a layout that would move a line is refused under that declaration too, the gate holds the workspace to its register, a rewritten function lifts to the definition and κ it had, and a figure's call no literal is read for is refused with its cause
 
   @UE-38 @build
   Scenario: A literal holding a byte-order mark is residue, never written
