@@ -78,3 +78,6 @@ Partial proposals are not terminal acceptance. The existing 16 MiB/64 KiB
 bounds remain; oversized runs fail closed. Re-run of partial attempts with
 carried job identities, moved-base re-delivery, canonical rendering and live
 qualification are not yet established. This does not authorize a live route.
+
+PR metadata identifies the writer, provider conclusion, exact run attempt and
+artifact. A failed census proposal is not relabeled as successful generation.

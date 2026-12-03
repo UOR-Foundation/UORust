@@ -142,9 +142,14 @@ class Provider:
                 timeout=120, check=True)
             verify_attempt(json.loads(result.stdout), run_id, attempt)
 
-    def publish(self, repo, base, candidate, branch):
+    def publish(self, repo, base, candidate, branch, identity=None):
         require(re.fullmatch(r'generated/c47-[0-9a-f]{40}', branch)
                 and branch == 'generated/c47-' + candidate, 'invalid proposal branch')
+        identity = identity or dict(writer='ordinary', producer_conclusion='success')
+        writer = identity['writer']
+        conclusion = identity['producer_conclusion']
+        require(writer in WORKFLOWS and conclusion in ('success', 'failure')
+                and (writer == 'crates' or conclusion == 'success'), 'invalid publication identity')
         require(self.main() == base, 'main moved before branch write')
         ref = 'refs/heads/' + branch
         # The empty lease means the ref must not exist. Never update a ref.
@@ -152,8 +157,11 @@ class Provider:
                  REMOTE, candidate + ':' + ref)
         require(self.main() == base, 'main moved before PR creation')
         result = json.loads(self.request('/pulls', dict(
-            title='Regenerate ordinary generated outputs', head=branch, base='main',
-            body='C47 ordinary proposal; requires normal protected admission.\n'
+            title=f'C47 {writer} generated-output proposal', head=branch, base='main',
+            body=f'C47 {writer} proposal; requires normal protected admission.\n'
+                 f'Producer conclusion: {conclusion}. This is not acceptance.\n'
+                 f'Run: {identity.get("run_id")} attempt: {identity.get("attempt")}\n'
+                 f'Artifact: {identity.get("artifact_id")}\n'
                  f'Base: {base}\nCandidate: {candidate}\n')))
         number = result.get('number')
         require(type(number) is int and number > 0, 'PR identity missing')
@@ -242,7 +250,7 @@ def deliver(provider, replay, repo, run_id, attempt, artifact_id, writer='ordina
         return dict(proposal, delivery='NO_CHANGE')
     replay.reserve(identity, proposal)
     number = provider.publish(repo, base, proposal['candidate'],
-                              'generated/c47-' + proposal['candidate'])
+                              'generated/c47-' + proposal['candidate'], identity=identity)
     replay.record(identity, number)
     return dict(proposal, delivery='PR_CREATED', pr=number)
 

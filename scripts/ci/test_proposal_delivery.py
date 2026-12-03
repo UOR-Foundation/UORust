@@ -139,7 +139,9 @@ class IntegratedDelivery(unittest.TestCase):
         self.assertEqual(self.events[-1], 'verify')
         self.git(repo, 'fetch', '-q', str(self.source), base)
 
-    def publish(self, repo, base, candidate, branch):
+    def publish(self, repo, base, candidate, branch, identity=None):
+        self.assertEqual(identity['writer'], 'ordinary')
+        self.assertEqual(identity['producer_conclusion'], 'success')
         self.assertEqual((base, candidate, branch),
                          (self.base, self.candidate, 'generated/c47-' + self.candidate))
         self.assertEqual(self.git(repo, 'cat-file', '-t', candidate), 'commit')
