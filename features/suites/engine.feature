@@ -298,6 +298,12 @@ Feature: engine
     When the suite exercises SB-10
     Then the dump flags write metadata and no native archive with the linked inventory byte for byte, and the build without forced encoding differs
 
+  @SB-19 @build
+  Scenario: Native aggregates retain their field representations
+    Given source structures and native tuples, arrays, options and variants holding a signed integer whose source and native representations differ, and an unsigned tuple function
+    When the suite exercises SB-19
+    Then the incompatible reads and constructions are typed field representation residue and the compatible tuple is a translation candidate
+
   @SC-14 @build
   Scenario: The MIR reader keeps nullary constructors whose owners hold compound types
     Given compiler-printed nullary constructors whose owners hold a tuple, an array, a nested Result and a function pointer, and two malformed owners

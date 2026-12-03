@@ -3201,3 +3201,47 @@ fn a_translated_mut_forwarder_agrees_with_the_by_value_impl_ue_17() {
     }
     let _ = std::fs::remove_dir_all(&work);
 }
+
+/// SB-19 (source UE-41): source integer fields cannot silently become native
+/// bit patterns; a compatible tuple is still translated.
+#[test]
+fn native_aggregates_check_field_representations_sb_19() {
+    let dir = scratch("aggregate-representations", &[
+        ("Cargo.toml", "[package]\nname = \"aggregate_representations\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n"),
+        ("src/lib.rs", "pub struct Signed { pub x: i32 }\npub enum Payload { Number(i32), Empty }\npub fn variant(n: i32) -> Payload { let mut count = 1u8; while count > 0 { count -= 1; } Payload::Number(n) }\npub fn array(s: Signed) -> [i32; 2] { let mut n = 1u8; while n > 0 { n -= 1; } [s.x, s.x] }\npub fn optional(s: Signed) -> Option<i32> { let mut n = 1u8; while n > 0 { n -= 1; } Some(s.x) }\npub fn unpack(s: Signed) -> (i32, u8, u8) { let mut n = 1u8; while n > 0 { n -= 1; } (s.x, n, 0) }\npub fn pack(n: i32) -> Signed { let mut count = 1u8; while count > 0 { count -= 1; } Signed { x: n } }\npub fn good(mut n: u8) -> (u8, u8, u8) { while n > 0 { n -= 1; } (n, 1, 2) }\n"),
+    ]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock source fixture");
+    assert!(
+        lock.status.success(),
+        "{}",
+        String::from_utf8_lossy(&lock.stderr)
+    );
+    let dumps = dumped(&dir, "aggregate-representations");
+    let mut opts = options("aggregate_representations");
+    opts.mir = Some(mir_options(
+        dumps,
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).expect("native aggregate projection");
+    for name in ["unpack", "pack", "variant", "array", "optional"] {
+        let detail = residue_detail(&files, &format!("aggregate_representations::{name}"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "incompatible aggregate was admitted: {name}: {}",
+                    text(&files, "frontier.toml")
+                )
+            });
+        assert!(detail.contains("field representation"), "{name}: {detail}");
+    }
+    let listing = text(&files, uorust::mir::CANDIDATES);
+    assert!(
+        listing.contains("aggregate_representations::good"),
+        "{listing}"
+    );
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}

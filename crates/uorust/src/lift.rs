@@ -232,7 +232,7 @@ impl Ty {
     }
 
     /// The same LexLean type.
-    fn same(&self, other: &Self) -> bool {
+    pub(crate) fn same(&self, other: &Self) -> bool {
         self.render() == other.render()
     }
 

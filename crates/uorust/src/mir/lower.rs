@@ -3720,6 +3720,17 @@ impl Fun<'_, '_> {
                 }
                 IrProjection::Field(i, fty) => {
                     let ft = ty(fty, self.cx.types)?;
+                    let stored = self.field_ty(&t, *i)?;
+                    if !stored.same(&ft) {
+                        return Err(kind(
+                            spec::MirProjectionElem::Field.path(),
+                            &format!(
+                                "field representation {} cannot be read as {}",
+                                stored.render(),
+                                ft.render()
+                            ),
+                        ));
+                    }
                     v = self.field(&v, &t, *i)?;
                     t = ft;
                     text = Some(fty.clone());
@@ -3756,6 +3767,28 @@ impl Fun<'_, '_> {
                     match steps.next() {
                         Some(IrProjection::Field(i, fty)) => {
                             let ft = ty(fty, self.cx.types)?;
+                            if let Ty::Named(n) = &t {
+                                if let Some(stored) = self
+                                    .cx
+                                    .types
+                                    .datas
+                                    .get(n)
+                                    .and_then(|vs| vs.iter().find(|(v, _)| v == &variant))
+                                    .and_then(|(_, fs)| fs.get(*i))
+                                    .map(|(_, t)| t)
+                                {
+                                    if !stored.same(&ft) {
+                                        return Err(kind(
+                                            spec::MirProjectionElem::Field.path(),
+                                            &format!(
+                                                "field representation {} cannot be read as {}",
+                                                stored.render(),
+                                                ft.render()
+                                            ),
+                                        ));
+                                    }
+                                }
+                            }
                             v = names.get(*i).cloned().ok_or_else(|| {
                                 kind(
                                     spec::MirProjectionElem::Field.path(),
@@ -4147,9 +4180,13 @@ impl Fun<'_, '_> {
                 }
                 let t = self.local_ty(dest.local, &dest.projection)?;
                 let mut vals = Vec::new();
+                let mut operand_types = Vec::new();
                 for (_, o) in ops {
-                    vals.push(self.operand(o, st)?.0);
+                    let (value, ty) = self.operand(o, st)?;
+                    vals.push(value);
+                    operand_types.push(ty);
                 }
+                self.check_aggregate_fields(agg, &t, ops, &operand_types)?;
                 let v = self.aggregate(agg, &t, ops, vals)?;
                 self.mention(&t);
                 Ok(Val::V(v, t))
@@ -4940,6 +4977,95 @@ impl Fun<'_, '_> {
             }
             _ => Err(bad()),
         }
+    }
+
+    /// Source fields and native locals may use distinct representations of
+    /// the same Rust integer. Construction cannot silently convert them.
+    fn check_aggregate_fields(
+        &self,
+        agg: &IrAggregate,
+        target: &Ty,
+        ops: &[(Option<String>, IrOperand)],
+        actual: &[Ty],
+    ) -> Lift<()> {
+        let k = spec::MirRvalue::Aggregate.path();
+        if let IrAggregate::Adt(path, None) = agg {
+            let name = wrapper(path)
+                .map(|(n, _)| n)
+                .or_else(|| split_path(path).last().copied());
+            if matches!(
+                name,
+                Some("ManuallyDrop" | "MaybeUninit" | "NonNull" | "Unique")
+            ) {
+                return Ok(());
+            }
+        }
+        let expected: Vec<&Ty> = match (agg, target) {
+            (IrAggregate::Tuple, Ty::Unit) if actual.is_empty() => Vec::new(),
+            // A tuple of one item is the item, as `aggregate` reads it,
+            // even where the item is itself a tuple.
+            (IrAggregate::Tuple, t) if actual.len() == 1 => vec![t],
+            (IrAggregate::Tuple, Ty::Tuple(ts) | Ty::Pair(ts)) => ts.iter().collect(),
+            (IrAggregate::Array, Ty::List(t)) => vec![t.as_ref(); actual.len()],
+            (IrAggregate::Adt(_, Some(v)), Ty::Option(t)) => match v.as_str() {
+                "Some" => vec![t],
+                "None" => Vec::new(),
+                _ => return Ok(()),
+            },
+            (IrAggregate::Adt(_, Some(v)), Ty::Outcome(ok, err)) => match v.as_str() {
+                "Ok" | "Continue" => vec![ok],
+                "Err" | "Break" => vec![err],
+                _ => return Ok(()),
+            },
+            (IrAggregate::Adt(_, Some(v)), Ty::Named(n)) => {
+                if let Some(fields) = self
+                    .cx
+                    .types
+                    .datas
+                    .get(n)
+                    .and_then(|vs| vs.iter().find(|(name, _)| name == v))
+                    .map(|(_, fields)| fields)
+                {
+                    fields.iter().map(|(_, t)| t).collect()
+                } else {
+                    return Ok(());
+                }
+            }
+            (IrAggregate::Adt(_, None), Ty::Named(n)) => {
+                let Some(fields) = self.cx.types.structs.get(n) else {
+                    return Ok(());
+                };
+                ops.iter()
+                    .enumerate()
+                    .map(|(i, (name, _))| {
+                        let field = match name {
+                            Some(name) => fields.iter().find(|(f, _)| *f == lift::local_name(name)),
+                            None => fields.get(i),
+                        };
+                        field
+                            .map(|(_, t)| t)
+                            .ok_or_else(|| kind(k, "an unknown aggregate field"))
+                    })
+                    .collect::<Lift<Vec<_>>>()?
+            }
+            _ => return Ok(()),
+        };
+        if expected.len() != actual.len() {
+            return Err(kind(k, "aggregate field representation arity mismatch"));
+        }
+        for (i, (expected, actual)) in expected.iter().zip(actual).enumerate() {
+            if !expected.same(actual) {
+                return Err(kind(
+                    k,
+                    &format!(
+                        "aggregate field representation {i}: {} cannot be stored as {}",
+                        actual.render(),
+                        expected.render()
+                    ),
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn aggregate(
