@@ -103,6 +103,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", required=True)
     parser.add_argument("--tag", required=True)
+    parser.add_argument("--expected-tag-object",
+                        help="Exact raw tag SHA captured by the qualification job")
     args = parser.parse_args()
     if not REPO.fullmatch(args.repo) or not TAG.fullmatch(args.tag):
         raise Refused("invalid tag or repository")
@@ -111,6 +113,9 @@ def main():
                                    "refs/tags/" + args.tag], text=True).strip()
     if not SHA.fullmatch(raw):
         raise Refused("invalid local tag object identity")
+    if args.expected_tag_object is not None and (
+            not SHA.fullmatch(args.expected_tag_object) or raw != args.expected_tag_object):
+        raise Refused("release tag object differs from initial qualification")
     tagged = subprocess.check_output(["git", "rev-parse", "-q", "--verify",
                                       raw + "^{commit}"], text=True).strip()
     version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]

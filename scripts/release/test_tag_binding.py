@@ -15,7 +15,7 @@ def remote_ref(raw, kind):
     return {"ref": "refs/tags/" + TAG, "object": {"sha": raw, "type": kind}}
 
 
-def run_qualification(raw, ref, peeled=HEAD):
+def run_qualification(raw, ref, peeled=HEAD, expected=None):
     run = {"id": 123, "head_sha": HEAD, "path": ".github/workflows/bootstrap.yml",
            "event": "push", "head_branch": "main", "status": "completed",
            "conclusion": "success", "run_attempt": 2, "repository": {"full_name": REPO}}
@@ -44,7 +44,10 @@ def run_qualification(raw, ref, peeled=HEAD):
             return ref
         raise AssertionError(endpoint)
 
-    with mock.patch.object(q.sys, "argv", ["qualify_tag", "--repo", REPO, "--tag", TAG]), \
+    argv = ["qualify_tag", "--repo", REPO, "--tag", TAG]
+    if expected is not None:
+        argv += ["--expected-tag-object", expected]
+    with mock.patch.object(q.sys, "argv", argv), \
             mock.patch.object(q.subprocess, "check_output", side_effect=git), \
             mock.patch.object(q.Path, "read_text", return_value='[workspace.package]\nversion = "0.4.0+build.1"\n'), \
             mock.patch.dict(q.os.environ, {"GH_TOKEN": "fixture-token"}), \
@@ -79,6 +82,25 @@ class TagBindingTest(unittest.TestCase):
     def test_provider_failure_is_not_acceptance(self):
         with self.assertRaises(OSError):
             run_qualification(HEAD, OSError("provider unavailable"))
+
+    def test_publication_rechecks_original_tag_object(self):
+        calls = run_qualification(ANNOTATED, remote_ref(ANNOTATED, "tag"), expected=ANNOTATED)
+        self.assertEqual(calls[-1], mock.call(ENDPOINT, "fixture-token"))
+
+    def test_publication_refuses_replaced_annotated_tag_same_commit(self):
+        # The new tag can still peel to HEAD and have a valid native receipt.
+        replacement = "c" * 40
+        with self.assertRaises(q.Refused):
+            run_qualification(replacement, remote_ref(replacement, "tag"), expected=ANNOTATED)
+
+    def test_publication_refuses_malformed_expected_object(self):
+        for expected in ("", "bad", "A" * 40):
+            with self.subTest(expected=expected), self.assertRaises(q.Refused):
+                run_qualification(HEAD, remote_ref(HEAD, "commit"), expected=expected)
+
+    def test_publication_refuses_remote_move_after_local_checkout(self):
+        with self.assertRaises(q.Refused):
+            run_qualification(ANNOTATED, remote_ref("c" * 40, "tag"), expected=ANNOTATED)
 
     def test_wrong_local_peeled_source_refused(self):
         with self.assertRaises(q.Refused):
