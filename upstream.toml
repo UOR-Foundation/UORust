@@ -82,8 +82,9 @@ repin = "issue"
 [[gap]]
 id = "lexlean-nat-to-signed"
 repository = "UOR-Foundation/LexLean"
+pull = 661
 what = "LexLean 0.4.0 converts no Nat to another integer family: checked_convert takes Int and the fixed-width families but not Nat, to_int takes only the fixed widths, and Int64 has no arithmetic beyond the checked_* primitives (src/ir/semantic.rs, infer_primitive). So the MIR path holds every Rust integer as Nat, with signed ones as their two's-complement bit patterns (crates/uorust/src/mir/int.rs). An AST-lifted Int64 value can flow into Nat (to_int, then emod, then UInt64 limbs, then to_nat), but a Nat can never flow back: a MIR-path call to an AST-lifted function with an Int64 parameter, or a struct with an Int64 field, stays residue."
-plan = "Admit Nat as checked_convert's input (Option of any fixed width, none outside its range) and as to_int's (exact), with both elaborating in linking as to_nat does. Then the AST path's Int64 and the MIR path's bit patterns meet in a cast, and the boundary residue closes."
+plan = "LexLean PR #661 implements SM-45 option C1: exact Nat-to-Int and checked Nat-to-fixed-width conversion in language 1.2 verified Lean, with explicit production-root refusal. Await qualification, merge and a compatible SDK; do not treat the upstream merge as downstream completion. For MIR signed patterns, validate width and range, map the upper half by subtracting 2^width in mathematical Int, then checked-convert to the required signed family. Prove the MIR-to-AST call and aggregate boundaries with signed extrema, negative one, zero, positive maximum, out-of-range refusal and export-scope checks; remeasure the affected workspace register. A production conversion is not supplied by C1."
 residue = "mir::TerminatorKind::Call and mir::Rvalue::Aggregate rows that pass a signed value to an AST-lifted Int64 parameter or field: the workspace's own register, since core, std and crates have no AST-lifted callee"
 causes = []
 

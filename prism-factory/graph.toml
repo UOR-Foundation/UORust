@@ -159,6 +159,9 @@ sets = ["sdk", "manifests", "workspace"]
 # scripts/ci/test_executable_modes.py (#66) reads every workflow, the Justfile
 # and every script under scripts/ for the scripts they run by path, and the
 # modes of those scripts, scripts/mir/ among them.
+# The installer preservation suite executes install.sh against offline release
+# fixtures and reads install.ps1 and the workspace manifest for identity checks;
+# bind the two installer files here (the manifest is already in manifests).
 inputs = [
   "model/",
   "features/",
@@ -177,6 +180,8 @@ inputs = [
   "scripts/hooks/",
   "scripts/mir/",
   "scripts/release/",
+  "install.sh",
+  "install.ps1",
   "scripts/self-model/",
   ".github/workflows/",
   "bootstrap/acceptance-result.test.mjs",
