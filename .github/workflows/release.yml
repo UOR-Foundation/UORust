@@ -8,8 +8,7 @@
 # release-tag.yml cuts the tag for a green main whose workspace version has none
 # and dispatches this workflow for it (a tag the workflow token pushes starts
 # no `push` run); a tag pushed by hand runs it directly.
-# Windows is built where it builds: its leg may fail without holding back the
-# release, which then carries the other four platforms.
+# All five platform builds must succeed before release publication.
 name: release
 
 on:
@@ -66,26 +65,20 @@ jobs:
     name: build uorust for ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    continue-on-error: ${{ matrix.optional }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-24.04
-            optional: false
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04-arm
-            optional: false
           - target: x86_64-apple-darwin
             runner: macos-15
-            optional: false
           - target: aarch64-apple-darwin
             runner: macos-15
-            optional: false
           - target: x86_64-pc-windows-msvc
             runner: windows-2025
-            optional: true
     permissions:
       contents: read
       id-token: write
@@ -179,7 +172,7 @@ jobs:
           pattern: uorust-*
           path: dist
           merge-multiple: true
-      - name: Require the four required platforms
+      - name: Require all five supported platforms
         shell: bash
         run: |
           set -euo pipefail
@@ -187,6 +180,8 @@ jobs:
             test -f "dist/uorust-$target.tar.gz" || { echo "missing uorust-$target.tar.gz" >&2; exit 1; }
             test -f "dist/uorust-$target.tar.gz.sha256" || { echo "missing its sum" >&2; exit 1; }
           done
+          test -f "dist/uorust-x86_64-pc-windows-msvc.zip" || { echo "missing Windows archive" >&2; exit 1; }
+          test -f "dist/uorust-x86_64-pc-windows-msvc.zip.sha256" || { echo "missing Windows archive sum" >&2; exit 1; }
           (cd dist && cat ./*.sha256 >SHA256SUMS && sha256sum --check SHA256SUMS)
       - name: Qualify and publish the release platform-availability manifest
         shell: bash
