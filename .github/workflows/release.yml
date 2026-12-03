@@ -215,11 +215,9 @@ jobs:
           Or download the archive for your platform, check it with SHA256SUMS, and verify its provenance:
           gh attestation verify uorust-<target>.tar.gz --repo $REPOSITORY"
           python3 -I scripts/release/qualify_tag.py --repo "$REPOSITORY" --tag "$TAG" --expected-tag-object "$EXPECTED_TAG_OBJECT"
-          if gh release view "$TAG" --repo "$REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --repo "$REPOSITORY" --clobber
-          else
-            gh release create "$TAG" dist/* --repo "$REPOSITORY" --title "UORust $TAG" --notes "$notes" --generate-notes --verify-tag
-          fi
+          # A release is create-only. Never replace assets from a historical tag;
+          # a failed or partial publication needs an authorized disposition.
+          gh release create "$TAG" dist/* --repo "$REPOSITORY" --title "UORust $TAG" --notes "$notes" --generate-notes --verify-tag
 
   # crates.io: every publishable crate of the tagged workspace, each after the
   # crates it depends on (scripts/release/crates.py). A version already on

@@ -1,5 +1,11 @@
 """Offline exact tag-object binding controls; no network or publishing."""
 import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -105,6 +111,79 @@ class TagBindingTest(unittest.TestCase):
     def test_wrong_local_peeled_source_refused(self):
         with self.assertRaises(q.Refused):
             run_qualification(ANNOTATED, remote_ref(ANNOTATED, "tag"), peeled="c" * 40)
+
+
+class CreateOnlyPublicationTest(unittest.TestCase):
+    def execute(self, existing=False, qualify_exit=0, create_exit=0):
+        workflow = Path(__file__).resolve().parents[2] / ".github/workflows/release.yml"
+        start = "      - name: Create the release with the archives, their sums and SHA256SUMS\n"
+        self.assertEqual(workflow.read_text().count(start), 1)
+        step = workflow.read_text().split(start, 1)[1].split("\n  # crates.io:", 1)[0]
+        command = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "dist").mkdir()
+            (root / "dist/archive.tar.gz").write_bytes(b"candidate")
+            log = root / "calls.jsonl"
+            for name in ("gh", "python3"):
+                tool = root / name
+                tool.write_text(f"#!{sys.executable}\n" + """import json, os, sys
+from pathlib import Path
+name = Path(sys.argv[0]).name
+args = sys.argv[1:]
+with open(os.environ['CALL_LOG'], 'a') as f:
+    f.write(json.dumps([name, *args]) + '\\n')
+if name == 'python3':
+    if 'scripts/release/platforms.py' in args:
+        print('fixture windows note')
+        sys.exit(0)
+    if 'scripts/release/qualify_tag.py' in args:
+        sys.exit(int(os.environ['QUALIFY_EXIT']))
+if args[:2] == ['release', 'view']:
+    sys.exit(0 if os.environ['EXISTING'] == '1' else 1)
+if args[:2] == ['release', 'create']:
+    sys.exit(1 if os.environ['EXISTING'] == '1' else int(os.environ['CREATE_EXIT']))
+if args[:2] == ['release', 'upload']:
+    sys.exit(0)
+sys.exit(99)
+""")
+                tool.chmod(0o755)
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
+                       CALL_LOG=str(log), EXISTING=str(int(existing)), QUALIFY_EXIT=str(qualify_exit),
+                       CREATE_EXIT=str(create_exit), TAG=TAG, REPOSITORY=REPO,
+                       EXPECTED_TAG_OBJECT=ANNOTATED, GH_TOKEN="fixture-only")
+            result = subprocess.run(["bash", "-c", command], cwd=root, env=env,
+                                    capture_output=True, text=True, timeout=10)
+            calls = [json.loads(line) for line in log.read_text().splitlines()]
+            return result.returncode, calls
+
+    def test_new_release_creates_once_with_verified_tag(self):
+        code, calls = self.execute()
+        self.assertEqual(code, 0)
+        gh = [call for call in calls if call[0] == "gh"]
+        self.assertEqual(len(gh), 1)
+        self.assertEqual(gh[0][:4], ["gh", "release", "create", TAG])
+        self.assertIn("--verify-tag", gh[0])
+        self.assertIn("--expected-tag-object", calls[1])
+        self.assertIn(ANNOTATED, calls[1])
+
+    def test_existing_release_never_uploads_or_overwrites(self):
+        code, calls = self.execute(existing=True)
+        self.assertNotEqual(code, 0)
+        self.assertEqual([call[:3] for call in calls if call[0] == "gh"],
+                         [["gh", "release", "create"]])
+        self.assertFalse(any("--clobber" in call for call in calls))
+
+    def test_failed_requalification_cannot_publish(self):
+        code, calls = self.execute(qualify_exit=17)
+        self.assertEqual(code, 17)
+        self.assertFalse(any(call[0] == "gh" for call in calls))
+
+    def test_failed_create_does_not_retry_with_mutation(self):
+        code, calls = self.execute(create_exit=42)
+        self.assertEqual(code, 42)
+        self.assertEqual([call[:3] for call in calls if call[0] == "gh"],
+                         [["gh", "release", "create"]])
 
 
 if __name__ == "__main__":
