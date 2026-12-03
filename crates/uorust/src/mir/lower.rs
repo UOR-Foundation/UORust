@@ -53,6 +53,15 @@ pub(crate) struct Callee {
     pub(crate) threads: Option<(Ty, Vec<usize>)>,
 }
 
+/// An actual compiler body a call may import (SB-63): the body and its own
+/// crate's type environment and constants.
+pub(crate) struct CompilerDefinition<'a> {
+    pub(crate) body: &'a IrBody,
+    pub(crate) types: &'a Types,
+    pub(crate) consts: &'a BTreeMap<String, IrBody>,
+    pub(crate) krate: String,
+}
+
 /// What every function of a crate is translated against.
 pub(crate) struct Cx<'a> {
     pub(crate) types: &'a Types,
@@ -67,6 +76,9 @@ pub(crate) struct Cx<'a> {
     pub(crate) compiler_bindings: &'a super::identity::Bindings,
     /// The frame each closure's body belongs to, by the closure's type.
     pub(crate) closure_scopes: &'a BTreeMap<String, String>,
+    /// The content-bound compiler bodies a bound callee imports, by the
+    /// callee's name (SB-63).
+    pub(crate) compiler_definitions: &'a BTreeMap<String, CompilerDefinition<'a>>,
     /// The crate's identifier, which MIR leaves off its own paths.
     pub(crate) krate: String,
     /// Names a parameter or helper may not take.
@@ -107,6 +119,7 @@ impl<'a> Cx<'a> {
             compiler_scope: self.compiler_scope,
             compiler_bindings: self.compiler_bindings,
             closure_scopes: self.closure_scopes,
+            compiler_definitions: self.compiler_definitions,
             krate: self.krate.clone(),
             taken: self.taken,
             explicit: self.explicit,
@@ -5337,6 +5350,7 @@ impl Fun<'_, '_> {
                     &format!("{callee}, at other types than the lift gives it"),
                 ));
             }
+            self.import_compiler_definition(c)?;
             self.calls.insert(c.name.clone());
             let term = if args.is_empty() {
                 c.name.clone()
@@ -6418,6 +6432,59 @@ impl Fun<'_, '_> {
             }
             _ => None,
         }
+    }
+
+    /// Import the content-bound compiler body `callee` names, if any,
+    /// through the ordinary lowering in its own crate's frame (SB-63): its
+    /// lowered definition must have exactly the callee's interface, and a
+    /// compiler dependency cycle is refused.
+    fn import_compiler_definition(&mut self, callee: &Callee) -> Lift<()> {
+        let Some(definition) = self.cx.compiler_definitions.get(&callee.name) else {
+            return Ok(());
+        };
+        let k = spec::MirTerminatorKind::Call.path();
+        if self.cx.active.contains(&callee.name) || self.name == callee.name {
+            return Err(kind(
+                k,
+                "a compiler dependency cycle whose measure is not derived",
+            ));
+        }
+        if self.aux.contains_key(&callee.name) {
+            return Ok(());
+        }
+        let mut active = self.cx.active.to_vec();
+        active.push(callee.name.clone());
+        let mut cx = self.cx.within(&active);
+        cx.types = definition.types;
+        cx.consts = definition.consts;
+        cx.krate.clone_from(&definition.krate);
+        cx.compiler_scope = &callee.name;
+        let lowered = lower(&cx, definition.body, &callee.name)?;
+        let expected_result = callee
+            .threads
+            .as_ref()
+            .map_or(&callee.result, |(t, _)| t)
+            .render();
+        let expected_parameters: Vec<_> = callee.params.iter().map(Ty::render).collect();
+        if !lowered.decls.iter().any(|d| {
+            matches!(d, Decl::Definition { name, parameters, result, .. }
+            if name == &callee.name && result == &expected_result
+                && parameters.iter().map(|(_, t)| t).eq(expected_parameters.iter()))
+        }) {
+            return Err(kind(
+                k,
+                "compiler dependency ABI differs from its lowered body",
+            ));
+        }
+        self.calls.extend(lowered.calls);
+        self.types.extend(lowered.types);
+        for declaration in lowered.decls {
+            self.aux.insert(declaration.name().to_string(), declaration);
+        }
+        for (name, declaration) in lowered.aux {
+            self.aux.entry(name).or_insert(declaration);
+        }
+        Ok(())
     }
 
     /// The definition an instance of a library body is lowered to, shared
@@ -9151,6 +9218,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             compiler_scope: "",
             compiler_bindings: &BTreeMap::new(),
             closure_scopes: &BTreeMap::new(),
+            compiler_definitions: &BTreeMap::new(),
             krate: krate.to_string(),
             taken: &none,
             explicit: &none,
@@ -9205,6 +9273,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 compiler_scope: "scope",
                 compiler_bindings: bindings,
                 closure_scopes: &BTreeMap::new(),
+                compiler_definitions: &BTreeMap::new(),
                 krate: "pins".into(),
                 taken: &none,
                 explicit: &none,

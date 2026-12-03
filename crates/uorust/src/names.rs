@@ -3124,6 +3124,23 @@ impl Resolver<'_> {
         self.identity_type(&self.reading(f), text)
     }
 
+    /// The identity of a type the compiler prints in a compiler-generated
+    /// body of target `target` of package `pkg`: a path from the crate
+    /// root, with no type parameters in scope (SB-63).
+    pub(crate) fn compiler_definition_type_identity(
+        &self,
+        pkg: usize,
+        target: usize,
+        text: &str,
+    ) -> Option<TypeIdentity> {
+        let reading = Reading {
+            module: (pkg, target, String::new()),
+            generics: &[],
+            this: None,
+        };
+        self.identity_type(&reading, text)
+    }
+
     /// The identity of a type the compiler prints in function `f`'s body:
     /// a path from the crate root, under `f`'s type parameters.
     pub(crate) fn compiler_type_identity(&self, f: FnId, text: &str) -> Option<TypeIdentity> {

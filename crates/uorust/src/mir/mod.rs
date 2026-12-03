@@ -30,6 +30,7 @@ pub(crate) mod site;
 pub(crate) mod spec;
 pub(crate) mod trips;
 
+pub(crate) mod definitions;
 #[cfg(test)]
 mod generate;
 pub(crate) mod identity;
@@ -110,6 +111,9 @@ pub const FLAGS: &[&str] = &[
     "-Cdebug-assertions=off",
     "--emit=metadata",
     "-Zalways-encode-mir",
+    // The graph dump of each body labels it with its compiler-qualified
+    // identity, which the compiler-definition catalogue records (SB-63).
+    "-Zdump-mir-graphviz",
 ];
 
 /// The file a trial projection lists its translations on trial in.
@@ -165,6 +169,7 @@ pub fn dump(
         None => crate::shard::host(root, None)?,
     };
     let sysroot = crate::shard::sysroot(root, None)?;
+    let mut compiler_definitions = Vec::new();
     let recorded = out.join(crate::shard::CONFIGURATION);
     std::fs::write(&recorded, config.render(&triple)).map_err(|e| io(&recorded, e))?;
     for package in packages {
@@ -248,6 +253,7 @@ pub fn dump(
                     String::from_utf8_lossy(&run.stderr).into_owned(),
                 ));
             }
+            definitions::collect(&dir, out, &mut compiler_definitions)?;
             // Only the bodies the translator reads are kept.
             for entry in std::fs::read_dir(&dir).map_err(|e| io(&dir, e))? {
                 let path = entry.map_err(|e| io(&dir, e))?.path();
@@ -288,6 +294,25 @@ pub fn dump(
                     .map_err(|e| io(&recorded, e))?;
             }
         }
+    }
+    // The compiler-definition catalogue states the pinned compiler: under
+    // any other, none is written and no compiler identity is read.
+    let catalogue = out.join(definitions::CATALOGUE);
+    if catalogue.exists() {
+        std::fs::remove_file(&catalogue).map_err(|e| io(&catalogue, e))?;
+    }
+    let pinned = Command::new("rustc")
+        .arg("-vV")
+        .current_dir(root)
+        .output()
+        .is_ok_and(|o| {
+            o.status.success()
+                && String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .any(|line| line == format!("release: {}", spec::TOOLCHAIN))
+        });
+    if pinned {
+        definitions::write(root, out, compiler_definitions)?;
     }
     record_layouts(root, out)
 }
@@ -362,6 +387,9 @@ pub(crate) struct Dumps {
     /// another impl shares keeps its own body; a source identity two bodies
     /// share is removed, not guessed.
     pub(crate) definitions: BTreeMap<crate::embedding::Key, IrBody>,
+    /// The compiler-qualified identities of impl bodies, by body key, from
+    /// the catalogue of the same compilation (SB-63).
+    pub(crate) compiler_identities: BTreeMap<crate::embedding::Key, definitions::Definition>,
     /// The constants' bodies (promoted constants and constant items), by
     /// crate and the path MIR prints for them where they are used.
     pub(crate) consts: BTreeMap<String, BTreeMap<String, IrBody>>,
@@ -466,10 +494,12 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
                         .or_default()
                         .insert(t, body.clone());
                 }
-                let Some(path) = resolve_impls(root, root, &body.path) else {
-                    continue;
-                };
-                body.path.clone_from(&path);
+                // A compiler-generated impl (a derive's) has no source header
+                // to name it by; its body is kept by its source identity.
+                let resolved = resolve_impls(root, root, &body.path);
+                if let Some(path) = &resolved {
+                    body.path.clone_from(path);
+                }
                 if let Some(key) = definition_key {
                     if dumps
                         .definitions
@@ -479,6 +509,9 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
                         ambiguous_definitions.insert(key);
                     }
                 }
+                let Some(path) = resolved else {
+                    continue;
+                };
                 if entry.insert(path.clone(), body).is_some() {
                     ambiguous.push((krate.clone(), path));
                 }
@@ -494,6 +527,7 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
     for key in ambiguous_definitions {
         dumps.definitions.remove(&key);
     }
+    dumps.compiler_identities = definitions::load(root, dir)?;
     Ok(dumps)
 }
 
@@ -595,6 +629,37 @@ pub(super) fn impl_header(root: &Path, span: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SB-63 (source UE-85 of PR #11, Alexander Flom, 6239ba7b): a
+    /// compiler-generated impl body (a derive's, whose span names no impl
+    /// header) is kept by its source identity, not dropped with the header
+    /// lookup that cannot name it.
+    #[test]
+    fn generated_compiler_definitions_survive_source_header_lookup_sb_63() {
+        let dir = std::env::temp_dir().join(format!(
+            "uorust-generated-definition-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "#[derive(Default)]\npub struct Mark { pub flag: bool }\n",
+        )
+        .unwrap();
+        let target = dir.join("dumps/lib-generated");
+        std::fs::create_dir_all(&target).unwrap();
+        let body = "fn <impl at src/lib.rs:1:10: 1:17>::default() -> Mark {\n    let mut _0: Mark;\n    bb0: {\n        _0 = Mark { flag: const false };\n        return;\n    }\n}\n";
+        std::fs::write(target.join(format!("derived{DUMPED}")), body).unwrap();
+        let loaded = load(&dir, &dir.join("dumps")).unwrap();
+        assert_eq!(
+            loaded.definitions.len(),
+            1,
+            "compiler-generated body was discarded before identity import"
+        );
+        assert!(loaded.compiler_identities.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     /// SB-56 (source UE-78 of PR #11, Alexander Flom, 1c23cffc): a body is
     /// also kept by its compiler source identity (crate, module, impl span,

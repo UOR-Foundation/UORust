@@ -447,3 +447,9 @@ id = "SB-57"
 level = "build"
 suite = "engine"
 statement = "Compiler-qualified trait calls bind registered source definitions by resolved owner, trait identity and closed type arguments through a common identity index, in the calling question's own scope (a closure's in its function's); overloaded traits, aliases, inherent methods and same-named unrelated traits remain distinct, and ambiguous identities are refused"
+
+[[id]]
+id = "SB-63"
+level = "build"
+suite = "engine"
+statement = "Compiler-generated local implementation dependencies retain their exact source identities and import actual closed MIR bodies using same-compilation qualified owner and trait metadata: the dump catalogues each impl body's compiler-qualified identity bound to its exact dump bytes, the workspace sources, the dump configuration and the pinned compiler, and a caller imports the body through the ordinary lowering under a content-bound name with its exact interface; mismatched source/body bindings and ambiguous origins cannot supply a method model"

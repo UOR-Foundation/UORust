@@ -492,6 +492,7 @@ pub(crate) fn shard(
             compiler_scope: "",
             compiler_bindings: &BTreeMap::new(),
             closure_scopes: &BTreeMap::new(),
+            compiler_definitions: &BTreeMap::new(),
             krate: krate.to_string(),
             taken: &none,
             explicit: &explicit,

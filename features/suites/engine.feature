@@ -315,3 +315,9 @@ Feature: engine
     Given trait impls of one generic trait at two arguments (one through an alias), an inherent method and a same-named unrelated trait sharing an owner and method name
     When the suite exercises SB-57
     Then each qualified call binds the one definition its owner and trait identities name, the inherent method and the unrelated trait are never chosen, and a shared identity is refused
+
+  @SB-63 @build
+  Scenario: Compiler-generated dependencies import their actual closed bodies
+    Given derived Clone and PartialEq impls, one in a nested module, called from source functions, and a promoted constant whose graph label names its parent
+    When the suite exercises SB-63
+    Then each derived method is catalogued by its qualified identity and imported into its callers, the constant is not a method, and a changed body, source, configuration or escaping path refuses the catalogue

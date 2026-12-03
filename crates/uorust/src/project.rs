@@ -5115,12 +5115,16 @@ fn mir_lift(
     let frame = |r: FnRef| crate::register::kappa(&ctx.path(r), &ctx.func(r).tokens);
     // Each product function by its compiler source identity, where one
     // function alone has it: the owner of a closure's body.
+    // The source identities registered functions own: a compiler body at
+    // one keeps its registered provider and identity (SB-63).
+    let mut registered = BTreeSet::new();
     let mut owners: BTreeMap<crate::embedding::Key, Option<FnRef>> = BTreeMap::new();
     for r in ctx.all_fns().into_iter().filter(|r| ctx.product(*r)) {
         if let Some(mut key) = definition_keys.get(&ctx.path(r)).cloned() {
             if let Some((file, _, _)) = &mut key.impl_at {
                 file.clone_from(&ctx.file(r).rel);
             }
+            registered.insert(key.clone());
             owners
                 .entry(key)
                 .and_modify(|held| *held = None)
@@ -5267,6 +5271,94 @@ fn mir_lift(
             base_callees = callees.clone();
             base_names = names.clone();
         }
+        // Compiler-generated impl bodies (SB-63): each catalogued, closed
+        // identity whose body no registered source function owns is a
+        // callee in its own crate and target frame, named by its content.
+        let mut compiler_definitions = BTreeMap::new();
+        let mut definition_frames = BTreeMap::new();
+        for (key, definition) in &dumps.compiler_identities {
+            if definition.parametric || registered.contains(key) {
+                continue;
+            }
+            let Some(body) = dumps.definitions.get(key) else {
+                continue;
+            };
+            let targets: Vec<(usize, usize)> = ctx
+                .ws
+                .packages
+                .iter()
+                .enumerate()
+                .flat_map(|(pkg, p)| {
+                    p.targets.iter().enumerate().filter_map(move |(target, t)| {
+                        (t.name.replace('-', "_") == key.krate).then_some((pkg, target))
+                    })
+                })
+                .collect();
+            let [at] = targets.as_slice() else {
+                continue;
+            };
+            let Some(types) = scopes.get(at) else {
+                continue;
+            };
+            let Some((method_name, owner, reference)) =
+                crate::mir::identity::parts(&definition.identity)
+            else {
+                continue;
+            };
+            let Some(method) =
+                crate::mir::identity::Method::new(&owner, &reference, &method_name, |text| {
+                    resolver.compiler_definition_type_identity(at.0, at.1, text)
+                })
+            else {
+                continue;
+            };
+            let signature: Result<_, Residue> = (|| {
+                let mut params = Vec::new();
+                for l in 1..=body.arity {
+                    let text = &body.locals[l];
+                    params.push(lower::ty(lower::mut_target(text).unwrap_or(text), types)?);
+                }
+                let result = lower::ty(&body.locals[0], types)?;
+                let positions: Vec<usize> = lower::threaded(&body.locals, body.arity, false, types)
+                    .into_iter()
+                    .map(|i| i - 1)
+                    .collect();
+                let rest: Vec<Ty> = positions.iter().map(|&i| params[i].clone()).collect();
+                let full = lower::threaded_result(&result, &rest, types);
+                Ok((params, result, positions, full))
+            })();
+            let Ok((params, result, positions, full)) = signature else {
+                continue;
+            };
+            let identity = format!(
+                "{}:{}:{}:{}",
+                key.krate, body.path, definition.identity, definition.body_sha256
+            );
+            let name = format!("compilerBody{}", sha(identity.as_bytes()));
+            if !names.insert(name.clone()) {
+                continue;
+            }
+            let callee = lower::Callee {
+                name: name.clone(),
+                method: Some(method),
+                params,
+                result,
+                threads: (!positions.is_empty()).then_some((full, positions)),
+            };
+            callees.insert(name.clone(), callee.clone());
+            base_callees.insert(name.clone(), callee);
+            base_names.insert(name.clone());
+            definition_frames.insert(name.clone(), (*at, crate::mir::identity::references(body)));
+            compiler_definitions.insert(
+                name,
+                lower::CompilerDefinition {
+                    body,
+                    types,
+                    consts: consts_of.get(&key.krate).unwrap_or(&no_consts),
+                    krate: key.krate.clone(),
+                },
+            );
+        }
         // Each question's compiler-qualified calls, bound by the owner and
         // trait identities its own scope reads them as (SB-57); a closure's
         // calls in the frame of the function it belongs to.
@@ -5306,6 +5398,19 @@ fn mir_lift(
                     .collect();
                 bindings.insert(scope.clone(), imports);
             }
+            // A compiler body's own calls, read in its crate's frame.
+            for (scope, ((pkg, target), requests)) in &definition_frames {
+                let imports = requests
+                    .iter()
+                    .filter_map(|request| {
+                        let callee = index.resolve(request, |text| {
+                            resolver.compiler_definition_type_identity(*pkg, *target, text)
+                        })?;
+                        Some((request.clone(), callee.clone()))
+                    })
+                    .collect();
+                bindings.insert(scope.clone(), imports);
+            }
             bindings
         };
         let compiler_bindings = bind(&callees);
@@ -5334,6 +5439,7 @@ fn mir_lift(
                     &compiler_bindings
                 },
                 closure_scopes: &closure_scopes,
+                compiler_definitions: &compiler_definitions,
                 krate: ctx.crate_ident(r),
                 taken: if isolate { &base_names } else { &names },
                 explicit: &explicit,
