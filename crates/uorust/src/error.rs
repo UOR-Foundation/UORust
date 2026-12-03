@@ -26,6 +26,10 @@ pub enum UorustError {
         /// What the operating system reported.
         reason: String,
     },
+    /// No `--name` was given and the workspace's root manifest (the path)
+    /// declares no package whose name the projection could take: a virtual
+    /// workspace. The directory's name is never taken instead.
+    NoName(PathBuf),
     /// The control set needs a `lastModified` instant and none was given: no
     /// `--last-modified`, and the workspace is not a git checkout with a commit.
     NoTimestamp,
@@ -73,6 +77,12 @@ impl fmt::Display for UorustError {
                 write!(f, "{} does not parse: {reason}", path.display())
             }
             Self::Io { path, reason } => write!(f, "{}: {reason}", path.display()),
+            Self::NoName(manifest) => write!(
+                f,
+                "no project name: pass --name, since {} declares no [package] whose name \
+                 the projection could take",
+                manifest.display()
+            ),
             Self::NoTimestamp => write!(
                 f,
                 "no lastModified instant: pass --last-modified YYYY-MM-DDThh:mm:ssZ or run \
@@ -267,6 +277,11 @@ mod tests {
                 UorustError::Figures(rows(&["a: 1, recorded 2", "b: missing"])),
                 "the figures do not hold:\n  a: 1, recorded 2\n  b: missing",
             ),
+            (
+                UorustError::NoName(PathBuf::from("ws/Cargo.toml")),
+                "no project name: pass --name, since ws/Cargo.toml declares no [package] whose \
+                 name the projection could take",
+            ),
         ];
         // An exhaustive match: a new variant does not compile until it has
         // a row.
@@ -284,9 +299,10 @@ mod tests {
             UorustError::Grown(_) => 10,
             UorustError::Disagree(_) => 11,
             UorustError::Figures(_) => 12,
+            UorustError::NoName(_) => 13,
         };
         let covered: Vec<usize> = table.iter().map(|(e, _)| variant(e)).collect();
-        assert_eq!(covered, (0..13).collect::<Vec<_>>(), "one row per variant");
+        assert_eq!(covered, (0..14).collect::<Vec<_>>(), "one row per variant");
         for (error, text) in table {
             assert_eq!(error.to_string(), text, "{error:?}");
         }
