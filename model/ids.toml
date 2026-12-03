@@ -255,3 +255,10 @@ id = "CI-07"
 level = "build"
 suite = "ci"
 statement = "A pull request into main runs the translator ratchet before merge in one read-only job of certified.yml: the checkout is bound as GitHub's prospective merge commit whose first parent is the event's base and second the event's head, each a full commit id in the history, a changed SDK image or Rust toolchain between base and merge is refused with modeled CI_RATCHET_BOUNDARY_REFUSED, any other binding failure with CI_RATCHET_BINDING_REFUSED, and a base or merge without a readable register or manifest with CI_RATCHET_EVIDENCE_REFUSED before anything is built; the merge's source-generated register is measured against the base's, never the head's own or its fork point's, and every export, diagnosis, land and gate job refuses the pull_request event"
+
+
+[[id]]
+id = "UE-38"
+level = "build"
+suite = "engine"
+statement = "A string or character literal holding U+FEFF has no LexLean spelling (written raw it is a byte-order mark LexLean forbids inside a file, LLL1001, and written escaped its canonical form makes it raw again), so its function is residue with the stated reason and the projection never writes it; other characters LexLean accepts still lift"

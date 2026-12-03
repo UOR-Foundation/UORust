@@ -2192,6 +2192,9 @@ pub(crate) fn exact_string(text: &str) -> Option<String> {
 /// Why a string literal does not lift.
 const PERCENT: &str = "a string with a percent sign, which LexLean source cannot write";
 
+/// Why a string or character literal holding U+FEFF does not lift (UE-38).
+const BOM: &str = "a string holding U+FEFF, the byte-order mark LexLean source cannot write";
+
 /// Why a string or character literal NFC would change does not lift.
 const NOT_NFC: &str =
     "a string that is not Unicode NFC, which LexLean source cannot write without changing its characters";
@@ -11723,6 +11726,30 @@ mod tests {
     /// A literal NFC would change has no LexLean spelling, so its function is
     /// residue and the projection never writes text LexLean refuses (#87);
     /// an NFC literal of any plane still lifts, character for character.
+    /// A literal holding U+FEFF has no LexLean spelling: written raw it is
+    /// the byte-order mark LexLean forbids inside a file (LLL1001), and
+    /// written escaped `lexlean fmt` makes it raw again (LLL1003), so its
+    /// function is residue and the projection never writes it (UE-38, found
+    /// projecting block/buzz for #83).
+    #[test]
+    fn a_literal_with_a_byte_order_mark_is_residue_ue_38() {
+        let refused = Err(Residue::Form(BOM.to_string()));
+        assert_eq!(
+            lift("fn f(c: char) -> bool { c == '\\u{feff}' }", &plain()),
+            refused
+        );
+        assert_eq!(
+            lift(
+                "fn f() -> String { \"\\u{feff}Agent\".to_string() }",
+                &plain()
+            ),
+            refused
+        );
+        assert_eq!(exact_string("\u{feff}"), None);
+        // Neighbouring invisible characters LexLean accepts still lift.
+        assert!(lift("fn f(c: char) -> bool { c == '\\u{2060}' }", &plain()).is_ok());
+    }
+
     #[test]
     fn a_literal_nfc_would_change_is_residue_ue_31() {
         let refused = Err(Residue::Form(NOT_NFC.to_string()));
