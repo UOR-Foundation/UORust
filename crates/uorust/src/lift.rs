@@ -1688,7 +1688,9 @@ fn lent_expr(e: &rs::RustExpr, name: &str) -> bool {
         rs::RustExpr::Let(l) => !pat_binds(&l.pat, name) && lent_expr(&l.expr, name),
         rs::RustExpr::Match(m) => {
             lent_expr(&m.expr, name)
-                && m.arms.iter().all(|a| !pat_binds(&a.pat, name) && lent_expr(&a.body, name))
+                && m.arms
+                    .iter()
+                    .all(|a| !pat_binds(&a.pat, name) && lent_expr(&a.body, name))
                 && m.arms.iter().all(|a| match &a.pat {
                     rs::Pat::Guard(g) => lent_expr(&g.guard, name),
                     _ => true,
@@ -1709,7 +1711,12 @@ fn lent_expr(e: &rs::RustExpr, name: &str) -> bool {
 fn mentions_lent(e: &rs::RustExpr, name: &str) -> bool {
     match e {
         rs::RustExpr::Path(p) => p.is_ident(name),
-        rs::RustExpr::Macro(m) => !lent_macro(m, name) || m.args.as_ref().is_some_and(|a| a.items.iter().any(|x| mentions_lent(x, name))),
+        rs::RustExpr::Macro(m) => {
+            !lent_macro(m, name)
+                || m.args
+                    .as_ref()
+                    .is_some_and(|a| a.items.iter().any(|x| mentions_lent(x, name)))
+        }
         other => {
             let (exprs, blocks) = other.parts();
             exprs.iter().any(|x| mentions_lent(x, name))
@@ -1717,7 +1724,9 @@ fn mentions_lent(e: &rs::RustExpr, name: &str) -> bool {
                     b.stmts.iter().any(|s| match s {
                         rs::Stmt::Local(l) => {
                             pat_binds(&l.pat, name)
-                                || l.init.as_ref().is_some_and(|i| mentions_lent(&i.expr, name))
+                                || l.init
+                                    .as_ref()
+                                    .is_some_and(|i| mentions_lent(&i.expr, name))
                         }
                         rs::Stmt::Expr(x, _) => mentions_lent(x, name),
                         rs::Stmt::Macro(m) => !lent_macro(m, name),
@@ -1731,7 +1740,9 @@ fn mentions_lent(e: &rs::RustExpr, name: &str) -> bool {
 /// Whether a pattern binds `name`.
 fn pat_binds(p: &rs::Pat, name: &str) -> bool {
     match p {
-        rs::Pat::Ident(i) => i.ident == name || i.subpat.as_deref().is_some_and(|s| pat_binds(s, name)),
+        rs::Pat::Ident(i) => {
+            i.ident == name || i.subpat.as_deref().is_some_and(|s| pat_binds(s, name))
+        }
         rs::Pat::Reference(q) => pat_binds(q, name),
         rs::Pat::Type(t) => pat_binds(&t.pat, name),
         rs::Pat::Tuple(ps) | rs::Pat::Slice(ps) | rs::Pat::Or(ps) => {
@@ -11487,8 +11498,8 @@ pub(crate) fn lift_all(
                 Some(binder) if binder != "self" => lent_alone(&c.block.stmts, binder),
                 _ => Ok(()),
             };
-            let lifted = alone
-                .and_then(|()| block(stmts, &env, &ctx, Acc::default(), Some(&c.result)));
+            let lifted =
+                alone.and_then(|()| block(stmts, &env, &ctx, Acc::default(), Some(&c.result)));
             let outcome = match lifted {
                 Ok(((body, ty), acc)) if ty.same(&c.result) => {
                     let descends = acc.descends.clone();
@@ -12587,18 +12598,28 @@ mod tests {
             &plain(),
         )
         .expect("a buffer write lifts");
-        assert!(out.contains("parameters: [dst : (List Nat), x : Nat]"), "{out}");
+        assert!(
+            out.contains("parameters: [dst : (List Nat), x : Nat]"),
+            "{out}"
+        );
         assert!(out.contains("result: (List Nat)"), "{out}");
         // Each literal index rewrites its element and keeps the others; the
         // body ends in the buffer's last value.
         assert!(out.contains("=> (cons x written1Taili)"), "{out}");
-        assert!(out.contains("(cons written2Head (cons 7 written2Tailii))"), "{out}");
+        assert!(
+            out.contains("(cons written2Head (cons 7 written2Tailii))"),
+            "{out}"
+        );
         assert!(out.ends_with("dst2))\n}"), "{out}");
         // Beside `&self`, through a field of a struct, and as an array.
         let p = types_of("struct P { x: u32, y: u32 }");
-        let out = lift("fn reset(p: &mut P, v: u32) { p.x = v; }", &p).expect("a field write lifts");
+        let out =
+            lift("fn reset(p: &mut P, v: u32) { p.x = v; }", &p).expect("a field write lifts");
         assert!(out.contains("result: P"), "{out}");
-        assert!(out.contains("(record P {x := v, y := (project p y)})"), "{out}");
+        assert!(
+            out.contains("(record P {x := v, y := (project p y)})"),
+            "{out}"
+        );
         let out = lift(
             "fn seal(b: &mut [u8; 2], x: &[u8]) { if x.is_empty() { b[0] = 1; } }",
             &plain(),
@@ -12607,8 +12628,14 @@ mod tests {
         assert!(out.contains("result: (List Nat)"), "{out}");
         // A value returned beside the write, or two borrows, is not threaded.
         let borrowed = Err(Residue::Type("&mut [u8]".to_string()));
-        assert_eq!(lift("fn f(dst: &mut [u8]) -> u8 { dst[0] = 1; 3 }", &plain()), borrowed);
-        assert_eq!(lift("fn f(a: &mut [u8], b: &mut [u8]) { a[0] = 1; }", &plain()), borrowed);
+        assert_eq!(
+            lift("fn f(dst: &mut [u8]) -> u8 { dst[0] = 1; 3 }", &plain()),
+            borrowed
+        );
+        assert_eq!(
+            lift("fn f(a: &mut [u8], b: &mut [u8]) { a[0] = 1; }", &plain()),
+            borrowed
+        );
         // A borrow moved, shadowed, captured, written by a method the lift
         // does not read or by a place it does not read stays residue.
         let escapes = Err(Residue::Form(

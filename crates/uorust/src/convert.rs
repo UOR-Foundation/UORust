@@ -648,9 +648,7 @@ pub(crate) fn signature_of(sig: &syn::Signature, block: Option<&syn::Block>) -> 
         .generics
         .iter()
         .filter_map(|p| match p {
-            GenericParam::Type(n) | GenericParam::Const(n) if !named.contains(n) => {
-                Some(n.clone())
-            }
+            GenericParam::Type(n) | GenericParam::Const(n) if !named.contains(n) => Some(n.clone()),
             _ => None,
         })
         .collect();
