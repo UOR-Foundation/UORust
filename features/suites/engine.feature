@@ -219,3 +219,9 @@ Feature: engine
     Given functions comparing a character with U+FEFF and returning a string that starts with it
     When the suite exercises UE-38
     Then each is residue with the stated reason, no U+FEFF is written to the projection, and U+2060 still lifts
+
+  @UE-39 @build
+  Scenario: A vector extended from a slice appends it
+    Given functions that push a tag and extend a vector by an amount's little-endian bytes and by another slice, and a text extended so
+    When the suite exercises UE-39
+    Then each vector is rebound to the list followed by the slice's elements, and the text's update is residue

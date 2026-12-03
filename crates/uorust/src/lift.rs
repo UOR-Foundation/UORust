@@ -8429,7 +8429,10 @@ fn update_target(e: &rs::RustExpr) -> Option<String> {
             ident(default_entry(&m.receiver)?.0)
         }
         rs::RustExpr::MethodCall(m)
-            if matches!(m.method.as_str(), "push" | "push_str" | "extend") && m.args.len() == 1 =>
+            if matches!(
+                m.method.as_str(),
+                "push" | "push_str" | "extend" | "extend_from_slice"
+            ) && m.args.len() == 1 =>
         {
             ident(&m.receiver).or_else(|| ident(&named_field(&m.receiver)?.base))
         }
@@ -8619,8 +8622,11 @@ fn updated(
                 acc,
             ))
         }
-        // `xs.extend(ys)`: the list followed by the items.
-        (rs::RustExpr::MethodCall(m), Ty::List(_)) if m.method == "extend" => {
+        // `xs.extend(ys)`: the list followed by the items, and so
+        // `xs.extend_from_slice(ys)` of a vector, which clones each (UE-39).
+        (rs::RustExpr::MethodCall(m), Ty::List(_))
+            if m.method == "extend" || m.method == "extend_from_slice" =>
+        {
             let (v, acc) = value_of(&m.args[0], ty, acc)?;
             Ok((
                 format!("(prim append {current} {v} : {})", ty.render()),
@@ -8683,7 +8689,7 @@ fn updated(
                 acc,
             ))
         }
-        (rs::RustExpr::MethodCall(m), Ty::Str) => {
+        (rs::RustExpr::MethodCall(m), Ty::Str) if m.method != "extend_from_slice" => {
             let (piece, acc) = match char_text(&m.args[0]) {
                 Some(text) if m.method == "push" => (text, acc),
                 _ if m.method == "push_str" => value_of(&m.args[0], &Ty::Str, acc)?,
@@ -10773,7 +10779,7 @@ fn use_in(ident: &str, e: &rs::RustExpr, env: &Env, locals: &BTreeMap<String, Ty
             match (m.method.as_str(), m.args.as_slice()) {
                 ("insert" | "push", [x]) => ty(x).map(Use::Element),
                 ("insert", [k, v]) => Some(Use::Entry(ty(k)?, ty(v)?)),
-                ("extend", [x]) => match ty(x)? {
+                ("extend" | "extend_from_slice", [x]) => match ty(x)? {
                     Ty::List(t) | Ty::Set(t, _) => Some(Use::Element(*t)),
                     _ => None,
                 },
@@ -12288,6 +12294,33 @@ mod tests {
         assert_eq!(exact_string("\u{feff}"), None);
         // Neighbouring invisible characters LexLean accepts still lift.
         assert!(lift("fn f(c: char) -> bool { c == '\\u{2060}' }", &plain()).is_ok());
+    }
+
+    /// `v.extend_from_slice(s)` of a vector appends the slice's elements, as
+    /// `extend` does: SPL Token packs an instruction by pushing a tag and
+    /// extending by an amount's little-endian bytes (UE-39).
+    #[test]
+    fn a_vector_extended_from_a_slice_appends_it_ue_39() {
+        let out = lifted(
+            "fn pack(amount: u64) -> Vec<u8> { let mut buf: Vec<u8> = Vec::with_capacity(9); \
+             buf.push(3); buf.extend_from_slice(&amount.to_le_bytes()); buf }",
+        );
+        assert!(
+            out.contains("(prim append buf1 (Prelude::leBytes 8 amount) : (List Nat))"),
+            "{out}"
+        );
+        let out = lifted(
+            "fn join(a: &[u8], b: &[u8]) -> Vec<u8> { let mut v = a.to_vec(); \
+             v.extend_from_slice(b); v }",
+        );
+        assert!(out.contains("(prim append v b : (List Nat))"), "{out}");
+        // Only a vector is extended so: a text's update stays residue.
+        assert!(lift(
+            "fn f(a: &str, b: &str) -> String { let mut s = a.to_string(); \
+             s.extend_from_slice(b); s }",
+            &plain()
+        )
+        .is_err());
     }
 
     #[test]

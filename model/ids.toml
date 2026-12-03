@@ -339,3 +339,9 @@ id = "UE-38"
 level = "build"
 suite = "engine"
 statement = "A string or character literal holding U+FEFF has no LexLean spelling (written raw it is a byte-order mark LexLean forbids inside a file, LLL1001, and written escaped its canonical form makes it raw again), so its function is residue with the stated reason and the projection never writes it; other characters LexLean accepts still lift"
+
+[[id]]
+id = "UE-39"
+level = "build"
+suite = "engine"
+statement = "A vector extended from a slice appends it as `extend` does: `v.extend_from_slice(s)` of a `Vec<T>` rebinds `v` to the list followed by the elements of `s`, so a function that packs bytes by pushing a tag and extending by an integer's little-endian bytes lifts; the method on any other type stays residue"
