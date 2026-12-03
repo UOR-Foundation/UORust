@@ -1749,13 +1749,15 @@ struct Ctx {
     formatter: Option<String>,
 }
 
-/// A closure a `let` binds: its parameters, its body, and the locals in
-/// scope where it is written, which its body reads.
+/// A closure a `let` binds: its parameters, its body, and the locals and
+/// closures in scope where it is written, which its body reads. The
+/// closure is not in its own scope: a name in its body is one bound before.
 #[derive(Clone)]
 struct Closure {
     inputs: Vec<rs::Pat>,
     body: rs::RustExpr,
     locals: BTreeMap<String, (String, Ty)>,
+    closures: BTreeMap<String, Closure>,
 }
 
 /// What lifting a body gathers as it goes. Each step takes it and gives
@@ -1980,6 +1982,8 @@ impl Ctx {
             (name, acc)
         };
         let mut next = self.clone();
+        // A local over a closure's name shadows the closure.
+        next.closures.remove(ident);
         if let Some((old, _)) = next.locals.insert(ident.to_string(), (name.clone(), ty)) {
             next.hidden.push(old);
         }
@@ -2285,6 +2289,11 @@ pub(crate) fn exact_string(text: &str) -> Option<String> {
     if !unicode_normalization::is_nfc(text) {
         return None;
     }
+    // U+FEFF raw is a byte-order mark LexLean forbids inside a file
+    // (LLL1001), and escaped its canonical form writes it raw again (UE-38).
+    if text.contains('\u{feff}') {
+        return None;
+    }
     let mut out = String::from("\"");
     for c in text.chars() {
         match c {
@@ -2307,6 +2316,9 @@ pub(crate) fn exact_string(text: &str) -> Option<String> {
 
 /// Why a string literal does not lift.
 const PERCENT: &str = "a string with a percent sign, which LexLean source cannot write";
+
+/// Why a string or character literal holding U+FEFF does not lift (UE-38).
+const BOM: &str = "a string holding U+FEFF, the byte-order mark LexLean source cannot write";
 
 /// Why a string or character literal NFC would change does not lift.
 const NOT_NFC: &str =
@@ -2361,13 +2373,27 @@ fn literal_of(lit: &rs::Lit, want: Option<&Ty>, negative: bool) -> Lift<(Expr, T
             // change. Written here, not in a helper of its own: a helper
             // would be one more translator function residue (UE-18).
             None => Err(Residue::Form(
-                if s.contains('%') { PERCENT } else { NOT_NFC }.to_string(),
+                if s.contains('%') {
+                    PERCENT
+                } else if s.contains('\u{feff}') {
+                    BOM
+                } else {
+                    NOT_NFC
+                }
+                .to_string(),
             )),
         },
         rs::Lit::Char(c) if !negative => match exact_string(&c.to_string()) {
             Some(text) => flat(text, Ty::Char),
             None => Err(Residue::Form(
-                if *c == '%' { PERCENT } else { NOT_NFC }.to_string(),
+                if *c == '%' {
+                    PERCENT
+                } else if *c == '\u{feff}' {
+                    BOM
+                } else {
+                    NOT_NFC
+                }
+                .to_string(),
             )),
         },
         rs::Lit::Byte(b) if !negative => flat(b.to_string(), Ty::Nat(Some(8))),
@@ -2500,6 +2526,7 @@ fn expr_inner(
             });
             let scope = Ctx {
                 locals: closure.locals.clone(),
+                closures: closure.closures.clone(),
                 ..ctx.clone()
             };
             function_value(&written, env, &scope, acc, want)
@@ -3788,6 +3815,7 @@ fn applied_closure(
     }
     let mut scope = ctx.clone();
     scope.locals = closure.locals.clone();
+    scope.closures = closure.closures.clone();
     // The binders of the call's scope stay taken, so a parameter's binder
     // does not shadow one an argument names.
     scope
@@ -10495,6 +10523,7 @@ fn let_stmt(
                 inputs: c.inputs.clone(),
                 body: (*c.body).clone(),
                 locals: ctx.locals.clone(),
+                closures: ctx.closures.clone(),
             },
         );
         return block(rest, env, &scope, acc, want);
@@ -12242,6 +12271,30 @@ mod tests {
     /// A literal NFC would change has no LexLean spelling, so its function is
     /// residue and the projection never writes text LexLean refuses (#87);
     /// an NFC literal of any plane still lifts, character for character.
+    /// A literal holding U+FEFF has no LexLean spelling: written raw it is
+    /// the byte-order mark LexLean forbids inside a file (LLL1001), and
+    /// written escaped `lexlean fmt` makes it raw again (LLL1003), so its
+    /// function is residue and the projection never writes it (UE-38, found
+    /// projecting block/buzz for #83).
+    #[test]
+    fn a_literal_with_a_byte_order_mark_is_residue_ue_38() {
+        let refused = Err(Residue::Form(BOM.to_string()));
+        assert_eq!(
+            lift("fn f(c: char) -> bool { c == '\\u{feff}' }", &plain()),
+            refused
+        );
+        assert_eq!(
+            lift(
+                "fn f() -> String { \"\\u{feff}Agent\".to_string() }",
+                &plain()
+            ),
+            refused
+        );
+        assert_eq!(exact_string("\u{feff}"), None);
+        // Neighbouring invisible characters LexLean accepts still lift.
+        assert!(lift("fn f(c: char) -> bool { c == '\\u{2060}' }", &plain()).is_ok());
+    }
+
     #[test]
     fn a_literal_nfc_would_change_is_residue_ue_31() {
         let refused = Err(Residue::Form(NOT_NFC.to_string()));
@@ -13800,6 +13853,19 @@ mod tests {
             out.contains("| Result.error error1 => (ctor Option.some [String] error1)"),
             "{out}"
         );
+    }
+
+    #[test]
+    fn a_closure_shadowing_another_calls_the_one_it_was_written_after() {
+        // Rust resolves `f` in the second closure's body to the first
+        // closure; lifting it in a scope holding itself recursed forever.
+        let out = lifted(
+            "fn g(n: u32) -> u32 { let f = |x: u32| x.min(3); let f = |x: u32| x.max(f(x)); f(n) }",
+        );
+        assert!(out.contains("3"), "{out}");
+        // A local binding over a closure's name is the local, not the closure.
+        let out = lifted("fn g(n: u32) -> u32 { let f = |x: u32| x.min(3); let f = n; f.max(1) }");
+        assert!(!out.contains("3"), "{out}");
     }
 
     #[test]

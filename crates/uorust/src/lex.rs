@@ -539,6 +539,23 @@ pub(crate) fn render_decl(decl: &Decl) -> String {
             axioms,
         } => {
             let ps = params(parameters);
+            // A statement `(term = value)` whose term is a match breaks the
+            // match's arms as a definition's body does, as `lexlean fmt`
+            // lays it out (LLL1003); any other statement keeps its line.
+            let stated = statement
+                .strip_prefix('(')
+                .and_then(|text| text.strip_suffix(')'))
+                .and_then(|text| text.rsplit_once(" = "))
+                .map(|(term, value)| (Expr::read(term), value))
+                .filter(|(term, _)| !term.is_flat());
+            let broken_statement = match &stated {
+                Some((term, value)) => {
+                    let rest = format!(" = {value})");
+                    let term = term.render_at(0, "  statement: (".len(), rest.len() + 1);
+                    format!("  statement: ({term}{rest}")
+                }
+                None => format!("  statement: {statement}"),
+            };
             let mut flat = vec![
                 format!("name: {name}"),
                 format!("parameters: [{}]", ps.join(", ")),
@@ -548,7 +565,7 @@ pub(crate) fn render_decl(decl: &Decl) -> String {
             let mut broken = vec![
                 format!("  name: {name}"),
                 list("parameters", &ps, 2, true),
-                format!("  statement: {statement}"),
+                broken_statement,
                 format!("  proof: {proof}"),
             ];
             if !axioms.is_empty() {
@@ -726,6 +743,40 @@ mod tests {
         );
         let long = Decl::value("callA", "String", string(&"x".repeat(80)));
         assert!(render_decl(&long).starts_with("definition{\n  name: callA,\n"));
+    }
+
+    // LLL1003 (from #11, D3 ba5379a7): a generated identity theorem states a long match inside
+    // an equality. Its arms break as a definition body's do; a statement
+    // that fits, or whose term is not a match, keeps its line.
+    #[test]
+    fn a_long_match_inside_a_stated_equality_breaks_its_arms() {
+        let schema = format!("MirBoundValue{}", "a".repeat(64));
+        let theorem = |statement: String| Decl::Theorem {
+            name: format!("{schema}Identity"),
+            parameters: vec![("value".into(), "'Value".into())],
+            statement,
+            proof: "reflexivity{}".into(),
+            axioms: Vec::new(),
+        };
+        let long = theorem(format!(
+            "((match (ctor {schema}.Bound ['Value] value) | {schema}.Bound unbound => unbound) = value)"
+        ));
+        let text = render_decl(&long);
+        assert!(
+            text.contains(&format!(
+                "\n  statement: ((match (ctor {schema}.Bound ['Value] value)\n    \
+                 | {schema}.Bound unbound => unbound) = value),\n  proof: reflexivity{{}}\n}}"
+            )),
+            "{text}"
+        );
+        let short = theorem("((match v | B.Bound u => u) = v)".into());
+        assert!(
+            render_decl(&short).contains("\n  statement: ((match v | B.Bound u => u) = v),\n"),
+            "{}",
+            render_decl(&short)
+        );
+        let plain = format!("(({schema}Read (ctor {schema}.Bound ['Value] value)) = value)");
+        assert!(render_decl(&theorem(plain.clone())).contains(&format!("  statement: {plain},")));
     }
 
     // residue: `camel` and `pascal` rewritten inside the fragment the tool
