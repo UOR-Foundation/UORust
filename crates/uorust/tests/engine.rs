@@ -1661,30 +1661,6 @@ fn the_prover_keeps_a_decided_register_ue_17() {
     );
 }
 
-/// A path two cfg variants define, of which the dump compiles one body
-/// (#37): one residue `Collision` row, and no translation or declaration of
-/// either body, even on the trial that admits every translation.
-#[test]
-fn a_cfg_pair_reaches_no_mir_translation() {
-    let trial = walk(Default::default(), uorust::mir::Trial::All);
-    assert_eq!(
-        residue_detail(&trial, "walk::split").as_deref(),
-        Some("another function of the crate is also named walk::split")
-    );
-    let behavior = text(&trial, "src/Behavior.lex.tex");
-    // The name the MIR path gives a free function (project.rs, the residue
-    // loop): `split`, or `walkSplit` where another definition took `split`.
-    // Both are absent.
-    for name in ["split", "walkSplit"] {
-        assert!(
-            !behavior.contains(&format!("name: {name},")),
-            "{name} is declared"
-        );
-    }
-    let listing = text(&trial, uorust::mir::CANDIDATES);
-    assert!(!listing.contains("function = \"walk::split\""), "{listing}");
-}
-
 /// A planted defect: a shard whose rust-src is absent. Its census refuses,
 /// so the shard and the run are red, rather than translating every body
 /// against no declarations and recording what it got.
@@ -2005,6 +1981,735 @@ fn every_core_body_is_embedded_ue_19() {
     // nothing for a harness to call.
     assert!(!harness.exists());
     let _ = std::fs::remove_dir_all(&work);
+}
+
+#[test]
+fn a_method_writing_its_struct_threads_it_ut_01() {
+    let planted = scratch(
+        "ue21-threading",
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"mint\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            ),
+            (
+                "src/lib.rs",
+                "/// A mint.\npub struct Mint {\n    /// Its supply.\n    pub supply: u64,\n    \
+                 /// Whether it is initialized.\n    pub is_initialized: u8,\n}\n\nimpl Mint {\n    \
+                 /// Marks it initialized.\n    pub fn set_initialized(&mut self) {\n        \
+                 self.is_initialized = 1;\n    }\n\n    /// Writes the supply twice.\n    \
+                 pub fn reset(&mut self, supply: u64) {\n        self.supply = supply;\n        \
+                 self.is_initialized = 0;\n        self.supply = 7;\n    }\n\n    \
+                 /// Reads through a mutable borrow.\n    pub fn take(&mut self) -> u64 {\n        \
+                 self.supply\n    }\n}\n",
+            ),
+        ],
+    );
+    let files = project(&planted, "mint");
+    let lifted = lifted_functions(&files);
+    for setter in ["mint::Mint::set_initialized", "mint::Mint::reset"] {
+        assert!(
+            lifted.iter().any(|f| f == setter),
+            "{setter} lifts: {lifted:?}"
+        );
+    }
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    // The record the model's threadedRecord gives: the written field holds
+    // the value, every other is projected from the value before the write.
+    assert!(
+        behavior
+            .contains("(record Mint {supply := (project selfValue supply), isInitialized := 1})"),
+        "{behavior}"
+    );
+    // The last write to supply wins: 7 is bound after the parameter.
+    assert!(behavior.contains("supply := 7"), "{behavior}");
+    let detail = residue_detail(&files, "mint::Mint::take").expect("take is a residue row");
+    assert!(detail.contains("takes &mut self of"), "{detail}");
+}
+
+#[test]
+fn a_write_through_a_nested_place_threads_it_ue_22() {
+    let planted = scratch(
+        "ue22-places",
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"places\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            ),
+            (
+                "src/lib.rs",
+                "/// An optional value: a tag and the value.\npub type COption<T> = ([u8; 4], T);\n\n\
+                 /// An account.\npub struct Account {\n    /// Its mint.\n    pub mint: [u8; 32],\n    \
+                 /// Its delegate.\n    pub delegate: COption<[u8; 32]>,\n    \
+                 /// Its flags.\n    pub flags: [u8; 4],\n}\n\nimpl Account {\n    \
+                 /// Clears the delegate.\n    pub fn clear_delegate(&mut self) {\n        \
+                 self.delegate.0[0] = 0;\n    }\n\n    /// Sets the delegate.\n    \
+                 pub fn set_delegate(&mut self, delegate: &[u8; 32]) {\n        \
+                 self.delegate.0[0] = 1;\n        self.delegate.1 = *delegate;\n    }\n\n    \
+                 /// Sets a flag it computes.\n    pub fn set_flag(&mut self, at: usize) {\n        \
+                 self.flags[at] = 1;\n    }\n}\n",
+            ),
+        ],
+    );
+    let files = project(&planted, "places");
+    let lifted = lifted_functions(&files);
+    for setter in [
+        "places::Account::clear_delegate",
+        "places::Account::set_delegate",
+    ] {
+        assert!(
+            lifted.iter().any(|f| f == setter),
+            "{setter} lifts: {lifted:?}"
+        );
+    }
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    // The index write keeps the tail and writes the head; the item write
+    // projects the other item from the tuple before the write.
+    assert!(behavior.contains("=> (cons 0 "), "{behavior}");
+    assert!(behavior.contains("=> (cons 1 "), "{behavior}");
+    assert!(behavior.contains("item1 := delegate"), "{behavior}");
+    let detail = residue_detail(&files, "places::Account::set_flag").expect("set_flag is residue");
+    assert!(detail.contains("place"), "{detail}");
+}
+
+#[test]
+fn bytes_flags_and_unit_enums_convert_by_the_prelude_ue_23() {
+    let planted = scratch(
+        "ue23-conversions",
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"bytes\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            ),
+            (
+                "src/lib.rs",
+                "//! Bytes.\n/// A state.\n#[repr(u8)]\npub enum State {\n    /// Not yet.\n    Uninitialized,\n    \
+                 /// Ready.\n    Initialized,\n    /// Stopped.\n    Frozen,\n}\n\n\
+                 /// A code whose source sets its values.\npub enum Code {\n    /// Five.\n    A = 5,\n    /// Eight, as an expression.\n    B = 1 << 3,\n}\n\n\
+                 /// A mint.\npub struct Mint {\n    /// Its supply.\n    pub supply: [u8; 8],\n    \
+                 /// Its state.\n    pub state: u8,\n    /// Whether it is native.\n    pub native: u8,\n}\n\n\
+                 impl Mint {\n    /// The supply.\n    pub fn supply(&self) -> u64 {\n        u64::from_le_bytes(self.supply)\n    }\n\n    \
+                 /// Sets the supply.\n    pub fn set_supply(&mut self, supply: u64) {\n        self.supply = supply.to_le_bytes();\n    }\n\n    \
+                 /// Sets the state.\n    pub fn set_state(&mut self, state: State) {\n        self.state = state as u8;\n    }\n\n    \
+                 /// Sets the flag.\n    pub fn set_native(&mut self, value: bool) {\n        self.native = value as u8;\n    }\n}\n\n\
+                 /// A code's value.\npub fn code(c: Code) -> u8 {\n    c as u8\n}\n",
+            ),
+        ],
+    );
+    let files = project(&planted, "bytes");
+    let lifted = lifted_functions(&files);
+    for f in [
+        "bytes::Mint::supply",
+        "bytes::Mint::set_supply",
+        "bytes::Mint::set_state",
+        "bytes::Mint::set_native",
+    ] {
+        assert!(lifted.iter().any(|l| l == f), "{f} lifts: {lifted:?}");
+    }
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    for needle in [
+        "(Prelude::fromLeBytes (project selfValue supply))",
+        "(Prelude::leBytes 8 supply)",
+        "(Prelude::bitOf value)",
+        "| State.Frozen => 2",
+    ] {
+        assert!(behavior.contains(needle), "{needle}: {behavior}");
+    }
+    let detail = residue_detail(&files, "bytes::code").expect("code is a residue row");
+    assert!(detail.contains("discriminant"), "{detail}");
+}
+
+#[test]
+fn a_crate_reads_the_types_of_the_crates_it_depends_on_ue_24() {
+    let package = |name: &str, deps: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n{deps}")
+    };
+    let planted = scratch(
+        "ue24-crates",
+        &[
+            (
+                "Cargo.toml",
+                "[workspace]\nmembers = [\"iface\", \"prog\", \"other\"]\nresolver = \"2\"\n",
+            ),
+            ("iface/Cargo.toml", &package("iface", "")),
+            ("iface/src/lib.rs", "//! Iface.\n/// Errors.\npub mod error;\n"),
+            (
+                "iface/src/error.rs",
+                "//! Errors.\n/// An error.\n#[derive(Clone, Debug, Eq, PartialEq)]\npub enum TokenError {\n    \
+                 /// Bad.\n    InvalidInstruction,\n    /// Worse.\n    Other,\n}\n",
+            ),
+            ("prog/Cargo.toml", &package("prog", "iface = { path = \"../iface\" }\n")),
+            (
+                "prog/src/lib.rs",
+                "//! Prog.\nuse {\n    iface::{\n        error::TokenError,\n    },\n};\n\n\
+                 /// Through the import.\npub fn grouped(x: u64) -> Result<u64, TokenError> {\n    \
+                 if x > 0 {\n        Ok(x)\n    } else {\n        Err(TokenError::InvalidInstruction)\n    }\n}\n\n\
+                 /// Through the full path.\npub fn pathed(x: u64) -> Result<u64, iface::error::TokenError> {\n    \
+                 if x > 0 {\n        Ok(x)\n    } else {\n        Err(iface::error::TokenError::Other)\n    }\n}\n",
+            ),
+            ("other/Cargo.toml", &package("other", "")),
+            (
+                "other/src/lib.rs",
+                "//! Other.\n/// A crate that does not depend on iface.\npub fn apart(x: u64) -> Result<u64, TokenError> {\n    \
+                 Ok(x)\n}\n",
+            ),
+        ],
+    );
+    let files = project(&planted, "crates");
+    let lifted = lifted_functions(&files);
+    for f in ["prog::grouped", "prog::pathed"] {
+        assert!(lifted.iter().any(|l| l == f), "{f} lifts: {lifted:?}");
+    }
+    let detail = residue_detail(&files, "other::apart").expect("apart is a residue row");
+    assert!(detail.contains("TokenError"), "{detail}");
+}
+
+#[test]
+fn an_error_converts_by_its_from_implementation_ue_25() {
+    let planted = scratch(
+        "ue25-from",
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"errors\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            ),
+            (
+                "src/lib.rs",
+                "//! Errors.\n/// A token error.\npub enum TokenError {\n    /// Bad.\n    InvalidInstruction,\n    /// Worse.\n    Other,\n}\n\n\
+                 /// A program error.\npub enum ProgramError {\n    /// A custom code.\n    Custom(u32),\n    /// Bad input.\n    InvalidArgument,\n}\n\n\
+                 impl From<TokenError> for ProgramError {\n    fn from(e: TokenError) -> Self {\n        ProgramError::Custom(e as u32)\n    }\n}\n\n\
+                 /// Unpacks.\npub fn unpack(x: u64) -> Result<u64, TokenError> {\n    \
+                 if x > 0 {\n        Ok(x)\n    } else {\n        Err(TokenError::InvalidInstruction)\n    }\n}\n\n\
+                 /// Through `?`.\npub fn process(x: u64) -> Result<u64, ProgramError> {\n    let a = unpack(x)?;\n    Ok(a)\n}\n\n\
+                 /// Through `into`.\npub fn reject() -> Result<u64, ProgramError> {\n    Err(TokenError::Other.into())\n}\n\n\
+                 /// No conversion.\npub fn mismatch(x: u64) -> Result<u64, u32> {\n    let a = unpack(x)?;\n    Ok(a)\n}\n",
+            ),
+        ],
+    );
+    let files = project(&planted, "errors");
+    let lifted = lifted_functions(&files);
+    for f in ["errors::process", "errors::reject"] {
+        assert!(lifted.iter().any(|l| l == f), "{f} lifts: {lifted:?}");
+    }
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    assert!(
+        behavior
+            .contains("(ctor Result.error [Nat, ProgramError] (programErrorFromTokenErrorFrom "),
+        "{behavior}"
+    );
+    let detail = residue_detail(&files, "errors::mismatch").expect("mismatch is a residue row");
+    assert!(detail.contains("? of another type"), "{detail}");
+}
+
+#[test]
+fn self_and_its_associated_types_name_the_impl_ue_26() {
+    let planted = scratch(
+        "ue26-self",
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"states\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            ),
+            (
+                "src/lib.rs",
+                "//! States.\n/// A state.\npub enum State {\n    /// Not yet.\n    Uninitialized,\n    /// Ready.\n    Initialized,\n}\n\n\
+                 /// An error.\npub enum Error {\n    /// Bad.\n    Invalid,\n}\n\n\
+                 impl TryFrom<u8> for State {\n    type Error = Error;\n\n    \
+                 fn try_from(value: u8) -> Result<Self, Self::Error> {\n        match value {\n            \
+                 0 => Ok(State::Uninitialized),\n            1 => Ok(State::Initialized),\n            _ => Err(Error::Invalid),\n        }\n    }\n}\n\n\
+                 /// A holder.\npub struct Holder {\n    /// Its state byte.\n    pub state: u8,\n}\n\n\
+                 impl Holder {\n    /// Its state.\n    pub fn state(&self) -> Result<State, Error> {\n        State::try_from(self.state)\n    }\n\n    \
+                 /// Its state from a flag, which no impl takes.\n    pub fn flagged(&self, f: bool) -> Result<State, Error> {\n        State::try_from(f)\n    }\n}\n",
+            ),
+        ],
+    );
+    let files = project(&planted, "states");
+    let lifted = lifted_functions(&files);
+    for f in ["states::State::try_from", "states::Holder::state"] {
+        assert!(lifted.iter().any(|l| l == f), "{f} lifts: {lifted:?}");
+    }
+    let detail =
+        residue_detail(&files, "states::Holder::flagged").expect("flagged is a residue row");
+    assert!(detail.contains("try_from"), "{detail}");
+}
+
+#[test]
+fn an_integer_read_as_a_fieldless_enum_is_its_variant_ue_27() {
+    let planted = scratch(
+        "ue27-transmute",
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"codes\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            ),
+            (
+                "src/lib.rs",
+                "//! Codes.\n/// A code whose source sets its values.\n#[repr(u8)]\npub enum Code {\n    /// Five.\n    A = 5,\n    /// Nine.\n    B = 9,\n    /// Ten.\n    C,\n}\n\n\
+                 /// The code of a byte.\npub fn code(v: u8) -> Option<Code> {\n    match v {\n        \
+                 5 | 9..=10 => Some(unsafe { core::mem::transmute::<u8, Code>(v) }),\n        _ => None,\n    }\n}\n\n\
+                 /// A byte no variant has.\npub fn wide(v: u8) -> Option<Code> {\n    match v {\n        \
+                 5..=6 => Some(unsafe { core::mem::transmute::<u8, Code>(v) }),\n        _ => None,\n    }\n}\n\n\
+                 /// A code's value.\npub fn value(c: Code) -> u8 {\n    c as u8\n}\n\n\
+                 impl Default for Code {\n    fn default() -> Code {\n        Code::A\n    }\n}\n\n\
+                 /// Not the intrinsic, only its name.\npub mod local {\n    /// Always the default.\n    \
+                 pub unsafe fn transmute<A, B: Default>(_a: A) -> B {\n        B::default()\n    }\n}\n\n\
+                 /// A same-named function, which returns `Code::A` for 9.\npub fn shadowed(v: u8) -> Option<Code> {\n    \
+                 match v {\n        9 => Some(unsafe { local::transmute::<u8, Code>(v) }),\n        _ => None,\n    }\n}\n",
+            ),
+        ],
+    );
+    let files = project(&planted, "codes");
+    let lifted = lifted_functions(&files);
+    for f in ["codes::code", "codes::value"] {
+        assert!(lifted.iter().any(|l| l == f), "{f} lifts: {lifted:?}");
+    }
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    for needle in ["| Code.B => 9", "| Code.C => 10"] {
+        assert!(behavior.contains(needle), "{needle}: {behavior}");
+    }
+    let detail = residue_detail(&files, "codes::wide").expect("wide is a residue row");
+    assert!(detail.contains("unsafe"), "{detail}");
+    // A function only named `transmute` is not read as the intrinsic: the
+    // lift would otherwise state `Code.B` for 9, where Rust returns
+    // `Code::A`.
+    assert!(
+        !lifted.iter().any(|l| l == "codes::shadowed"),
+        "shadowed lifts: {lifted:?}"
+    );
+    assert!(
+        residue_detail(&files, "codes::shadowed").is_some(),
+        "shadowed is a residue row"
+    );
+    // The intrinsic's identity is established, or the arm is not read: a
+    // crate that can make `core` or `std` name something else, or that
+    // holds code a macro or an attribute writes, lifts no transmute, nor
+    // does a transmute into an enum without a `#[repr(uN)]` of the source's
+    // width.
+    let code =
+        "/// The code of a byte.\npub fn code(v: u8) -> Option<Code> {\n    match v {\n        \
+                5 | 9..=10 => Some(unsafe { core::mem::transmute::<u8, Code>(v) }),\n        \
+                _ => None,\n    }\n}\n";
+    let unread_with = |name: &str, head: &str, enum_repr: &str, code: &str| {
+        let src = format!(
+            "//! Codes.\n{head}\n/// A code whose source sets its values.\n{enum_repr}pub enum Code {{\n    \
+             /// Five.\n    A = 5,\n    /// Nine.\n    B = 9,\n    /// Ten.\n    C,\n}}\n\n{code}"
+        );
+        let planted = scratch(
+            name,
+            &[
+                (
+                    "Cargo.toml",
+                    "[package]\nname = \"codes\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+                ),
+                ("src/lib.rs", src.as_str()),
+            ],
+        );
+        let files = project(&planted, "codes");
+        let lifted = lifted_functions(&files);
+        assert!(
+            !lifted.iter().any(|l| l == "codes::code"),
+            "{name}: code lifts: {lifted:?}"
+        );
+    };
+    let unread = |name: &str, head: &str, enum_repr: &str| unread_with(name, head, enum_repr, code);
+    let shadow = "/// Not core.\npub mod core {\n    /// Not mem.\n    pub mod mem {\n        \
+                  /// Always the default.\n        \
+                  pub unsafe fn transmute<A, B: Default>(_a: A) -> B {\n            B::default()\n        }\n    }\n}\n\
+                  impl Default for Code {\n    fn default() -> Code {\n        Code::A\n    }\n}\n";
+    unread("ue27-local-core", shadow, "#[repr(u8)]\n");
+    unread(
+        "ue27-renamed-core",
+        "extern crate alloc as core;\n",
+        "#[repr(u8)]\n",
+    );
+    unread(
+        "ue27-use-as-std",
+        "use alloc_shim as std;\n",
+        "#[repr(u8)]\n",
+    );
+    unread(
+        "ue27-macro",
+        "macro_rules! made {\n    () => {};\n}\nmade!();\n",
+        "#[repr(u8)]\n",
+    );
+    unread(
+        "ue27-attribute",
+        "",
+        "#[repr(u8)]\n#[some_crate::rewrite]\n",
+    );
+    unread("ue27-no-repr", "", "");
+    unread("ue27-other-width", "", "#[repr(u16)]\n");
+    unread("ue27-c-repr", "", "#[repr(C, u8)]\n");
+    // A `use` inside the function's own block that makes `core` another
+    // module, which the crate's module scope does not show.
+    unread_with(
+        "ue27-block-core",
+        "/// Not core.\npub mod fake {\n    /// Not mem.\n    pub mod mem {\n        \
+         /// Always zero.\n        pub unsafe fn transmute<A, B>(_a: A) -> B {\n            \
+         unimplemented!()\n        }\n    }\n}\n",
+        "#[repr(u8)]\n",
+        "/// The code of a byte.\npub fn code(v: u8) -> Option<Code> {\n    use crate::fake as core;\n    \
+         match v {\n        5 | 9..=10 => Some(unsafe { core::mem::transmute::<u8, Code>(v) }),\n        \
+         _ => None,\n    }\n}\n",
+    );
+}
+
+#[test]
+fn account_metas_and_branch_hints_lift_by_their_models_ue_28() {
+    let planted = scratch(
+        "ue28-builders",
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"builder\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+                 [dependencies]\nsolana-instruction = \"2\"\nsolana-pubkey = \"2\"\npinocchio = \"0.9\"\n",
+            ),
+            // The packages the models pin, locked on the crate's own edges:
+            // a model is bound to its locked package, not to a name (UE-28).
+            (
+                "Cargo.lock",
+                "version = 4\n\n\
+                 [[package]]\nname = \"builder\"\nversion = \"0.1.0\"\n\
+                 dependencies = [\n \"pinocchio\",\n \"solana-instruction\",\n \"solana-pubkey\",\n]\n\n\
+                 [[package]]\nname = \"pinocchio\"\nversion = \"0.9.3\"\n\
+                 source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+                 checksum = \"b8afe4f39c0e25cc471b35b89963312791a5162d45a86578cbeaad9e5e7d1b3b\"\n\n\
+                 [[package]]\nname = \"solana-instruction\"\nversion = \"2.3.3\"\n\
+                 source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+                 checksum = \"bab5682934bd1f65f8d2c16f21cb532526fcc1a09f796e2cacdb091eee5774ad\"\n\n\
+                 [[package]]\nname = \"solana-pubkey\"\nversion = \"2.4.0\"\n\
+                 source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+                 checksum = \"9b62adb9c3261a052ca1f999398c388f1daf558a1b492f60a6d9e64857db4ff1\"\n",
+            ),
+            (
+                "src/lib.rs",
+                "//! Builders.\nuse pinocchio::hint::{likely, unlikely};\nuse solana_instruction::AccountMeta;\nuse solana_pubkey::Pubkey;\n\n\
+                 /// The metas of a writable source and a read-only signer.\n\
+                 pub fn metas(source: Pubkey, owner: Pubkey) -> Vec<AccountMeta> {\n    \
+                 let mut accounts = Vec::with_capacity(2);\n    \
+                 accounts.push(AccountMeta::new(source, false));\n    \
+                 accounts.push(AccountMeta::new_readonly(owner, true));\n    accounts\n}\n\n\
+                 /// A hinted test.\npub fn hinted(a: bool, b: bool) -> bool {\n    likely(a) && !unlikely(b)\n}\n",
+            ),
+        ],
+    );
+    let files = project(&planted, "builder");
+    let lifted = lifted_functions(&files);
+    for f in ["builder::metas", "builder::hinted"] {
+        assert!(lifted.iter().any(|l| l == f), "{f} lifts: {lifted:?}");
+    }
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    assert!(behavior.contains("isWritable := true"), "{behavior}");
+    assert!(behavior.contains("isWritable := false"), "{behavior}");
+}
+
+/// The `[[refusal]]` details of `reason` in a projection's frontier.
+fn refusal_details(files: &BTreeMap<String, Vec<u8>>, reason: &str) -> Vec<String> {
+    frontier_rows(files, "refusal")
+        .iter()
+        .filter(|r| r.get("reason").and_then(|v| v.as_str()) == Some(reason))
+        .filter_map(|r| r.get("detail").and_then(|v| v.as_str()))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn a_foreign_model_binds_only_its_pinned_package_ue_28() {
+    const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
+    const GIT: &str = "git+https://example.invalid/solana-pubkey?rev=0";
+    const PINNED: &str = "9b62adb9c3261a052ca1f999398c388f1daf558a1b492f60a6d9e64857db4ff1";
+    const OTHER: &str = "16bcff57fc2a096f6c57851e22587a7a36b6fdaa567eab75bb0bcd06f449fcbc";
+    const UNBOUND: &str = "unbound-foreign-model";
+    let source = "//! Keys.\nuse solana_pubkey::Pubkey;\n\n\
+                  /// A key, unchanged.\npub fn same(key: Pubkey) -> Pubkey {\n    key\n}\n";
+    let manifest = |deps: &str| {
+        format!("[package]\nname = \"keys\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n{deps}")
+    };
+    let locked = |edges: &str, packages: &[(&str, &str, &str)]| {
+        let mut out = format!(
+            "version = 4\n\n[[package]]\nname = \"keys\"\nversion = \"0.1.0\"\n\
+             dependencies = [{edges}]\n"
+        );
+        for (version, from, checksum) in packages {
+            out.push_str(&format!(
+                "\n[[package]]\nname = \"solana-pubkey\"\nversion = \"{version}\"\n\
+                 source = \"{from}\"\n"
+            ));
+            if !checksum.is_empty() {
+                out.push_str(&format!("checksum = \"{checksum}\"\n"));
+            }
+        }
+        out
+    };
+    let run = |name: &str, deps: &str, lock: Option<String>, src: &str| {
+        let manifest = manifest(deps);
+        let mut files = vec![("Cargo.toml", manifest.as_str()), ("src/lib.rs", src)];
+        if let Some(lock) = &lock {
+            files.push(("Cargo.lock", lock.as_str()));
+        }
+        project(&scratch(name, &files), "keys")
+    };
+    let plain = "[dependencies]\nsolana-pubkey = \"2\"\n";
+    let pinned = [("2.4.0", REGISTRY, PINNED)];
+
+    // Positive: the locked package is the one the model pins.
+    let files = run(
+        "ue28-bound",
+        plain,
+        Some(locked("\"solana-pubkey\"", &pinned)),
+        source,
+    );
+    let lifted = lifted_functions(&files);
+    assert!(
+        lifted.iter().any(|l| l == "keys::same"),
+        "same lifts: {lifted:?}"
+    );
+    assert_eq!(
+        refused(&files, UNBOUND).0,
+        0,
+        "{:?}",
+        refusal_details(&files, UNBOUND)
+    );
+
+    // Negatives: the model is not read, the function does not lift through
+    // it, and one open refusal names the dependency and why.
+    let git = "[dependencies]\n\
+               solana-pubkey = { git = \"https://example.invalid/solana-pubkey\", rev = \"0\" }\n"
+        .to_string();
+    let patched = format!(
+        "{plain}\n[patch.crates-io]\n\
+         solana-pubkey = {{ git = \"https://example.invalid/solana-pubkey\", rev = \"0\" }}\n"
+    );
+    let git_locked = format!("{GIT}#0000000000000000000000000000000000000000");
+    let cases: [(&str, String, Option<String>, &str); 14] = [
+        (
+            "ue28-wrong-source",
+            git,
+            Some(locked(
+                "\"solana-pubkey\"",
+                &[("2.4.0", git_locked.as_str(), "")],
+            )),
+            "the manifest names its source",
+        ),
+        (
+            "ue28-wrong-version",
+            plain.to_string(),
+            Some(locked("\"solana-pubkey\"", &[("2.1.21", REGISTRY, OTHER)])),
+            "not the model's solana-pubkey 2.4.0",
+        ),
+        (
+            "ue28-patched",
+            patched,
+            Some(locked(
+                "\"solana-pubkey\"",
+                &[("2.4.0", git_locked.as_str(), "")],
+            )),
+            "is patched or replaced in the workspace manifest",
+        ),
+        (
+            // A patch the manifest does not show (a cargo configuration's):
+            // the locked package is not the pinned one.
+            "ue28-lock-patched",
+            plain.to_string(),
+            Some(locked(
+                "\"solana-pubkey\"",
+                &[("2.4.0", git_locked.as_str(), "")],
+            )),
+            "not the model's solana-pubkey 2.4.0",
+        ),
+        (
+            "ue28-renamed",
+            "[dependencies]\npk = { package = \"solana-pubkey\", version = \"2\" }\n".to_string(),
+            Some(locked("\"solana-pubkey\"", &pinned)),
+            "renames it to pk",
+        ),
+        (
+            "ue28-optional",
+            "[dependencies]\nsolana-pubkey = { version = \"2\", optional = true }\n".to_string(),
+            Some(locked("\"solana-pubkey\"", &pinned)),
+            "it is optional",
+        ),
+        (
+            "ue28-inactive-cfg",
+            "[target.'cfg(any())'.dependencies]\nsolana-pubkey = \"2\"\n".to_string(),
+            Some(locked("\"solana-pubkey\"", &pinned)),
+            "declared only for cfg(any())",
+        ),
+        (
+            "ue28-no-default-features",
+            "[dependencies]\nsolana-pubkey = { version = \"2\", default-features = false }\n"
+                .to_string(),
+            Some(locked("\"solana-pubkey\"", &pinned)),
+            "disables its default features",
+        ),
+        (
+            "ue28-ambiguous",
+            plain.to_string(),
+            Some(locked(
+                "\"solana-pubkey 2.4.0\"",
+                &[("2.1.21", REGISTRY, OTHER), ("2.4.0", REGISTRY, PINNED)],
+            )),
+            "resolves 2 packages named solana-pubkey",
+        ),
+        (
+            "ue28-unlocked",
+            plain.to_string(),
+            None,
+            "has no record of keys 0.1.0",
+        ),
+        (
+            // The manifest changed after the lock was written: the lock
+            // records another version of the crate itself.
+            "ue28-stale-package",
+            plain.to_string(),
+            Some(locked("\"solana-pubkey\"", &pinned).replacen(
+                "version = \"0.1.0\"",
+                "version = \"0.0.9\"",
+                1,
+            )),
+            "has no record of keys 0.1.0",
+        ),
+        (
+            // The manifest's requirement changed after the lock was written:
+            // the locked release no longer satisfies it.
+            "ue28-stale-requirement",
+            "[dependencies]\nsolana-pubkey = \"3\"\n".to_string(),
+            Some(locked("\"solana-pubkey\"", &pinned)),
+            "does not satisfy the manifest's requirement ^3",
+        ),
+        (
+            "ue28-no-edge",
+            plain.to_string(),
+            Some(locked("", &pinned)),
+            "records no edge from keys 0.1.0",
+        ),
+        (
+            "ue28-edge-mismatch",
+            plain.to_string(),
+            Some(locked("\"solana-pubkey 2.1.21\"", &pinned)),
+            "its edge names solana-pubkey 2.1.21",
+        ),
+    ];
+    for (name, deps, lock, why) in cases {
+        let files = run(name, &deps, lock, source);
+        let lifted = lifted_functions(&files);
+        assert!(
+            !lifted.iter().any(|l| l == "keys::same"),
+            "{name}: same lifts through an unbound model: {lifted:?}"
+        );
+        let details = refusal_details(&files, UNBOUND);
+        assert_eq!(details.len(), 1, "{name}: {details:?}");
+        assert!(details[0].contains("solana-pubkey"), "{name}: {details:?}");
+        assert!(details[0].contains(why), "{name}: {why}: {details:?}");
+    }
+
+    // A model that names another model's type is bound only with it:
+    // solana-instruction's AccountMeta holds solana-pubkey's Pubkey.
+    let alone = scratch(
+        "ue28-requires",
+        &[
+            (
+                "Cargo.toml",
+                manifest("[dependencies]\nsolana-instruction = \"2\"\n").as_str(),
+            ),
+            (
+                "Cargo.lock",
+                "version = 4\n\n[[package]]\nname = \"keys\"\nversion = \"0.1.0\"\n\
+                 dependencies = [\"solana-instruction\"]\n\n\
+                 [[package]]\nname = \"solana-instruction\"\nversion = \"2.3.3\"\n\
+                 source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+                 checksum = \"bab5682934bd1f65f8d2c16f21cb532526fcc1a09f796e2cacdb091eee5774ad\"\n",
+            ),
+            (
+                "src/lib.rs",
+                "//! Keys.\nuse solana_instruction::AccountMeta;\n\n\
+                 /// A meta, unchanged.\npub fn meta(m: AccountMeta) -> AccountMeta {\n    m\n}\n",
+            ),
+        ],
+    );
+    let files = project(&alone, "keys");
+    let details = refusal_details(&files, UNBOUND);
+    assert_eq!(details.len(), 1, "{details:?}");
+    assert!(details[0].contains("solana-instruction"), "{details:?}");
+    assert!(details[0].contains("names solana_pubkey"), "{details:?}");
+
+    // No model is attributed to a local type: a crate's own `Pubkey`, with
+    // the model bound beside it or with no modeled dependency at all, keeps
+    // its own fields, and a crate without a modeled dependency is refused
+    // nothing.
+    let local = "//! Keys.\n/// Local keys.\npub mod local {\n    /// A local key.\n    \
+                 pub struct Pubkey(pub u64);\n}\n\n\
+                 /// A local key's value.\npub fn width(key: local::Pubkey) -> u64 {\n    key.0\n}\n";
+    let files = run(
+        "ue28-local-bound",
+        plain,
+        Some(locked("\"solana-pubkey\"", &pinned)),
+        local,
+    );
+    let lifted = lifted_functions(&files);
+    assert!(
+        lifted.iter().any(|l| l == "keys::width"),
+        "width lifts: {lifted:?}"
+    );
+    let files = run(
+        "ue28-local-alone",
+        "[dependencies]\nserde = \"1\"\n",
+        Some(locked("", &[])),
+        local,
+    );
+    let lifted = lifted_functions(&files);
+    assert!(
+        lifted.iter().any(|l| l == "keys::width"),
+        "width lifts: {lifted:?}"
+    );
+    assert_eq!(refused(&files, UNBOUND).0, 0);
+    // A file of the crate's own whose path spells a model is refused, not
+    // read as the model.
+    let bare = manifest("");
+    let sneaky = scratch(
+        "ue28-spelled",
+        &[
+            ("Cargo.toml", bare.as_str()),
+            (
+                "src/lib.rs",
+                "//! Keys.\n#[path = \"<model of solana_pubkey>.rs\"]\npub mod sneaky;\n",
+            ),
+            (
+                "src/<model of solana_pubkey>.rs",
+                "//! Not a model.\n/// A key.\npub struct Pubkey(pub u64);\n",
+            ),
+        ],
+    );
+    let refused_whole = uorust::project_workspace(&sneaky, &options("keys"));
+    let error = refused_whole.expect_err("a file spelling a model is refused");
+    assert!(
+        error.to_string().contains("spells a dependency model"),
+        "{error}"
+    );
+}
+
+/// A path two cfg variants define, of which the dump compiles one body
+/// (#37): one residue `Collision` row, and no translation or declaration of
+/// either body, even on the trial that admits every translation.
+#[test]
+fn a_cfg_pair_reaches_no_mir_translation() {
+    let trial = walk(Default::default(), uorust::mir::Trial::All);
+    assert_eq!(
+        residue_detail(&trial, "walk::split").as_deref(),
+        Some("another function of the crate is also named walk::split")
+    );
+    let behavior = text(&trial, "src/Behavior.lex.tex");
+    // The name the MIR path gives a free function (project.rs, the residue
+    // loop): `split`, or `walkSplit` where another definition took `split`.
+    // Both are absent.
+    for name in ["split", "walkSplit"] {
+        assert!(
+            !behavior.contains(&format!("name: {name},")),
+            "{name} is declared"
+        );
+    }
+    let listing = text(&trial, uorust::mir::CANDIDATES);
+    assert!(!listing.contains("function = \"walk::split\""), "{listing}");
 }
 
 /// UE-17, T5 of the `&mut` slice: the translation of core's

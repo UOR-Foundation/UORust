@@ -16,6 +16,14 @@ pub(crate) enum Refusal {
     },
     /// A path dependency lies outside the workspace.
     ExternalPath { package: String, dependency: String },
+    /// A dependency `Foreign::foreignModel` models is not the package the
+    /// model pins, or its edge is not established: its model is not read
+    /// (UE-28).
+    UnboundForeignModel {
+        package: String,
+        dependency: String,
+        reason: String,
+    },
     /// A feature has no test, doctest or example that exercises it (PP2015).
     Unaccepted { span: Span, feature: String },
     /// Two facts project to the same LexLean name.
@@ -61,6 +69,7 @@ impl Refusal {
             Self::Unparsable { .. } => "unparsable-source",
             Self::AmbiguousCall { .. } => "ambiguous-call",
             Self::ExternalPath { .. } => "external-path-dependency",
+            Self::UnboundForeignModel { .. } => "unbound-foreign-model",
             Self::Unaccepted { .. } => "feature-without-acceptance",
             Self::Collision { .. } => "name-collision",
             Self::CfgVariant { .. } => "cfg-variant",
@@ -77,7 +86,7 @@ impl Refusal {
         match self {
             Self::Unparsable { .. } => "UR-R28",
             Self::AmbiguousCall { .. } => "UR-R27",
-            Self::ExternalPath { .. } => "UR-R05",
+            Self::ExternalPath { .. } | Self::UnboundForeignModel { .. } => "UR-R05",
             Self::Unaccepted { .. } => "UR-R10",
             Self::Collision { .. } | Self::CfgVariant { .. } => "UR-R13",
             Self::NoInitialState { .. } | Self::AmbiguousFact { .. } => "UR-R26",
@@ -97,6 +106,7 @@ impl Refusal {
             | Self::NoInitialState { span, .. }
             | Self::AmbiguousFact { span, .. } => span.render(),
             Self::ExternalPath { package, .. }
+            | Self::UnboundForeignModel { package, .. }
             | Self::NoMsrv { package }
             | Self::UndefinedSlot { package, .. } => {
                 format!("{package}/Cargo.toml")
@@ -120,6 +130,12 @@ impl Refusal {
             Self::ExternalPath { dependency, .. } => format!(
                 "dependency {dependency} is a path outside the workspace; it is neither a \
                  member nor a locked registry package"
+            ),
+            Self::UnboundForeignModel {
+                dependency, reason, ..
+            } => format!(
+                "dependency {dependency} has a model (Foreign::foreignModel) that is not bound \
+                 to it: {reason}; its types stay foreign"
             ),
             Self::Unaccepted { feature, .. } => format!(
                 "{feature} has interface calls but no test, doctest or example exercises them"

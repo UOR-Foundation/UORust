@@ -18,6 +18,124 @@ use crate::facts::{
     Workspace,
 };
 
+/// `Foreign::foreignModel` of the model (`app/src/Foreign.lex.tex`), as
+/// `lexlean production` exported it.
+#[rustfmt::skip]
+#[allow(missing_docs, dead_code, clippy::all)]
+#[path = "../spec/foreign_model.rs"]
+mod foreign_model;
+
+/// The name a model file of a dependency carries after its package's
+/// directory: `<model of solana_pubkey>.rs`, which no Rust module path spells.
+const MODEL_OF: &str = "<model of ";
+
+/// The attributes that write no code of their own: the built-in ones and
+/// the inert tool attributes (`rustfmt::skip`, `clippy::...`) (UE-27).
+const BUILTIN_ATTRIBUTES: &[&str] = &[
+    "doc",
+    "allow",
+    "warn",
+    "deny",
+    "forbid",
+    "expect",
+    "cfg",
+    "repr",
+    "inline",
+    "cold",
+    "must_use",
+    "deprecated",
+    "non_exhaustive",
+    "test",
+    "ignore",
+    "should_panic",
+    "path",
+    "macro_export",
+    "macro_use",
+    "automatically_derived",
+    "track_caller",
+    "default",
+    "rustfmt",
+    "clippy",
+];
+
+/// The standard derives, which write only the trait they name (UE-27).
+const STD_DERIVES: &[&str] = &[
+    "Debug",
+    "Clone",
+    "Copy",
+    "PartialEq",
+    "Eq",
+    "PartialOrd",
+    "Ord",
+    "Hash",
+    "Default",
+];
+
+/// The standard macros, which write no item (UE-27).
+const STD_MACROS: &[&str] = &[
+    "println",
+    "print",
+    "eprintln",
+    "eprint",
+    "format",
+    "format_args",
+    "write",
+    "writeln",
+    "vec",
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "panic",
+    "unreachable",
+    "todo",
+    "unimplemented",
+    "matches",
+    "concat",
+    "stringify",
+    "line",
+    "column",
+    "file",
+    "cfg",
+    "dbg",
+    "include_str",
+    "include_bytes",
+    "env",
+    "option_env",
+    "module_path",
+];
+
+/// Keywords a `!` and a group can follow without a macro (`if !(a)`).
+const KEYWORDS: &[&str] = &[
+    "if", "while", "match", "return", "in", "else", "let", "break", "as", "mut", "move", "for",
+];
+
+/// The words before a name that bind it: `mod core`, `as std`, ... (UE-27).
+const BINDERS: &[&str] = &[
+    "mod", "fn", "struct", "enum", "union", "trait", "type", "const", "static", "crate", "as",
+    "let",
+];
+
+/// Whether `rel` is a dependency's model file rather than its crate's own.
+pub(crate) fn is_model(rel: &str) -> bool {
+    rel.contains(MODEL_OF)
+}
+
+/// The text of the model file at `rel`: what `Foreign::foreignModel` of the
+/// model declares for the pin of the dependency it names, `None` for any
+/// other file or a dependency the model does not declare. Ingest writes a
+/// model file only for a dependency bound to the model's pinned package
+/// (UE-28).
+pub(crate) fn model_source(rel: &str) -> Option<String> {
+    let (_, tail) = rel.rsplit_once(MODEL_OF)?;
+    let dep = tail.strip_suffix(">.rs")?;
+    let pin = foreign_model::run(foreign_model::Str::lit(dep));
+    let model = foreign_model::run(pin);
+    Some(model.text().to_string()).filter(|t| !t.is_empty())
+}
+
 /// Read a workspace from its root directory: its facts, and the syntax the
 /// lift reads.
 pub(crate) fn workspace(
@@ -33,12 +151,261 @@ pub(crate) fn workspace(
         .and_then(Value::as_array)
         .map(|p| p.iter().collect())
         .unwrap_or_default();
+    // The locked packages: a dependency's model is bound to the package
+    // Cargo.lock resolves for it, never to its name alone (UE-28).
+    let lock = lock(&root.join("Cargo.lock"))?;
+    // The packages the workspace manifest patches (`[patch.<source>]`) or
+    // replaces (`[replace]`, keyed `name:version`): no model is bound to one.
+    let mut patched: BTreeSet<String> = BTreeSet::new();
+    if let Some(sources) = root_manifest.get("patch").and_then(toml::Value::as_table) {
+        for table in sources.values() {
+            if let Some(entries) = table.as_table() {
+                for (key, entry) in entries {
+                    patched.insert(key.clone());
+                    if let Some(name) = entry.get("package").and_then(toml::Value::as_str) {
+                        patched.insert(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    if let Some(entries) = root_manifest.get("replace").and_then(toml::Value::as_table) {
+        for key in entries.keys() {
+            let name = key.split(':').next().unwrap_or(key);
+            patched.insert(name.to_string());
+        }
+    }
     let mut packages = Vec::new();
     let mut syntax = Syntax::default();
     for member in members {
-        let (package, files) = package(&root, member, &workspace_lints)?;
-        packages.push(package);
+        let (mut package, files) = package(&root, member, &workspace_lints)?;
+        // A file of the crate's own whose path spells a dependency's model
+        // would be read as that model, and its functions would have no row.
+        for file in &package.files {
+            if is_model(&file.rel) {
+                return Err(UorustError::Tool(format!(
+                    "{}: a source file's path spells a dependency model ({MODEL_OF}...>.rs)",
+                    file.rel
+                )));
+            }
+        }
         syntax.files.extend(files);
+        // The types of a registry dependency the model declares
+        // (`Foreign::foreignModel`), read as a source file of the crate's
+        // library: the lift reads them as it reads the crate's own. A model
+        // is read only for an unconditional, unrenamed, non-optional normal
+        // edge that keeps its default features, which no workspace patch or
+        // replace names, and whose one locked package is the edge Cargo.lock
+        // records for the crate at its manifest version, satisfies the
+        // manifest's requirement and is the model's pinned package (name,
+        // version, source and checksum); every model its declarations name
+        // must be bound too. Any other edge to a modeled crate is recorded as
+        // unbound and its model is not read.
+        if let Some(lib) = package
+            .targets
+            .iter()
+            .position(|t| t.kind == TargetKind::Lib)
+        {
+            // The package's own record in Cargo.lock: the edges it resolved.
+            let mut own: Option<&LockedPackage> = None;
+            for locked in &lock {
+                if locked.name == package.name
+                    && locked.version == package.version
+                    && locked.source.is_empty()
+                {
+                    own = Some(locked);
+                }
+            }
+            let mut bound: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            let mut unbound: Vec<(String, String)> = Vec::new();
+            for dep in &package.deps {
+                if dep.path.is_some() || dep.kind != "normal" {
+                    continue;
+                }
+                let krate = dep.name.replace('-', "_");
+                // The model's pin line: package, version, source, checksum,
+                // then the crates whose models its declarations name.
+                let pin_line = foreign_model::run(foreign_model::Str::lit(&krate))
+                    .text()
+                    .to_string();
+                let pin: Vec<&str> = pin_line.split(' ').collect();
+                if pin_line.is_empty() {
+                    // The model declares nothing for this crate.
+                    continue;
+                }
+                let mut why: Option<String> = None;
+                if pin.len() < 4 {
+                    why = Some(format!("the model's pin {pin_line} is malformed"));
+                } else if let Some(alias) = &dep.rename {
+                    why = Some(format!("the manifest renames it to {alias}"));
+                } else if dep.optional {
+                    why = Some(
+                        "it is optional, and which features activate it is not read".to_string(),
+                    );
+                } else if let Some(platform) = &dep.target {
+                    why = Some(format!("it is declared only for {platform}"));
+                } else if !dep.default_features {
+                    why = Some(
+                        "the manifest disables its default features, which declare what the \
+                         model states"
+                            .to_string(),
+                    );
+                } else if dep.source.as_deref() != Some(pin[2]) {
+                    why = Some(format!(
+                        "the manifest names its source {}, not {}",
+                        dep.source.as_deref().unwrap_or("none"),
+                        pin[2]
+                    ));
+                } else if patched.contains(&dep.name) {
+                    why = Some(format!(
+                        "{} is patched or replaced in the workspace manifest",
+                        dep.name
+                    ));
+                }
+                if why.is_none() {
+                    // The edge Cargo.lock records: `name`, `name version` or
+                    // `name version (source)`, exactly one of this name.
+                    let mut edges: Vec<Vec<&str>> = Vec::new();
+                    if let Some(own) = own {
+                        for entry in &own.dependencies {
+                            let words: Vec<&str> = entry.splitn(3, ' ').collect();
+                            if words[0] == dep.name {
+                                edges.push(words);
+                            }
+                        }
+                    }
+                    let mut candidates: Vec<&LockedPackage> = Vec::new();
+                    for locked in &lock {
+                        if locked.name == dep.name {
+                            candidates.push(locked);
+                        }
+                    }
+                    if own.is_none() {
+                        why = Some(format!(
+                            "Cargo.lock has no record of {} {}: the lock is missing or stale",
+                            package.name, package.version
+                        ));
+                    } else if edges.is_empty() {
+                        why = Some(format!(
+                            "Cargo.lock records no edge from {} {} to it",
+                            package.name, package.version
+                        ));
+                    } else if edges.len() != 1 || candidates.len() != 1 {
+                        why = Some(format!(
+                            "Cargo.lock resolves {} packages named {} on {} edges, not one",
+                            candidates.len(),
+                            dep.name,
+                            edges.len()
+                        ));
+                    } else if (edges[0].len() > 1 && edges[0][1] != candidates[0].version)
+                        || (edges[0].len() > 2
+                            && edges[0][2] != format!("({})", candidates[0].source))
+                    {
+                        why = Some(format!(
+                            "its edge names {}, which Cargo.lock does not lock",
+                            edges[0].join(" ")
+                        ));
+                    } else {
+                        let satisfied = match (
+                            semver::VersionReq::parse(&dep.req),
+                            semver::Version::parse(&candidates[0].version),
+                        ) {
+                            (Ok(req), Ok(version)) => req.matches(&version),
+                            _ => false,
+                        };
+                        if !satisfied {
+                            why = Some(format!(
+                                "the locked {} {} does not satisfy the manifest's requirement \
+                                 {}: the lock is stale",
+                                candidates[0].name, candidates[0].version, dep.req
+                            ));
+                        } else if candidates[0].name != pin[0]
+                            || candidates[0].version != pin[1]
+                            || candidates[0].source != pin[2]
+                            || candidates[0].checksum != pin[3]
+                        {
+                            why = Some(format!(
+                                "Cargo.lock resolves {} {} from {} with checksum {}, not the \
+                                 model's {} {} from {} with checksum {}",
+                                candidates[0].name,
+                                candidates[0].version,
+                                candidates[0].source,
+                                candidates[0].checksum,
+                                pin[0],
+                                pin[1],
+                                pin[2],
+                                pin[3]
+                            ));
+                        }
+                    }
+                }
+                match why {
+                    None => {
+                        let mut needs = Vec::new();
+                        for word in pin.iter().skip(4) {
+                            needs.push((*word).to_string());
+                        }
+                        bound.insert(krate, needs);
+                    }
+                    Some(reason) => unbound.push((dep.name.clone(), reason)),
+                }
+            }
+            // A model whose declarations name another model's types is read
+            // only with it, until no bound model lacks one.
+            let mut changed = true;
+            while changed {
+                changed = false;
+                let mut lacking: Option<(String, String)> = None;
+                for (krate, needs) in &bound {
+                    for need in needs {
+                        if lacking.is_none() && !bound.contains_key(need) {
+                            lacking = Some((krate.clone(), need.clone()));
+                        }
+                    }
+                }
+                if let Some((krate, need)) = lacking {
+                    bound.remove(&krate);
+                    let mut name = krate.clone();
+                    for dep in &package.deps {
+                        if dep.name.replace('-', "_") == krate {
+                            name.clone_from(&dep.name);
+                        }
+                    }
+                    unbound.push((
+                        name,
+                        format!("its model names {need}, whose model is not bound"),
+                    ));
+                    changed = true;
+                }
+            }
+            // An edge that binds wins over another edge to the same crate
+            // that does not (`[dependencies]` beside a `[target]` table).
+            for (dependency, reason) in unbound {
+                if !bound.contains_key(&dependency.replace('-', "_")) {
+                    package.unbound_models.push((dependency, reason));
+                }
+            }
+            for dep in bound.keys() {
+                let rel = format!("{}/{MODEL_OF}{dep}>.rs", package.dir);
+                let Some(text) = model_source(&rel) else {
+                    continue;
+                };
+                let parsed = syn::parse_file(&text).map_err(|e| {
+                    UorustError::Tool(format!("the model of {dep} does not parse: {e}"))
+                })?;
+                let (file, file_syntax) = source(
+                    &parsed,
+                    rel.clone(),
+                    lib,
+                    String::new(),
+                    &TargetKind::Lib,
+                    false,
+                );
+                package.files.push(file);
+                syntax.files.insert(rel, file_syntax);
+            }
+        }
+        packages.push(package);
     }
     packages.sort_by(|a, b| a.name.cmp(&b.name));
     let name = root
@@ -46,7 +413,6 @@ pub(crate) fn workspace(
         .and_then(|n| n.to_str())
         .unwrap_or("workspace")
         .to_string();
-    let lock = lock(&root.join("Cargo.lock"))?;
     let deny = root.join("deny.toml");
     let deny_ignores = if deny.is_file() {
         ignores(&read_toml(&deny)?)
@@ -461,6 +827,22 @@ fn package(
                 .to_string(),
             path: path.map(|p| rel(&root_text, &path_text(&p))),
             inside,
+            rename: dep
+                .get("rename")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            optional: dep.get("optional").and_then(Value::as_bool) == Some(true),
+            target: dep
+                .get("target")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            source: dep
+                .get("source")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            req: text(dep, "req"),
+            default_features: dep.get("uses_default_features").and_then(Value::as_bool)
+                != Some(false),
         });
     }
     deps.sort_by(|a, b| {
@@ -476,12 +858,97 @@ fn package(
     // Each file is read and parsed once, and the files that are test code
     // as a whole are found across them before any file's facts are read.
     let mut read = Vec::new();
+    // Whether `core` and `std` can name only the standard crates in every
+    // file of the package: no module, item, `use` or `extern crate` binds
+    // either, no macro outside the standard ones and no attribute or derive
+    // outside the built-in ones writes code the source does not show. The
+    // lift reads `core::mem::transmute` as the intrinsic only then (UE-27).
+    let mut std_paths = true;
     for path in paths {
         let rel_path = rel(&root_text, &path_text(&path));
         let Some((target, module)) = assign(&rel_path, &dir, &targets) else {
             continue;
         };
         let text = std::fs::read_to_string(&path).map_err(|e| io(&path, e))?;
+        match text.parse::<proc_macro2::TokenStream>() {
+            Ok(stream) => {
+                let mut stack: Vec<Vec<proc_macro2::TokenTree>> =
+                    vec![stream.into_iter().collect()];
+                while let Some(trees) = stack.pop() {
+                    for (i, tree) in trees.iter().enumerate() {
+                        match tree {
+                            proc_macro2::TokenTree::Group(group) => {
+                                let attribute = group.delimiter()
+                                    == proc_macro2::Delimiter::Bracket
+                                    && i >= 1
+                                    && (matches!(trees.get(i - 1), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '#')
+                                        || (i >= 2
+                                            && matches!(trees.get(i - 1), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '!')
+                                            && matches!(trees.get(i - 2), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '#')));
+                                if attribute {
+                                    let inner: Vec<proc_macro2::TokenTree> =
+                                        group.stream().into_iter().collect();
+                                    let head = match inner.first() {
+                                        Some(proc_macro2::TokenTree::Ident(id)) => id.to_string(),
+                                        _ => String::new(),
+                                    };
+                                    if head == "derive" {
+                                        let mut derived: Vec<String> = Vec::new();
+                                        if let Some(proc_macro2::TokenTree::Group(list)) =
+                                            inner.get(1)
+                                        {
+                                            for item in list.stream() {
+                                                match item {
+                                                    proc_macro2::TokenTree::Ident(id) => {
+                                                        derived.push(id.to_string());
+                                                    }
+                                                    proc_macro2::TokenTree::Punct(p)
+                                                        if p.as_char() == ',' => {}
+                                                    _ => derived.push(String::new()),
+                                                }
+                                            }
+                                        }
+                                        for name in derived {
+                                            if !STD_DERIVES.contains(&name.as_str()) {
+                                                std_paths = false;
+                                            }
+                                        }
+                                    } else if !BUILTIN_ATTRIBUTES.contains(&head.as_str()) {
+                                        std_paths = false;
+                                    }
+                                }
+                                stack.push(group.stream().into_iter().collect());
+                            }
+                            proc_macro2::TokenTree::Ident(id) => {
+                                let word = id.to_string();
+                                if word == "core" || word == "std" {
+                                    let path = matches!(trees.get(i + 1), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == ':' && p.spacing() == proc_macro2::Spacing::Joint)
+                                        && matches!(trees.get(i + 2), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == ':');
+                                    let binder = i >= 1
+                                        && matches!(&trees[i - 1], proc_macro2::TokenTree::Ident(b) if BINDERS.contains(&b.to_string().as_str()));
+                                    if !path || binder {
+                                        std_paths = false;
+                                    }
+                                }
+                                let invoked = matches!(trees.get(i + 1), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '!' && p.spacing() == proc_macro2::Spacing::Alone)
+                                    && matches!(
+                                        trees.get(i + 2),
+                                        Some(proc_macro2::TokenTree::Group(_))
+                                    );
+                                if invoked
+                                    && !STD_MACROS.contains(&word.as_str())
+                                    && !KEYWORDS.contains(&word.as_str())
+                                {
+                                    std_paths = false;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            Err(_) => std_paths = false,
+        }
         read.push((path, rel_path, target, module, syn::parse_file(&text)));
     }
     let roots: Vec<PathBuf> = targets.iter().map(|t| root.join(&t.src)).collect();
@@ -529,6 +996,8 @@ fn package(
         deps,
         lints,
         files,
+        unbound_models: Vec::new(),
+        std_paths,
     };
     Ok((package, syntax))
 }
@@ -620,11 +1089,20 @@ fn lock(path: &Path) -> Result<Vec<LockedPackage>, UorustError> {
                     .unwrap_or_default()
                     .to_string()
             };
+            let mut dependencies = Vec::new();
+            if let Some(entries) = p.get("dependencies").and_then(toml::Value::as_array) {
+                for entry in entries {
+                    if let Some(entry) = entry.as_str() {
+                        dependencies.push(entry.to_string());
+                    }
+                }
+            }
             LockedPackage {
                 name: field("name"),
                 version: field("version"),
                 source: field("source"),
                 checksum: field("checksum"),
+                dependencies,
             }
         })
         .collect();
@@ -1077,6 +1555,55 @@ pub(crate) fn tidy(text: &str) -> String {
     out.trim().to_string()
 }
 
+/// The discriminants of an enum whose source sets one and writes each as
+/// an integer literal (`A = 5`, `B` then 6), or none.
+fn written_discriminants(e: &syn::ItemEnum) -> Option<Vec<i64>> {
+    if e.variants.iter().all(|v| v.discriminant.is_none()) {
+        return None;
+    }
+    let mut next = 0i64;
+    let mut out = Vec::new();
+    for v in &e.variants {
+        let value = match &v.discriminant {
+            None => next,
+            Some((
+                _,
+                syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Int(i),
+                    ..
+                }),
+            )) => i.base10_parse::<i64>().ok()?,
+            Some(_) => return None,
+        };
+        out.push(value);
+        next = value.checked_add(1)?;
+    }
+    Some(out)
+}
+
+/// An impl's associated types by name: `Self::Error` in one of its
+/// signatures is the type the impl binds to `Error`.
+struct SelfAssoc(Vec<(String, syn::Type)>);
+
+impl syn::visit_mut::VisitMut for SelfAssoc {
+    fn visit_type_mut(&mut self, t: &mut syn::Type) {
+        let named = match &*t {
+            syn::Type::Path(p) if p.qself.is_none() && p.path.segments.len() == 2 => {
+                let (first, second) = (&p.path.segments[0], &p.path.segments[1]);
+                (first.ident == "Self" && second.arguments.is_none())
+                    .then(|| self.0.iter().find(|(n, _)| second.ident == n))
+                    .flatten()
+                    .map(|(_, to)| to.clone())
+            }
+            _ => None,
+        };
+        match named {
+            Some(to) => *t = to,
+            None => syn::visit_mut::visit_type_mut(self, t),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn function(
     sig: &syn::Signature,
@@ -1253,10 +1780,21 @@ fn items(
                         syn::GenericParam::Lifetime(_) => None,
                     })
                     .collect();
+                // `Self::Error` in a signature is the type the impl binds
+                // to it (`type Error = ProgramError;`).
+                let mut bound = SelfAssoc(
+                    imp.items
+                        .iter()
+                        .filter_map(|m| match m {
+                            syn::ImplItem::Type(t) => Some((t.ident.to_string(), t.ty.clone())),
+                            _ => None,
+                        })
+                        .collect(),
+                );
                 for member in &imp.items {
                     if let syn::ImplItem::Fn(f) = member {
                         let public = matches!(f.vis, syn::Visibility::Public(_));
-                        let (mut fact, fn_syntax) = function(
+                        let (mut fact, mut fn_syntax) = function(
                             &f.sig,
                             Some(&f.block),
                             &attrs(&f.attrs),
@@ -1271,6 +1809,11 @@ fn items(
                         fact.trait_path.clone_from(&trait_path);
                         fact.impl_params.clone_from(&impl_params);
                         fact.scope = scope;
+                        if !bound.0.is_empty() {
+                            let mut sig = f.sig.clone();
+                            syn::visit_mut::VisitMut::visit_signature_mut(&mut bound, &mut sig);
+                            fn_syntax.signature = crate::convert::signature(&sig);
+                        }
                         file.fns.push(fact);
                         syntax.fns.push(fn_syntax);
                     }
@@ -1318,14 +1861,27 @@ fn items(
                 } else {
                     Vec::new()
                 });
+                // The integer `#[repr(uN)]` alone, or none: two reprs or a
+                // compound one (`repr(C, u8)`) read as no width (UE-27).
+                let mut repr: Option<String> = None;
+                for a in &e.attrs {
+                    if a.path().is_ident("repr") {
+                        repr = match (repr.is_none(), a.parse_args::<syn::Ident>()) {
+                            (true, Ok(width)) => Some(width.to_string()),
+                            _ => Some(String::new()),
+                        };
+                    }
+                }
                 file.enums.push(EnumFact {
                     name: e.ident.to_string(),
+                    repr,
                     span: Span {
                         file: rel.to_string(),
                         line: e.ident.span().start().line,
                     },
                     derives: derives(&attrs(&e.attrs)),
                     explicit: e.variants.iter().any(|v| v.discriminant.is_some()),
+                    discriminants: written_discriminants(e),
                     variants: e
                         .variants
                         .iter()
