@@ -39,8 +39,11 @@ pub enum UorustError {
     ForeignOutput(PathBuf),
     /// `uorust check` found the committed projection differs from a fresh one.
     Stale(Vec<String>),
-    /// A function the incumbent lift register records as lifted (a proved
-    /// claim, by κ) is decided unlifted by this projection.
+    /// A function of the incumbent lift register is re-decided against the
+    /// register's law, by kappa: one it records as lifted is decided unlifted,
+    /// or, against a parent's register, one it records as stopped by a
+    /// construct is counted under another while the candidate does not show
+    /// that construct gone for it.
     Regressed(Vec<String>),
     /// A module of the projection is larger than the `max_file_bytes` the
     /// projection's own `lexlean.toml` states, so LexLean would refuse the
@@ -115,7 +118,9 @@ impl fmt::Display for UorustError {
             ),
             Self::Regressed(rows) => write!(
                 f,
-                "a lifted function is no longer lifted, and a lifted κ is never re-decided: {}",
+                "a function is re-decided: a lifted \u{3ba} stays lifted, and against a parent's register \
+                 an unchanged \u{3ba} stays under its construct until the register shows that construct \
+                 gone for it: {}",
                 rows.join("; ")
             ),
             Self::ModuleTooLarge {
@@ -262,7 +267,9 @@ mod tests {
             ),
             (
                 UorustError::Regressed(rows(&["k1", "k2"])),
-                "a lifted function is no longer lifted, and a lifted \u{3ba} is never re-decided: k1; k2",
+                "a function is re-decided: a lifted \u{3ba} stays lifted, and against a parent's \
+                 register an unchanged \u{3ba} stays under its construct until the register shows \
+                 that construct gone for it: k1; k2",
             ),
             (
                 UorustError::ModuleTooLarge {

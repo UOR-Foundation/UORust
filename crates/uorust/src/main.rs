@@ -71,6 +71,12 @@ enum Command {
     /// newer head, each row's only while it is the row they were measured
     /// on.
     Carry(CarryArgs),
+    /// Admit a lift register against its parent's (a register file or a
+    /// `frontier.toml` each), by the register's law per function: a lifted
+    /// function stays lifted, and an unchanged one stays under its construct
+    /// until the candidate shows that construct gone for it; refused, naming
+    /// each function re-decided.
+    Admit(AdmitArgs),
     /// Give every numeric literal of a workspace a home in the model: the
     /// figure register, the generated package, the rewrite and the gate.
     #[command(subcommand)]
@@ -504,6 +510,15 @@ struct EmbedArgs {
     /// The directory the bridge's LexLean project is written to.
     #[arg(long, requires = "shallow")]
     bridge: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct AdmitArgs {
+    /// The parent's lift register: the incumbent every row is held against.
+    #[arg(long)]
+    parent: PathBuf,
+    /// The candidate lift register.
+    candidate: PathBuf,
 }
 
 #[derive(clap::Args)]
@@ -1013,6 +1028,34 @@ fn run(cli: Cli) -> Result<(), UorustError> {
             Ok(())
         }
         Command::Certify(step) => certify(step),
+        // The parent is read by its rows alone, since an earlier tool may
+        // have derived its queue otherwise; the candidate as this tool
+        // writes it. Ported from PR #45 (`admit_register` of `4fa98dc8`),
+        // folded into this arm.
+        Command::Admit(args) => {
+            let text = |path: &std::path::Path| {
+                std::fs::read_to_string(path).map_err(|e| UorustError::Io {
+                    path: path.to_path_buf(),
+                    reason: e.to_string(),
+                })
+            };
+            let parent = uorust::register::Register::parse(&args.parent, &text(&args.parent)?)?;
+            let candidate =
+                uorust::register::Register::read(&args.candidate, &text(&args.candidate)?)?;
+            let regressed = uorust::register::admit(&parent, &candidate, true);
+            if !regressed.is_empty() {
+                return Err(UorustError::Regressed(regressed));
+            }
+            let totals = candidate.totals();
+            println!(
+                "{} admitted against {}: {} of {} functions lifted",
+                args.candidate.display(),
+                args.parent.display(),
+                totals.lifted,
+                totals.functions
+            );
+            Ok(())
+        }
         Command::Figures(step) => figures(step),
         Command::Routes => {
             for route in uorust::ROUTES {

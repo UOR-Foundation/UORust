@@ -144,6 +144,12 @@ struct Notes {
     /// residue `Collision` row, since the source cannot say which body the
     /// build compiled.
     multi: BTreeSet<String>,
+    /// Every construct the types of each function's signature state, by
+    /// the function's path: the constructs that stop it whichever the lift
+    /// meets first, each counted as its row would be (foreign where the
+    /// type is a registry crate's). A path of cfg variants holds those of
+    /// every variant.
+    stops: BTreeMap<String, Vec<(String, String)>>,
 }
 
 /// A function row of the register, by the table it is written to.
@@ -4175,6 +4181,47 @@ fn behavior(
                 || types.structs.contains_key(&types.resolve(o))
                 || types.datas.contains_key(&types.resolve(o))
         };
+        // Every type of the signature outside the lift stops the function,
+        // whichever the lift meets first: the register holds them all, so
+        // that a later register can show that one of them no longer stops
+        // it (`register::admit` per function). Each is counted under the
+        // cause and construct its row would be: a foreign row's where the
+        // type is a registry crate's, and otherwise the residue's.
+        {
+            let package = &ctx.ws.packages[r.pkg];
+            let stops = notes.stops.entry(ctx.path(r)).or_default();
+            let fn_sig = &syntax.function(&ctx.file(r).rel, r.idx).signature;
+            let written = fn_sig
+                .inputs
+                .iter()
+                .filter_map(|i| match i {
+                    crate::ast::FnArg::Typed(t) => Some(&t.ty),
+                    crate::ast::FnArg::Receiver { .. } => None,
+                })
+                .chain(fn_sig.output.iter());
+            for ty in written {
+                let ty = expanded(r.pkg, &ty.localized(&ctx.file(r).imports));
+                if let Err(reason @ Residue::Type(_)) = types.ty(&ty) {
+                    let Residue::Type(named) = &reason else {
+                        continue;
+                    };
+                    let counted =
+                        match foreign_crate(package, named).or_else(|| ctx.bound_crate(r, named)) {
+                            Some(dep) => (
+                                "foreign".to_string(),
+                                format!(
+                                    "takes or returns {named}, a type of the {dep} crate with no \
+                                     LexLean model"
+                                ),
+                            ),
+                            None => (reason.code().to_string(), reason.detail()),
+                        };
+                    if !stops.contains(&counted) {
+                        stops.push(counted);
+                    }
+                }
+            }
+        }
         // A path Rust's own naming leaves to two definitions (a function,
         // an impl or a trait declared once per configuration) is one row,
         // and names neither of them: neither becomes a candidate.
@@ -4596,6 +4643,56 @@ fn behavior(
         let out = lift::lift_all(candidates, types, &widths, &every_name);
         for (rust, reason) in out.failed {
             if let Some(&r) = names.get(&rust) {
+                // A refusal `calls NAME` names its callee by its crate path
+                // where the projection can tell which function of `r`'s
+                // crate it is: every call `r` writes whose last segment is
+                // NAME (`Alpha::make`, `Self::make`, or `make` alone) reads,
+                // through the type its prefix names in `r`'s scope, as one
+                // key of the crate's candidates, and those keys are one
+                // function; or `r` writes no such call and NAME is a
+                // candidate's key itself (a method call's `Type::name`).
+                // Otherwise NAME as the lift wrote it: two callees of one
+                // name (`Alpha::make` beside `Beta::make`) are then never
+                // one construct of the register by their last segment.
+                let reason = match reason {
+                    Residue::Call(callee) => {
+                        let types = types_of(r);
+                        let mut meant: BTreeSet<FnRef> = BTreeSet::new();
+                        let mut written = false;
+                        let mut open = false;
+                        for call in &ctx.func(r).calls {
+                            let segments: Vec<&str> = call.split("::").collect();
+                            let key = match segments.as_slice() {
+                                [.., owner, last] if *last == callee => {
+                                    let owner = match (*owner, &ctx.func(r).owner) {
+                                        ("Self", Some(own)) => own.as_str(),
+                                        (owner, _) => owner,
+                                    };
+                                    format!("{}::{last}", types.resolve(owner))
+                                }
+                                [last] if *last == callee => callee.clone(),
+                                _ => continue,
+                            };
+                            written = true;
+                            match names.get(&key) {
+                                Some(&g) => {
+                                    meant.insert(g);
+                                }
+                                None => open = true,
+                            }
+                        }
+                        if !written {
+                            if let Some(&g) = names.get(&callee) {
+                                meant.insert(g);
+                            }
+                        }
+                        match meant.into_iter().collect::<Vec<_>>().as_slice() {
+                            [g] if !open => Residue::Call(ctx.path(*g)),
+                            _ => Residue::Call(callee),
+                        }
+                    }
+                    other => other,
+                };
                 ctx.stopped(notes, &effectful, r, reason);
             }
         }
@@ -6442,33 +6539,50 @@ fn function_rows(notes: &Notes, kappas: &BTreeMap<String, String>) -> String {
     // A dependency's model (`Foreign::foreignModel`) is read, not product
     // code: its functions have no row.
     let model = |span: &Span| crate::ingest::is_model(&span.render());
+    // Every construct the types of a row's signature state, one `[cause,
+    // construct]` pair each ([`crate::register::Row::stops`]).
+    let stops = |path: &str| {
+        let pairs: Vec<String> = notes
+            .stops
+            .get(path)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(|(cause, construct)| {
+                format!("[{}, {}]", toml_string(cause), toml_string(construct))
+            })
+            .collect();
+        format!("{} = [{}]\n", crate::register::STOPS, pairs.join(", "))
+    };
     let mut out = String::new();
     for (path, (span, reason)) in notes.residue.iter().filter(|(_, (span, _))| !model(span)) {
         out.push_str(&format!(
-            "\n[[residue]]\nstatus = \"open\"\n{}function = {}\nspan = {}\nreason = \"{}\"\ndetail = {}\n",
+            "\n[[residue]]\nstatus = \"open\"\n{}function = {}\nspan = {}\nreason = \"{}\"\ndetail = {}\n{}",
             kappa(path),
             toml_string(path),
             toml_string(&span.render()),
             reason.code(),
-            toml_string(&reason.detail())
+            toml_string(&reason.detail()),
+            stops(path)
         ));
     }
     for (path, (span, detail)) in notes.foreign.iter().filter(|(_, (span, _))| !model(span)) {
         out.push_str(&format!(
-            "\n[[foreign]]\n{}function = {}\nspan = {}\ndetail = {}\n",
+            "\n[[foreign]]\n{}function = {}\nspan = {}\ndetail = {}\n{}",
             kappa(path),
             toml_string(path),
             toml_string(&span.render()),
-            toml_string(detail)
+            toml_string(detail),
+            stops(path)
         ));
     }
     for (path, (span, effect)) in notes.effects.iter().filter(|(_, (span, _))| !model(span)) {
         out.push_str(&format!(
-            "\n[[effect]]\n{}function = {}\nspan = {}\neffect = {}\n",
+            "\n[[effect]]\n{}function = {}\nspan = {}\neffect = {}\n{}",
             kappa(path),
             toml_string(path),
             toml_string(&span.render()),
-            toml_string(effect)
+            toml_string(effect),
+            stops(path)
         ));
     }
     for (path, (span, definition, divergence)) in
@@ -6924,6 +7038,407 @@ mod tests {
     }
 
     // Types outside the lift.
+
+    /// The register of a one-crate workspace of these files, as a
+    /// projection's frontier states it.
+    fn register_kai_of(name: &str, files: &[(&str, &str)]) -> crate::register::Register {
+        let frontier = frontier_of(name, files);
+        crate::register::Register::read(Path::new(FRONTIER), &frontier).expect("a register")
+    }
+
+    /// The refuter's first case of the law per function: only P changes,
+    /// and `uses_pq` (its tokens the same) is now counted under P's field
+    /// while Q's still stops it, though Q's stops no other function. The
+    /// register records every construct of its signature, so the move is
+    /// refused. Planted: a register that keeps only the first construct
+    /// (`stops` empty) is refused for want of evidence, never admitted.
+    #[test]
+    fn register_kai_a_move_while_the_parents_construct_still_applies_is_refused() {
+        let parent = register_kai_of("kaitwo", &[("src/lib.rs", W2P)]);
+        let candidate = register_kai_of("kaitwo", &[("src/lib.rs", W2C)]);
+        let refused = crate::register::admit(&parent, &candidate, true);
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(
+            refused[0].starts_with("kaitwo::uses_pq ") && refused[0].contains("Q.c: RefCell<u8>"),
+            "{refused:?}"
+        );
+        let row = candidate
+            .rows
+            .values()
+            .find(|r| r.function == "kaitwo::uses_pq")
+            .expect("its row");
+        let stops: Vec<&str> = row
+            .stops
+            .iter()
+            .flatten()
+            .map(|(_, c)| c.as_str())
+            .collect();
+        assert_eq!(
+            stops,
+            [
+                "type outside the lift: P.v: RefCell<u8>",
+                "type outside the lift: Q.c: RefCell<u8>"
+            ]
+        );
+    }
+
+    /// The refuter's second case: `Alpha::make` lifts, and `fa` (its tokens
+    /// the same) moves on to its next call, while `Beta::make`, of the same
+    /// last segment, is still residue. A call construct names its callee by
+    /// its path, so the two are two constructs and the advance is admitted.
+    #[test]
+    fn register_kai_a_callee_that_lifts_lets_its_caller_move_on() {
+        let parent = register_kai_of("kaisix", &[("src/lib.rs", W6P)]);
+        let candidate = register_kai_of("kaisix", &[("src/lib.rs", W6C)]);
+        let construct = |r: &crate::register::Register, f: &str| {
+            r.rows
+                .values()
+                .find(|row| row.function == f)
+                .and_then(|row| row.status.construct().map(|(_, c)| c.to_string()))
+        };
+        assert_eq!(
+            construct(&parent, "kaisix::fa").as_deref(),
+            Some("calls kaisix::Alpha::make, which is not lifted")
+        );
+        assert_eq!(
+            construct(&parent, "kaisix::fb").as_deref(),
+            Some("calls kaisix::Beta::make, which is not lifted")
+        );
+        assert_eq!(
+            construct(&candidate, "kaisix::fa").as_deref(),
+            Some("calls kaisix::k, which is not lifted")
+        );
+        let refused = crate::register::admit(&parent, &candidate, true);
+        assert!(refused.is_empty(), "{refused:?}");
+    }
+
+    /// The refuter's third case: an inline module adds a homonym of a
+    /// lifted root function. Each function keeps a row of its own path,
+    /// so the root's kappa stays lifted and the register counts both.
+    #[test]
+    fn register_kai_an_inline_homonym_is_a_row_of_its_own() {
+        let parent = register_kai_of("kaieight", &[("src/lib.rs", W8P)]);
+        let candidate = register_kai_of("kaieight", &[("src/lib.rs", W8C)]);
+        let functions: Vec<&str> = candidate
+            .rows
+            .values()
+            .map(|r| r.function.as_str())
+            .collect();
+        assert_eq!(functions.len(), 4, "{functions:?}");
+        assert!(functions.contains(&"kaieight::m::h"), "{functions:?}");
+        for (kappa, row) in &parent.rows {
+            // The root `h` now shares its name with `m::h`, an item of its
+            // own, so its definition takes the qualified name (lane amb2's
+            // naming of homonyms); it is lifted as before.
+            let expected = match &row.status {
+                crate::register::Status::Lifted(d) if d == "Behavior::h" => {
+                    crate::register::Status::Lifted("Behavior::kaieightH".into())
+                }
+                other => other.clone(),
+            };
+            assert_eq!(
+                candidate.rows.get(kappa).map(|r| &r.status),
+                Some(&expected)
+            );
+        }
+        assert!(crate::register::admit(&parent, &candidate, true).is_empty());
+    }
+
+    /// A synthetic crate of the refuter of the register lane.
+    const W2P: &str = r##"//! Synthetic two.
+use std::cell::RefCell;
+
+/// P.
+pub struct P {
+    /// v.
+    pub v: u8,
+}
+
+/// Q: outside the lift.
+pub struct Q {
+    /// c.
+    pub c: RefCell<u8>,
+}
+
+/// Uses P then Q.
+pub fn uses_pq(p: &P, q: &Q) -> u8 {
+    let _ = p;
+    *q.c.borrow()
+}
+
+/// Other: outside.
+pub struct Other {
+    /// c.
+    pub c: RefCell<i8>,
+}
+
+/// a.
+pub mod a {
+    use std::cell::RefCell;
+    /// Node a.
+    pub struct Node {
+        /// c.
+        pub c: RefCell<u8>,
+    }
+    /// Uses Node, then Other.
+    pub fn fa(n: &Node, o: &super::Other) -> u8 {
+        let _ = n;
+        *o.c.borrow() as u8
+    }
+}
+/// b.
+pub mod b {
+    use std::cell::RefCell;
+    /// Node b.
+    pub struct Node {
+        /// c.
+        pub c: RefCell<u8>,
+    }
+    /// Uses Node.
+    pub fn fb(n: &Node) -> u8 {
+        *n.c.borrow()
+    }
+}
+
+/// One
+pub fn ident(x: u64) -> u64 {
+    x
+}
+"##;
+
+    /// A synthetic crate of the refuter of the register lane.
+    const W2C: &str = r##"//! Synthetic two.
+use std::cell::RefCell;
+
+/// P.
+pub struct P {
+    /// v.
+    pub v: RefCell<u8>,
+}
+
+/// Q: outside the lift.
+pub struct Q {
+    /// c.
+    pub c: RefCell<u8>,
+}
+
+/// Uses P then Q.
+pub fn uses_pq(p: &P, q: &Q) -> u8 {
+    let _ = p;
+    *q.c.borrow()
+}
+
+/// Other: outside.
+pub struct Other {
+    /// c.
+    pub c: RefCell<i8>,
+}
+
+/// a.
+pub mod a {
+    use std::cell::RefCell;
+    /// Node a.
+    pub struct Node {
+        /// c.
+        pub c: u8,
+    }
+    /// Uses Node, then Other.
+    pub fn fa(n: &Node, o: &super::Other) -> u8 {
+        let _ = n;
+        *o.c.borrow() as u8
+    }
+}
+/// b.
+pub mod b {
+    use std::cell::RefCell;
+    /// Node b.
+    pub struct Node {
+        /// c.
+        pub c: RefCell<u8>,
+    }
+    /// Uses Node.
+    pub fn fb(n: &Node) -> u8 {
+        *n.c.borrow()
+    }
+}
+
+/// Two
+pub fn ident(x: u64) -> u64 {
+    x
+}
+"##;
+
+    /// A synthetic crate of the refuter of the register lane.
+    const W6P: &str = r##"//! Synthetic six.
+
+/// Alpha.
+pub struct Alpha {
+    /// v.
+    pub v: u8,
+}
+
+impl Alpha {
+    /// make of Alpha.
+    pub fn make(x: u8) -> u8 {
+        let mut y = x;
+        while y > 3 {
+            y -= 1;
+        }
+        y
+    }
+}
+
+/// Beta.
+pub struct Beta {
+    /// v.
+    pub v: u8,
+}
+
+impl Beta {
+    /// make of Beta.
+    pub fn make(x: u8) -> u8 {
+        let mut y = x;
+        while y > 3 {
+            y -= 1;
+        }
+        y
+    }
+}
+
+/// Residue k.
+pub fn k(x: u8) -> u8 {
+    let mut y = x;
+    while y > 5 {
+        y -= 1;
+    }
+    y
+}
+
+/// Calls Alpha::make, then k.
+pub fn fa(x: u8) -> u8 {
+    let y = Alpha::make(x);
+    k(y)
+}
+
+/// Calls Beta::make.
+pub fn fb(x: u8) -> u8 {
+    let y = Beta::make(x);
+    y
+}
+"##;
+
+    /// A synthetic crate of the refuter of the register lane.
+    const W6C: &str = r##"//! Synthetic six.
+
+/// Alpha.
+pub struct Alpha {
+    /// v.
+    pub v: u8,
+}
+
+impl Alpha {
+    /// make of Alpha.
+    pub fn make(x: u8) -> u8 {
+        if x > 3 { 3 } else { x }
+    }
+}
+
+/// Beta.
+pub struct Beta {
+    /// v.
+    pub v: u8,
+}
+
+impl Beta {
+    /// make of Beta.
+    pub fn make(x: u8) -> u8 {
+        let mut y = x;
+        while y > 3 {
+            y -= 1;
+        }
+        y
+    }
+}
+
+/// Residue k.
+pub fn k(x: u8) -> u8 {
+    let mut y = x;
+    while y > 5 {
+        y -= 1;
+    }
+    y
+}
+
+/// Calls Alpha::make, then k.
+pub fn fa(x: u8) -> u8 {
+    let y = Alpha::make(x);
+    k(y)
+}
+
+/// Calls Beta::make.
+pub fn fb(x: u8) -> u8 {
+    let y = Beta::make(x);
+    y
+}
+"##;
+
+    /// A synthetic crate of the refuter of the register lane.
+    const W8P: &str = r##"//! Synthetic eight.
+
+/// P.
+pub struct P {
+    /// v.
+    pub v: u8,
+}
+
+/// Lifted: reads v.
+pub fn getv(p: &P) -> u8 {
+    p.v
+}
+
+/// Lifted: identity.
+pub fn h(x: u8) -> u8 {
+    x
+}
+
+"##;
+
+    /// A synthetic crate of the refuter of the register lane.
+    const W8C: &str = r##"//! Synthetic eight.
+
+/// P.
+pub struct P {
+    /// v.
+    pub v: u8,
+}
+
+/// Lifted: reads v.
+pub fn getv(p: &P) -> u8 {
+    p.v
+}
+
+/// Lifted: identity.
+pub fn h(x: u8) -> u8 {
+    x
+}
+
+/// An inline module with a homonym of h.
+pub mod m {
+    /// h of m.
+    pub fn h(x: u8) -> u8 {
+        let mut y = x;
+        while y > 3 {
+            y -= 1;
+        }
+        y
+    }
+}
+
+/// Calls the root h.
+pub fn calls_root(x: u8) -> u8 {
+    h(x)
+}
+"##;
 
     /// The frontier of a one-crate workspace of these files, written under
     /// the system's temporary directory and projected.
@@ -7751,8 +8266,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        frontier, function_rows, refusal_queue, within_limit, Notes, Refusal, Register,
-        Residue, Row, Span, UorustError, FRONTIER, LEXLEAN_TOML, MAX_FILE_BYTES,
+        frontier, function_rows, refusal_queue, within_limit, Notes, Refusal, Register, Residue,
+        Row, Span, UorustError, FRONTIER, LEXLEAN_TOML, MAX_FILE_BYTES,
     };
 
     fn at(line: usize) -> Span {
@@ -8053,11 +8568,22 @@ mod tests {
     #[test]
     fn limits_without_a_file_the_projection_states_the_scaffold_and_says_so() {
         let files = limits_projection("sdk", None).expect("projects");
-        let tail = |text: &str| format!("[limits]\n{}", text.split("[limits]\n").nth(1).unwrap_or(""));
+        let tail = |text: &str| {
+            format!(
+                "[limits]\n{}",
+                text.split("[limits]\n").nth(1).unwrap_or("")
+            )
+        };
         let lexlean = String::from_utf8_lossy(&files[LEXLEAN_TOML]).to_string();
         let prismpm = String::from_utf8_lossy(&files["prismpm.toml"]).to_string();
-        assert!(lexlean.ends_with(&tail(crate::limits::SDK_LEXLEAN)), "{lexlean}");
-        assert!(prismpm.ends_with(&tail(crate::limits::SDK_PRISMPM)), "{prismpm}");
+        assert!(
+            lexlean.ends_with(&tail(crate::limits::SDK_LEXLEAN)),
+            "{lexlean}"
+        );
+        assert!(
+            prismpm.ends_with(&tail(crate::limits::SDK_PRISMPM)),
+            "{prismpm}"
+        );
         assert!(
             lexlean.contains(&format!("\nmax_file_bytes = {MAX_FILE_BYTES}\n")),
             "the tool's own default is the scaffold's: {lexlean}"
@@ -8082,10 +8608,14 @@ mod tests {
         });
         // Stated in another order: the [prismpm] table first and the
         // [lexlean] keys reversed.
-        let (lexlean_table, prismpm_table) = declared.split_once("\n[prismpm]").expect("two tables");
+        let (lexlean_table, prismpm_table) =
+            declared.split_once("\n[prismpm]").expect("two tables");
         let mut lines: Vec<&str> = lexlean_table.lines().skip(1).collect();
         lines.reverse();
-        let reordered = format!("[prismpm]{prismpm_table}\n[lexlean]\n{}\n", lines.join("\n"));
+        let reordered = format!(
+            "[prismpm]{prismpm_table}\n[lexlean]\n{}\n",
+            lines.join("\n")
+        );
         let files = limits_projection("declared", Some(reordered.as_bytes())).expect("projects");
         let sdk = sdk_limits();
         let doubled = |rows: &[(String, u64)], key: &str| {
@@ -8095,7 +8625,11 @@ mod tests {
         let lexlean = String::from_utf8_lossy(&files[LEXLEAN_TOML]).to_string();
         let prismpm = String::from_utf8_lossy(&files["prismpm.toml"]).to_string();
         let mut expected = sdk.clone();
-        for (key, v) in expected.lexlean.iter_mut().chain(expected.prismpm.iter_mut()) {
+        for (key, v) in expected
+            .lexlean
+            .iter_mut()
+            .chain(expected.prismpm.iter_mut())
+        {
             if key == "max_ir_nodes" || key == "max_entities" {
                 *v *= 2;
             }
@@ -8104,8 +8638,14 @@ mod tests {
             lexlean.ends_with(&crate::limits::Limits::table_text(&expected.lexlean)),
             "in the scaffold's order: {lexlean}"
         );
-        assert!(lexlean.contains(&doubled(&sdk.lexlean, "max_ir_nodes")), "{lexlean}");
-        assert!(prismpm.contains(&doubled(&sdk.prismpm, "max_entities")), "{prismpm}");
+        assert!(
+            lexlean.contains(&doubled(&sdk.lexlean, "max_ir_nodes")),
+            "{lexlean}"
+        );
+        assert!(
+            prismpm.contains(&doubled(&sdk.prismpm, "max_entities")),
+            "{prismpm}"
+        );
         let limits = toml_of(&files, FRONTIER)["limits"].clone();
         assert_eq!(limits["source"].as_str(), Some("declared"), "{limits}");
         assert_eq!(
@@ -8136,13 +8676,20 @@ mod tests {
             unknown.contains("[prismpm] states `max_widgets`"),
             "{unknown}"
         );
-        let zero = limits_refusal(valid.replace("max_entities = ", "max_entities = 0#").as_bytes());
+        let zero = limits_refusal(
+            valid
+                .replace("max_entities = ", "max_entities = 0#")
+                .as_bytes(),
+        );
         assert!(
             zero.contains("`max_entities` is 0, not a positive integer"),
             "{zero}"
         );
-        let negative =
-            limits_refusal(valid.replace("max_diagnostics = ", "max_diagnostics = -").as_bytes());
+        let negative = limits_refusal(
+            valid
+                .replace("max_diagnostics = ", "max_diagnostics = -")
+                .as_bytes(),
+        );
         assert!(negative.contains("not a positive integer"), "{negative}");
         let table = limits_refusal(valid.replace("[prismpm]", "[prism]").as_bytes());
         assert!(table.contains("states no [prismpm] table"), "{table}");
@@ -8226,12 +8773,24 @@ mod tests {
         assert_eq!(biggest, module, "{sizes:?}");
         assert!(second < largest - 1, "{sizes:?}");
         let limit = largest - 1;
-        let file =
-            limits_declared(|key, v| if key == "max_file_bytes" { limit as u64 } else { v });
+        let file = limits_declared(|key, v| {
+            if key == "max_file_bytes" {
+                limit as u64
+            } else {
+                v
+            }
+        });
         let parted = project_with("parted", Some(file.as_bytes()));
         let config = String::from_utf8_lossy(&parted[LEXLEAN_TOML]).to_string();
-        assert!(config.contains(&format!("\nmax_file_bytes = {limit}\n")), "{config}");
-        assert!(parted.contains_key("src/Design2.lex.tex"), "{:?}", parted.keys());
+        assert!(
+            config.contains(&format!("\nmax_file_bytes = {limit}\n")),
+            "{config}"
+        );
+        assert!(
+            parted.contains_key("src/Design2.lex.tex"),
+            "{:?}",
+            parted.keys()
+        );
         for (path, bytes) in &parted {
             if path.ends_with(super::MODULE_SUFFIX) {
                 assert!(bytes.len() <= limit, "{path} is {} bytes", bytes.len());

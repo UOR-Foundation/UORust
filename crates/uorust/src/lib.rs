@@ -128,7 +128,8 @@ fn project_workspace_here(
                 let text = std::str::from_utf8(&bytes).map_err(|e| {
                     refused(format!("the file is not UTF-8, as TOML requires: {e}"))
                 })?;
-                let value: toml::Value = toml::from_str(text).map_err(|e| refused(format!("{e}")))?;
+                let value: toml::Value =
+                    toml::from_str(text).map_err(|e| refused(format!("{e}")))?;
                 let table = |name: &str,
                              keys: &[(String, u64)]|
                  -> Result<Vec<(String, u64)>, UorustError> {
@@ -191,14 +192,7 @@ fn project_workspace_here(
         Some(m) => Some(mir::load(root, &m.dumps)?),
         None => None,
     };
-    let mut files = project::project(
-        &workspace,
-        &syntax,
-        options,
-        dumps.as_ref(),
-        &limits,
-        part,
-    )?;
+    let mut files = project::project(&workspace, &syntax, options, dumps.as_ref(), &limits, part)?;
     let manifest: String = files
         .iter()
         .map(|(path, bytes)| format!("{}  {path}\n", project::sha(bytes)))
@@ -309,7 +303,7 @@ pub fn admit(path: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<(), Uorus
     }
     let text = std::fs::read_to_string(path).map_err(|e| error::io(path, e))?;
     let incumbent = register::Register::read(path, &text)?;
-    let regressed = register::admit(&incumbent, &lift_register(files)?);
+    let regressed = register::admit(&incumbent, &lift_register(files)?, false);
     if regressed.is_empty() {
         Ok(())
     } else {

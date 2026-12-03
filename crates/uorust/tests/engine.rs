@@ -997,7 +997,7 @@ fn no_lifted_kappa_turns_unlifted_ue_16() {
         let committed = std::fs::read_to_string(&incumbent).expect("the committed register");
         let incumbent =
             Register::parse(&incumbent, &committed).expect("the committed register parses");
-        let regressed = admit(&incumbent, &candidate);
+        let regressed = admit(&incumbent, &candidate, false);
         assert!(
             regressed.is_empty(),
             "{name}: lifted κ decided otherwise:\n{}",
@@ -1423,7 +1423,7 @@ fn a_lifted_kappa_that_turns_unlifted_is_refused_ue_16() {
         "{:?}",
         candidate.rows[kappa]
     );
-    let refused = admit(&incumbent, &candidate);
+    let refused = admit(&incumbent, &candidate, false);
     assert!(
         refused.len() == 1 && refused[0].contains(kappa.as_str()),
         "{refused:?}"

@@ -19,7 +19,14 @@
 //! Residue, foreign and effect rows classify what is not lifted yet; none of
 //! them is a budget. Their number is the distance to the requirement that
 //! every function of product code lifts, an open claim the honesty report
-//! states and no gate asserts.
+//! states and no gate asserts. Against a parent's register, given to
+//! `uorust admit --parent`, the classification is also held per function,
+//! not per cause: an unchanged kappa stays under the construct the parent stated
+//! for it until it lifts or the candidate shows that this construct no
+//! longer stops that function ([`admit`] with `per_function`), so a cause
+//! may rise only by new questions and by functions whose blocker is shown
+//! gone; UE-16 protects each function by its kappa this way, and VR-01
+//! separately constrains the aggregate counts.
 //!
 //! The register is also the work queue. Beside its rows it carries, as data,
 //! the totals ([`Totals`], the `[lift]` table) and one `[[construct]]` row
@@ -211,7 +218,16 @@ pub struct Row {
     /// a cause the lift states, such as a Unicode table LexLean does not
     /// bind. A row that is not lifted has none.
     pub divergence: Option<String>,
+    /// For a row that is not lifted, where the register records them: every
+    /// construct the types of its signature state (cause and construct),
+    /// whichever stops it first. A register an earlier tool wrote records
+    /// none (`None`), and an empty list records that none does.
+    pub stops: Option<Vec<(String, String)>>,
 }
+
+/// The key a row's [`Row::stops`] are written under, one `[cause,
+/// construct]` pair each.
+pub const STOPS: &str = "stops";
 
 /// Every function of product code, by κ.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -298,10 +314,33 @@ impl Register {
                     }
                     Some(_) => Some(field("divergence")?),
                 };
+                let stops = match row.get(STOPS) {
+                    None => None,
+                    Some(_) if table == "lifted" => {
+                        return Err(bad(format!("a lifted row with {STOPS}: {row}")));
+                    }
+                    Some(list) => {
+                        let pair = |v: &toml::Value| match v.as_array().map(Vec::as_slice) {
+                            Some([cause, construct]) => cause
+                                .as_str()
+                                .zip(construct.as_str())
+                                .map(|(a, b)| (a.to_string(), b.to_string())),
+                            _ => None,
+                        };
+                        let pairs: Option<Vec<(String, String)>> =
+                            list.as_array().and_then(|l| l.iter().map(pair).collect());
+                        Some(pairs.ok_or_else(|| {
+                            bad(format!(
+                                "{STOPS} is not a list of [cause, construct]: {row}"
+                            ))
+                        })?)
+                    }
+                };
                 let new = Row {
                     function,
                     status,
                     divergence,
+                    stops,
                 };
                 if register.rows.insert(kappa.clone(), new).is_some() {
                     return Err(bad(format!("κ {kappa} has more than one row")));
@@ -529,6 +568,15 @@ impl Register {
                 if let Some(divergence) = &row.divergence {
                     out.push_str(&format!("divergence = {}\n", quoted(divergence)));
                 }
+                if let Some(stops) = &row.stops {
+                    let pairs: Vec<String> = stops
+                        .iter()
+                        .map(|(cause, construct)| {
+                            format!("[{}, {}]", quoted(cause), quoted(construct))
+                        })
+                        .collect();
+                    out.push_str(&format!("{STOPS} = [{}]\n", pairs.join(", ")));
+                }
             }
         }
         out
@@ -539,7 +587,82 @@ impl Register {
 /// otherwise, each with both decisions: empty exactly when the candidate is
 /// admitted. A κ the candidate does not hold is a question no longer asked
 /// (its function changed or went away), not a regression.
-pub fn admit(incumbent: &Register, candidate: &Register) -> Vec<String> {
+///
+/// With `per_function` (`uorust admit --parent`, the incumbent a parent's
+/// register) the law is also held per function: a kappa the parent records as
+/// stopped by a construct A (its cause and detail, [`Status::construct`]) is
+/// counted under A again, or lifts, or is counted under another construct
+/// only when the candidate shows that A no longer stops that function. A
+/// function's row states only the first construct the lift met, so another
+/// construct may stand in front of A while A still applies (a type of
+/// another parameter that changed, a callee that came to reach an effect);
+/// the candidate shows A gone in exactly these ways, and every other move is
+/// refused:
+///
+/// - A is a construct of a type of the signature: both registers record
+///   every construct the signature's types state ([`Row::stops`]), the
+///   parent's holds A and the candidate's does not. The kappa is unchanged, so
+///   the signature is the same tokens, and none of its types states A now.
+/// - A is a call of a callee the register names by its path (`calls
+///   c::T::f, which is not lifted`): the parent holds that function not
+///   lifted and the candidate holds it lifted.
+/// - A is an effect and the candidate counts the function under no effect:
+///   the projection decides an effect before every other construct, so a
+///   function it counts otherwise reaches none.
+///
+/// So a cause's count rises only by new questions (a kappa the parent does not
+/// hold) and by functions whose blocker is shown gone. Whether another
+/// function still states A decides nothing.
+///
+/// Ported from PR #45 (`admit_parent` of `4fa98dc8` and `235913fc`), folded
+/// into this function behind the flag.
+pub fn admit(incumbent: &Register, candidate: &Register, per_function: bool) -> Vec<String> {
+    let lifted = |register: &Register| -> BTreeMap<String, bool> {
+        register
+            .rows
+            .values()
+            .map(|r| (r.function.clone(), matches!(r.status, Status::Lifted(_))))
+            .collect()
+    };
+    let (before, after) = if per_function {
+        (lifted(incumbent), lifted(candidate))
+    } else {
+        (BTreeMap::new(), BTreeMap::new())
+    };
+    let moved = incumbent.rows.iter().filter_map(|(kappa, row)| {
+        if !per_function {
+            return None;
+        }
+        let was = row.status.construct()?;
+        let now = candidate.rows.get(kappa)?;
+        let is = now.status.construct()?;
+        if was == is {
+            return None;
+        }
+        let pair = (was.0.clone(), was.1.to_string());
+        let signature = row.stops.as_ref().is_some_and(|s| s.contains(&pair))
+            && now.stops.as_ref().is_some_and(|s| !s.contains(&pair));
+        let callee = (was.0 == "call")
+            .then(|| was.1.strip_prefix("calls "))
+            .flatten()
+            .and_then(|c| c.strip_suffix(", which is not lifted"));
+        let call =
+            callee.is_some_and(|c| before.get(c) == Some(&false) && after.get(c) == Some(&true));
+        let effect = was.0 == "effect" && is.0 != "effect";
+        (!(signature || call || effect)).then(|| {
+            format!(
+                "{} (\u{3ba} {kappa}) was stopped by {} under {} and is now counted under {} \
+                 ({}), and the candidate does not show that {} no longer stops it",
+                row.function,
+                quoted(was.1),
+                quoted(&was.0),
+                quoted(&is.0),
+                describe(&now.status),
+                quoted(was.1)
+            )
+        })
+    });
+    let moved: Vec<String> = moved.collect();
     incumbent
         .rows
         .iter()
@@ -564,6 +687,7 @@ pub fn admit(incumbent: &Register, candidate: &Register) -> Vec<String> {
                 )),
             }
         })
+        .chain(moved)
         .collect()
 }
 
@@ -591,6 +715,7 @@ mod tests {
                 function: function.into(),
                 status,
                 divergence: None,
+                stops: None,
             },
         )
     }
@@ -612,18 +737,19 @@ mod tests {
                         function: "c::g".into(),
                         status: Status::Lifted("Behavior::g".into()),
                         divergence: None,
+                        stops: None,
                     },
                 ),
             ]
             .into_iter()
             .collect(),
         };
-        assert!(admit(&incumbent, &better).is_empty());
+        assert!(admit(&incumbent, &better, false).is_empty());
         // The lifted function's source changed: a new question, admitted.
         let changed = Register {
             rows: [other.clone()].into_iter().collect(),
         };
-        assert!(admit(&incumbent, &changed).is_empty());
+        assert!(admit(&incumbent, &changed, false).is_empty());
         // The same κ decided as residue: refused, naming it.
         let worse = Register {
             rows: [
@@ -633,6 +759,7 @@ mod tests {
                         function: "c::f".into(),
                         status: Status::Residue("call".into(), "calls g".into()),
                         divergence: None,
+                        stops: None,
                     },
                 ),
                 other,
@@ -640,7 +767,7 @@ mod tests {
             .into_iter()
             .collect(),
         };
-        let refused = admit(&incumbent, &worse);
+        let refused = admit(&incumbent, &worse, false);
         assert_eq!(refused.len(), 1);
         assert!(refused[0].contains(&lifted.0), "{refused:?}");
         // The same κ lifted, but now with a divergence: a weaker claim,
@@ -653,10 +780,135 @@ mod tests {
         let weaker = Register {
             rows: [diverging(&lifted)].into_iter().collect(),
         };
-        let refused = admit(&incumbent, &weaker);
+        let refused = admit(&incumbent, &weaker, false);
         assert_eq!(refused.len(), 1);
         assert!(refused[0].contains("now diverges"), "{refused:?}");
-        assert!(admit(&weaker, &incumbent).is_empty());
+        assert!(admit(&weaker, &incumbent, false).is_empty());
+    }
+
+    /// The law per function: an unchanged kappa stays under the construct the
+    /// parent stated for it until the candidate shows that construct gone
+    /// for that function: a type of its signature no longer states it, its
+    /// callee lifted, or it reaches no effect. Whether another function
+    /// still states the construct decides nothing.
+    #[test]
+    fn a_function_moves_on_only_when_its_construct_is_shown_gone() {
+        let pair = |cause: &str, detail: &str| (cause.to_string(), detail.to_string());
+        let residue = |f: &str, cause: &str, detail: &str, stops: Option<Vec<(String, String)>>| {
+            let (k, mut r) = row(f, Status::Residue(cause.into(), detail.into()));
+            r.stops = stops;
+            (k, r)
+        };
+        let register = |rows: Vec<(String, Row)>| Register {
+            rows: rows.into_iter().collect(),
+        };
+        let (a, b) = (pair("type", "A"), pair("type", "B"));
+        // The parent: f's signature states A and B, the lift met A first;
+        // A is the only construct of the register that states A.
+        let parent = register(vec![
+            residue("c::f", "type", "A", Some(vec![a.clone(), b.clone()])),
+            residue("c::h", "form", "a loop", Some(vec![])),
+        ]);
+        // The refuter's first case: another type of the signature changed
+        // and now stands in front of A, which still applies to f and stops
+        // no other function. Refused, naming f and A.
+        let masked = register(vec![
+            residue("c::f", "type", "B", Some(vec![b.clone(), a.clone()])),
+            residue("c::h", "form", "a loop", Some(vec![])),
+        ]);
+        let refused = admit(&parent, &masked, true);
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(
+            refused[0].starts_with("c::f ") && refused[0].contains("\"A\""),
+            "{refused:?}"
+        );
+        // A is gone from f's signature: f moves on to B. Admitted, and the
+        // cause `type` keeps its count by a function whose blocker went.
+        let moved_on = register(vec![
+            residue("c::f", "type", "B", Some(vec![b.clone()])),
+            residue("c::h", "form", "a loop", Some(vec![])),
+        ]);
+        assert!(admit(&parent, &moved_on, true).is_empty());
+        // A candidate that records no signature constructs shows nothing.
+        let unrecorded = register(vec![
+            residue("c::f", "type", "B", None),
+            residue("c::h", "form", "a loop", None),
+        ]);
+        assert_eq!(admit(&parent, &unrecorded, true).len(), 1);
+        // A construct of the body (h's loop) never moves while h's tokens
+        // are the same, though no function states it any more.
+        let collided = register(vec![
+            residue("c::f", "type", "A", Some(vec![a.clone(), b.clone()])),
+            residue("c::h", "collision", "h", Some(vec![])),
+        ]);
+        let refused = admit(&parent, &collided, true);
+        assert!(
+            refused.len() == 1 && refused[0].starts_with("c::h "),
+            "{refused:?}"
+        );
+        // Lifting is always admitted; a new kappa is counted under anything.
+        let lifted = register(vec![
+            row("c::f", Status::Lifted("Behavior::f".into())),
+            row("c::h", Status::Lifted("Behavior::h".into())),
+        ]);
+        assert!(admit(&parent, &lifted, true).is_empty());
+        let mut grown = masked.clone();
+        let (_, f) = grown
+            .rows
+            .remove(&kappa("c::f", "fn f () {}"))
+            .map(|r| ((), r))
+            .expect("f");
+        grown.rows.insert(kappa("c::f", "fn f () { 1 }"), f);
+        assert!(admit(&parent, &grown, true).is_empty());
+        // A call names its callee by path: f's callee lifted, so f moves on
+        // to its next call. The refuter's second case: a homonym callee of
+        // another type is still residue, and that decides nothing for f.
+        let calls = |callee: &str| pair("call", &format!("calls {callee}, which is not lifted"));
+        let make = calls("c::Alpha::make");
+        let k = calls("c::k");
+        let at = |status: Status| status;
+        let callers = |alpha: Status, f: (String, String), beta: Status| {
+            register(vec![
+                row("c::Alpha::make", at(alpha)),
+                row("c::Beta::make", at(beta)),
+                residue("c::f", &f.0, &f.1, Some(vec![])),
+                residue("c::k", "form", "a loop", Some(vec![])),
+            ])
+        };
+        let form = || Status::Residue("form".into(), "a loop".into());
+        let before = callers(form(), make.clone(), form());
+        let advanced = callers(Status::Lifted("Behavior::make".into()), k.clone(), form());
+        assert!(admit(&before, &advanced, true).is_empty());
+        let other = callers(form(), k.clone(), Status::Lifted("Behavior::make".into()));
+        assert_eq!(admit(&before, &other, true).len(), 1);
+        // An effect the function no longer reaches; and the reverse, a
+        // callee that came to reach one while the loop still stops h.
+        let effect = register(vec![row("c::h", Status::Effect("Fs effect: read".into()))]);
+        let looped = register(vec![residue("c::h", "form", "a loop", Some(vec![]))]);
+        assert!(admit(&effect, &looped, true).is_empty());
+        assert_eq!(admit(&looped, &effect, true).len(), 1);
+        // As the files are read: the signature constructs round-trip, a
+        // lifted row carries none, and a pair that is not one is refused.
+        assert_eq!(
+            Register::read(Path::new("p"), &parent.to_text()),
+            Ok(parent.clone())
+        );
+        assert_eq!(
+            Register::read(Path::new("p"), &moved_on.to_text()),
+            Ok(moved_on.clone())
+        );
+        let stray = lifted.to_text().replace(
+            "definition = \"Behavior::f\"\n",
+            "definition = \"Behavior::f\"\nstops = []\n",
+        );
+        assert!(Register::parse(Path::new("p"), &stray).is_err());
+        let bent = parent
+            .to_text()
+            .replace("stops = [[\"type\", \"A\"]", "stops = [[\"type\"]");
+        assert!(Register::parse(Path::new("p"), &bent).is_err());
+        // Without the law per function (the admits a projection runs) the
+        // lifted law alone holds: the masked move is admitted.
+        assert!(admit(&parent, &masked, false).is_empty());
     }
 
     #[test]
@@ -948,8 +1200,8 @@ mod tests {
             .collect(),
         };
         let incumbent = Register::parse(at, &older).expect("an older register");
-        assert!(admit(&incumbent, &register).is_empty());
-        assert_eq!(admit(&incumbent, &worse).len(), 1);
+        assert!(admit(&incumbent, &register, false).is_empty());
+        assert_eq!(admit(&incumbent, &worse, false).len(), 1);
         // Through the file: `check_register` reads the older file, admits
         // against it, and reports that it is not what this run writes;
         // `write_register` then writes the queue beside the same rows.
