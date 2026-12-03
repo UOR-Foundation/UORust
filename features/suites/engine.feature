@@ -268,6 +268,12 @@ Feature: engine
     When the suite exercises UE-45
     Then each qualified assertion binds its own lifted function, an unknown owner is refused, and the shared crate name resolves to the reader's own library or to nothing
 
+  @SB-02 @build
+  Scenario: Exported numeric parameter macros of workspace libraries preserve the surface lift
+    Given a workspace library and its renamed path dependency exporting numeric parameter macros
+    When the suite exercises SB-02
+    Then the direct and constant-mediated literal macros lift, conditional, ambiguous, argument-taking and unknown macros stay residue, and the source is not rewritten
+
   @SB-03 @build
   Scenario: A library embedding resolves crate-relative impl spans against the defining crate's sources
     Given dumps of two mounted library crates whose crate-relative impl spans name the same file, and one library-qualified span

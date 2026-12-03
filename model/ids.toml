@@ -395,6 +395,12 @@ suite = "engine"
 statement = "A closed assertion of a test is accepted under the callee its own Rust scope resolves the written path to, keyed by the path as written, with that callee's lifted signature and axioms from whichever package defines it: an explicitly qualified associated function (`One::empty(..)`) keeps its owner, so a short name two owners share neither loses the library acceptance root nor binds the other owner's function, and a path to an owner that resolves to no lifted function is refused; a crate name that libraries of two workspace packages share resolves, for a reader, to its own package's library, and to nothing where neither is its own"
 
 [[id]]
+id = "SB-02"
+level = "build"
+suite = "engine"
+statement = "Unconditional exported numeric parameter macros of workspace libraries preserve the surface lift: an absolute invocation through a declared Cargo dependency alias with no arguments and one empty matcher expanding to one numeric literal is read as that literal, with the source facts and function identities unchanged; conditional, ambiguous, argument-taking and unknown macros remain residue"
+
+[[id]]
 id = "SB-03"
 level = "build"
 suite = "engine"
