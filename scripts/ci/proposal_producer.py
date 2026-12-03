@@ -3,8 +3,10 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import re
 import subprocess
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -101,14 +103,46 @@ def package_transport(repo, base, candidate):
     return package(repo, base, canonical_commit(git, base, tree))
 
 
+def package_worktree(repo, base):
+    """Capture the entire non-ignored working tree against an exact base.
+
+    Use a private index. Never hide an out-of-scope change by staging only
+    the allowlist. Existing proposal validation checks the complete diff.
+    """
+    require(isinstance(base, str) and re.fullmatch(r'[0-9a-f]{40}', base),
+            'exact base required')
+    def git(*args, data=None, env=None):
+        return subprocess.check_output(
+            ['git', '--no-replace-objects', '-C', str(repo), *args],
+            input=data, env=env, timeout=120)
+    require(git('rev-parse', 'HEAD').decode().strip() == base, 'checkout base mismatch')
+    require(not git('diff', '--cached', '--name-only', '-z'), 'pre-staged changes refused')
+    with tempfile.TemporaryDirectory(prefix='uorust-producer-') as tmp:
+        env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp) / 'index'))
+        git('read-tree', base, env=env)
+        git('add', '-A', '--', '.', env=env)
+        tree = git('write-tree', env=env).decode().strip()
+    if tree == git('rev-parse', base + '^{tree}').decode().strip():
+        return package(repo, base, base)
+    return package(repo, base, canonical_commit(git, base, tree))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('repo', type=Path)
     parser.add_argument('base')
     parser.add_argument('candidate')
     parser.add_argument('output', type=Path)
+    parser.add_argument('--worktree', action='store_true',
+                        help='capture the entire working tree at base; candidate must equal base')
     args = parser.parse_args()
-    manifest, archive = package_transport(args.repo, args.base, args.candidate)
+    if args.worktree:
+        require(args.base == args.candidate, 'worktree capture requires base identity')
+        manifest, archive = package_worktree(args.repo, args.base)
+    else:
+        manifest, archive = package_transport(args.repo, args.base, args.candidate)
+    require(len(manifest) <= 64 * 1024 and len(manifest) + len(archive) <= LIMIT - 4096,
+            'provider envelope byte ceiling')
     args.output.mkdir(mode=0o700)
     (args.output / 'manifest.json').write_bytes(manifest)
     (args.output / 'payload.zip').write_bytes(archive)

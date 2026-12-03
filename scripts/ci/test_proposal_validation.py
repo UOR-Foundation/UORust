@@ -151,6 +151,46 @@ class ProposalValidation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'transport candidate mismatch'):
             v.validate(consumer, self.base, raw, archive, v.digest(raw))
 
+    def test_worktree_producer_preserves_index_and_head(self):
+        self.git('reset', '--hard', self.base)
+        (self.repo / 'frontier.toml').write_bytes(b'new\n')
+        status = self.git('status', '--porcelain')
+        producer = self.producer()
+        raw, archive = producer.package_worktree(self.repo, self.base)
+        self.assertEqual((raw, archive), producer.package_worktree(self.repo, self.base))
+        self.assertEqual(v.validate(self.repo, self.base, raw, archive, v.digest(raw))['outcome'],
+                         'VALIDATED_PROPOSAL')
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.base)
+        self.assertEqual(self.git('status', '--porcelain'), status)
+        self.assertEqual(self.git('diff', '--cached', '--name-only'), '')
+
+    def test_worktree_refuses_untracked_and_protected_changes(self):
+        self.git('reset', '--hard', self.base)
+        producer = self.producer()
+        for path in ('template.lock', 'new-output'):
+            file = self.repo / path
+            file.write_bytes(b'new\n')
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'scope'):
+                producer.package_worktree(self.repo, self.base)
+            if path == 'new-output':
+                file.unlink()
+            else:
+                self.git('restore', '--', path)
+        self.assertEqual(self.git('diff', '--cached', '--name-only'), '')
+
+    def test_worktree_noop_staged_and_stale_controls(self):
+        self.git('reset', '--hard', self.base)
+        producer = self.producer()
+        raw, archive = producer.package_worktree(self.repo, self.base)
+        self.assertEqual(v.validate(self.repo, self.base, raw, archive, v.digest(raw))['outcome'],
+                         'NO_CHANGE')
+        with self.assertRaisesRegex(ValueError, 'checkout base mismatch'):
+            producer.package_worktree(self.repo, self.head)
+        (self.repo / 'frontier.toml').write_bytes(b'new\n')
+        self.git('add', 'frontier.toml')
+        with self.assertRaisesRegex(ValueError, 'pre-staged'):
+            producer.package_worktree(self.repo, self.base)
+
     def test_producer_no_change(self):
         raw, archive = self.producer().package(self.repo, self.base, self.base)
         self.assertEqual(v.validate(self.repo, self.base, raw, archive, v.digest(raw))['outcome'],

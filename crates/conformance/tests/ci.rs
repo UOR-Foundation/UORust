@@ -612,8 +612,8 @@ fn ci_ci_08() {
         String::from_utf8_lossy(&output.stderr),
     );
     match verdict(Kind::Python, output.status.success(), &out, &err) {
-        Ok(11) => (),
-        other => panic!("{suite}: expected eleven complete controls, got {other:?}\n{out}\n{err}"),
+        Ok(16) => (),
+        other => panic!("{suite}: expected sixteen complete controls, got {other:?}\n{out}\n{err}"),
     }
 }
 

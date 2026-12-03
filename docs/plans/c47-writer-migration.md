@@ -1,0 +1,42 @@
+# C47 writer migration checkpoint
+
+Candidate only; not authorized for admission or deployment. All nine paths remain
+open in #68 until independently verified. No provider credentials or settings
+are changed.
+
+## Ordinary generation
+
+The main generate job runs all canonical writers at the event SHA with read-only
+repository permissions and captures the whole non-ignored worktree in a temporary
+Git index. The existing ordinary-output scope refuses unexpected changes, including
+new files, locks, brand, workflow or source changes. It does not select a partial
+subset of a mixed change. A separate runner signs the attempt-specific manifest;
+the producer has no OIDC signing or App write credential. Branch-only dispatch
+retains its prior route. No PR is admitted by either job.
+
+This is not complete operational replacement: canonical generation also writes
+mixed source/generated files (routes, Guide, System, fixtures, README, lock,
+model and brand artifacts). Classify these against source semantics and explicit
+authority before widening the consumer. The previous hourly brand-follow behavior
+requires its own authorized proposal; do not silently lose it in final integration.
+Full SDK generation and live signed artifact/PR verification are NOT_RUN.
+
+## Remaining paths
+
+| Path | Authority and remaining work |
+| --- | --- |
+| generate | Ordinary proposal and signature wired; mixed-scope and brand routes, provider qualification outstanding |
+| core | Engine model + renderer; register/ledger scope and current-base census rules |
+| std | Same model + renderer; separate register scope |
+| crates | Same model + renderer; preserve shard admission and partial-failure verdict |
+| certified | Certified artifacts and ratchet; preserve branch-only route, exact source-bound export |
+| release-bump | Engine model + renderer; protected version authority, not ordinary output |
+| translator-pin | Exact translator identity, never ordinary output |
+| upstream | Audit upstream.py and repin.py independently; template/SDK/lock authority |
+| release formula | Authorized release and checksum binding; separate scope from release publication |
+
+Core, std, crates and release-bump are rendered by scripts/self-model/engine.py
+from app/src/Engine.lex.tex. Change the model and renderer together and regenerate
+under the pinned SDK, not by hand-editing generated workflow files. The existing
+direct-main paths outside generate are not yet migrated. Do not advance this
+candidate to admission until the remaining paths and final acceptance are satisfied.
