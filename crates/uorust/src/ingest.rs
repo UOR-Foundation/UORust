@@ -2148,12 +2148,13 @@ impl CapabilityScan<'_> {
     }
 
     fn classify(segments: &[String]) -> Option<Capability> {
-        let tail: Vec<&str> = if segments.first().is_some_and(|s| s == "std") {
-            segments[1..].iter().map(String::as_str).collect()
+        // The first segment past a leading `std`.
+        let head = if segments.first().is_some_and(|s| s == "std") {
+            segments.get(1)
         } else {
-            segments.iter().map(String::as_str).collect()
+            segments.first()
         };
-        match tail.first().copied() {
+        match head.map(String::as_str) {
             Some("fs") | Some("File") | Some("OpenOptions") => Some(Capability::Fs),
             Some("net") | Some("TcpStream") | Some("TcpListener") | Some("UdpSocket") => {
                 Some(Capability::Net)
