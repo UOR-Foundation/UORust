@@ -88,6 +88,22 @@ class Provider:
     def get(self, path):
         return json.loads(self.request(path))
 
+    def attempt_jobs(self, run_id, attempt):
+        jobs, expected = [], None
+        for page in range(1, 65):
+            result = self.get(f'/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100&page={page}')
+            total, rows = result.get('total_count'), result.get('jobs')
+            require(type(total) is int and 0 < total <= 4096 and isinstance(rows, list)
+                    and len(rows) <= 100 and (expected is None or expected == total),
+                    'invalid exact attempt job census')
+            expected = total
+            jobs.extend(rows)
+            require(len(jobs) <= expected, 'job census overrun')
+            if len(jobs) == expected:
+                return jobs
+            require(len(rows) == 100, 'incomplete exact attempt job census')
+        raise ValueError('job census page ceiling')
+
     def main(self):
         result = self.get('/git/ref/heads/main')
         require(result.get('ref') == 'refs/heads/main'
@@ -209,7 +225,8 @@ def deliver(provider, replay, repo, run_id, attempt, artifact_id, writer='ordina
             and type(artifact.get('size_in_bytes')) is int
             and 0 < artifact['size_in_bytes'] <= LIMIT, 'requested identity or size mismatch')
     archive = provider.request(f'/actions/artifacts/{artifact_id}/zip', limit=LIMIT)
-    identity, files = bind(policy, latest, exact, artifact, archive, base)
+    jobs = provider.attempt_jobs(run_id, attempt) if writer == 'crates' else None
+    identity, files = bind(policy, latest, exact, artifact, archive, base, jobs=jobs)
     if writer == 'ordinary':
         provider.verify(files['manifest.json'], base, run_id, attempt)
     else:
@@ -220,6 +237,7 @@ def deliver(provider, replay, repo, run_id, attempt, artifact_id, writer='ordina
     require(provider.main() == base, 'main moved during validation')
     require(provider.get(f'/actions/runs/{run_id}').get('run_attempt') == attempt,
             'producer attempt superseded')
+    proposal = dict(proposal, writer=writer, producer_conclusion=identity['producer_conclusion'])
     if proposal['outcome'] == 'NO_CHANGE':
         return dict(proposal, delivery='NO_CHANGE')
     replay.reserve(identity, proposal)

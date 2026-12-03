@@ -97,6 +97,34 @@ class Custody(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'artifact identity'):
             self.check()
 
+    def test_partial_crates_attempt_requires_successful_preparation_and_signing(self):
+        jobs = []
+        for i, (name, conclusion) in enumerate((
+                ('Prepare crates proposal', 'success'),
+                ('Sign crates proposal', 'success'),
+                ('Report crates admission verdict', 'failure'),
+                ('lift example@1.0.0', 'failure'))):
+            jobs.append(dict(id=i+1, name=name, conclusion=conclusion, run_id=10,
+                             run_attempt=2, head_sha=self.base, status='completed'))
+        path = '.github/workflows/crates.yml'
+        self.policy.update(path=path)
+        self.run.update(path=path, conclusion='failure')
+        self.attempt.update(path=path, conclusion='failure')
+        self.artifact['name'] = 'crates-proposal-10-2'
+        identity, _ = c.bind(self.policy, self.run, self.attempt, self.artifact,
+                             self.archive, self.base, jobs=jobs)
+        self.assertEqual(identity['producer_conclusion'], 'failure')
+        self.assertFalse(identity['acceptance'])
+        for mutation in ({'conclusion': 'failure'}, {'run_attempt': 1},
+                         {'head_sha': 'b'*40}, {'name': 'unrelated job'}):
+            wrong = [dict(j) for j in jobs]
+            wrong[1].update(mutation)
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                c.bind(self.policy, self.run, self.attempt, self.artifact,
+                       self.archive, self.base, jobs=wrong)
+        with self.assertRaises(ValueError):
+            c.bind(self.policy, self.run, self.attempt, self.artifact, self.archive, self.base)
+
     def test_digest(self):
         self.artifact['digest'] = 'sha256:' + '0' * 64
         with self.assertRaisesRegex(ValueError, 'bytes'):

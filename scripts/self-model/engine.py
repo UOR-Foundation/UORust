@@ -124,7 +124,7 @@ USES = {a["name"]: f'{a["name"]}@{a["revision"]}' for a in data["actions"]}
 KEEP = {r["artifact"]: r["days"] for r in data["retentions"]}
 WRITES = data["writeScopes"]
 PROPOSALS = data['proposalWorkloads']
-assert set(PROPOSALS) == {'core', 'std'}, 'unrecognized proposal workload scope'
+assert set(PROPOSALS) == {'core', 'std', 'crates'}, 'unrecognized proposal workload scope'
 
 
 def stage(workload, sid):
@@ -619,13 +619,17 @@ jobs:
           retention-days: {KEEP['register']}
 
   {merge}:
-    name: push the crates' registers
+    name: Prepare crates proposal
     needs: [{first}, {shard}]
     if: ${{{{ always() && needs.{first}.result == 'success' && needs.{first}.outputs.crates != '[]' }}}}
     runs-on: {RUNNER}
     timeout-minutes: {stage(wid, merge)['budget']}
     permissions:
-{writer_permissions()}    steps:
+      contents: read
+      actions: read
+    outputs:
+      admission: ${{{{ steps.admission.outputs.verdict }}}}
+    steps:
 {checkout()}      # A shard runs a crate's own build, so its artifact is admitted only
       # for the crate its name designates, by the exact inventory
       # (scripts/ci/admit_crates.py, CI-03), and only the admitted bytes
@@ -674,34 +678,78 @@ jobs:
             fi
           done
           python3 -I scripts/mir/ledger.py record-crates crates/uorust/crates target/registers
-      # Each attempt is recorded at the κ of the commit its shard checked
-      # out, so a register landed over a newer translator is not taken for
-      # the newer one's: the ledger holds that attempt stale, and the newer
-      # commit's own run, queued behind this one, lifts the crate again.
-      # It is rebased over any newer commit; one that wrote the same files
-      # conflicts, and nothing is pushed.
-      - name: Push the registers and regenerate the model from them
+      # Validate the complete receipt before producing any proposal. A malformed
+      # receipt fails this job. A well-formed refusal is reported separately
+      # so independently admitted shards can still be proposed, never merged.
+      - name: Classify the admission receipt
+        id: admission
         shell: bash
-        env:
-          GH_TOKEN: ${{{{ github.token }}}}
-          REBASE: any
-        run: scripts/ci/push.sh "Regenerate the crates' registers" "crates/uorust/crates crates/uorust/ledger" generate.yml
-      # After the push, so a failed upload cannot keep admitted crates from
-      # landing.
+        run: |
+          verdict=$(python3 -I scripts/ci/admit_crates.py classify target/admission.json "$RUNNER_TEMP/plan.json")
+          echo "verdict=$verdict" >>"$GITHUB_OUTPUT"
       - name: Keep the admission receipt
-        if: always()
-        continue-on-error: true
         uses: {USES['actions/upload-artifact']}
         with:
-          name: crate-admission
-          path: target/admission.json
-          retention-days: {KEEP['register']}
-      # The admitted crates have landed; a refused artifact still ends the
-      # run red, with the modeled refusal, rather than reading as absent.
-      - name: Refuse the run when an artifact was refused
-        if: always()
+          name: crate-admission-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}
+          path: |
+            target/admission.json
+            ${{{{ runner.temp }}}}/plan.json
+          if-no-files-found: error
+          retention-days: {KEEP['proposal']}
+      - name: Package the independently admitted registers
         shell: bash
-        run: python3 -I scripts/ci/admit_crates.py verdict target/admission.json "$RUNNER_TEMP/plan.json"
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -I scripts/ci/proposal_producer.py . "$GITHUB_SHA" "$GITHUB_SHA" "$RUNNER_TEMP/register-proposal" --worktree --writer crates
+      - name: Keep the exact attempt's crates proposal
+        uses: {USES['actions/upload-artifact']}
+        with:
+          name: crates-proposal-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}
+          path: ${{{{ runner.temp }}}}/register-proposal
+          if-no-files-found: error
+          retention-days: {KEEP['proposal']}
+
+  attest_proposal:
+    name: Sign crates proposal
+    needs: {merge}
+    if: ${{{{ always() && needs.{merge}.result == 'success' }}}}
+    runs-on: {RUNNER}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the exact attempt's crates proposal
+        uses: {USES['actions/download-artifact']}
+        with:
+          name: crates-proposal-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}
+          path: ${{{{ runner.temp }}}}/register-proposal
+      - name: Attest the crates manifest
+        uses: {USES['actions/attest']}
+        with:
+          subject-path: ${{{{ runner.temp }}}}/register-proposal/manifest.json
+
+  admission_verdict:
+    name: Report crates admission verdict
+    needs: {merge}
+    if: ${{{{ always() && needs.{merge}.result == 'success' }}}}
+    runs-on: {RUNNER}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Preserve the actual refusal verdict
+        shell: bash
+        env:
+          VERDICT: ${{{{ needs.{merge}.outputs.admission }}}}
+        run: |
+          case "$VERDICT" in
+            CLEAR) exit 0 ;;
+            REFUSED) echo "::error::CI_ARTIFACT_REFUSED: one or more shard artifacts were refused"; exit 1 ;;
+            *) echo "::error::unknown admission verdict"; exit 2 ;;
+          esac
 """
 
 

@@ -63,3 +63,18 @@ existing ledger. Ordinary/core/std remain modification-only. Deletion carries
 no ZIP entry, and reconstruction checks exact base objects and final commit.
 This commit does not switch the crates workflow; partial refusal, admitted
 receipt and failed-run custody still need a separate integration change.
+
+## Crates renderer successor
+
+The preparation job retains the existing shard reconciliation, receipt and
+ledger generation. It validates the receipt before packaging, stores receipt
+and plan, and emits an exact typed verdict. The independent signer runs only
+on successful preparation. A separate read-only verdict job preserves a red
+run for refusal. The trusted adapter reads the complete exact-attempt job
+census; failed crates runs are eligible only when preparation and signer
+succeeded and failures are confined to crate lift jobs or the verdict job.
+Producer conclusion is retained separately from proposal and acceptance.
+Partial proposals are not terminal acceptance. The existing 16 MiB/64 KiB
+bounds remain; oversized runs fail closed. Re-run of partial attempts with
+carried job identities, moved-base re-delivery, canonical rendering and live
+qualification are not yet established. This does not authorize a live route.

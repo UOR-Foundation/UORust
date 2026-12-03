@@ -29,7 +29,35 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def bind(policy, latest, attempt, artifact, archive, current_main):
+def crates_job_custody(jobs, run_id, attempt, head, conclusion):
+    """A failed census can supply a proposal only from a successful isolated
+    preparation and signing job on the exact attempt. Never call it green."""
+    require(isinstance(jobs, list) and 3 <= len(jobs) <= 4096, 'missing crates job evidence')
+    names, ids = {}, set()
+    for job in jobs:
+        require(isinstance(job, dict) and type(job.get('id')) is int
+                and job['id'] > 0 and job['id'] not in ids
+                and isinstance(job.get('name'), str) and job['name'] not in names
+                and job.get('run_id') == run_id and job.get('run_attempt') == attempt
+                and job.get('head_sha') == head and job.get('status') == 'completed',
+                'crates job identity mismatch')
+        names[job['name']] = job.get('conclusion')
+        ids.add(job['id'])
+    for name in ('Prepare crates proposal', 'Sign crates proposal'):
+        require(names.get(name) == 'success', 'crates preparation or signing failed')
+    require(names.get('Report crates admission verdict') in ('success', 'failure'),
+            'missing crates admission verdict')
+    failures = {name for name, result in names.items() if result != 'success'}
+    # Failed shards remain visible. A canceled, unknown or skipped unrelated
+    # prerequisite never becomes proposal authority.
+    for name in failures:
+        require(names[name] == 'failure' and (name == 'Report crates admission verdict'
+                or re.fullmatch(r'lift [A-Za-z][A-Za-z0-9_-]{0,63}@[0-9A-Za-z.+-]{1,64}', name)),
+                'unapproved failed crates job')
+    require((conclusion == 'failure') == bool(failures), 'crates conclusion disagrees with jobs')
+
+
+def bind(policy, latest, attempt, artifact, archive, current_main, jobs=None):
     """Check provider-shaped evidence; return inert payload bytes and identity."""
     repo_id, repo, workflow_id, path = (policy[k] for k in
                                        ('repository_id', 'repository', 'workflow_id', 'path'))
@@ -42,17 +70,22 @@ def bind(policy, latest, attempt, artifact, archive, current_main):
     run_id, run_attempt = latest.get('id'), latest.get('run_attempt')
     require(type(run_id) is int and run_id > 0 and type(run_attempt) is int and run_attempt > 0,
             'invalid run identity')
+    conclusion = latest.get('conclusion')
+    allowed_conclusions = ('success', 'failure') if writer == 'crates' else ('success',)
+    require(conclusion in allowed_conclusions, 'run or attempt conclusion')
     for run in (latest, attempt):
         require(run.get('id') == run_id and run.get('run_attempt') == run_attempt
                 and run.get('workflow_id') == workflow_id and run.get('path') == path
                 and run.get('head_branch') == 'main' and run.get('head_sha') == current_main
                 and run.get('event') in ('push', 'schedule', 'workflow_dispatch')
-                and run.get('status') == 'completed' and run.get('conclusion') == 'success',
+                and run.get('status') == 'completed' and run.get('conclusion') == conclusion,
                 'run or attempt mismatch')
         for key in ('repository', 'head_repository'):
             identity = run.get(key) or {}
             require(identity.get('id') == repo_id and identity.get('full_name') == repo,
                     'repository identity mismatch')
+    if writer == 'crates':
+        crates_job_custody(jobs, run_id, run_attempt, current_main, conclusion)
     artifact_id = artifact.get('id')
     require(type(artifact_id) is int and artifact_id > 0 and artifact.get('expired') is False
             and artifact.get('name') == artifact_name(writer, run_id, run_attempt),
@@ -81,6 +114,6 @@ def bind(policy, latest, attempt, artifact, archive, current_main):
             require(len(data) == info.file_size, 'artifact entry length mismatch')
             out[info.filename] = data
         require(sum(map(len, out.values())) <= LIMIT, 'artifact payload ceiling')
-    return {'writer': writer, 'repository_id': repo_id, 'run_id': run_id, 'attempt': run_attempt,
+    return {'writer': writer, 'producer_conclusion': conclusion, 'repository_id': repo_id, 'run_id': run_id, 'attempt': run_attempt,
             'artifact_id': artifact_id, 'base': current_main, 'artifact_digest': sha(archive),
             'manifest_digest': sha(out['manifest.json']), 'acceptance': False}, out
