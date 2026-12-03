@@ -249,3 +249,9 @@ Feature: engine
     Given a projection with `--embedding` over records of every declared configuration, bodies closed in all of them, a body open in one, one that drops or calls a value, and registers misstating an embedded row's κ, function, count or digest
     When the suite exercises UE-42
     Then the register states the closure counts and one embedded row per closed function, every row keeps its table and the lift counts, totals and queue are identical without `--embedding`, the open bodies are not embedded, and each misstated register is refused
+
+  @UE-43 @build
+  Scenario: Each library package is a native-library project of its own admitted closure
+    Given workspaces of several library packages, one with a root that takes a function, two packages giving their libraries one name, a binary named like a library, and packages whose repository is http, whose version is a pre-release, or whose tests state no claim
+    When the suite exercises UE-43
+    Then each package with an admitted root and a claim is a project under library/ holding only its own roots' closure, the workspace project states no library, the refused root is a library-root row naming its cause while the rest is kept, neither the same-named library nor the binary adds a root, and each package the profile cannot hold is an undefined-slot row naming the field or the empty list with no project written
