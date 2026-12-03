@@ -570,6 +570,29 @@ fn ci_ci_07() {
     }
 }
 
+/// `VR-01`: the workspace frontier on CI-07's bound pair
+/// (scripts/ci/pr_ratchet.py `frontier`, run by certified.yml's pr-ratchet
+/// job after the strict ratchet). The suite's VR-01 selection runs exactly
+/// its controls, planted defects included, and is judged by `verdict`, so a
+/// skipped or empty run is refused as one that failed; the whole suite runs
+/// under CI-07 as well.
+#[test]
+fn the_workspace_frontier_only_improves_vr_01() {
+    let suite = "scripts/ci/test_pr_ratchet.py";
+    let output = Command::new("python3")
+        .args(["-I", suite, "--only", "vr-01"])
+        .current_dir(root())
+        .output()
+        .expect("VR-01 fixture suite is executable");
+    let (out, err) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    if let Err(why) = verdict(Kind::Python, output.status.success(), &out, &err) {
+        panic!("{suite} --only vr-01: {why}\nstdout:\n{out}\nstderr:\n{err}");
+    }
+}
+
 /// A register of residue rows, one per translator function named.
 fn translator(functions: &[&str]) -> Register {
     let rows: BTreeMap<String, Row> = functions
