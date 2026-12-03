@@ -989,18 +989,6 @@ fn resolve(
                 .push(r);
         }
     }
-    let crate_idents: BTreeMap<String, usize> = ctx
-        .ws
-        .packages
-        .iter()
-        .enumerate()
-        .flat_map(|(pkg, p)| {
-            p.targets
-                .iter()
-                .filter(|t| t.kind == TargetKind::Lib)
-                .map(move |t| (t.name.replace('-', "_"), pkg))
-        })
-        .collect();
     let fn_ref = |(pkg, file, idx): crate::names::FnId| FnRef { pkg, file, idx };
     for &caller in &all {
         let f = ctx.func(caller);
@@ -1117,8 +1105,13 @@ fn resolve(
             if segments.len() >= 2 {
                 let first = segments[0];
                 let owner = segments[segments.len() - 2];
-                if let Some(&pkg) = crate_idents.get(first) {
-                    candidates.retain(|r| r.pkg == pkg && ctx.kind(*r) == &TargetKind::Lib);
+                // A workspace library's crate name, read as the names
+                // resolver reads it: a name several packages' libraries
+                // share is the caller's own library, or none (UE-45).
+                let library = resolver.library(caller.pkg, first);
+                if let Some(selected) = library {
+                    let pkg = selected.map(|(pkg, _)| pkg);
+                    candidates.retain(|r| Some(r.pkg) == pkg && ctx.kind(*r) == &TargetKind::Lib);
                 } else if first.starts_with(|c: char| c.is_ascii_lowercase()) {
                     // `crate::`, `self::`, `super::` or a local module path:
                     // only a function of the caller's own target whose module
@@ -1153,7 +1146,7 @@ fn resolve(
                 if candidates.len() > 1 {
                     let module = segments[..segments.len() - 1]
                         .iter()
-                        .skip(usize::from(crate_idents.contains_key(first)))
+                        .skip(usize::from(library.is_some()))
                         .filter(|s| !matches!(**s, "crate" | "self" | "super"))
                         .filter(|s| !s.starts_with(|c: char| c.is_ascii_uppercase()))
                         .copied()
@@ -11886,5 +11879,55 @@ pub fn fb(n: &Node) -> u8 {
                 limit: 8,
             })
         );
+    }
+
+    /// A crate name that libraries of two workspace packages share names,
+    /// for a reader, its own package's library, and nothing where neither is
+    /// its own, never whichever package was read last: where the names
+    /// resolver leaves a call open (a glob of the body may bind its head),
+    /// `twin::shared` from `twin-a` reaches `twin-a`'s own function, and
+    /// from `user` reaches no function (UE-45).
+    #[test]
+    fn a_crate_name_two_libraries_share_is_the_readers_own_library_ue_45() {
+        let dir = std::env::temp_dir().join(format!("uorust-project-twins-{}", std::process::id()));
+        let a = library_route_manifest("twin-a", "\n[lib]\nname = \"twin\"\n");
+        let b = library_route_manifest("twin-b", "\n[lib]\nname = \"twin\"\n");
+        let user = library_route_manifest("user", "");
+        let files = library_route_written(
+            &dir,
+            &[
+                (
+                    "Cargo.toml",
+                    "[workspace]\nmembers = [\"twin-a\", \"twin-b\", \"user\"]\n\
+                     resolver = \"2\"\n",
+                ),
+                ("twin-a/Cargo.toml", &a),
+                (
+                    "twin-a/src/lib.rs",
+                    "//! Twin a.\n\n/// Shared a.\npub fn shared(n: u8) -> bool {\n    n < 10\n}\n\n\
+                     /// From a.\npub fn from_a() -> bool {\n    use std::collections::*;\n    \
+                     twin::shared(1)\n}\n",
+                ),
+                ("twin-b/Cargo.toml", &b),
+                (
+                    "twin-b/src/lib.rs",
+                    "//! Twin b.\n\n/// Shared b.\npub fn shared(n: u8) -> bool {\n    n > 10\n}\n",
+                ),
+                ("user/Cargo.toml", &user),
+                (
+                    "user/src/lib.rs",
+                    "//! User.\n\n/// From user.\npub fn from_user() -> bool {\n    \
+                     use std::collections::*;\n    twin::shared(1)\n}\n",
+                ),
+            ],
+        );
+        let design = library_route_text(&files, "src/Design.lex.tex");
+        for own in [
+            "name: opmLibTwinInvokesTwinFromATwinShared,",
+            "name: opmModuleLibTwinZoomTwinFromATwinShared,",
+        ] {
+            assert!(design.contains(own), "{own} not in {design}");
+        }
+        assert!(!design.contains("InvokesUserFromUser"), "{design}");
     }
 }

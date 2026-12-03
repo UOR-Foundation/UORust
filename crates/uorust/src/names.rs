@@ -1810,22 +1810,31 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// The library a path read in package `reader` names by the crate name
+    /// `name`, where `name` is the crate name of a workspace library: its
+    /// package and target, and `None` where libraries of several packages
+    /// share the name and none is `reader`'s own (UE-45). `None` where no
+    /// workspace library has the name.
+    pub(crate) fn library(&self, reader: usize, name: &str) -> Option<Option<(usize, usize)>> {
+        let libraries = self.libs.get(name)?;
+        let own: Vec<(usize, usize)> = libraries
+            .iter()
+            .copied()
+            .filter(|(pkg, _)| *pkg == reader)
+            .collect();
+        Some(match (own.as_slice(), libraries.as_slice()) {
+            ([only], _) | ([], [only]) => Some(*only),
+            _ => None,
+        })
+    }
+
     /// A crate a path read in package `reader` names by its first segment:
     /// a library of the workspace, the model `reader` binds for a registry
     /// crate, or a crate outside the workspace. A name libraries of several
     /// packages share is `reader`'s own library, and nothing where none is
     /// its own (UE-45).
     fn krate(&self, reader: usize, name: &str) -> Found {
-        if let Some(libraries) = self.libs.get(name) {
-            let own: Vec<(usize, usize)> = libraries
-                .iter()
-                .copied()
-                .filter(|(pkg, _)| *pkg == reader)
-                .collect();
-            let selected = match (own.as_slice(), libraries.as_slice()) {
-                ([only], _) | ([], [only]) => Some(*only),
-                _ => None,
-            };
+        if let Some(selected) = self.library(reader, name) {
             return match selected {
                 Some((pkg, target)) => Found::Module((pkg, target, String::new())),
                 None => Found::Unknown,
