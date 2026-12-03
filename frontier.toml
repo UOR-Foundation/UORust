@@ -5,11 +5,11 @@
 # stops the functions it counts (the detail their rows state, under its
 # cause), the one that stops the most first: the work queue.
 
-# Honesty report: 409 of 1867 functions of product code are lifted; 992
+# Honesty report: 409 of 1869 functions of product code are lifted; 994
 # are residue, 217 foreign and 249 effect rows.
 # Residue by cause:
 #   arithmetic: 1
-#   call: 1
+#   call: 2
 #   collision: 2
 #   form: 24
 #   mir::AggregateKind::Closure: 88
@@ -112,12 +112,12 @@
 #     1 lift::prelude_calls::promoted[0]: mir::Operand::Constant: the constant item lift::PRELUDE
 #     1 mir::lower::max_of::promoted[0]: mir::Operand::Constant: the constant item core::num::<impl u128>::MAX
 #     1 mir::verdict::Verdicts::to_text::promoted[0]
+#     1 names::model_module::promoted[0]: mir::Operand::Constant: the constant item ingest::MODEL_OF
 #     1 register::Closure::text::promoted[2]
 #     1 the constant item bridge::PART_TIMEOUT_MS
 #     1 the constant item core::num::<impl u128>::MAX
 #     1 the constant item embed::CHILD_TIMEOUT_MS
 #     2 the constant item embed::SEMANTICS
-#     1 the constant item ingest::MODEL_OF
 #     1 the constant item layouts::Node::word
 #     1 the constant item lex::Module::render
 #     2 the constant item lift::PRELUDE_SOURCE
@@ -245,7 +245,7 @@
 #     69 a loop nested in a loop, whose helpers would call each other
 #   mir::TerminatorKind::SwitchInt: 1
 #     1 a loop whose header does not exit on an order of naturals, so no measure is derived
-#   mir::Ty: 381
+#   mir::Ty: 382
 #     1 A0
 #     1 K
 #     2 audit::Scan<'_>
@@ -268,6 +268,7 @@
 #     1 impl IntoIterator<Item = (&'t str, &'t str)>
 #     1 impl Iterator<Item = Match>
 #     3 impl std::fmt::Display
+#     1 ingest::foreign_model::Str
 #     4 mir::Dumps
 #     1 mir::ir::IrBlock
 #     17 mir::ir::IrBody
@@ -313,9 +314,9 @@
 #     1 std::iter::Enumerate<std::slice::Iter<'_, std::string::String>>
 #     2 std::iter::Enumerate<std::slice::Iter<'_, std::vec::Vec<char>>>
 #     1 std::iter::Filter<std::slice::Iter<'_, (std::string::String, usize)>, {closure@crates/uorust/src/figures.rs:1708:17: 1708:25}>
-#     1 std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:6684:17: 6684:20}>
-#     1 std::iter::Filter<std::slice::Iter<'_, facts::FnFact>, {closure@crates/uorust/src/ingest.rs:1312:32: 1312:35}>
-#     1 std::iter::Filter<std::vec::IntoIter<project::FnRef>, {closure@crates/uorust/src/project.rs:6819:47: 6819:51}>
+#     1 std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:6711:17: 6711:20}>
+#     1 std::iter::Filter<std::slice::Iter<'_, facts::FnFact>, {closure@crates/uorust/src/ingest.rs:1318:32: 1318:35}>
+#     1 std::iter::Filter<std::vec::IntoIter<project::FnRef>, {closure@crates/uorust/src/project.rs:6846:47: 6846:51}>
 #     1 std::iter::FlatMap<std::collections::btree_set::Iter<'_, std::string::String>, std::vec::Vec<lift::Ty>, {closure@crates/uorust/src/lift.rs:1175:54: 1175:57}>
 #     1 std::iter::FlatMap<std::slice::Iter<'_, &embedding::Recorded>, &std::vec::Vec<std::string::String>, {closure@crates/uorust/src/embedding.rs:343:60: 343:63}>
 #     1 std::iter::Map<std::collections::btree_set::Iter<'_, std::string::String>, {closure@crates/uorust/src/order.rs:182:37: 182:40}>
@@ -366,7 +367,7 @@
 #     1 std::str::Split<'_, [char; 2]>
 #     2 std::str::Split<'_, char>
 #     1 std::str::Split<'_, {closure@crates/uorust/src/figures.rs:3099:16: 3099:25}>
-#     1 std::str::Split<'_, {closure@crates/uorust/src/project.rs:7223:16: 7223:30}>
+#     1 std::str::Split<'_, {closure@crates/uorust/src/project.rs:7250:16: 7250:30}>
 #     1 std::str::SplitWhitespace<'_>
 #     1 std::str::Utf8Error
 #     2 syn::Error
@@ -527,9 +528,9 @@
 spec = "uorust/register/1"
 
 [lift]
-functions = 1867
+functions = 1869
 lifted = 409
-residue = 992
+residue = 994
 foreign = 217
 effect = 249
 
@@ -1325,6 +1326,11 @@ functions = 1
 
 [[construct]]
 construct = "calls parse_file, which is not lifted"
+cause = "call"
+functions = 1
+
+[[construct]]
+construct = "calls uorust::names::model_module, which is not lifted"
 cause = "call"
 functions = 1
 
@@ -2499,6 +2505,11 @@ cause = "mir::Operand::Constant"
 functions = 1
 
 [[construct]]
+construct = "mir::Operand::Constant: names::model_module::promoted[0]: mir::Operand::Constant: the constant item ingest::MODEL_OF"
+cause = "mir::Operand::Constant"
+functions = 1
+
+[[construct]]
 construct = "mir::Operand::Constant: register::Closure::text::promoted[2]"
 cause = "mir::Operand::Constant"
 functions = 1
@@ -2515,11 +2526,6 @@ functions = 1
 
 [[construct]]
 construct = "mir::Operand::Constant: the constant item embed::CHILD_TIMEOUT_MS"
-cause = "mir::Operand::Constant"
-functions = 1
-
-[[construct]]
-construct = "mir::Operand::Constant: the constant item ingest::MODEL_OF"
 cause = "mir::Operand::Constant"
 functions = 1
 
@@ -3004,6 +3010,11 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
+construct = "mir::Ty: ingest::foreign_model::Str"
+cause = "mir::Ty"
+functions = 1
+
+[[construct]]
 construct = "mir::Ty: mir::ir::IrBlock"
 cause = "mir::Ty"
 functions = 1
@@ -3139,17 +3150,17 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:6684:17: 6684:20}>"
+construct = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:6711:17: 6711:20}>"
 cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::FnFact>, {closure@crates/uorust/src/ingest.rs:1312:32: 1312:35}>"
+construct = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::FnFact>, {closure@crates/uorust/src/ingest.rs:1318:32: 1318:35}>"
 cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Filter<std::vec::IntoIter<project::FnRef>, {closure@crates/uorust/src/project.rs:6819:47: 6819:51}>"
+construct = "mir::Ty: std::iter::Filter<std::vec::IntoIter<project::FnRef>, {closure@crates/uorust/src/project.rs:6846:47: 6846:51}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -3309,7 +3320,7 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::str::Split<'_, {closure@crates/uorust/src/project.rs:7223:16: 7223:30}>"
+construct = "mir::Ty: std::str::Split<'_, {closure@crates/uorust/src/project.rs:7250:16: 7250:30}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -5622,17 +5633,17 @@ detail = "mir::AggregateKind::Closure: ingest::figures_refused::{closure#0}: mir
 stops = []
 
 [[residue]]
-kappa = "ea914d4838c54019311dc202c3a5db0e08408165c3505bbd531f83691dbd20f6"
+kappa = "90c6e02e15fcd1c6241a3ba5951b06e36f166897f05c4bf15a7d08c53fc3ff17"
 function = "uorust::ingest::model_source"
 reason = "mir"
-detail = "mir::Operand::Constant: the constant item ingest::MODEL_OF"
+detail = "mir::Ty: ingest::foreign_model::Str"
 stops = []
 
 [[residue]]
 kappa = "6072d5388d15bdfe7731c0f67ccd15e3b85549a2fa5b322d468e661f1ccde49a"
 function = "uorust::ingest::name_apart"
 reason = "mir"
-detail = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::FnFact>, {closure@crates/uorust/src/ingest.rs:1312:32: 1312:35}>"
+detail = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::FnFact>, {closure@crates/uorust/src/ingest.rs:1318:32: 1318:35}>"
 stops = [["type", "type outside the lift: &mut [FnFact]"]]
 
 [[residue]]
@@ -9171,7 +9182,7 @@ detail = "type outside the lift: FnId"
 stops = []
 
 [[residue]]
-kappa = "208a1cef371e1f58e1b1d9bffc85afe158cc97ebe306b96e9dbbab7262c68d39"
+kappa = "84ca5eb9f3aa80cca5310e86ce5d7ac4de5e80152fdf372c3010176ba0b56d0f"
 function = "uorust::names::Resolver<'a>::bare_value"
 reason = "signature"
 detail = "signature outside the lift: pattern parameter"
@@ -9213,6 +9224,13 @@ detail = "expression form outside the lift: a while let, whose walk the lift rea
 stops = []
 
 [[residue]]
+kappa = "b9d27bcfc653fab8c9dd4114e7ff2298185c1df976df598ea42d8beb05b8fd01"
+function = "uorust::names::Resolver<'a>::module"
+reason = "call"
+detail = "calls uorust::names::model_module, which is not lifted"
+stops = []
+
+[[residue]]
 kappa = "e578abc71780f800abe416c2f1ea0e868e6089ab4b6f1eea3c93468151124ad4"
 function = "uorust::names::Resolver<'a>::named"
 reason = "type"
@@ -9227,7 +9245,7 @@ detail = "type outside the lift: &mut Vec<((usize, usize, String), String, bool)
 stops = [["type", "type outside the lift: &mut Vec<((usize, usize, String), String, bool)>"]]
 
 [[residue]]
-kappa = "a2c04353f2f84a558d25f87dd86c84422a92ab2a74b8ff6b88553e4f3edd70b7"
+kappa = "efbc2790aa6c6c31fc6d337227010b493efa4997c594ae982daac13b7446b8dc"
 function = "uorust::names::Resolver<'a>::new"
 reason = "statements"
 detail = "the body has statements other than let"
@@ -9255,7 +9273,7 @@ detail = "expression form outside the lift: method call .ty"
 stops = []
 
 [[residue]]
-kappa = "c71c439ede56416e39beae9660af0419b1d1875be7fcd22e561d2c50db8d29f9"
+kappa = "0efef4a7f0d000934a850f232d335ac499145788327a3040905516902c8b625a"
 function = "uorust::names::Resolver<'a>::path"
 reason = "type"
 detail = "type outside the lift: &mut Vec<((usize, usize, String), String, bool)>"
@@ -9392,6 +9410,13 @@ kappa = "e079bb7505cae5f72f62ad569b4f62c964d1f8bd2997c2fce63e36b27609b135"
 function = "uorust::names::exclusive"
 reason = "mir"
 detail = "mir::Ty: std::slice::Iter<'_, names::Cfg>"
+stops = []
+
+[[residue]]
+kappa = "9e280208e3d845168dbbf4ee34e1210f1e8bc42d845b2cc5e2add505fcfa08a6"
+function = "uorust::names::model_module"
+reason = "mir"
+detail = "mir::Operand::Constant: names::model_module::promoted[0]: mir::Operand::Constant: the constant item ingest::MODEL_OF"
 stops = []
 
 [[residue]]
@@ -9619,7 +9644,7 @@ detail = "mir::TerminatorKind::Call: project::indexed"
 stops = []
 
 [[residue]]
-kappa = "48b99bcab343446efbf3c017f9d7ce393218776198c5930de3b9ef38149cfbf9"
+kappa = "7db6d77943bb320bdb9937e384322cf12aecc3c10ef3dda698eba8229b394e7b"
 function = "uorust::project::behavior"
 reason = "mir"
 detail = "mir::Ty: mir::Dumps"
@@ -9678,7 +9703,7 @@ stops = []
 kappa = "739d48d847057500e34c1d6c823dbd5a0bb7f876620e84cc72b670dd7caf05f6"
 function = "uorust::project::embedding_keys"
 reason = "mir"
-detail = "mir::Ty: std::iter::Filter<std::vec::IntoIter<project::FnRef>, {closure@crates/uorust/src/project.rs:6819:47: 6819:51}>"
+detail = "mir::Ty: std::iter::Filter<std::vec::IntoIter<project::FnRef>, {closure@crates/uorust/src/project.rs:6846:47: 6846:51}>"
 stops = []
 
 [[residue]]
@@ -9699,7 +9724,7 @@ stops = [["type", "type outside the lift: &mut BTreeSet<Ty>"], ["type", "type ou
 kappa = "dfc0d7cab9d26456c3716f11b6f77193223b923bb050d34e875d8a1b9e8c9a22"
 function = "uorust::project::foreign_crate"
 reason = "mir"
-detail = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:6684:17: 6684:20}>"
+detail = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, facts::Dep>, {closure@crates/uorust/src/project.rs:6711:17: 6711:20}>"
 stops = []
 
 [[residue]]
@@ -9923,7 +9948,7 @@ stops = []
 kappa = "8dc88bd771106676e5f7cbff4fe0272c5aabb6ba15e27545959fdb18979e67cd"
 function = "uorust::project::words"
 reason = "mir"
-detail = "mir::Ty: std::str::Split<'_, {closure@crates/uorust/src/project.rs:7223:16: 7223:30}>"
+detail = "mir::Ty: std::str::Split<'_, {closure@crates/uorust/src/project.rs:7250:16: 7250:30}>"
 stops = [["type", "type outside the lift: impl Iterator<Item = &str>"]]
 
 [[residue]]
@@ -13729,6 +13754,11 @@ function = "uorust::ingest::is_model"
 definition = "Behavior::isModel"
 
 [[lifted]]
+kappa = "6f4ade8495a9225857be3e31ae0fc7c7e64117d2d78e9abbbd3cfcadd42af042"
+function = "uorust::ingest::modeled_crate"
+definition = "Behavior::modeledCrate"
+
+[[lifted]]
 kappa = "a1adea6f10e2f8e50fde0f0ea02089fcb8be745ef3b1bb235a3c0dfa705ce683"
 function = "uorust::ingest::named"
 definition = "Behavior::ingestNamed"
@@ -14754,14 +14784,9 @@ function = "uorust::names::Resolver<'a>::file"
 definition = "Behavior::resolverFile"
 
 [[lifted]]
-kappa = "04e856fd01b9bddb960bc2fd6387623d3f770c099f0546e2aa6f036673e057f2"
+kappa = "bbf64120a0fa4db06274241430502c5feb77c158d5d5dceaac504521210da40e"
 function = "uorust::names::Resolver<'a>::krate"
 definition = "Behavior::resolverKrate"
-
-[[lifted]]
-kappa = "e6cd5b8a0a5fa74f2ff6f9105dd2edb4e9ee11249694b01305ea7dfc7a7f487a"
-function = "uorust::names::Resolver<'a>::module"
-definition = "Behavior::resolverModule"
 
 [[lifted]]
 kappa = "cee175f43691317de905d5edff6f533f6e20b6b84fbdf1ac90e1add6ec04c377"
