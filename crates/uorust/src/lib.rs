@@ -19,6 +19,7 @@ pub mod certified;
 pub mod certify;
 mod convert;
 pub mod embed;
+mod embedding;
 mod error;
 mod expand;
 mod facts;
@@ -26,6 +27,7 @@ pub mod figures;
 mod ingest;
 pub mod layouts;
 mod lex;
+pub mod library;
 mod lift;
 pub mod limits;
 pub mod mir;
@@ -43,7 +45,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 pub use error::UorustError;
-pub use project::Options;
+pub use project::{Embedding, Options};
 pub use route::{classify, respond, Route, Routing, REQUEST_LIMIT, ROUTES};
 
 /// The name of the file that lists what a projection wrote, with digests.
@@ -201,7 +203,23 @@ fn project_workspace_here(
         Some(m) => Some(mir::load(root, &m.dumps)?),
         None => None,
     };
-    let mut files = project::project(&workspace, &syntax, options, dumps.as_ref(), &limits, part)?;
+    // The embedding's records, read here at the boundary with the
+    // workspace's sources: each must state their digest to be joined (a
+    // record of another tree is refused), so the projection joins records
+    // and reads no file.
+    let records = match &options.embedding {
+        Some(e) => Some(embedding::read(&e.records, &shard::source_digest(root)?)?),
+        None => None,
+    };
+    let mut files = project::project(
+        &workspace,
+        &syntax,
+        options,
+        dumps.as_ref(),
+        &limits,
+        part,
+        records.as_deref(),
+    )?;
     let manifest: String = files
         .iter()
         .map(|(path, bytes)| format!("{}  {path}\n", project::sha(bytes)))

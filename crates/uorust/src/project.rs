@@ -29,6 +29,25 @@ pub struct Options {
     /// and PrismPM projects (`--limits`); without one, the SDK scaffold's,
     /// and the frontier says which: see [`crate::limits`].
     pub limits: Option<std::path::PathBuf>,
+    /// The records of `uorust embed --workspace` and the configurations
+    /// the workspace declares: a function row that did not lift is joined
+    /// to its body in each declared configuration, and is embedded-closed
+    /// where they say so ([`crate::embedding`]).
+    pub embedding: Option<Embedding>,
+}
+
+/// What `project --embedding` joins ([`crate::embedding`]).
+#[derive(Clone, Debug)]
+pub struct Embedding {
+    /// The directory of the records `uorust embed --workspace` wrote (any
+    /// depth under it).
+    pub records: std::path::PathBuf,
+    /// The configurations the workspace declares, each by its label
+    /// ([`crate::shard::Configuration::label`]: `default features`, `all
+    /// features`, ...). A row is embedded-closed only where the records of
+    /// every one of them cover its crate; records of another configuration
+    /// are not read.
+    pub configurations: Vec<String>,
 }
 
 /// The largest source file of the projects the tool writes that take no
@@ -391,6 +410,7 @@ pub(crate) fn project(
     dumps: Option<&crate::mir::Dumps>,
     limits: &crate::limits::Limits,
     part: usize,
+    records: Option<&[crate::embedding::Recorded]>,
 ) -> Result<BTreeMap<String, Vec<u8>>, UorustError> {
     let mut notes = Notes::default();
     // Items under `cfg` predicates no build holds together are one fact:
@@ -513,6 +533,19 @@ pub(crate) fn project(
     // measures is what a reader of the frontier finds.
     let rows = function_rows(&notes, &kappas);
     let lift = Register::parse(std::path::Path::new(FRONTIER), &rows)?;
+    // The closure measure, apart from the lift (D45-6): the rows the
+    // records under `--embedding` show embedded-closed, after the function
+    // rows and never among them, so the register read above, its totals
+    // and its queue are what they are without it. The records were read at
+    // the boundary against the workspace's source digest.
+    let rows = match (&options.embedding, records) {
+        (Some(e), Some(records)) => {
+            let closed =
+                crate::embedding::closed(records, &e.configurations, &embedding_keys(&ctx));
+            rows + &closure_rows(&notes, &kappas, &lift, &closed)
+        }
+        _ => rows,
+    };
     // Quality is written last of the facets: it measures what the others
     // admitted, refused and lifted.
     let (quality, refused) = quality(&ctx, iface.feature_count, &lift, &notes.refusals);
@@ -6538,6 +6571,84 @@ fn refusal_queue(refusals: &BTreeSet<Refusal>) -> String {
     out
 }
 
+/// The key of the item each function of product code is, as the
+/// compiler's dump names it ([`crate::embedding::Key`]), by the function's
+/// path: its file's module and the inline modules around it, its impl by
+/// the package-relative file and the line and column its header starts at,
+/// a trait's provided method under its trait. A path two functions share keys none.
+fn embedding_keys(ctx: &Model) -> BTreeMap<String, crate::embedding::Key> {
+    let mut keys: BTreeMap<String, Option<crate::embedding::Key>> = BTreeMap::new();
+    for r in ctx.all_fns().into_iter().filter(|&r| ctx.product(r)) {
+        let (file, f) = (ctx.file(r), ctx.func(r));
+        let mut module: Vec<String> = ctx
+            .module_of(r)
+            .split("::")
+            .filter(|m| !m.is_empty())
+            .map(str::to_string)
+            .collect();
+        let dir = &ctx.package(r).dir;
+        let own = match dir.as_str() {
+            "" | "." => file.rel.clone(),
+            d => file
+                .rel
+                .strip_prefix(&format!("{d}/"))
+                .unwrap_or(&file.rel)
+                .to_string(),
+        };
+        let impl_at = match (&f.owner, f.in_trait) {
+            (Some(trait_name), true) => {
+                module.push(trait_name.clone());
+                None
+            }
+            (Some(_), false) => f.impl_at.map(|(line, column)| (own, line, column)),
+            (None, _) => None,
+        };
+        let key = crate::embedding::Key {
+            krate: ctx.crate_ident(r),
+            module,
+            impl_at,
+            name: f.name.clone(),
+        };
+        keys.entry(ctx.path(r))
+            .and_modify(|k| *k = None)
+            .or_insert(Some(key));
+    }
+    keys.into_iter()
+        .filter_map(|(path, key)| Some((path, key?)))
+        .collect()
+}
+
+/// The closure measure as the frontier states it after its function rows
+/// ([`crate::register::Closure`]): each function of `lift` that `closed`
+/// (by path) names, by its κ, with its span. A path with no κ of `lift`
+/// (a dependency's model, which has no row) is not measured.
+fn closure_rows(
+    notes: &Notes,
+    kappas: &BTreeMap<String, String>,
+    lift: &Register,
+    closed: &BTreeMap<String, Vec<crate::register::EmbeddedAt>>,
+) -> String {
+    let spans: BTreeMap<String, String> = notes
+        .residue
+        .iter()
+        .map(|(p, (s, _))| (p, s))
+        .chain(notes.foreign.iter().map(|(p, (s, _))| (p, s)))
+        .chain(notes.effects.iter().map(|(p, (s, _))| (p, s)))
+        .chain(notes.lifted.iter().map(|(p, (s, _, _))| (p, s)))
+        .map(|(p, s)| (p.clone(), s.render()))
+        .collect();
+    let closure = crate::register::Closure {
+        closed: closed
+            .iter()
+            .filter_map(|(path, at)| {
+                let kappa = kappas.get(path).filter(|k| lift.rows.contains_key(*k))?;
+                Some((kappa.clone(), at.clone()))
+            })
+            .collect(),
+    };
+    closure.text(lift, &spans, true)
+}
+
 /// The frontier's function rows: every function of product code under the
 /// table of what the lift decided for it, keyed by its κ.
 fn function_rows(notes: &Notes, kappas: &BTreeMap<String, String>) -> String {
@@ -7476,6 +7587,7 @@ pub fn calls_root(x: u8) -> u8 {
             advisories: None,
             mir: None,
             limits: None,
+            embedding: None,
         };
         let projected = crate::project_workspace(&dir, &options).expect("a projection");
         let _ = std::fs::remove_dir_all(&dir);
@@ -7822,6 +7934,7 @@ pub fn calls_root(x: u8) -> u8 {
             advisories: None,
             mir: None,
             limits: None,
+            embedding: None,
         };
         let out = crate::project_workspace(&dir, &options).expect("projects");
         let _ = std::fs::remove_dir_all(&dir);
@@ -8317,6 +8430,7 @@ pub fn calls_root(x: u8) -> u8 {
             advisories: None,
             mir: None,
             limits: None,
+            embedding: None,
         };
         let files = crate::project_workspace(&dir, &options).expect("projects");
         let _ = std::fs::remove_dir_all(dir);
@@ -8538,6 +8652,7 @@ pub fn calls_root(x: u8) -> u8 {
             advisories: None,
             mir: None,
             limits: file.clone(),
+            embedding: None,
         };
         let files = crate::project_workspace(&dir, &options);
         let _ = std::fs::remove_dir_all(dir);
@@ -8579,6 +8694,7 @@ pub fn calls_root(x: u8) -> u8 {
             advisories: None,
             mir: None,
             limits: Some(path.clone()),
+            embedding: None,
         };
         let got = crate::project_workspace(Path::new("/nonexistent-uorust-workspace"), &options);
         let _ = std::fs::remove_file(&path);
@@ -8778,6 +8894,7 @@ pub fn calls_root(x: u8) -> u8 {
                 advisories: None,
                 mir: None,
                 limits: file.clone(),
+                embedding: None,
             };
             let files = crate::project_workspace(&dir, &options);
             let _ = std::fs::remove_dir_all(dir);
@@ -9305,6 +9422,7 @@ pub fn calls_root(x: u8) -> u8 {
             advisories: None,
             mir: None,
             limits: None,
+            embedding: None,
         };
         std::thread::scope(|scope| {
             std::thread::Builder::new()
@@ -9312,7 +9430,7 @@ pub fn calls_root(x: u8) -> u8 {
                 .spawn_scoped(scope, || {
                     let (ws, syntax) = crate::ingest::workspace(root, None).expect("ingests");
                     let syntax = crate::names::read(root, &ws, syntax).expect("names");
-                    super::project(&ws, &syntax, &options, None, &sdk_limits(), part)
+                    super::project(&ws, &syntax, &options, None, &sdk_limits(), part, None)
                 })
                 .expect("a thread")
                 .join()
@@ -9482,6 +9600,7 @@ pub fn calls_root(x: u8) -> u8 {
             advisories: None,
             mir: None,
             limits: None,
+            embedding: None,
         };
         let files = crate::project_workspace(&dir, &options).expect("a projection");
         let _ = std::fs::remove_dir_all(&dir);

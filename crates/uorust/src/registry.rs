@@ -13,6 +13,8 @@ use std::process::Command;
 use sha2::{Digest, Sha256};
 
 use crate::mir::core::{census, core_regressions, write_register, Scope};
+
+pub mod library;
 use crate::UorustError;
 
 /// The module a crate's own items, outside any module, are recorded in:
@@ -431,7 +433,12 @@ pub fn lift_crate(
             let library = std::fs::canonicalize(library).map_err(|e| tool("library", e))?;
             let refused = format!("library: {NO_DIRECTORY_LINKS}");
             for krate in ["core", "alloc", "std"] {
-                link_dir!(&library.join(krate), &root.join(krate), &refused, DIRECTORY_LINKS)?;
+                link_dir!(
+                    &library.join(krate),
+                    &root.join(krate),
+                    &refused,
+                    DIRECTORY_LINKS
+                )?;
             }
         }
         let dir = fetch(name, version, &work, options.checksum)?;
@@ -469,7 +476,12 @@ fn lift_source(
             let refused = format!("library: {NO_DIRECTORY_LINKS}");
             for krate in ["core", "alloc", "std"] {
                 if std::fs::symlink_metadata(root.join(krate)).is_err() {
-                    link_dir!(&library.join(krate), &root.join(krate), &refused, DIRECTORY_LINKS)?;
+                    link_dir!(
+                        &library.join(krate),
+                        &root.join(krate),
+                        &refused,
+                        DIRECTORY_LINKS
+                    )?;
                 }
             }
             Some(library)
@@ -1761,7 +1773,12 @@ fn layouts(
     let copy = work.join("layouts").join("library");
     std::fs::create_dir_all(&copy).map_err(|e| tool("layouts", e))?;
     for krate in ["core", "alloc", "std"] {
-        link_dir!(&library.join(krate), &copy.join(krate), "layouts", DIRECTORY_LINKS,)?;
+        link_dir!(
+            &library.join(krate),
+            &copy.join(krate),
+            "layouts",
+            DIRECTORY_LINKS,
+        )?;
     }
     let own = copy.join(name);
     copy_tree(dir, &own)?;
@@ -1891,7 +1908,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(work.join("src")).expect("source");
         std::fs::write(work.join("src").join("lib.rs"), "").expect("file");
-        link_dir!(&work.join("src"), &work.join("linked"), "library", DIRECTORY_LINKS).expect("linked");
+        link_dir!(
+            &work.join("src"),
+            &work.join("linked"),
+            "library",
+            DIRECTORY_LINKS
+        )
+        .expect("linked");
         let meta = std::fs::symlink_metadata(work.join("linked")).expect("link");
         assert!(meta.file_type().is_symlink());
         assert_eq!(
@@ -1901,7 +1924,12 @@ mod tests {
         assert!(work.join("linked").join("lib.rs").is_file(), "it resolves");
         assert!(
             matches!(
-                link_dir!(&work.join("src"), &work.join("linked"), "library", DIRECTORY_LINKS),
+                link_dir!(
+                    &work.join("src"),
+                    &work.join("linked"),
+                    "library",
+                    DIRECTORY_LINKS
+                ),
                 Err(UorustError::Tool(_))
             ),
             "an existing link is refused, never replaced"

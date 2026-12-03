@@ -56,6 +56,11 @@ enum Command {
     /// The layouts rustc chose for the aggregates a library's dumps print,
     /// as the dump step asks for them (`scripts/mir/dump-lib.sh`).
     Layouts(LayoutsArgs),
+    /// Dump the MIR of core, alloc or std of the pinned toolchain's
+    /// rust-src, one directory per module, as `scripts/mir/dump-lib.sh`
+    /// does, with the dump's key and the digest of what it wrote
+    /// (`library-mir.toml`): what `uorust embed --link <crate>=<dir>` links.
+    LibraryMir(LibraryMirArgs),
     /// Fetch a crate of crates.io, dump the MIR of its library, translate
     /// every body and write its register, `crates/uorust/crates/<name>`.
     Crate(CrateArgs),
@@ -431,6 +436,36 @@ struct FigureArgs {
 }
 
 #[derive(clap::Args)]
+struct LibraryMirArgs {
+    /// The library: `core`, `alloc` or `std`.
+    #[arg(value_name = "CRATE")]
+    krate: String,
+    /// The directory the dumps are written to.
+    #[arg(long, required_unless_present_any = ["key", "modules"])]
+    out: Option<PathBuf>,
+    /// Dump only this top-level module (repeatable); every module when none.
+    #[arg(long)]
+    only: Vec<String>,
+    /// The target triple the library is built for; the host's when not
+    /// given. It enters the key: a dump links only into a program of the
+    /// same triple and data layout.
+    #[arg(long)]
+    target: Option<String>,
+    /// Where rust-src's archive of the pinned toolchain is kept (taken only
+    /// at the digest its channel manifest records) and unpacked anew for
+    /// each run; `<out>/../rust-src-<toolchain>` when not given.
+    #[arg(long)]
+    source_cache: Option<PathBuf>,
+    /// Print the dump's key (for the target and the modules asked), read
+    /// from the toolchain alone, and dump nothing.
+    #[arg(long, conflicts_with = "modules")]
+    key: bool,
+    /// Print the library's top-level modules as a JSON array and dump nothing.
+    #[arg(long)]
+    modules: bool,
+}
+
+#[derive(clap::Args)]
 struct LayoutsArgs {
     /// The crate the dumps are of: `core`, `std`.
     #[arg(long = "crate")]
@@ -466,8 +501,10 @@ struct EmbedArgs {
     #[arg(long, requires = "workspace")]
     links: Option<PathBuf>,
     /// With `--workspace`: one project per module of the crate,
-    /// `<out>/<module>`, smallest module first, each linked against every
-    /// module, as one `--only <module>` run each; with `--only`, one per
+    /// `<out>/<module>/project` (its configuration and record in
+    /// `<out>/<module>`, outside the project), smallest module first, each
+    /// linked against every module, as one `--only <module>` run each;
+    /// with `--only`, one per
     /// module or part it names. The libraries are linked once for all.
     #[arg(long, requires = "workspace")]
     each_module: bool,
@@ -682,6 +719,24 @@ struct Args {
     /// is admitted only on a proved verdict.
     #[arg(long, requires = "mir")]
     verdicts: Option<PathBuf>,
+    /// The records `uorust embed --workspace` wrote (any depth under the
+    /// directory), of this workspace's sources as they are now: each
+    /// function row is joined to its body in every declared
+    /// `--configuration`, by the item the dump names, and the frontier's
+    /// [closure] measure, apart from the lift, counts it embedded-closed
+    /// where every one is embedded, evaluable and reaches only linked
+    /// bodies; no row changes table and no [lift] count reads it. A record
+    /// of another source tree is refused.
+    #[arg(long, requires = "configuration")]
+    embedding: Option<PathBuf>,
+    /// A configuration the workspace declares, by the label its records
+    /// state, target included as `uorust mir` records it (`default features
+    /// on x86_64-unknown-linux-gnu`, `all features on <target>`, `default
+    /// features and a,b on <target>`; repeatable): a row is embedded-closed
+    /// only where the records of every declared configuration cover its
+    /// crate, so a label no record states leaves every row unmeasured.
+    #[arg(long, requires = "embedding")]
+    configuration: Vec<String>,
 }
 
 fn options(args: &Args) -> Result<Options, UorustError> {
@@ -711,6 +766,10 @@ fn options(args: &Args) -> Result<Options, UorustError> {
         advisories: args.advisories.clone(),
         mir,
         limits: args.limits.clone(),
+        embedding: args.embedding.clone().map(|records| uorust::Embedding {
+            records,
+            configurations: args.configuration.clone(),
+        }),
     })
 }
 
@@ -784,6 +843,64 @@ fn run(cli: Cli) -> Result<(), UorustError> {
             Ok(())
         }
         Command::Core(args) => library("core", &args),
+        Command::LibraryMir(args) => {
+            let here = std::path::Path::new(".");
+            if args.key {
+                let inputs =
+                    uorust::registry::library::inputs(&args.krate, here, args.target.as_deref())?;
+                println!("{}", uorust::registry::library::key(&inputs, &args.only));
+                return Ok(());
+            }
+            let toolchain_cache =
+                |base: &std::path::Path| base.join(format!("rust-src-{}", uorust::mir::TOOLCHAIN));
+            let base = args
+                .out
+                .as_deref()
+                .and_then(std::path::Path::parent)
+                .unwrap_or(here)
+                .to_path_buf();
+            let cache = args
+                .source_cache
+                .clone()
+                .unwrap_or_else(|| toolchain_cache(&base));
+            if args.modules {
+                let inputs =
+                    uorust::registry::library::inputs(&args.krate, here, args.target.as_deref())?;
+                let library = uorust::registry::library::source(&inputs, &cache)?;
+                let found = uorust::registry::library::modules(&library, &args.krate)?;
+                println!("{}", serde_json::to_string(&found).unwrap_or_default());
+                return Ok(());
+            }
+            let out = args.out.as_deref().unwrap_or(here);
+            let work = base.join(format!(
+                ".library-mir-{}-{}",
+                args.krate,
+                std::process::id()
+            ));
+            let done = uorust::registry::library::dump(
+                &args.krate,
+                args.target.as_deref(),
+                out,
+                &args.only,
+                &cache,
+                &work,
+            )?;
+            for k in &done.kept {
+                println!("{}: {} bodies, {} bytes", k.module, k.files, k.bytes);
+            }
+            println!(
+                "library-mir {}: {} modules, {} bodies, {} bytes, {} layouts; key {}; digest {}; library {}",
+                args.krate,
+                done.kept.len(),
+                done.kept.iter().map(|k| k.files).sum::<usize>(),
+                done.kept.iter().map(|k| k.bytes).sum::<u64>(),
+                done.layouts,
+                done.key,
+                done.digest,
+                done.library.display()
+            );
+            Ok(())
+        }
         Command::Layouts(args) => {
             let n = uorust::layouts::run(&args.krate, &args.mir, &args.copy, &args.check)?;
             eprintln!("layouts: {n} types laid out");
@@ -835,7 +952,7 @@ fn run(cli: Cli) -> Result<(), UorustError> {
                         c.bound,
                         c.linked.values().sum::<usize>(),
                         c.unlinked.values().sum::<usize>(),
-                        args.out.join(&m.name).display()
+                        args.out.join(&m.name).join(uorust::shard::PROJECT).display()
                     ),
                     None => println!(
                         "embed: {} bodies embedded, {} of them evaluable, {} bound; calls {} linked, {} unlinked; project in {}",
@@ -844,7 +961,7 @@ fn run(cli: Cli) -> Result<(), UorustError> {
                         c.bound,
                         c.linked.values().sum::<usize>(),
                         c.unlinked.values().sum::<usize>(),
-                        args.out.display()
+                        args.out.join(uorust::shard::PROJECT).display()
                     ),
                 }
             }
