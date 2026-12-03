@@ -236,7 +236,7 @@ statement = "Generate's regeneration decision is observed in shadow while every 
 id = "UE-29"
 level = "build"
 suite = "engine"
-statement = "On a host without Unix symbolic links, embedding a registry crate (`uorust crate --library`) is refused as a typed tool error naming Linux, macOS or WSL before anything is fetched or its register is touched, and never copies a source directory in place of the link its library root needs, so it never reads files that can differ from the sources; the crate census without `--library`, core, std, project and check use no links and build on such a host"
+statement = "On a host compiled with no directory links, neither Unix symbolic links nor Windows directory symbolic links, embedding a registry crate (`uorust crate --library`) is refused as a typed tool error naming Linux, macOS or WSL before anything is fetched or its register is touched, and never copies a source directory in place of the link its library root needs, so it never reads files that can differ from the sources; the crate census without `--library`, core, std, project and check use no links and build on such a host"
 
 [[id]]
 id = "UE-30"
@@ -249,6 +249,12 @@ id = "UE-31"
 level = "build"
 suite = "engine"
 statement = "A string or character literal whose scalar sequence Unicode NFC would change has no LexLean spelling (LexLean source is NFC, LLL1003, and its canonical form writes characters raw), so its function is residue with the stated reason that it is not NFC, and no scalar is normalized or escaped; an NFC literal of any plane still lifts character for character"
+
+[[id]]
+id = "UE-32"
+level = "build"
+suite = "engine"
+statement = "Embedding a registry crate (`uorust crate --library`) links each source directory its library root needs with the host's own directory link, a Unix symbolic link or a Windows directory symbolic link, never a copy; the library root's core, alloc and std are linked before anything is fetched, so a host that refuses the link, as Windows does without Developer Mode or an elevated shell, is refused as a typed tool error naming that remedy and the host's reason, with a seeded register byte for byte as it was and the work directory removed; and every other link the embedding makes, with the layouts check over them, precedes the first change to the register"
 
 [[id]]
 id = "UE-33"

@@ -766,14 +766,15 @@ Lean and so needs the SDK's tools on PATH; it stays open in GAP-TEST-04. The
 core fixture's bridge project has no theorem part, since both its bodies are
 pending, so `render_parts` of a part with blocks is not in the golden.
 
-## Registry links refuse without Unix symbolic links (UE-29, #85)
+## Registry links refuse without directory links (UE-29, #85)
 
 Only embedding a registry crate (`uorust crate --library`, `lift_crate` with a library) links source directories. That is `embed_crate` and its `layouts`. The census without `--library`, `core`, `std`, `project` and `check` use no links.
 
-- `lift_crate` takes the host's capability (`main.rs` passes `cfg!(unix)`).
+- `lift_crate` derives the host's capability internally: `LINKS`, `cfg!(any(unix, windows))` since UE-32. Only a test can withhold it, on its own thread.
 - Without it, embedding is refused as a typed `UorustError::Tool` naming Linux, macOS or WSL. The refusal comes right after the crate name and version are validated, so it happens **before** a work directory is made, anything is fetched, or the register is touched.
 - `link_dir` refuses the same way as a second line of defence.
-- Because the capability is an argument, both refusals are tested on every host, including the Linux `just vv` host.
+- Because a test can withhold the capability, both refusals are tested on every host, including the Linux `just vv` host.
+- Lane C (#90) renamed the tests from `..._without_unix_...` to `..._without_links_...` and the constant from `NO_UNIX_LINKS` to `NO_DIRECTORY_LINKS`. The refusal still names Linux, macOS or WSL, and now also Windows with Developer Mode or an elevated shell. The plant rows below were recorded under the earlier names.
 
 | Plant | Check | Result with the plant | Restored |
 | --- | --- | --- | --- |
@@ -782,6 +783,32 @@ Only embedding a registry crate (`uorust crate --library`, `lift_crate` with a l
 | Unconditional `std::os::unix::fs::symlink` (the #85 report) | `cargo check -p uorust --target x86_64-pc-windows-gnu` | 4 × `E0433 cannot find unix in os` (on `main` `ebfb8d94`) | compiles |
 
 Native Windows runtime is not established here: the Windows-only branch is compiled, not run.
+
+## Native Windows links, membership and register atomicity (UE-32, UE-33, #90)
+
+Lane C puts #90 on the #86 base. It cherry-picks bcf8c12d (humuhumu33) and ffd1c34f (Kevin Knapp), keeping their authorship.
+
+UE-32: registry embedding with the host's own directory links.
+- `link_dir!` calls `std::os::unix::fs::symlink` on Unix and `std::os::windows::fs::symlink_dir` on Windows. Any other host refuses with `NO_DIRECTORY_LINKS`. A source directory is never copied in its place.
+- `lift_crate` links the library root's `core`, `alloc` and `std` **before** the fetch. A host that refuses the link fails there with `library: <NO_DIRECTORY_LINKS>: <host reason>`, and the register is untouched. Windows without Developer Mode or an elevated shell refuses this way.
+- The crate's link, its dependencies' links and `layouts` (with its own links) moved out of `embed_crate`. They now run before the obsolete-module removal and `write_register`. A link refused later therefore also leaves the register as it was.
+- Two failure paths now happen before the register is touched; before this change they happened after it was written: a missing `--library` path, and a `layouts` failure. The success path does the same work in the same order relative to the census.
+- Not covered: a failure inside `embed_with`, `stamp_differential` or `summarize_register` still happens after `write_register`, as before. This change does not make the whole embedding atomic.
+- Test seam: the `LINKS_DENIED` thread-local (test builds only) makes `link_dir!` return `PermissionDenied`, standing in for a Windows host without the privilege.
+
+UE-33: Windows path text and membership (#90's normalization, ffd1c34f's bounds).
+- `canonical_path_text!` and `dependency_inside!` take the platform flag as an argument. Product code passes `cfg!(windows)`, so the Windows reading is tested on every host rather than only under `cfg(windows)`. No product function is added, so there is no residue row; bcf8c12d's `path_text` function was measured at one extra row.
+- The ffd1c34f text, which had not been compiled, compared `Option<&[u8]>` with `Option<&[u8; 2]>`. The comparison is now `Some(&b":/"[..])`.
+
+| Plant | Check | Result with the plant | Restored |
+| --- | --- | --- | --- |
+| Early `core`/`alloc`/`std` links removed from `lift_crate` (refusal deferred until after the fetch) | `registry::tests::a_refused_link_leaves_a_seeded_register_before_any_fetch_ue_32` | NOT_RUN (host builds paused for disk) | NOT_RUN |
+| Verbatim prefix kept (Windows branch of `canonical_path_text!` returns the text unchanged) | `ingest::canonical_path_tests::a_verbatim_root_holds_the_paths_cargo_reports_ue_33` | NOT_RUN | NOT_RUN |
+| Windows membership read by raw `path.starts_with(root)` | `ingest::canonical_path_tests::normalized_dependency_membership_respects_path_boundaries_ue_33` | NOT_RUN | NOT_RUN |
+
+The three UE-33 tests passed once on Linux (`cargo test --offline -p uorust --lib -- ue_33`, 3 passed) before host builds were paused. The UE-32 code is not compiled on any host.
+
+Not established: native Windows build and tests, and a real `uorust crate --library` embedding on Windows, both privileged and unprivileged. `layouts` runs its check through `sh -c` with POSIX environment assignments (`layouts.rs`), so native Windows embedding probably also needs a POSIX shell. That is outside this lane's owned paths.
 
 ## Function paths with cfg variants (#37)
 
