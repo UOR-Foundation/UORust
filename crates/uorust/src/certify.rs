@@ -431,8 +431,8 @@ impl Admission {
 /// violation in the project is left out.
 pub(crate) fn class(cause: &str, prefix: &str) -> String {
     let line = cause.lines().next().unwrap_or_default();
-    let line = match line.rfind(" (") {
-        Some(at) if line.ends_with(')') => &line[..at],
+    let line = match line.rsplit_once(" (") {
+        Some((head, _)) if line.ends_with(')') => head,
         _ => line,
     };
     let own = format!("{prefix}.");
@@ -2106,10 +2106,10 @@ fn diagnostics(result: &serde_json::Value) -> Vec<String> {
 /// The first production root a diagnostic names, `<prefix><name>` in
 /// backquotes, by its definition.
 pub(crate) fn first_root(message: &str, prefix: &str) -> Option<String> {
-    let at = message.find(&format!("`{prefix}"))? + 1 + prefix.len();
-    let rest = &message[at..];
-    let end = rest.find('`')?;
-    Some(rest[..end].to_string())
+    let needle = format!("`{prefix}");
+    let (_, rest) = message.split_once(&needle)?;
+    let (root, _) = rest.split_once('`')?;
+    Some(root.to_string())
 }
 
 /// Run `lexlean <args> --diagnostic-format json` in `dir`: its command
@@ -2391,12 +2391,18 @@ impl Profile {
 
 /// Whether a definition's text takes a function: a parameter of a `Fn` type.
 fn higher_order(text: &str) -> bool {
-    let Some(at) = text.find("parameters: [") else {
-        return false;
-    };
-    let rest = &text[at..];
-    let end = rest.find("result:").unwrap_or(rest.len());
-    rest[..end].contains("(Fn ")
+    // Neither "result:" nor "(Fn " can begin inside "parameters: [", so
+    // what follows the marker is searched as the text from it was.
+    match text.split_once("parameters: [") {
+        None => false,
+        Some((_, rest)) => {
+            let params = match rest.split_once("result:") {
+                Some((params, _)) => params,
+                None => rest,
+            };
+            params.contains("(Fn ")
+        }
+    }
 }
 
 /// The file of the production project that lists the roots it could not
@@ -3938,6 +3944,46 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A refusal's class, its first root and whether a definition is higher
+    /// order read the text as they did before they were written in forms the
+    /// lift reads (UE-18).
+    #[test]
+    fn refusal_text_readers_keep_their_answers() {
+        assert_eq!(
+            class(
+                "found `Uorust.Behavior.f` in a::b and `x` (at Uorust.Behavior.f)\nmore",
+                "Uorust.Behavior"
+            ),
+            "found `_` in _ and `x`"
+        );
+        assert_eq!(class("plain (not closed", "P"), "plain (not closed");
+        assert_eq!(
+            first_root(
+                "root `Uorust.Behavior.fooRoot` refused `x`",
+                "Uorust.Behavior."
+            ),
+            Some("fooRoot".to_string())
+        );
+        assert_eq!(
+            first_root("root `Uorust.Behavior.open", "Uorust.Behavior."),
+            None
+        );
+        assert!(higher_order("parameters: [(Fn Nat Nat)], result: Nat"));
+        assert!(!higher_order("parameters: [Nat], result: (Fn Nat Nat)"));
+        assert!(higher_order("result: Nat, parameters: [(Fn A B)]"));
+        assert!(!higher_order("no parameters here"));
+    }
+
+    /// A package's crate name is its name lowercased, each character but
+    /// an ASCII alphanumeric written `_`.
+    #[test]
+    fn crate_names_are_lowercase_ascii() {
+        assert_eq!(
+            profile::crate_name("Uorust-Certified.x9"),
+            "uorust_certified_x9"
+        );
+    }
 
     fn register(rows: &[(&str, &str, Status)]) -> Register {
         let mut r = Register::default();

@@ -314,5 +314,5 @@ pub(crate) fn crate_name(name: &str) -> String {
                 '_'
             }
         })
-        .collect()
+        .collect::<String>()
 }

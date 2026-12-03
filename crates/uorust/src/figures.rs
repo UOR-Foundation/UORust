@@ -1647,30 +1647,48 @@ fn numeric_tokens(tokens: &TokenStream) -> Vec<(proc_macro2::Span, String)> {
 /// (`should_panic`, `no_run`, `compile_fail`, an edition, an error code,
 /// ...); never under `ignore`, and not under another language's name.
 fn rust_block(info: &str) -> bool {
-    let tokens: Vec<&str> = info
-        .split(|c: char| c == ',' || c.is_whitespace())
-        .filter(|t| !t.is_empty())
-        .collect();
-    if tokens.contains(&"ignore") {
+    // The tokens: the maximal runs of characters that are neither commas
+    // nor whitespace.
+    let mut tokens: Vec<String> = Vec::new();
+    let mut token = String::new();
+    for c in info.chars() {
+        if c == ',' || c.is_whitespace() {
+            if !token.is_empty() {
+                tokens.push(token);
+                token = String::new();
+            }
+        } else {
+            token.push(c);
+        }
+    }
+    if !token.is_empty() {
+        tokens.push(token);
+    }
+    if tokens.iter().any(|t| t == "ignore") {
         return false;
     }
-    let rustdoc = |t: &str| {
-        [
-            "rust",
-            "should_panic",
-            "no_run",
-            "compile_fail",
-            "test_harness",
-            "standalone_crate",
-            "allow_fail",
-        ]
-        .contains(&t)
-            || t.starts_with("edition")
-            || t.starts_with("ignore-")
-            || t.starts_with('{')
-            || (t.len() == 5 && t.starts_with('E') && t[1..].chars().all(|c| c.is_ascii_digit()))
-    };
-    tokens.contains(&"rust") || tokens.iter().all(|t| rustdoc(t))
+    tokens.iter().any(|t| t == "rust") || tokens.iter().all(|t| rustdoc_attribute(t))
+}
+
+/// Whether a token of a code block's info string is `rust` or one of
+/// rustdoc's own attributes.
+fn rustdoc_attribute(t: &str) -> bool {
+    [
+        "rust",
+        "should_panic",
+        "no_run",
+        "compile_fail",
+        "test_harness",
+        "standalone_crate",
+        "allow_fail",
+    ]
+    .contains(&t)
+        || t.starts_with("edition")
+        || t.starts_with("ignore-")
+        || t.starts_with('{')
+        || (t.len() == 5
+            && t.strip_prefix('E')
+                .is_some_and(|digits| digits.chars().all(|c| c.is_ascii_digit())))
 }
 
 /// A doc test's line as rustdoc compiles it: a hidden line's `#` (`# x`, a
@@ -5503,6 +5521,17 @@ pub fn check(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A code block's info string decides a doc test as it did before the
+    /// reading was written in forms the lift reads (UE-18).
+    #[test]
+    fn rust_block_keeps_its_answers() {
+        assert!(!rust_block("rust,ignore"));
+        assert!(rust_block("should_panic E0277 edition2021"));
+        assert!(!rust_block("text"));
+        assert!(!rust_block("E027"));
+        assert!(rust_block(""));
+    }
 
     // Class: figures (every numeric literal gets a home).
 

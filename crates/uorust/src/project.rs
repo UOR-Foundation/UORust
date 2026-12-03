@@ -5514,7 +5514,7 @@ fn enum_equality(name: &str, variants: &[String]) -> Decl {
             .iter()
             .map(|v| Arm {
                 pattern: format!("{name}.{v}"),
-                body: Expr::Flat((v == left).to_string()),
+                body: Expr::Flat(format!("{}", v == left)),
             })
             .collect()
     };

@@ -283,9 +283,11 @@ pub(crate) fn statics(link: &crate::mir::link::CoreLink) -> BTreeSet<String> {
 /// The static a constant names, `<static(DefId(0:1 ~ core[6af5]::a::B))>`,
 /// by its path in its crate.
 fn static_path(text: &str) -> Option<&str> {
-    let inner = text.strip_prefix("<static(DefId(")?.strip_suffix("))>")?;
+    let opened = text.strip_prefix("<static(DefId(")?;
+    let inner = opened.strip_suffix("))>")?;
     let (_, path) = inner.split_once(" ~ ")?;
-    Some(path.split_once("]::")?.1)
+    let (_, item) = path.split_once("]::")?;
+    Some(item)
 }
 
 /// Whether a body is a part of the body that reads it: a promoted constant
@@ -675,25 +677,28 @@ fn documented_fns(source: &str) -> Vec<(String, String)> {
         if let Some(d) = l.strip_prefix("///") {
             doc.push_str(d);
             doc.push('\n');
-            continue;
-        }
-        if l.starts_with("#[") {
-            continue;
-        }
-        let head = [
-            "pub const unsafe fn ",
-            "pub unsafe fn ",
-            "pub const fn ",
-            "pub fn ",
-        ]
-        .iter()
-        .find_map(|k| l.strip_prefix(k));
-        if let Some(name) = head.and_then(|h| h.split(['(', '<']).next()) {
-            if !doc.is_empty() {
-                out.push((name.to_string(), std::mem::take(&mut doc)));
+        } else if !l.starts_with("#[") {
+            let head = [
+                "pub const unsafe fn ",
+                "pub unsafe fn ",
+                "pub const fn ",
+                "pub fn ",
+            ]
+            .iter()
+            .find_map(|k| l.strip_prefix(k));
+            if let Some(h) = head {
+                if !doc.is_empty() {
+                    let name = h
+                        .chars()
+                        .take_while(|c| *c != '(' && *c != '<')
+                        .collect::<String>();
+                    out.push((name, doc));
+                }
             }
+            // An attribute keeps the documentation for the item it heads;
+            // any other line ends it.
+            doc = String::new();
         }
-        doc.clear();
     }
     out
 }
@@ -765,11 +770,10 @@ pub(crate) fn mir_ctor(name: &str, args: &[String]) -> String {
 /// Lean keyword.
 pub(crate) fn kind_ctor(path: &str) -> String {
     let (ty, variant) = path.split_once("::").unwrap_or(("", path));
-    let mut chars = variant.chars();
-    let lower = match chars.next() {
-        Some(c) => c.to_ascii_lowercase().to_string() + chars.as_str(),
-        None => String::new(),
-    };
+    let mut lower = String::new();
+    for (i, c) in variant.chars().enumerate() {
+        lower.push(if i == 0 { c.to_ascii_lowercase() } else { c });
+    }
     let lower = if lower == "mut" {
         "mutable".to_string()
     } else {
@@ -781,7 +785,8 @@ pub(crate) fn kind_ctor(path: &str) -> String {
 /// The operand and the count of a repeat as MIR prints it, `[const 0_u8;
 /// 32]`, where the count is a literal.
 fn repeat_parts(text: &str) -> Option<(&str, &str)> {
-    let inner = text.trim().strip_prefix('[')?.strip_suffix(']')?;
+    let opened = text.trim().strip_prefix('[')?;
+    let inner = opened.strip_suffix(']')?;
     let (operand, count) = inner.rsplit_once(';')?;
     Some((operand.trim(), count.trim()))
 }
@@ -5163,7 +5168,7 @@ impl Sampled {
     /// `x` as a Rust expression of the type.
     fn rust(self, printed: &str, x: u128) -> String {
         match self {
-            Self::Bool => (x == 1).to_string(),
+            Self::Bool => format!("{}", x == 1),
             Self::Int(_, false) => format!("{x}{printed}"),
             Self::Int(..) => format!("({x}{} as {printed})", unsigned(printed)),
             Self::Float(..) => format!("{printed}::from_bits({x})"),
@@ -6236,10 +6241,11 @@ fn live_successors(
 
 /// The type MIR prints of a place that is a local, unprojected.
 fn place_type(body: &IrBody, p: &IrPlace) -> Option<String> {
-    p.projection
-        .is_empty()
-        .then(|| body.locals.get(p.local).cloned())
-        .flatten()
+    if p.projection.is_empty() {
+        body.locals.get(p.local).cloned()
+    } else {
+        None
+    }
 }
 
 /// The type MIR prints of an argument, where it does: a local's, or a
@@ -7261,6 +7267,33 @@ fn embed_linked(
 
 #[cfg(test)]
 mod tests {
+    /// A constructor's name, a repeat's parts, a static's path and the
+    /// documented functions of a source read as they did before they were
+    /// written in forms the lift reads (UE-18).
+    #[test]
+    fn printed_text_readers_keep_their_answers() {
+        assert_eq!(super::kind_ctor("BorrowKind::Mut"), "BorrowKind.mutable");
+        assert_eq!(super::kind_ctor("Shared"), ".shared");
+        assert_eq!(super::kind_ctor("T::"), "T.");
+        assert_eq!(
+            super::repeat_parts(" [const 0_u8; 32] "),
+            Some(("const 0_u8", "32"))
+        );
+        assert_eq!(
+            super::static_path("<static(DefId(0:12 ~ core[abcd]::fmt::rt::X))>"),
+            Some("fmt::rt::X")
+        );
+        let source = "/// Adds.\n#[inline]\npub const fn add<T>(a: T) {}\n/// Lost.\n\n\
+                      pub fn bare(x: u8) {}\n/// Two\n/// lines\npub unsafe fn two(x: u8)";
+        assert_eq!(
+            super::documented_fns(source),
+            [
+                ("add".to_string(), " Adds.\n".to_string()),
+                ("two".to_string(), " Two\n lines\n".to_string())
+            ]
+        );
+    }
+
     // SEC-08: the one function every embedding and bridge write goes through
     // never removes a checkout.
     #[test]

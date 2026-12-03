@@ -814,10 +814,9 @@ fn shape(program: &Program, kappa: &str) -> String {
 /// A shallow type's head: `Nat`, `Option`, a structure's name.
 fn head(ty: &str) -> String {
     ty.trim_start_matches('(')
-        .split([' ', ')'])
-        .next()
-        .unwrap_or(ty)
-        .to_string()
+        .chars()
+        .take_while(|c| *c != ' ' && *c != ')')
+        .collect::<String>()
 }
 
 /// The proof `leaf` under a case split of each of `vars` into its
@@ -1801,12 +1800,15 @@ fn register_rows(text: &str) -> Vec<Vec<&str>> {
 
 /// A row's field `key`, as written `key = "value"`.
 fn row_field(row: &[&str], key: &str) -> Option<String> {
-    row.iter().find_map(|l| {
-        l.strip_prefix(key)?
-            .strip_prefix(" = \"")?
-            .strip_suffix('"')
-            .map(str::to_string)
-    })
+    row.iter().find_map(|l| row_value(l, key))
+}
+
+/// The string value of `line` where it is the row's `key = "value"` line.
+fn row_value(line: &str, key: &str) -> Option<String> {
+    let after = line.strip_prefix(key)?;
+    let quoted = after.strip_prefix(" = \"")?;
+    let value = quoted.strip_suffix('"')?;
+    Some(value.to_string())
 }
 
 /// Whether a line is one of the verified columns the bridge stamps.
@@ -1910,6 +1912,17 @@ pub fn carry(from: &Path, to: &Path, measured: &str) -> Result<(usize, usize), U
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A type's head and a register row's field read as they did before
+    /// they were written in forms the lift reads (UE-18).
+    #[test]
+    fn heads_and_row_fields_keep_their_answers() {
+        assert_eq!(head("((u8, u16)"), "u8,");
+        assert_eq!(head("Vec<u8> x"), "Vec<u8>");
+        let row = ["kappa = \"k1\"", "name = \"n\"", "name = 'm'"];
+        assert_eq!(row_field(&row, "name"), Some("n".to_string()));
+        assert_eq!(row_field(&["name = 'm'"], "name"), None);
+    }
 
     /// MIR's printed types read as the shapes the shallow types name: a
     /// reference is its referent, `Option<&u8>` an enum over it (UE-19).

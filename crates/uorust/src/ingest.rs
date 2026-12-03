@@ -1540,7 +1540,9 @@ pub(crate) fn summary(doc: &str) -> String {
         .map(str::trim)
         .collect();
     para.join(" ")
-        .replace(['`', '[', ']'], "")
+        .replace('`', "")
+        .replace('[', "")
+        .replace(']', "")
         .trim()
         .to_string()
 }
@@ -2342,6 +2344,16 @@ pub(crate) fn read_text(text: &str) -> (SourceFile, FileSyntax) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A doc's summary is its first paragraph on one line, without code
+    /// and link marks.
+    #[test]
+    fn summary_joins_the_first_paragraph_without_marks() {
+        assert_eq!(
+            summary("The `Foo` [type].\nSecond line\n\nNext para"),
+            "The Foo type. Second line"
+        );
+    }
 
     // Types outside the lift.
 

@@ -69,15 +69,17 @@ fn content_matches(bytes: &[u8], expected: &str) -> bool {
 /// runner has, so no fixed size caps how large a model's build may grow, and
 /// no `/tmp` mount of another kind or size may stand in for it.
 fn private_scratch(bootstrap: &str) -> bool {
-    let lines: Vec<_> = bootstrap.lines().map(str::trim).collect();
-    let tmp_mounts: Vec<_> = lines
+    let lines: Vec<&str> = bootstrap.lines().map(str::trim).collect();
+    let tmp_mounts: Vec<&str> = lines
         .iter()
         .copied()
         .filter(|line| line.starts_with("--tmpfs /tmp") || line.contains(":/tmp\""))
         .collect();
+    // The one /tmp mount is the private scratch volume.
     lines.contains(&"scratch=$(mktemp -d)")
         && lines.contains(&"trap 'rm -rf \"$docker_config\" \"$scratch\"' EXIT")
-        && tmp_mounts == [r#"--volume "$scratch:/tmp" \"#]
+        && tmp_mounts.len() == 1
+        && tmp_mounts.contains(&r#"--volume "$scratch:/tmp" \"#)
 }
 
 fn docker_credentials_are_confined(devcontainer: &str, bootstrap: &str) -> bool {
@@ -693,6 +695,21 @@ mod tests {
         update_preserves_project_content, workflow_history_is_complete, PROJECT_CONTENT_PATHS,
         UNIVERSAL_POLICY_PATHS,
     };
+
+    /// The scratch directory is private only when its volume is the one
+    /// /tmp mount.
+    #[test]
+    fn private_scratch_needs_the_one_tmp_mount() {
+        let base = "scratch=$(mktemp -d)\n\
+                    trap 'rm -rf \"$docker_config\" \"$scratch\"' EXIT\n";
+        let volume = "  --volume \"$scratch:/tmp\" \\\n";
+        assert!(super::private_scratch(&format!("{base}{volume}")));
+        assert!(!super::private_scratch(base));
+        assert!(!super::private_scratch(&format!(
+            "{base}{volume}--tmpfs /tmp\n"
+        )));
+        assert!(!super::private_scratch(&format!("{base}{volume}{volume}")));
+    }
 
     #[test]
     fn dropped_native_coverage_plant_is_rejected() {
