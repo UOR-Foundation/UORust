@@ -638,7 +638,7 @@ fn project_and_check_print_what_they_did() {
     assert!(projected.status.success(), "{projected:?}");
     assert_eq!(
         String::from_utf8_lossy(&projected.stdout),
-        format!("wrote 84 files to {out_arg}\n")
+        format!("wrote 150 files to {out_arg}\n")
     );
     assert!(checked.status.success(), "{checked:?}");
     assert_eq!(
