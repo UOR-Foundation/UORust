@@ -410,7 +410,7 @@ pub(crate) fn project(
     dumps: Option<&crate::mir::Dumps>,
     limits: &crate::limits::Limits,
     part: usize,
-    source: Option<&str>,
+    records: Option<&[crate::embedding::Recorded]>,
 ) -> Result<BTreeMap<String, Vec<u8>>, UorustError> {
     let mut notes = Notes::default();
     // Items under `cfg` predicates no build holds together are one fact:
@@ -536,17 +536,15 @@ pub(crate) fn project(
     // The closure measure, apart from the lift (D45-6): the rows the
     // records under `--embedding` show embedded-closed, after the function
     // rows and never among them, so the register read above, its totals
-    // and its queue are what they are without it.
-    // The records are read against the workspace's source digest: a record
-    // of another tree is refused.
-    let rows = match &options.embedding {
-        Some(e) => {
-            let records = crate::embedding::read(&e.records, source.unwrap_or_default())?;
+    // and its queue are what they are without it. The records were read at
+    // the boundary against the workspace's source digest.
+    let rows = match (&options.embedding, records) {
+        (Some(e), Some(records)) => {
             let closed =
-                crate::embedding::closed(&records, &e.configurations, &embedding_keys(&ctx));
+                crate::embedding::closed(records, &e.configurations, &embedding_keys(&ctx));
             rows + &closure_rows(&notes, &kappas, &lift, &closed)
         }
-        None => rows,
+        _ => rows,
     };
     // Quality is written last of the facets: it measures what the others
     // admitted, refused and lifted.

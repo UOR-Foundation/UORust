@@ -203,10 +203,12 @@ fn project_workspace_here(
         Some(m) => Some(mir::load(root, &m.dumps)?),
         None => None,
     };
-    // The digest of the workspace's sources, which the embedding's records
-    // must state to be joined.
-    let source = match &options.embedding {
-        Some(_) => Some(shard::source_digest(root)?),
+    // The embedding's records, read here at the boundary with the
+    // workspace's sources: each must state their digest to be joined (a
+    // record of another tree is refused), so the projection joins records
+    // and reads no file.
+    let records = match &options.embedding {
+        Some(e) => Some(embedding::read(&e.records, &shard::source_digest(root)?)?),
         None => None,
     };
     let mut files = project::project(
@@ -216,7 +218,7 @@ fn project_workspace_here(
         dumps.as_ref(),
         &limits,
         part,
-        source.as_deref(),
+        records.as_deref(),
     )?;
     let manifest: String = files
         .iter()
