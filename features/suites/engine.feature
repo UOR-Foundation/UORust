@@ -321,3 +321,9 @@ Feature: engine
     Given derived Clone and PartialEq impls, one in a nested module, called from source functions, and a promoted constant whose graph label names its parent
     When the suite exercises SB-63
     Then each derived method is catalogued by its qualified identity and imported into its callers, the constant is not a method, and a changed body, source, configuration or escaping path refuses the catalogue
+
+  @SB-68 @build
+  Scenario: Compiler aggregate forms follow the admitted declarations
+    Given a record-shaped enum variant built with its fields out of order, a tuple struct of a capitalized module, and aggregates with duplicate, missing, unknown or mixed fields
+    When the suite exercises SB-68
+    Then the variant is built with its fields in declared order, the module's struct is a struct, and each malformed aggregate is refused

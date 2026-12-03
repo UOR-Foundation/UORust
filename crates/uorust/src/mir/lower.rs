@@ -4190,7 +4190,10 @@ impl Fun<'_, '_> {
                 for (_, o) in ops {
                     vals.push(self.operand(o, st)?.0);
                 }
-                let v = self.aggregate(agg, &t, ops, vals)?;
+                // The admitted declaration, not the printed path's casing,
+                // decides a constructor's kind (SB-68).
+                let resolved = self.resolved_aggregate(agg, &t);
+                let v = self.aggregate(&resolved, &t, ops, vals)?;
                 self.mention(&t);
                 Ok(Val::V(v, t))
             }
@@ -4982,6 +4985,37 @@ impl Fun<'_, '_> {
         }
     }
 
+    /// The constructor a printed aggregate is, read against the admitted
+    /// nominal declaration of its type (SB-68): a record-shaped enum
+    /// variant printed as a struct path, and a struct of a capitalized
+    /// module printed as a variant path, are what their declarations are.
+    fn resolved_aggregate(&self, aggregate: &IrAggregate, target: &Ty) -> IrAggregate {
+        let Ty::Named(name) = target else {
+            return aggregate.clone();
+        };
+        match aggregate {
+            IrAggregate::Adt(path, None) if self.cx.types.datas.contains_key(name) => {
+                let parts = split_path(path);
+                if let [owner @ .., variant] = parts.as_slice() {
+                    let owner = owner.join("::");
+                    if ty(&owner, self.cx.types).ok().as_ref() == Some(target)
+                        && self.cx.types.datas[name].iter().any(|(v, _)| v == variant)
+                    {
+                        return IrAggregate::Adt(owner, Some((*variant).into()));
+                    }
+                }
+            }
+            IrAggregate::Adt(path, Some(variant)) if self.cx.types.structs.contains_key(name) => {
+                let full = format!("{path}::{variant}");
+                if ty(&full, self.cx.types).ok().as_ref() == Some(target) {
+                    return IrAggregate::Adt(full, None);
+                }
+            }
+            _ => {}
+        }
+        aggregate.clone()
+    }
+
     fn aggregate(
         &mut self,
         agg: &IrAggregate,
@@ -5048,12 +5082,22 @@ impl Fun<'_, '_> {
                 if types.enums.get(n).is_some_and(|vs| vs.contains(variant)) && vals.is_empty() {
                     return Ok(format!("(ctor {n}.{variant})"));
                 }
-                if types.datas.get(n).is_some_and(|vs| {
-                    vs.iter()
-                        .any(|(v, fs)| v == variant && fs.len() == vals.len())
-                }) {
+                if let Some(fields) = types
+                    .datas
+                    .get(n)
+                    .and_then(|vs| vs.iter().find(|(v, _)| v == variant))
+                    .map(|(_, fields)| fields)
+                {
+                    // A record-shaped variant's fields in the order the
+                    // variant declares them.
+                    let names: Vec<_> = fields.iter().map(|(n, _)| n.as_deref()).collect();
+                    let positions = aggregate_positions(&names, ops)?;
+                    let mut ordered = vec![String::new(); vals.len()];
+                    for (i, value) in positions.into_iter().zip(vals) {
+                        ordered[i] = value;
+                    }
                     let mut parts = vec![format!("ctor {n}.{variant}")];
-                    parts.extend(vals);
+                    parts.extend(ordered);
                     return Ok(format!("({})", parts.join(" ")));
                 }
                 Err(kind(k, &format!("the variant {n}::{variant}")))
@@ -5065,26 +5109,15 @@ impl Fun<'_, '_> {
                     .structs
                     .get(n)
                     .ok_or_else(|| kind(k, &format!("{n}, which is not a struct")))?;
-                // Named fields in the order the struct declares them.
-                let mut by: BTreeMap<String, String> = BTreeMap::new();
-                for (i, ((f, _), v)) in ops.iter().zip(vals).enumerate() {
-                    // A tuple struct's fields by position.
-                    let f = match f {
-                        Some(f) => lift::local_name(f),
-                        None => fields
-                            .get(i)
-                            .map(|(f, _)| f.clone())
-                            .ok_or_else(|| kind(k, "a tuple struct's field past its own"))?,
-                    };
-                    by.insert(f, v);
+                // Named fields in the order the struct declares them, a
+                // tuple struct's by position; each field exactly once.
+                let names: Vec<_> = fields.iter().map(|(n, _)| Some(n.as_str())).collect();
+                let positions = aggregate_positions(&names, ops)?;
+                let mut ordered = vec![String::new(); vals.len()];
+                for (i, value) in positions.into_iter().zip(vals) {
+                    ordered[i] = value;
                 }
-                let mut parts = Vec::new();
-                for (f, _) in fields {
-                    let v = by.get(f).ok_or_else(|| {
-                        kind(k, &format!("a struct literal without the field {f}"))
-                    })?;
-                    parts.push((f, v.clone()));
-                }
+                let parts: Vec<_> = fields.iter().map(|(n, _)| n).zip(ordered).collect();
                 Ok(lift::struct_value(n, &parts, self.cx.types))
             }
             (IrAggregate::Coroutine(_), _) => {
@@ -7093,6 +7126,39 @@ fn place_key(p: &IrPlace, held: bool) -> String {
         return format!("{:?}{steps:?}", p.local);
     }
     format!("{p:?}")
+}
+
+/// Each aggregate operand's slot among a declaration's fields `names`
+/// (SB-68): all by name or all by position, each field exactly once, so a
+/// duplicate cannot replace a field and none is missing or unknown.
+fn aggregate_positions(
+    names: &[Option<&str>],
+    operands: &[(Option<String>, IrOperand)],
+) -> Lift<Vec<usize>> {
+    let bad = |text| kind(spec::MirRvalue::Aggregate.path(), text);
+    if names.len() != operands.len() {
+        return Err(bad("aggregate field representation arity mismatch"));
+    }
+    let positional = operands.iter().all(|(n, _)| n.is_none());
+    let mut seen = BTreeSet::new();
+    let mut positions = Vec::new();
+    for (i, (name, _)) in operands.iter().enumerate() {
+        let at = match name {
+            None if positional => i,
+            Some(name) => names
+                .iter()
+                .position(|field| {
+                    field.is_some_and(|f| lift::local_name(f) == lift::local_name(name))
+                })
+                .ok_or_else(|| bad("an unknown aggregate field"))?,
+            None => return Err(bad("mixed named and positional aggregate fields")),
+        };
+        if !seen.insert(at) {
+            return Err(bad("a duplicate aggregate field"));
+        }
+        positions.push(at);
+    }
+    Ok(positions)
 }
 
 /// The constructors of a type a discriminant switches over, in the order of
@@ -9307,6 +9373,115 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 assert!(!text.contains("pinsMarkFrom"), "{text}");
             }
         }
+    }
+
+    /// SB-68 (source UE-90 of PR #11, Alexander Flom, 4ad7bf1f): each
+    /// aggregate operand maps to one declared slot: duplicates, missing and
+    /// unknown fields and mixed named/positional operands are refused.
+    #[test]
+    fn aggregate_field_identity_rejects_duplicates_missing_and_unknown_slots_sb_68() {
+        let op = IrOperand::Constant(IrConstant::Bool(false));
+        let operands = |names: &[Option<&str>]| {
+            names
+                .iter()
+                .map(|n| (n.map(str::to_string), op.clone()))
+                .collect::<Vec<_>>()
+        };
+        let fields = [Some("flag"), Some("number")];
+        assert_eq!(
+            aggregate_positions(&fields, &operands(&[Some("number"), Some("flag")])).unwrap(),
+            vec![1, 0]
+        );
+        for names in [
+            vec![Some("flag"), Some("flag")],
+            vec![Some("flag")],
+            vec![Some("flag"), Some("other")],
+            vec![None, Some("number")],
+        ] {
+            assert!(aggregate_positions(&fields, &operands(&names)).is_err());
+        }
+        assert_eq!(
+            aggregate_positions(&[None, None], &operands(&[None, None])).unwrap(),
+            vec![0, 1]
+        );
+    }
+
+    /// SB-68: a record-shaped enum variant printed as a struct path is the
+    /// variant, its fields in declared order; a struct of a capitalized
+    /// module printed as a variant path is the struct.
+    #[test]
+    fn compiler_aggregate_forms_follow_admitted_shapes_sb_68() {
+        let mut types = Types::default();
+        types.datas.insert(
+            "Record".into(),
+            vec![
+                (
+                    "Named".into(),
+                    vec![
+                        (Some("flag".into()), Ty::Bool),
+                        (Some("number".into()), Ty::Nat(Some(8))),
+                    ],
+                ),
+                ("Empty".into(), Vec::new()),
+            ],
+        );
+        types.structs.insert(
+            "CapitalPair".into(),
+            vec![("0".into(), Ty::Nat(Some(8))), ("1".into(), Ty::Bool)],
+        );
+        types.aliases.insert("Record".into(), "Record".into());
+        types
+            .aliases
+            .insert("Capital::Pair".into(), "CapitalPair".into());
+        let widths = vec![(64, vec!["x86_64-unknown-linux-gnu".to_string()])];
+        let none = BTreeSet::new();
+        let consts = BTreeMap::new();
+        let closures = BTreeMap::new();
+        let callees = BTreeMap::new();
+        let run = |text: &str| {
+            let body = super::super::parse::bodies(text).remove(0);
+            let active = ["pinsMake".to_string()];
+            let cx = Cx {
+                types: &types,
+                widths: &widths,
+                callees: &callees,
+                compiler_scope: "",
+                compiler_bindings: &BTreeMap::new(),
+                closure_scopes: &BTreeMap::new(),
+                compiler_definitions: &BTreeMap::new(),
+                krate: "pins".into(),
+                taken: &none,
+                explicit: &none,
+                limit: crate::project::MAX_FILE_BYTES,
+                consts: &consts,
+                closures: &closures,
+                active: &active,
+                core: None,
+                layouts: &[],
+                backward: false,
+            };
+            lower(&cx, &body, "pinsMake").map(|l| {
+                l.decls
+                    .iter()
+                    .map(crate::lex::render_decl)
+                    .collect::<String>()
+            })
+        };
+        let record = run("fn make(_1: bool, _2: u8) -> Record {\n    let mut _0: Record;\n\n    bb0: {\n        _0 = Record::Named { number: copy _2, flag: copy _1 };\n        return;\n    }\n}\n");
+        assert!(
+            record
+                .as_deref()
+                .is_ok_and(|t| t.contains("(ctor Record.Named local1 local2)")),
+            "{record:?}"
+        );
+        let pair = run("fn pair(_1: u8, _2: bool) -> Capital::Pair {\n    let mut _0: Capital::Pair;\n\n    bb0: {\n        _0 = Capital::Pair(copy _1, copy _2);\n        return;\n    }\n}\n");
+        assert!(
+            pair.as_deref()
+                .is_ok_and(|t| t.contains("(record CapitalPair {0 := local1, 1 := local2})")),
+            "{pair:?}"
+        );
+        // A duplicate field is refused, not taken as the last write.
+        assert!(run("fn make(_1: bool, _2: u8) -> Record {\n    let mut _0: Record;\n\n    bb0: {\n        _0 = Record::Named { flag: copy _1, flag: copy _1 };\n        return;\n    }\n}\n").is_err());
     }
 
     /// `text` lowered as the workspace path lowers it: no core in scope.
