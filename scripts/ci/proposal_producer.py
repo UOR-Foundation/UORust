@@ -1,10 +1,12 @@
 """C47: package ordinary generated output; never authenticate or publish it."""
+import argparse
 import hashlib
 import io
 import json
 import re
 import subprocess
 import zipfile
+from pathlib import Path
 
 # Deliberately independent of the privileged consumer. Keep this narrow
 # ordinary-output contract aligned by round-trip and refusal controls.
@@ -70,3 +72,47 @@ def package(repo, base, candidate):
                     files=sorted(rows, key=lambda row: row['path']), archiveDigest=digest(archive),
                     archiveBytes=len(archive), claim='producer', acceptance=False)
     return (json.dumps(manifest, sort_keys=True) + '\n').encode('utf-8'), archive
+
+
+def canonical_commit(git, base, tree):
+    """Stable, unsigned transport object; it conveys no admission authority."""
+    raw = (f'tree {tree}\nparent {base}\n'
+           'author UORust proposal <proposal@uorust.invalid> 0 +0000\n'
+           'committer UORust proposal <proposal@uorust.invalid> 0 +0000\n\n'
+           'Ordinary generated-output proposal\n').encode('ascii')
+    return git('hash-object', '-t', 'commit', '-w', '--stdin', data=raw).decode().strip()
+
+
+def package_transport(repo, base, candidate):
+    """Package a reconstructible commit without modifying a branch or index."""
+    # Validate the original commit before constructing its transport identity.
+    package(repo, base, candidate)
+    if candidate == base:
+        return package(repo, base, base)
+
+    def git(*args, data=None):
+        return subprocess.check_output(
+            ['git', '--no-replace-objects', '-C', str(repo), *args],
+            input=data, timeout=30)
+
+    tree = git('rev-parse', candidate + '^{tree}').decode().strip()
+    if tree == git('rev-parse', base + '^{tree}').decode().strip():
+        return package(repo, base, base)
+    return package(repo, base, canonical_commit(git, base, tree))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('repo', type=Path)
+    parser.add_argument('base')
+    parser.add_argument('candidate')
+    parser.add_argument('output', type=Path)
+    args = parser.parse_args()
+    manifest, archive = package_transport(args.repo, args.base, args.candidate)
+    args.output.mkdir(mode=0o700)
+    (args.output / 'manifest.json').write_bytes(manifest)
+    (args.output / 'payload.zip').write_bytes(archive)
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,240 @@
+"""C47 trusted-host delivery: validate, reserve, create a proposal PR, never merge.
+
+Run from reviewed adapter code in a dedicated trusted Git store. The App
+installation token must be minted by the protected host, not the producer.
+The SQLite file must live on persistent, host-owned storage shared by all
+invocations. An ambiguous write burns the reservation; reconcile manually.
+"""
+import argparse
+import base64
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+from contextlib import closing
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from proposal_custody import bind, LIMIT, require
+from proposal_validation import validate
+
+REPO = 'UOR-Foundation/UORust'
+POLICY = dict(repository=REPO, repository_id=1454313193,
+              workflow_id=416277722, path='.github/workflows/generate.yml')
+API = 'https://api.github.com/repos/' + REPO
+REMOTE = 'https://github.com/' + REPO + '.git'
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def clean_env():
+    # Do not pass either credential or inherited Git/GH authentication into
+    # subprocesses; explicitly install only the credential for the operation.
+    return {k: v for k, v in os.environ.items()
+            if k not in ('C47_READ_TOKEN', 'C47_APP_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN',
+                         'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN')
+            and not k.startswith('GIT_')}
+
+
+class Provider:
+    def __init__(self, read_token, app_token):
+        require(bool(read_token) and bool(app_token) and read_token != app_token,
+                'separate protected credentials required')
+        self.read_token, self.app_token = read_token, app_token
+        self.opener = urllib.request.build_opener(NoRedirect())
+
+    def request(self, path, body=None, limit=2 * 1024 * 1024):
+        require(path.startswith('/') and not path.startswith('//'), 'invalid API path')
+        # Only the explicit pull creation endpoint can receive a write token.
+        require(body is None or path == '/pulls', 'write endpoint refused')
+        token = self.read_token if body is None else self.app_token
+        req = urllib.request.Request(API + path,
+                data=None if body is None else json.dumps(body).encode(),
+                headers={'Authorization': 'Bearer ' + token,
+                         'Accept': 'application/vnd.github+json',
+                         'Content-Type': 'application/json',
+                         'X-GitHub-Api-Version': '2022-11-28'})
+        try:
+            with self.opener.open(req, timeout=30) as response:
+                data = response.read(limit + 1)
+        except urllib.error.HTTPError as error:
+            # Artifact API returns a short-lived signed storage URL. Never
+            # forward the GitHub bearer token to that storage origin.
+            if not (body is None and path.endswith('/zip') and error.code == 302):
+                raise ValueError(f'provider HTTP {error.code}') from None
+            url = error.headers.get('Location', '')
+            parsed = urllib.parse.urlsplit(url)
+            host = parsed.hostname or ''
+            require(parsed.scheme == 'https' and parsed.port in (None, 443)
+                    and not parsed.username and not parsed.password
+                    and (host.endswith('.blob.core.windows.net')
+                         or host.endswith('.actions.githubusercontent.com')),
+                    'unapproved artifact storage origin')
+            with self.opener.open(urllib.request.Request(url), timeout=30) as response:
+                data = response.read(limit + 1)
+        require(len(data) <= limit, 'provider byte ceiling')
+        return data
+
+    def get(self, path):
+        return json.loads(self.request(path))
+
+    def main(self):
+        result = self.get('/git/ref/heads/main')
+        require(result.get('ref') == 'refs/heads/main'
+                and result.get('object', {}).get('type') == 'commit', 'invalid main ref')
+        sha = result['object']['sha']
+        require(re.fullmatch(r'[0-9a-f]{40}', sha), 'invalid main SHA')
+        return sha
+
+    def git(self, repo, token, *args):
+        auth = base64.b64encode(('x-access-token:' + token).encode()).decode('ascii')
+        env = dict(clean_env(), GIT_TERMINAL_PROMPT='0', GIT_CONFIG_COUNT='4',
+                   GIT_CONFIG_KEY_0='http.extraHeader',
+                   GIT_CONFIG_VALUE_0='AUTHORIZATION: basic ' + auth,
+                   GIT_CONFIG_KEY_1='credential.helper', GIT_CONFIG_VALUE_1='',
+                   GIT_CONFIG_KEY_2='core.hooksPath', GIT_CONFIG_VALUE_2='/dev/null',
+                   GIT_CONFIG_KEY_3='http.followRedirects', GIT_CONFIG_VALUE_3='false')
+        subprocess.run(['git', '--no-replace-objects', '-C', str(repo), *args],
+                       env=env, check=True, timeout=120, capture_output=True)
+
+    def fetch_base(self, repo, base):
+        self.git(repo, self.read_token, 'fetch', '--no-tags', '--no-write-fetch-head',
+                 REMOTE, base)
+
+    def verify(self, manifest, base, run_id, attempt):
+        with tempfile.TemporaryDirectory(prefix='uorust-attestation-') as tmp:
+            path = Path(tmp) / 'manifest.json'
+            path.write_bytes(manifest)
+            env = dict(clean_env(), GH_TOKEN=self.read_token, GH_HOST='github.com',
+                       GH_CONFIG_DIR=tmp, GH_PROMPT_DISABLED='1')
+            result = subprocess.run(
+                ['gh', 'attestation', 'verify', str(path), '--repo', REPO,
+                 '--signer-workflow', REPO + '/' + POLICY['path'],
+                 '--signer-digest', base, '--source-digest', base,
+                 '--source-ref', 'refs/heads/main', '--deny-self-hosted-runners',
+                 '--format', 'json'], env=env, capture_output=True,
+                timeout=120, check=True)
+            verify_attempt(json.loads(result.stdout), run_id, attempt)
+
+    def publish(self, repo, base, candidate, branch):
+        require(re.fullmatch(r'generated/c47-[0-9a-f]{40}', branch)
+                and branch == 'generated/c47-' + candidate, 'invalid proposal branch')
+        require(self.main() == base, 'main moved before branch write')
+        ref = 'refs/heads/' + branch
+        # The empty lease means the ref must not exist. Never update a ref.
+        self.git(repo, self.app_token, 'push', '--force-with-lease=' + ref + ':',
+                 REMOTE, candidate + ':' + ref)
+        require(self.main() == base, 'main moved before PR creation')
+        result = json.loads(self.request('/pulls', dict(
+            title='Regenerate ordinary generated outputs', head=branch, base='main',
+            body='C47 ordinary proposal; requires normal protected admission.\n'
+                 f'Base: {base}\nCandidate: {candidate}\n')))
+        number = result.get('number')
+        require(type(number) is int and number > 0, 'PR identity missing')
+        pr = self.get(f'/pulls/{number}')
+        require(pr.get('state') == 'open' and pr.get('head', {}).get('sha') == candidate
+                and pr['head'].get('ref') == branch
+                and pr['head'].get('repo', {}).get('id') == POLICY['repository_id']
+                and pr.get('base', {}).get('ref') == 'main'
+                and pr['base'].get('repo', {}).get('id') == POLICY['repository_id']
+                and pr['base'].get('sha') == base and self.main() == base,
+                'PR readback or current base mismatch')
+        return number
+
+
+def verify_attempt(verified, run_id, attempt):
+    # Only the verified certificate fields, not the user-controllable SLSA
+    # predicate, establish run/attempt identity.
+    uri = f'https://github.com/{REPO}/actions/runs/{run_id}/attempts/{attempt}'
+    require(isinstance(verified, list) and any(
+        str(cert.get('sourceRepositoryIdentifier')) == str(POLICY['repository_id'])
+        and cert.get('runInvocationURI') == uri
+        for cert in (row['verificationResult']['signature']['certificate']
+                     for row in verified)), 'no signed exact-attempt identity')
+
+
+class Replay:
+    def __init__(self, path):
+        # Caller supplies an existing protected directory, not runner temp.
+        self.path = Path(path)
+        require(self.path.parent.is_dir() and not self.path.is_symlink(),
+                'persistent replay directory and regular database required')
+        if os.name == 'posix':
+            require(self.path.parent.stat().st_uid == os.geteuid()
+                    and self.path.parent.stat().st_mode & 0o077 == 0,
+                    'replay directory must be private to the adapter owner')
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute('''CREATE TABLE IF NOT EXISTS proposals (
+                run_id INTEGER NOT NULL, attempt INTEGER NOT NULL,
+                artifact INTEGER NOT NULL UNIQUE, base TEXT NOT NULL,
+                candidate TEXT NOT NULL, digest TEXT NOT NULL,
+                pr INTEGER, PRIMARY KEY (run_id, attempt), UNIQUE (base, candidate))''')
+
+    def reserve(self, identity, proposal):
+        try:
+            with closing(sqlite3.connect(self.path)) as db, db:
+                db.execute('INSERT INTO proposals VALUES (?, ?, ?, ?, ?, ?, NULL)',
+                           (identity['run_id'], identity['attempt'], identity['artifact_id'],
+                            proposal['base'], proposal['candidate'], identity['manifest_digest']))
+        except sqlite3.IntegrityError:
+            raise ValueError('replay or unresolved reservation') from None
+
+    def record(self, identity, number):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            cursor = db.execute('UPDATE proposals SET pr=? WHERE run_id=? AND attempt=? AND pr IS NULL',
+                                (number, identity['run_id'], identity['attempt']))
+            require(cursor.rowcount == 1, 'reservation missing or already completed')
+
+
+def deliver(provider, replay, repo, run_id, attempt, artifact_id):
+    for n in (run_id, attempt, artifact_id):
+        require(type(n) is int and n > 0, 'invalid provider ID')
+    base = provider.main()
+    latest = provider.get(f'/actions/runs/{run_id}')
+    exact = provider.get(f'/actions/runs/{run_id}/attempts/{attempt}')
+    artifact = provider.get(f'/actions/artifacts/{artifact_id}')
+    require(latest.get('id') == run_id and latest.get('run_attempt') == attempt
+            and artifact.get('id') == artifact_id
+            and type(artifact.get('size_in_bytes')) is int
+            and 0 < artifact['size_in_bytes'] <= LIMIT, 'requested identity or size mismatch')
+    archive = provider.request(f'/actions/artifacts/{artifact_id}/zip', limit=LIMIT)
+    identity, files = bind(POLICY, latest, exact, artifact, archive, base)
+    provider.verify(files['manifest.json'], base, run_id, attempt)
+    provider.fetch_base(repo, base)
+    proposal = validate(repo, base, files['manifest.json'], files['payload.zip'],
+                        identity['manifest_digest'])
+    require(provider.main() == base, 'main moved during validation')
+    require(provider.get(f'/actions/runs/{run_id}').get('run_attempt') == attempt,
+            'producer attempt superseded')
+    if proposal['outcome'] == 'NO_CHANGE':
+        return dict(proposal, delivery='NO_CHANGE')
+    replay.reserve(identity, proposal)
+    number = provider.publish(repo, base, proposal['candidate'],
+                              'generated/c47-' + proposal['candidate'])
+    replay.record(identity, number)
+    return dict(proposal, delivery='PR_CREATED', pr=number)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('repo', type=Path)
+    p.add_argument('state_db', type=Path)
+    for arg in ('run_id', 'attempt', 'artifact_id'):
+        p.add_argument(arg, type=int)
+    args = p.parse_args()
+    provider = Provider(os.environ['C47_READ_TOKEN'], os.environ['C47_APP_TOKEN'])
+    print(json.dumps(deliver(provider, Replay(args.state_db), args.repo,
+                             args.run_id, args.attempt, args.artifact_id), sort_keys=True))
+
+
+if __name__ == '__main__':
+    main()

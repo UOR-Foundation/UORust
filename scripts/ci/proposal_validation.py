@@ -7,8 +7,10 @@ It never extracts an archive, writes a ref, runs a producer or opens a PR.
 import hashlib
 import io
 import json
+import os
 import re
 import subprocess
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -44,6 +46,68 @@ def unique_object(pairs):
     return obj
 
 
+def canonical_commit(git, base, tree):
+    """Stable, unsigned transport object; it conveys no admission authority."""
+    raw = (f'tree {tree}\nparent {base}\n'
+           'author UORust proposal <proposal@uorust.invalid> 0 +0000\n'
+           'committer UORust proposal <proposal@uorust.invalid> 0 +0000\n\n'
+           'Ordinary generated-output proposal\n').encode('ascii')
+    return git('hash-object', '-t', 'commit', '-w', '--stdin', data=raw).decode().strip()
+
+
+def restore_candidate(git, base, candidate, rows, archive):
+    """Reconstruct only an ordinary transport object in a temporary index.
+
+    No extraction, checkout, producer execution, ref or PR write occurs.
+    The caller has already checked the manifest digest and current base.
+    """
+    require(isinstance(rows, list) and 0 < len(rows) <= len(PATHS), 'transport inventory')
+    paths = []
+    for row in rows:
+        require(isinstance(row, dict) and set(row) ==
+                {'path', 'old', 'next', 'oldMode', 'newMode', 'bytes'}, 'transport row shape')
+        path = row['path']
+        require(isinstance(path, str) and path in PATHS and path not in paths
+                and row['oldMode'] == row['newMode'] == '100644'
+                and type(row['bytes']) is int and 0 <= row['bytes'] <= LIMIT,
+                'transport scope or mode')
+        paths.append(path)
+    require(paths == sorted(paths), 'transport order')
+    payload = {}
+    total = 0
+    with zipfile.ZipFile(io.BytesIO(archive)) as z:
+        infos = z.infolist()
+        require([i.filename for i in infos] == paths, 'transport archive inventory')
+        for row, info in zip(rows, infos):
+            path = row['path']
+            require(info.create_system == 3 and info.external_attr >> 16 == 0o100644
+                    and info.compress_type == zipfile.ZIP_DEFLATED and not info.flag_bits & 1
+                    and info.file_size == row['bytes'], 'transport entry type or size')
+            line = git('ls-tree', base, '--', path).decode('ascii').rstrip('\n')
+            fields = line.split()
+            require(len(fields) == 4 and fields[:2] == ['100644', 'blob']
+                    and fields[3] == path, 'transport base path or mode')
+            old_size = int(git('cat-file', '-s', fields[2]))
+            total += old_size + info.file_size
+            require(total <= LIMIT, 'transport byte ceiling')
+            before = git('cat-file', 'blob', fields[2])
+            with z.open(info) as source:
+                after = source.read(info.file_size + 1)
+            require(len(before) == old_size and len(after) == info.file_size
+                    and digest(before) == row['old'] and digest(after) == row['next']
+                    and before != after, 'transport blob mismatch')
+            payload[path] = after
+
+    with tempfile.TemporaryDirectory(prefix='uorust-proposal-') as temp:
+        env = dict(os.environ, GIT_INDEX_FILE=str(Path(temp) / 'index'))
+        git('read-tree', base, env=env)
+        for path, data in payload.items():
+            oid = git('hash-object', '-w', '--stdin', data=data).decode().strip()
+            git('update-index', '--cacheinfo', f'100644,{oid},{path}', env=env)
+        tree = git('write-tree', env=env).decode().strip()
+        require(canonical_commit(git, base, tree) == candidate, 'transport candidate mismatch')
+
+
 def validate(repo, current_main, manifest_bytes, archive, expected_digest):
     """Return immutable proposal identity; never an admission/acceptance receipt."""
     require(isinstance(manifest_bytes, bytes) and len(manifest_bytes) <= MANIFEST_LIMIT,
@@ -64,11 +128,19 @@ def validate(repo, current_main, manifest_bytes, archive, expected_digest):
         require(isinstance(oid, str) and re.fullmatch(r'[0-9a-f]{40}', oid), 'exact commit required')
     require(base == current_main, 'stale base')
 
-    def git(*args):
-        return subprocess.check_output(['git', '--no-replace-objects', '-C', str(Path(repo)), *args], timeout=30)
+    def git(*args, data=None, env=None):
+        return subprocess.check_output(
+            ['git', '--no-replace-objects', '-C', str(Path(repo)), *args],
+            input=data, env=env, timeout=30)
 
-    for oid in (base, candidate):
-        require(git('cat-file', '-t', oid) == b'commit\n', 'not a commit')
+    require(git('cat-file', '-t', base) == b'commit\n', 'not a base commit')
+    exists = subprocess.run(
+        ['git', '--no-replace-objects', '-C', str(Path(repo)),
+         'cat-file', '-e', candidate], stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, timeout=30).returncode
+    if exists != 0:
+        restore_candidate(git, base, candidate, m['files'], archive)
+    require(git('cat-file', '-t', candidate) == b'commit\n', 'not a commit')
     if candidate != base:
         require(git('rev-list', '--parents', '-n', '1', candidate).decode().split() == [candidate, base],
                 'not a direct single-parent child')
