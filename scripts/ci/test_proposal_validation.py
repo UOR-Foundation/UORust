@@ -1,0 +1,151 @@
+"""Real Git and ZIP fixtures; no provider authority or network."""
+import hashlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location('proposal_validation', HERE / 'proposal_validation.py')
+v = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(v)
+
+
+class ProposalValidation(unittest.TestCase):
+    def setUp(self):
+        self.repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.git('init', '-q', '-b', 'main')
+        self.git('config', 'user.name', 'fixture')
+        self.git('config', 'user.email', 'fixture@example.invalid')
+        for path in ('frontier.toml', 'template.lock', 'app/src/Brand.lex.tex'):
+            file = self.repo / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b'old\n')
+        self.base = self.commit()
+        (self.repo / 'frontier.toml').write_bytes(b'new\n')
+        self.head = self.commit()
+        self.manifest = dict(schema='uor/research-producer/1', base=self.base, candidate=self.head,
+                             files=[dict(path='frontier.toml', old=v.digest(b'old\n'), next=v.digest(b'new\n'),
+                                         oldMode='100644', newMode='100644', bytes=4)],
+                             claim='producer', acceptance=False)
+        self.archive = self.zip([('frontier.toml', b'new\n')])
+
+    def git(self, *args):
+        return subprocess.check_output(['git', '-C', str(self.repo), *args]).decode().strip()
+
+    def commit(self):
+        self.git('add', '-A')
+        self.git('commit', '-qm', 'fixture')
+        return self.git('rev-parse', 'HEAD')
+
+    def zip(self, entries, mode=0o100644):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as z:
+            for path, data in entries:
+                info = zipfile.ZipInfo(path)
+                info.create_system = 3
+                info.external_attr = mode << 16
+                z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
+        return buf.getvalue()
+
+    def check(self, *, base=None, manifest=None, archive=None, digest=None):
+        m = dict(self.manifest if manifest is None else manifest)
+        a = self.archive if archive is None else archive
+        m.update(archiveDigest=v.digest(a), archiveBytes=len(a))
+        raw = json.dumps(m, sort_keys=True).encode()
+        return v.validate(self.repo, base or self.base, raw, a, digest or v.digest(raw))
+
+    def test_valid_is_not_acceptance(self):
+        self.assertEqual(self.check()['outcome'], 'VALIDATED_PROPOSAL')
+        self.assertFalse(self.check()['acceptance'])
+
+    def test_noop(self):
+        m = dict(self.manifest, candidate=self.base, files=[])
+        self.assertEqual(self.check(manifest=m, archive=self.zip([]))['outcome'], 'NO_CHANGE')
+
+    def test_stale_and_digest_refused(self):
+        for kw in (dict(base=self.head), dict(digest='0' * 64)):
+            with self.subTest(kw=kw), self.assertRaises(ValueError):
+                self.check(**kw)
+
+    def test_forged_manifest_and_claim_refused(self):
+        for m in (dict(self.manifest, acceptance=True), dict(self.manifest, files=[]),
+                  dict(self.manifest, files=[dict(self.manifest['files'][0], bytes=8)])):
+            with self.assertRaises(ValueError):
+                self.check(manifest=m)
+
+    def test_archive_injection_and_tampering(self):
+        for a in (self.zip([('frontier.toml', b'bad\n')]),
+                  self.zip([('../frontier.toml', b'new\n')]),
+                  self.zip([('frontier.toml', b'new\n'), ('extra', b'x')]),
+                  self.zip([('frontier.toml', b'new\n')], mode=0o120777)):
+            with self.assertRaises(ValueError):
+                self.check(archive=a)
+
+    def test_protected_scope_and_non_direct_commit(self):
+        self.git('reset', '--hard', self.base)
+        for path in ('template.lock', 'app/src/Brand.lex.tex'):
+            (self.repo / path).write_bytes(b'new\n')
+            head = self.commit()
+            with self.assertRaisesRegex(ValueError, 'scope'):
+                self.check(manifest=dict(self.manifest, candidate=head))
+            self.git('reset', '--hard', self.base)
+        self.git('reset', '--hard', self.head)
+        (self.repo / 'frontier.toml').write_bytes(b'newer\n')
+        with self.assertRaisesRegex(ValueError, 'direct'):
+            self.check(manifest=dict(self.manifest, candidate=self.commit()))
+
+    def test_duplicate_manifest_key(self):
+        raw = b'{"base": 1, "base": 2}'
+        with self.assertRaisesRegex(ValueError, 'duplicate'):
+            v.validate(self.repo, self.base, raw, self.archive, v.digest(raw))
+
+
+    def test_producer_roundtrip_deterministic(self):
+        producer = self.producer()
+        raw, archive = producer.package(self.repo, self.base, self.head)
+        self.assertEqual((raw, archive), producer.package(self.repo, self.base, self.head))
+        self.assertEqual(v.validate(self.repo, self.base, raw, archive, v.digest(raw))['outcome'],
+                         'VALIDATED_PROPOSAL')
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.head)
+
+    def producer(self):
+        spec = importlib.util.spec_from_file_location('proposal_producer', HERE / 'proposal_producer.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_producer_no_change(self):
+        raw, archive = self.producer().package(self.repo, self.base, self.base)
+        self.assertEqual(v.validate(self.repo, self.base, raw, archive, v.digest(raw))['outcome'],
+                         'NO_CHANGE')
+
+    def test_producer_scope_and_history(self):
+        producer = self.producer()
+        for path in ('template.lock', 'app/src/Brand.lex.tex', 'CONFORMANCE.md'):
+            self.git('reset', '--hard', self.base)
+            (self.repo / path).write_bytes(b'new\n')
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                producer.package(self.repo, self.base, self.commit())
+        self.git('reset', '--hard', self.head)
+        (self.repo / 'frontier.toml').write_bytes(b'newer\n')
+        with self.assertRaisesRegex(ValueError, 'direct'):
+            producer.package(self.repo, self.base, self.commit())
+
+    def test_producer_refuses_symbolic_and_nonregular(self):
+        producer = self.producer()
+        with self.assertRaises(ValueError):
+            producer.package(self.repo, self.base, 'HEAD')
+        self.git('reset', '--hard', self.base)
+        (self.repo / 'frontier.toml').unlink()
+        (self.repo / 'frontier.toml').symlink_to('template.lock')
+        with self.assertRaises(ValueError):
+            producer.package(self.repo, self.base, self.commit())
+
+
+if __name__ == '__main__':
+    unittest.main()

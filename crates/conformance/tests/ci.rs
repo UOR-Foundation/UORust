@@ -196,11 +196,15 @@ impl Kind {
 /// do under CI-03 and CI-05, `test-push.sh` and `test-land-register.sh`
 /// under CI-06 together with `test_census_delivery.py`, and
 /// `test_pr_ratchet.py` under CI-07.
-const ELSEWHERE: [(&str, &str); 10] = [
+const ELSEWHERE: [(&str, &str); 11] = [
+    (
+        "scripts/ci/test_proposal_validation.py",
+        "run by CI-08 (ci_ci_08), with all eleven controls required",
+    ),
     ("scripts/ci/test-push.sh", "run by CI-06 (ci_ci_06)"),
     (
         "scripts/ci/test_census_delivery.py",
-        "run by CI-06 (ci_ci_06), with all eight controls required",
+        "run by CI-06 (ci_ci_06), with all nine controls required",
     ),
     (
         "scripts/ci/test-land-register.sh",
@@ -586,6 +590,26 @@ fn ci_ci_07() {
     );
     if let Err(why) = verdict(Kind::Python, output.status.success(), &out, &err) {
         panic!("{suite}: {why}\nstdout:\n{out}\nstderr:\n{err}");
+    }
+}
+
+/// CI-08: the ordinary generated-output producer and validator are local
+/// components, not provider authentication or acceptance.
+#[test]
+fn ci_ci_08() {
+    let suite = "scripts/ci/test_proposal_validation.py";
+    let output = Command::new("python3")
+        .args(["-I", suite])
+        .current_dir(root())
+        .output()
+        .expect("CI-08 proposal suite is executable");
+    let (out, err) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    match verdict(Kind::Python, output.status.success(), &out, &err) {
+        Ok(11) => (),
+        other => panic!("{suite}: expected eleven complete controls, got {other:?}\n{out}\n{err}"),
     }
 }
 
