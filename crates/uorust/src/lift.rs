@@ -8488,8 +8488,12 @@ fn compile_tests(
     let then_rows: Vec<Clause<'_>> = std::iter::once(matched)
         .chain(after.iter().cloned())
         .collect();
-    let ((then, tt), acc) = compile(cols, &then_rows, env, ctx, acc, want)?;
-    let ((other, ot), acc) = compile(cols, &after, env, ctx, acc, Some(want.unwrap_or(&tt)))?;
+    let ((then, tt), (other, ot), acc) = both_branches(
+        |acc, want| compile(cols, &then_rows, env, ctx, acc, want),
+        |acc, want| compile(cols, &after, env, ctx, acc, want),
+        acc,
+        want,
+    )?;
     if !tt.same(&ot) {
         return Err(Residue::Form("arms of different types".to_string()));
     }
@@ -8512,9 +8516,13 @@ fn compile_bool(
     let (Some(yes), Some(no)) = (split.reach("true", 0), split.reach("false", 0)) else {
         return refused();
     };
-    let ((then, tt), acc) = compile(&split.around(Vec::new()), &yes, env, ctx, acc, want)?;
-    let want = Some(want.unwrap_or(&tt));
-    let ((other, ot), acc) = compile(&split.around(Vec::new()), &no, env, ctx, acc, want)?;
+    let around = split.around(Vec::new());
+    let ((then, tt), (other, ot), acc) = both_branches(
+        |acc, want| compile(&around, &yes, env, ctx, acc, want),
+        |acc, want| compile(&around, &no, env, ctx, acc, want),
+        acc,
+        want,
+    )?;
     if !tt.same(&ot) {
         return Err(Residue::Form("arms of different types".to_string()));
     }
@@ -8671,6 +8679,31 @@ fn ctor_scope(
 
 /// A residue that says only that an expression's type was not known where
 /// it was lifted: an empty collection or a `None` no sibling had typed yet.
+/// The two branches of a test, each lifted at the type `want` names, or
+/// where it names none, at the type of the first: unless the first's type
+/// only the second says (`None`), when the second is lifted first and the
+/// first at its type, as `compile_ctors` defers such an arm.
+#[allow(clippy::type_complexity)]
+fn both_branches(
+    first: impl Fn(Acc, Option<&Ty>) -> Lift<((Expr, Ty), Acc)>,
+    second: impl Fn(Acc, Option<&Ty>) -> Lift<((Expr, Ty), Acc)>,
+    acc: Acc,
+    want: Option<&Ty>,
+) -> Lift<((Expr, Ty), (Expr, Ty), Acc)> {
+    match first(acc.clone(), want) {
+        Err(r) if want.is_none() && untyped(&r) => {
+            let ((other, ot), acc) = second(acc, None)?;
+            let ((then, tt), acc) = first(acc, Some(&ot))?;
+            Ok(((then, tt), (other, ot), acc))
+        }
+        lifted => {
+            let ((then, tt), acc) = lifted?;
+            let ((other, ot), acc) = second(acc, Some(want.unwrap_or(&tt)))?;
+            Ok(((then, tt), (other, ot), acc))
+        }
+    }
+}
+
 fn untyped(r: &Residue) -> bool {
     match r {
         Residue::Call(n) => n == "new",
@@ -12770,6 +12803,28 @@ mod tests {
         );
         let below = "fn f(t: &str) -> Option<bool> { let x = match t { \"usize\" => Some(1), _ => Some(t.strip_prefix(\"u\")?.len()) }; Some(x.is_some()) }";
         assert!(lift(below, &plain()).is_err());
+    }
+
+    /// An arm of a test whose type only a later arm says (`None`) takes
+    /// that arm's type, on a `bool` and on a literal as on a constructor.
+    #[test]
+    fn an_arm_of_none_takes_its_type_from_a_later_arm() {
+        for src in [
+            "fn f(b: bool, x: u32) -> Option<u32> { let y = match b { true => None, false => Some(x) }; y }",
+            "fn f(n: u32) -> Option<u32> { let y = match n { 0 => None, _ => Some(n) }; y }",
+            "fn f(n: u32) -> (u32, Option<u32>) { let y = match n { 0 => (n, None), _ => (n, Some(n)) }; y }",
+        ] {
+            let out = lifted(src);
+            assert!(out.contains("(ctor Option.none [Nat])"), "{src}: {out}");
+        }
+        // With no arm to say it, the type stays unknown.
+        assert_eq!(
+            lift(
+                "fn f(n: u32) -> Option<u32> { let y = match n { 0 => None, _ => None }; y }",
+                &plain()
+            ),
+            Err(Residue::Form("None of an unknown type".to_string()))
+        );
     }
 
     #[test]
