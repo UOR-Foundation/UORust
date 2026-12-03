@@ -4975,9 +4975,10 @@ impl Fun<'_, '_> {
         }
         match (agg, t) {
             (IrAggregate::Tuple, Ty::Unit) if vals.is_empty() => Ok("()".into()),
-            (IrAggregate::Tuple, Ty::Tuple(_) | Ty::Pair(_)) => Ok(lift::tuple_value(t, &vals)),
-            // A tuple of one item is the item.
+            // A tuple of one item is the item, a tuple among them (whose
+            // type is a tuple of more items than the one value given).
             (IrAggregate::Tuple, _) if vals.len() == 1 => Ok(vals[0].clone()),
+            (IrAggregate::Tuple, Ty::Tuple(_) | Ty::Pair(_)) => Ok(lift::tuple_value(t, &vals)),
             (IrAggregate::Array, Ty::List(e)) => {
                 let mut out = format!("(nil {})", e.render());
                 for v in vals.iter().rev() {
@@ -8500,6 +8501,35 @@ impl Fun<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `(x,)` where `x` is itself a tuple (the arguments std's MIR passes
+    /// `FnOnce::call_once` for a closure of one tuple parameter): the
+    /// one-item tuple is its item, a tuple, never a tuple value built of
+    /// one item where the type has two.
+    #[test]
+    fn a_one_item_tuple_of_a_tuple_is_its_item() {
+        let text = "// MIR for `wrap` before ElaborateBoxDerefs
+
+fn wrap(_1: (u8, u8)) -> ((u8, u8),) {
+    debug pair => _1;
+    let mut _0: ((u8, u8),);
+    let mut _2: (u8, u8);
+
+    bb0: {
+        StorageLive(_2);
+        _2 = move _1;
+        _0 = (move _2,);
+        StorageDead(_2);
+        return;
+    }
+}
+";
+        for _ in 0..2 {
+            let out = lowers(text);
+            assert!(!out.contains("item1"), "a tuple built of one item: {out}");
+            assert!(!out.contains("record"), "a tuple built of one item: {out}");
+        }
+    }
 
     #[test]
     fn a_tuple_of_one_item_is_told_from_a_wider_one() {
