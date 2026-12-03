@@ -2657,6 +2657,34 @@ mod canonical_path_tests {
         }
     }
 
+    // A path on another drive than the root's is outside it: it keeps its
+    // absolute native identity, never a relative path of `..` steps, which
+    // no step sequence from one drive can form for another, and the module
+    // walk reads it back as itself (UE-33; #45's bff84769 relativized it).
+    #[test]
+    fn a_cross_drive_path_stays_absolute_ue_33() {
+        let root = canonical_path_text!(Path::new(r"\\?\C:\work\ws"), true);
+        let file = canonical_path_text!(Path::new(r"D:\dep\src\lib.rs"), true);
+        assert_eq!(file, "D:/dep/src/lib.rs");
+        assert_eq!(super::rel(&root, &file), "D:/dep/src/lib.rs");
+        let verbatim = canonical_path_text!(Path::new(r"\\?\D:\dep\src\lib.rs"), true);
+        assert_eq!(super::rel(&root, &verbatim), "D:/dep/src/lib.rs");
+        // A sibling of the root on its own drive is outside too, absolute.
+        assert_eq!(
+            super::rel(&root, "C:/work/member/src/lib.rs"),
+            "C:/work/member/src/lib.rs"
+        );
+        assert!(!dependency_inside!(
+            Path::new(r"\\?\C:\work\ws"),
+            Path::new(r"D:\work\ws\dep"),
+            true
+        ));
+        // The walk joins a target's source to the root: an absolute source
+        // on another drive replaces the root whole on Windows.
+        #[cfg(windows)]
+        assert_eq!(Path::new(&root).join(&file), Path::new("D:/dep/src/lib.rs"));
+    }
+
     // Off Windows membership is the native component test: a literal
     // backslash or a distinct non-UTF-8 component is never collapsed (UE-33).
     #[cfg(unix)]

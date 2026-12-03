@@ -7597,6 +7597,65 @@ mod tests {
         );
     }
 
+    /// A workspace whose member lies outside its root (`members =
+    /// ["../member"]`, which Cargo builds) projects, and the member's paths
+    /// keep their absolute native identity (UE-33): no `..` steps stand for
+    /// them, so no relative path is fabricated for a file outside the
+    /// workspace, and the module walk reads the member's target root back.
+    /// Adapted from #45's bff84769, whose relative reading UE-33 declines.
+    #[test]
+    fn projection_a_member_outside_the_root_keeps_its_absolute_paths_ue_33() {
+        let base = std::env::temp_dir().join(format!("uorust-outside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let files = [
+            (
+                "root/Cargo.toml",
+                "[workspace]\nmembers = [\"../member\"]\nresolver = \"2\"\n",
+            ),
+            (
+                "member/Cargo.toml",
+                "[package]\nname = \"omega\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+                 rust-version = \"1.70\"\nworkspace = \"../root\"\n",
+            ),
+            (
+                "member/src/lib.rs",
+                "//! Omega.\n\n/// Last.\npub fn last(n: u8) -> bool {\n    n == 255\n}\n",
+            ),
+            (
+                "member/tests/claims.rs",
+                "#[test]\nfn last_holds() {\n    assert!(omega::last(255));\n}\n",
+            ),
+        ];
+        for (path, body) in files {
+            let path = base.join(path);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+            std::fs::write(path, body).expect("a file");
+        }
+        let options = super::Options {
+            name: "w".to_string(),
+            last_modified: "2026-11-11T00:00:00Z".to_string(),
+            advisories: None,
+            mir: None,
+            limits: None,
+            embedding: None,
+        };
+        let projected = crate::project_workspace(&base.join("root"), &options);
+        let member = std::fs::canonicalize(base.join("member")).expect("the member");
+        let _ = std::fs::remove_dir_all(&base);
+        let projected = projected.expect("a projection");
+        let frontier = String::from_utf8_lossy(&projected["frontier.toml"]);
+        // As cargo reports it: on Windows without the verbatim prefix.
+        let member = member.to_string_lossy().replace('\\', "/");
+        let member = member.strip_prefix("//?/").unwrap_or(&member);
+        let written = format!("\"{member}/src/lib.rs:4\"");
+        assert!(frontier.contains(&written), "{written} in {frontier}");
+        assert!(!frontier.contains("\"../member/"), "{frontier}");
+        assert!(
+            frontier.contains("\nfunction = \"omega::last\"\n"),
+            "{frontier}"
+        );
+    }
+
     /// A synthetic crate of the refuter of the register lane.
     const W2P: &str = r##"//! Synthetic two.
 use std::cell::RefCell;
