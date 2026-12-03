@@ -210,10 +210,21 @@ pub fn prove(
         };
         let mut files = crate::project_workspace(root, &opts)?;
         let all = candidates(&files)?;
-        // Rows of translations that no longer exist are dropped.
-        let live: BTreeSet<(&String, &String)> =
-            all.iter().map(|c| (&c.kappa, &c.digest)).collect();
-        register.rows.retain(|k, v| live.contains(&(k, &v.digest)));
+        // Decisions outside this compiler-input selection are history the
+        // register keeps (SB-24): admission still matches the digest, and
+        // the frontier, not the register's row count, states eligibility.
+        // Only a translation on trial, verifiable now with no decision of
+        // its digest, replaces a decision; a caller blocked by a missing
+        // callee is not on trial and keeps its record (SB-37).
+        let live: BTreeMap<&str, &str> = all
+            .iter()
+            .filter(|c| c.trial)
+            .map(|c| (c.kappa.as_str(), c.digest.as_str()))
+            .collect();
+        register.rows.retain(|k, v| {
+            live.get(k.as_str())
+                .is_none_or(|digest| *digest == v.digest.as_str())
+        });
         let on_trial: Vec<&Trialled> = all.iter().filter(|c| c.trial).collect();
         if on_trial.is_empty() {
             continue;

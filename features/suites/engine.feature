@@ -298,6 +298,21 @@ Feature: engine
     When the suite exercises SB-10
     Then the dump flags write metadata and no native archive with the linked inventory byte for byte, and the build without forced encoding differs
 
+  @SB-24 @build
+  Scenario: Compiler-input selection preserves proof history
+    Given an SDK-decided register with proved and refused translations
+    When the prover replays one compiler body and then all compiler bodies
+    Then it retains the other selection's actual verdicts and performs zero verifier runs
+    But a live translation with a stale digest still needs actual verification
+
+  @SB-37 @build
+  Scenario: A blocked partial caller preserves its complete-context record
+    Given decisions of a caller and its transitive callees
+    When a partial compiler selection retains the caller but omits a transitive callee
+    Then the caller remains unadmitted without erasing any cached decision, even one of another digest
+    And restoring complete compiler inputs requires zero verifier calls
+    But an eligible translation of another digest is on trial again
+
   @SC-14 @build
   Scenario: The MIR reader keeps nullary constructors whose owners hold compound types
     Given compiler-printed nullary constructors whose owners hold a tuple, an array, a nested Result and a function pointer, and two malformed owners
