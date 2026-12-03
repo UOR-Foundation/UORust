@@ -7352,6 +7352,10 @@ mod platform_tests {
             "40813fd08e1f6d0e30680a050f481c3a3746528389f0a4f468c5a793a51954b3",
         ),
         (
+            "language/uorust.titles/entries/figures.toml",
+            "90fc55c888561718c352cfa9994cb1a583cfd5171dd10cb1c7a1d501a5d1dd53",
+        ),
+        (
             "language/uorust.titles/entries/supply-chain.toml",
             "da71d931a70afde8f4702287d7f72263963bab01058d1051cc575d72a0015aa2",
         ),
@@ -7373,7 +7377,7 @@ mod platform_tests {
         ),
         (
             "src/Mir.lex.tex",
-            "bb277c32545caa3848558bfea386ceda2ace943c75bb9c994d1ab84964ecbe44",
+            "ef816bb5c28587b86b2678c90345b6c52edaa865e4470e789dee24effc67c620",
         ),
         (
             "src/Prelude.lex.tex",
