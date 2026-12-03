@@ -857,20 +857,20 @@ pub fn format_int(p0: i64) -> Str {
 
 #[derive(Clone)]
 pub enum Adt0 {
-    C0(Str, Str),
+    C0(Str, Str, Str),
 }
 
 pub fn f0(v0: Str) -> Str {
     f1(v0, f2())
 }
 
-pub fn f1(v0: Str, p7: List<Adt0>) -> Str {
-    let m6 = p7;
+pub fn f1(v0: Str, p11: List<Adt0>) -> Str {
+    let m10 = p11;
     {
-        let mut m6 = m6;
+        let mut m10 = m10;
         loop {
             let step = {
-                let v1 = m6;
+                let v1 = m10;
                 let m1 = v1;
                 match m1.uncons() {
                     None => {
@@ -878,25 +878,39 @@ pub fn f1(v0: Str, p7: List<Adt0>) -> Str {
                     }
                     Some((v2, v3)) => {
                         let a3 = match v2.clone() {
-                            Adt0::C0(h2, _) => {
+                            Adt0::C0(h2, _, _) => {
                                 h2
                             }
                         };
                         let a4 = v0.clone();
                         if equal(a3, a4) {
                             match v2 {
-                                Adt0::C0(_, h5) => {
+                                Adt0::C0(_, h5, _) => {
                                     Err::<List<Adt0>, Str>(h5)
                                 }
                             }
                         } else {
-                            Ok::<List<Adt0>, Str>(v3)
+                            let a7 = match v2.clone() {
+                                Adt0::C0(_, h6, _) => {
+                                    h6
+                                }
+                            };
+                            let a8 = v0.clone();
+                            if equal(a7, a8) {
+                                match v2 {
+                                    Adt0::C0(_, _, h9) => {
+                                        Err::<List<Adt0>, Str>(h9)
+                                    }
+                                }
+                            } else {
+                                Ok::<List<Adt0>, Str>(v3)
+                            }
                         }
                     }
                 }
             };
             match step {
-                Ok(next) => { m6 = next; }
+                Ok(next) => { m10 = next; }
                 Err(done) => break done,
             }
         }
@@ -904,7 +918,7 @@ pub fn f1(v0: Str, p7: List<Adt0>) -> Str {
 }
 
 pub fn f2() -> List<Adt0> {
-    List::cons(Adt0::C0(Str::lit("solana_pubkey"), Str::lit("pub struct Pubkey(pub [u8; 32]);")), List::cons(Adt0::C0(Str::lit("solana_address"), Str::lit("pub struct Address(pub [u8; 32]);")), List::cons(Adt0::C0(Str::lit("solana_program_option"), Str::lit("pub type COption<T> = Option<T>;")), List::cons(Adt0::C0(Str::lit("solana_program_error"), Str::lit("pub enum ProgramError { Custom(u32), InvalidArgument, InvalidInstructionData, InvalidAccountData, AccountDataTooSmall, InsufficientFunds, IncorrectProgramId, MissingRequiredSignature, AccountAlreadyInitialized, UninitializedAccount, NotEnoughAccountKeys, AccountBorrowFailed, MaxSeedLengthExceeded, InvalidSeeds, BorshIoError, AccountNotRentExempt, UnsupportedSysvar, IllegalOwner, MaxAccountsDataAllocationsExceeded, InvalidRealloc, MaxInstructionTraceLengthExceeded, BuiltinProgramsMustConsumeComputeUnits, InvalidAccountOwner, ArithmeticOverflow, Immutable, IncorrectAuthority } pub type ProgramResult = Result<(), ProgramError>;")), List::cons(Adt0::C0(Str::lit("solana_instruction"), Str::lit("pub struct AccountMeta { pub pubkey: Pubkey, pub is_signer: bool, pub is_writable: bool } pub struct Instruction { pub program_id: Pubkey, pub accounts: Vec<AccountMeta>, pub data: Vec<u8> } impl AccountMeta { pub fn new(pubkey: Pubkey, is_signer: bool) -> Self { Self { pubkey, is_signer, is_writable: true } } pub fn new_readonly(pubkey: Pubkey, is_signer: bool) -> Self { Self { pubkey, is_signer, is_writable: false } } }")), List::cons(Adt0::C0(Str::lit("pinocchio"), Str::lit("pub type Pubkey = [u8; 32]; pub enum ProgramError { Custom(u32), InvalidArgument, InvalidInstructionData, InvalidAccountData, AccountDataTooSmall, InsufficientFunds, IncorrectProgramId, MissingRequiredSignature, AccountAlreadyInitialized, UninitializedAccount, NotEnoughAccountKeys, AccountBorrowFailed, MaxSeedLengthExceeded, InvalidSeeds, BorshIoError, AccountNotRentExempt, UnsupportedSysvar, IllegalOwner, MaxAccountsDataAllocationsExceeded, InvalidRealloc, MaxInstructionTraceLengthExceeded, BuiltinProgramsMustConsumeComputeUnits, InvalidAccountOwner, ArithmeticOverflow, Immutable, IncorrectAuthority } pub type ProgramResult = Result<(), ProgramError>; pub mod account_info { use super::Pubkey; pub struct AccountInfo { key: Pubkey, owner: Pubkey, lamports: u64, data: Vec<u8>, is_signer: bool, is_writable: bool, executable: bool } impl AccountInfo { pub fn key(&self) -> &Pubkey { &self.key } pub fn owner(&self) -> &Pubkey { &self.owner } pub fn is_signer(&self) -> bool { self.is_signer } pub fn is_writable(&self) -> bool { self.is_writable } pub fn executable(&self) -> bool { self.executable } pub fn lamports(&self) -> u64 { self.lamports } pub fn data_len(&self) -> usize { self.data.len() } pub fn data_is_empty(&self) -> bool { self.data.len() == 0 } pub fn is_owned_by(&self, program: &Pubkey) -> bool { self.owner == *program } pub unsafe fn borrow_data_unchecked(&self) -> &[u8] { &self.data } } } pub mod hint { pub fn likely(b: bool) -> bool { b } pub fn unlikely(b: bool) -> bool { b } }")), List::<Adt0>::nil()))))))
+    List::cons(Adt0::C0(Str::lit("solana_pubkey"), Str::lit("solana-pubkey 2.4.0 registry+https://github.com/rust-lang/crates.io-index 9b62adb9c3261a052ca1f999398c388f1daf558a1b492f60a6d9e64857db4ff1"), Str::lit("pub struct Pubkey([u8; 32]);")), List::cons(Adt0::C0(Str::lit("solana_address"), Str::lit("solana-address 2.0.0 registry+https://github.com/rust-lang/crates.io-index e37320fd2945c5d654b2c6210624a52d66c3f1f73b653ed211ab91a703b35bdd"), Str::lit("pub struct Address([u8; 32]);")), List::cons(Adt0::C0(Str::lit("solana_program_option"), Str::lit("solana-program-option 2.1.21 registry+https://github.com/rust-lang/crates.io-index 21f8d02965a1f8382b55c834fc9388c95112e8b238625f5c1e6289f20573b91a"), Str::lit("pub enum COption<T> { None, Some(T) }")), List::cons(Adt0::C0(Str::lit("solana_program_error"), Str::lit("solana-program-error 2.2.2 registry+https://github.com/rust-lang/crates.io-index 9ee2e0217d642e2ea4bee237f37bd61bb02aec60da3647c48ff88f6556ade775"), Str::lit("pub enum ProgramError { Custom(u32), InvalidArgument, InvalidInstructionData, InvalidAccountData, AccountDataTooSmall, InsufficientFunds, IncorrectProgramId, MissingRequiredSignature, AccountAlreadyInitialized, UninitializedAccount, NotEnoughAccountKeys, AccountBorrowFailed, MaxSeedLengthExceeded, InvalidSeeds, BorshIoError(String), AccountNotRentExempt, UnsupportedSysvar, IllegalOwner, MaxAccountsDataAllocationsExceeded, InvalidRealloc, MaxInstructionTraceLengthExceeded, BuiltinProgramsMustConsumeComputeUnits, InvalidAccountOwner, ArithmeticOverflow, Immutable, IncorrectAuthority } pub type ProgramResult = Result<(), ProgramError>;")), List::cons(Adt0::C0(Str::lit("solana_instruction"), Str::lit("solana-instruction 2.3.3 registry+https://github.com/rust-lang/crates.io-index bab5682934bd1f65f8d2c16f21cb532526fcc1a09f796e2cacdb091eee5774ad solana_pubkey"), Str::lit("pub struct AccountMeta { pub pubkey: Pubkey, pub is_signer: bool, pub is_writable: bool } pub struct Instruction { pub program_id: Pubkey, pub accounts: Vec<AccountMeta>, pub data: Vec<u8> } impl AccountMeta { pub fn new(pubkey: Pubkey, is_signer: bool) -> Self { Self { pubkey, is_signer, is_writable: true } } pub fn new_readonly(pubkey: Pubkey, is_signer: bool) -> Self { Self { pubkey, is_signer, is_writable: false } } }")), List::cons(Adt0::C0(Str::lit("pinocchio"), Str::lit("pinocchio 0.9.3 registry+https://github.com/rust-lang/crates.io-index b8afe4f39c0e25cc471b35b89963312791a5162d45a86578cbeaad9e5e7d1b3b"), Str::lit("pub mod pubkey { pub type Pubkey = [u8; 32]; } pub mod program_error { pub enum ProgramError { Custom(u32), InvalidArgument, InvalidInstructionData, InvalidAccountData, AccountDataTooSmall, InsufficientFunds, IncorrectProgramId, MissingRequiredSignature, AccountAlreadyInitialized, UninitializedAccount, NotEnoughAccountKeys, AccountBorrowFailed, MaxSeedLengthExceeded, InvalidSeeds, BorshIoError, AccountNotRentExempt, UnsupportedSysvar, IllegalOwner, MaxAccountsDataAllocationsExceeded, InvalidRealloc, MaxInstructionTraceLengthExceeded, BuiltinProgramsMustConsumeComputeUnits, InvalidAccountOwner, ArithmeticOverflow, Immutable, IncorrectAuthority } } pub type ProgramResult = Result<(), program_error::ProgramError>; pub mod hint { pub fn likely(b: bool) -> bool { b } pub fn unlikely(b: bool) -> bool { b } }")), List::<Adt0>::nil()))))))
 }
 
 pub fn run(p0: Str) -> Str {
