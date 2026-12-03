@@ -59,10 +59,9 @@ pub(crate) fn call(ty: &Ty, left: &str, right: &str) -> String {
 
 /// Whether the projection declares `Ordering` as `std::cmp::Ordering`.
 pub(crate) fn has_ordering(types: &Types) -> bool {
-    types
-        .enums
-        .get(ORDERING)
-        .is_some_and(|vs| vs.iter().map(String::as_str).eq(ORDERINGS))
+    types.enums.get(ORDERING).is_some_and(|vs| {
+        vs.len() == ORDERINGS.len() && vs.iter().zip(ORDERINGS).all(|(v, o)| v == o)
+    })
 }
 
 /// The derives under which a type's equality and order are structural.

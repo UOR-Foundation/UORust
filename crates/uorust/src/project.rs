@@ -307,7 +307,8 @@ impl Model {
     /// module: `Value` where `use serde_json::Value;` binds it.
     fn bound_crate(&self, r: FnRef, ty: &str) -> Option<String> {
         let bound = self.registry.get(&r)?;
-        ty.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == ':'))
+        path_words(ty)
+            .iter()
             .filter_map(|word| word.split("::").next())
             .find_map(|head| bound.get(head).cloned())
     }
@@ -6988,9 +6989,28 @@ fn foreign_crate(package: &Package, ty: &str) -> Option<String> {
         .filter(|d| d.path.is_none())
         .map(|d| d.name.replace('-', "_"))
         .collect();
-    ty.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == ':'))
+    path_words(ty)
+        .iter()
         .filter_map(|word| word.split_once("::").map(|(head, _)| head.to_string()))
         .find(|head| deps.contains(head))
+}
+
+/// The pieces of `text` between the characters that cannot be in a path
+/// (anything but an ASCII alphanumeric, `_` or `:`), as `str::split` cuts
+/// them: empty between two such characters.
+fn path_words(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' || c == ':' {
+            word.push(c);
+        } else {
+            words.push(word);
+            word = String::new();
+        }
+    }
+    words.push(word);
+    words
 }
 
 /// How an effect reads after "which": `performs a Fs effect: std::fs::read`.
@@ -7600,6 +7620,17 @@ fn spdx(ws: &Workspace, options: &Options) -> String {
 #[cfg(test)]
 mod tests {
     use super::sha;
+
+    /// The pieces between characters no path holds, as `str::split` cuts
+    /// them.
+    #[test]
+    fn path_words_cut_as_split_does() {
+        assert_eq!(
+            super::path_words("&mut toml::Value, x"),
+            ["", "mut", "toml::Value", "", "x"]
+        );
+        assert_eq!(super::path_words(""), [""]);
+    }
 
     /// A constant item whose value is a literal gets the body rustc would
     /// print for it, which the MIR reader reads back as the literal; any

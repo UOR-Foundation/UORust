@@ -1787,13 +1787,17 @@ struct BridgeMeasured {
 /// A register's module file split into its rows, each its lines.
 fn register_rows(text: &str) -> Vec<Vec<&str>> {
     let mut rows: Vec<Vec<&str>> = Vec::new();
-    for line in text.lines() {
-        if line == "[[fn]]" || rows.is_empty() {
-            rows.push(Vec::new());
+    let mut row: Vec<&str> = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        // Each `[[fn]]` but a first line closes the row before it.
+        if line == "[[fn]]" && i > 0 {
+            rows.push(row);
+            row = Vec::new();
         }
-        if let Some(row) = rows.last_mut() {
-            row.push(line);
-        }
+        row.push(line);
+    }
+    if !row.is_empty() {
+        rows.push(row);
     }
     rows
 }
@@ -1922,6 +1926,19 @@ mod tests {
         let row = ["kappa = \"k1\"", "name = \"n\"", "name = 'm'"];
         assert_eq!(row_field(&row, "name"), Some("n".to_string()));
         assert_eq!(row_field(&["name = 'm'"], "name"), None);
+    }
+
+    /// A register's rows: each `[[fn]]` opens one, and lines before the
+    /// first are a row of their own.
+    #[test]
+    fn register_rows_open_at_each_fn() {
+        let rows = register_rows("spec = 1\n[[fn]]\na\n[[fn]]\nb");
+        assert_eq!(
+            rows,
+            [vec!["spec = 1"], vec!["[[fn]]", "a"], vec!["[[fn]]", "b"]]
+        );
+        assert_eq!(register_rows("[[fn]]\na"), [vec!["[[fn]]", "a"]]);
+        assert!(register_rows("").is_empty());
     }
 
     /// MIR's printed types read as the shapes the shallow types name: a

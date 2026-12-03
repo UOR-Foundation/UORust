@@ -419,11 +419,13 @@ fn declared_module(line: &str) -> Option<&str> {
     if let Some(r) = rest.strip_prefix("pub") {
         rest = r.trim_start();
         if let Some(r) = rest.strip_prefix('(') {
-            rest = r.split_once(')')?.1.trim_start();
+            let (_, after) = r.split_once(')')?;
+            rest = after.trim_start();
         }
     }
-    let rest = rest.strip_prefix("mod ")?.trim_start();
-    let name = rest.strip_suffix(';')?.trim_end();
+    let declared = rest.strip_prefix("mod ")?;
+    let item = declared.trim_start().strip_suffix(';')?;
+    let name = item.trim_end();
     (!name.is_empty()
         && name
             .chars()
@@ -714,6 +716,17 @@ pub fn dump(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `mod` declaration's name, under any visibility, and nothing for
+    /// any other line.
+    #[test]
+    fn declared_modules_are_read_under_any_visibility() {
+        assert_eq!(declared_module("mod fmt;"), Some("fmt"));
+        assert_eq!(declared_module("pub(crate)  mod  num2 ;"), Some("num2"));
+        assert_eq!(declared_module("pub(crate mod x;"), None);
+        assert_eq!(declared_module("mod Upper;"), None);
+        assert_eq!(declared_module("mod inline {"), None);
+    }
 
     fn stdlink_inputs() -> Inputs {
         Inputs {

@@ -348,7 +348,7 @@ fn covers(records: &[&Recorded]) -> bool {
         return true;
     }
     let held: BTreeSet<&String> = records.iter().flat_map(|r| &r.modules).collect();
-    every.is_subset(&held)
+    every.iter().all(|m| held.contains(m))
 }
 
 #[cfg(test)]
