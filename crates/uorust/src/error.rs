@@ -53,6 +53,15 @@ pub enum UorustError {
         /// The limit the projection states.
         limit: usize,
     },
+    /// A limits file (`--limits`) the projection cannot take: a table or a
+    /// key the SDK's project schema does not list, a key it requires that
+    /// the file does not state, or a value that is no positive integer.
+    Limits {
+        /// The limits file.
+        path: PathBuf,
+        /// What is wrong, naming the table and the key.
+        reason: String,
+    },
     /// A tool the engine runs could not be run or failed: `cargo rustc`
     /// dumping MIR, or `lexlean verify` deciding the MIR path's theorems.
     Tool(String),
@@ -118,6 +127,9 @@ impl fmt::Display for UorustError {
                 "the module {module} is {bytes} bytes, beyond the max_file_bytes of {limit} the \
                  projection states in lexlean.toml"
             ),
+            Self::Limits { path, reason } => {
+                write!(f, "the limits file {} is refused: {reason}", path.display())
+            }
             Self::Tool(reason) => write!(f, "{reason}"),
             Self::Disagree(rows) => write!(
                 f,
@@ -278,6 +290,13 @@ mod tests {
                 "the figures do not hold:\n  a: 1, recorded 2\n  b: missing",
             ),
             (
+                UorustError::Limits {
+                    path: PathBuf::from("limits.toml"),
+                    reason: "it states no [lexlean] table".into(),
+                },
+                "the limits file limits.toml is refused: it states no [lexlean] table",
+            ),
+            (
                 UorustError::NoName(PathBuf::from("ws/Cargo.toml")),
                 "no project name: pass --name, since ws/Cargo.toml declares no [package] whose \
                  name the projection could take",
@@ -299,10 +318,11 @@ mod tests {
             UorustError::Grown(_) => 10,
             UorustError::Disagree(_) => 11,
             UorustError::Figures(_) => 12,
-            UorustError::NoName(_) => 13,
+            UorustError::Limits { .. } => 13,
+            UorustError::NoName(_) => 14,
         };
         let covered: Vec<usize> = table.iter().map(|(e, _)| variant(e)).collect();
-        assert_eq!(covered, (0..14).collect::<Vec<_>>(), "one row per variant");
+        assert_eq!(covered, (0..15).collect::<Vec<_>>(), "one row per variant");
         for (error, text) in table {
             assert_eq!(error.to_string(), text, "{error:?}");
         }

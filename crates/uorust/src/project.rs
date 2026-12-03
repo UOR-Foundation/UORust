@@ -25,9 +25,15 @@ pub struct Options {
     pub advisories: Option<std::path::PathBuf>,
     /// The MIR path of the lift, when it runs: see [`crate::mir`].
     pub mir: Option<crate::mir::MirOptions>,
+    /// The limits file the workspace declares for its projection's LexLean
+    /// and PrismPM projects (`--limits`); without one, the SDK scaffold's,
+    /// and the frontier says which: see [`crate::limits`].
+    pub limits: Option<std::path::PathBuf>,
 }
 
-/// The largest source file the projection's LexLean project admits.
+/// The largest source file of the projects the tool writes that take no
+/// `--limits` (the embedding, the bridge, the core MIR path): the SDK
+/// scaffold's `max_file_bytes`, which a test holds equal to the asset's.
 pub(crate) const MAX_FILE_BYTES: usize = 4_194_304;
 
 /// The projection's own register of what it did not admit or lift.
@@ -88,6 +94,9 @@ struct Model {
     /// checked out in is no fact of the workspace and enters no file, so
     /// two checkouts of one tree project byte for byte alike.
     name: String,
+    /// The limits the projection's project files state, and where they
+    /// came from.
+    limits: crate::limits::Limits,
     ws: Workspace,
     /// `(package, target index)` of a product target -> component ID.
     targets: BTreeMap<(usize, usize), String>,
@@ -363,10 +372,10 @@ fn kebab(name: &str) -> String {
     out
 }
 
-/// The whole projection: path -> bytes, each module beyond `part` bytes
-/// written in parts where it can be ([`sized`]): the `max_file_bytes` the
-/// projection states, or in a test a lower bound that parts a small
-/// workspace's modules. There is none where the function rows it would
+/// The whole projection: path -> bytes, its project files stating `limits`
+/// ([`crate::limits`]), each module beyond `part` bytes written in parts
+/// where it can be ([`sized`]): the `max_file_bytes` `limits` states, or in
+/// a test a lower bound that parts a small workspace's modules. There is none where the function rows it would
 /// write are not a lift register, or where a module it would write is larger
 /// than the limit its own `lexlean.toml` states.
 pub(crate) fn project(
@@ -374,6 +383,7 @@ pub(crate) fn project(
     syntax: &Syntax,
     options: &Options,
     dumps: Option<&crate::mir::Dumps>,
+    limits: &crate::limits::Limits,
     part: usize,
 ) -> Result<BTreeMap<String, Vec<u8>>, UorustError> {
     let mut notes = Notes::default();
@@ -405,6 +415,7 @@ pub(crate) fn project(
     notes.refusals.extend(refused);
     let mut ctx = Model {
         name: options.name.clone(),
+        limits: limits.clone(),
         ws: ws.clone(),
         targets,
         components,
@@ -565,7 +576,10 @@ pub(crate) fn project(
     if let Some(listing) = candidates {
         files.insert(crate::mir::CANDIDATES.into(), listing.into_bytes());
     }
-    files.insert(FRONTIER.into(), frontier(&notes, &lift, &rows).into_bytes());
+    files.insert(
+        FRONTIER.into(),
+        frontier(&notes, &lift, &rows, &ctx.limits).into_bytes(),
+    );
     for (path, text) in written {
         entrypoints.push(path.clone());
         files.insert(path, text.into_bytes());
@@ -592,15 +606,13 @@ pub(crate) fn project(
          [[lexicon_source]]\npackage = \"prism.qual\"\nkind = \"path\"\npath = \"language/prism.qual\"\n\n\
          [[lexicon_source]]\npackage = \"prism.sec\"\nkind = \"path\"\npath = \"language/prism.sec\"\n\n\
          [[lexicon_source]]\npackage = \"uorust.titles\"\nkind = \"path\"\npath = \"language/uorust.titles\"\n\n\
-         [limits]\nmax_file_bytes = {MAX_FILE_BYTES}\nmax_total_source_bytes = 67108864\n\
-         max_primitive_atoms = 2000000\nmax_token_lattice_edges = 4000000\nmax_parse_states = 4000000\n\
-         max_ir_nodes = 2000000\nmax_scope_depth = 1024\nmax_import_depth = 128\nmax_diagnostics = 256\n\
-         max_child_output_bytes = 16777216\nchild_timeout_ms = 300000\n",
+         {}",
         entrypoints
             .iter()
             .map(|e| format!("\"{e}\""))
             .collect::<Vec<_>>()
-            .join(", ")
+            .join(", "),
+        crate::limits::Limits::table_text(&ctx.limits.lexlean)
     );
     let lakefile = format!(
         "name = \"{prefix}\"\nversion = \"0.1.0\"\ndefaultTargets = [\"{prefix}\"]\n\n[[lean_lib]]\nname = \"{prefix}\"\n"
@@ -625,8 +637,8 @@ pub(crate) fn project(
     );
     let prismpm = format!(
         "spec = \"prismpm/project/1\"\nproject = \"{prefix}\"\nlexlean_project = \"lexlean.toml\"\n\
-         build_root = \".prism\"\n\n[limits]\nmax_holo_bytes = 16777216\nmax_entities = 100000\n\
-         max_diagnostics = 256\n"
+         build_root = \".prism\"\n\n{}",
+        crate::limits::Limits::table_text(&ctx.limits.prismpm)
     );
     files.insert(LEXLEAN_TOML.into(), lexlean.into_bytes());
     files.insert("lexlean.lock".into(), lock.into_bytes());
@@ -4988,7 +5000,11 @@ fn mir_lift(
             krate: ctx.crate_ident(r),
             taken: &names,
             explicit: &explicit,
-            limit: MAX_FILE_BYTES,
+            limit: ctx
+                .limits
+                .lexlean("max_file_bytes")
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(usize::MAX),
             consts: dumps.consts.get(&ctx.crate_ident(r)).unwrap_or(&no_consts),
             closures: &closures,
             active: &[],
@@ -6344,7 +6360,7 @@ fn workspace_deps(ws: &Workspace) -> Vec<Vec<usize>> {
         .collect()
 }
 
-fn frontier(notes: &Notes, lift: &Register, rows: &str) -> String {
+fn frontier(notes: &Notes, lift: &Register, rows: &str, limits: &crate::limits::Limits) -> String {
     let mut out = String::from(
         "# frontier.toml: what uorust did not admit or lift, each with a typed reason.\n\
          # A refusal is an open claim: the router proposed it and admission would\n\
@@ -6365,6 +6381,18 @@ fn frontier(notes: &Notes, lift: &Register, rows: &str) -> String {
          # Both queues are ranked, what stops the most first.\n\n\
          spec = \"uorust/frontier/1\"\n",
     );
+    // Where the limits the project files state came from: a declared file
+    // by its digest, never its path, or the SDK scaffold by each file's.
+    out.push_str(&match &limits.source {
+        crate::limits::Source::Declared(sha) => {
+            format!("\n[limits]\nsource = \"declared\"\nsha256 = \"{sha}\"\n")
+        }
+        crate::limits::Source::Sdk => format!(
+            "\n[limits]\nsource = \"sdk-scaffold\"\nlexlean_sha256 = \"{}\"\nprismpm_sha256 = \"{}\"\n",
+            sha(crate::limits::SDK_LEXLEAN.as_bytes()),
+            sha(crate::limits::SDK_PRISMPM.as_bytes())
+        ),
+    });
     out.push_str(&refusal_queue(&notes.refusals));
     out.push_str(&lift.queue_text());
     for r in &notes.refusals {
@@ -6921,6 +6949,7 @@ mod tests {
             last_modified: "2026-11-11T00:00:00Z".to_string(),
             advisories: None,
             mir: None,
+            limits: None,
         };
         let projected = crate::project_workspace(&dir, &options).expect("a projection");
         let _ = std::fs::remove_dir_all(&dir);
@@ -7266,6 +7295,7 @@ mod tests {
             last_modified: "2026-11-11T00:00:00Z".to_string(),
             advisories: None,
             mir: None,
+            limits: None,
         };
         let out = crate::project_workspace(&dir, &options).expect("projects");
         let _ = std::fs::remove_dir_all(&dir);
@@ -7721,8 +7751,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        frontier, function_rows, refusal_queue, within_limit, Notes, Refusal, Register, Residue,
-        Row, Span, UorustError, FRONTIER, LEXLEAN_TOML, MAX_FILE_BYTES,
+        frontier, function_rows, refusal_queue, within_limit, Notes, Refusal, Register,
+        Residue, Row, Span, UorustError, FRONTIER, LEXLEAN_TOML, MAX_FILE_BYTES,
     };
 
     fn at(line: usize) -> Span {
@@ -7760,6 +7790,7 @@ mod tests {
             last_modified: "2026-11-11T00:00:00Z".into(),
             advisories: None,
             mir: None,
+            limits: None,
         };
         let files = crate::project_workspace(&dir, &options).expect("projects");
         let _ = std::fs::remove_dir_all(dir);
@@ -7883,7 +7914,7 @@ mod tests {
             .collect();
         let rows = function_rows(&notes, &kappas);
         let lift = Register::parse(Path::new(FRONTIER), &rows).expect("the rows are a register");
-        let text = frontier(&notes, &lift, &rows);
+        let text = frontier(&notes, &lift, &rows, &sdk_limits());
         let doc: toml::Value = toml::from_str(&text).expect("the frontier is TOML");
         let totals: Vec<usize> = ["functions", "lifted", "residue", "foreign", "effect"]
             .iter()
@@ -7925,6 +7956,300 @@ mod tests {
             ),
             Err(UorustError::Malformed { .. })
         ));
+    }
+
+    /// The SDK scaffold's limits, read from the assets the projection
+    /// reads them from (a test's own reading, so a test can hand them to
+    /// [`super::project`] and [`super::frontier`]).
+    fn sdk_limits() -> crate::limits::Limits {
+        let rows = |text: &str| -> Vec<(String, u64)> {
+            let table = text.split("[limits]\n").nth(1).expect("a [limits] table");
+            table
+                .lines()
+                .map(|line| {
+                    let (key, value) = line.split_once(" = ").expect("key = value");
+                    (key.to_string(), value.parse().expect("an integer"))
+                })
+                .collect()
+        };
+        crate::limits::Limits {
+            lexlean: rows(crate::limits::SDK_LEXLEAN),
+            prismpm: rows(crate::limits::SDK_PRISMPM),
+            source: crate::limits::Source::Sdk,
+        }
+    }
+
+    /// The queue workspace projected with the limits file `limits` states
+    /// (none: the SDK scaffold's).
+    fn limits_projection(
+        tag: &str,
+        limits: Option<&[u8]>,
+    ) -> Result<BTreeMap<String, Vec<u8>>, UorustError> {
+        let dir = workspace(&format!("limits-{tag}"));
+        let file = limits.map(|text| {
+            let path = dir.with_extension("limits.toml");
+            std::fs::write(&path, text).expect("a limits file");
+            path
+        });
+        let options = super::Options {
+            name: "queue".into(),
+            last_modified: "2026-11-11T00:00:00Z".into(),
+            advisories: None,
+            mir: None,
+            limits: file.clone(),
+        };
+        let files = crate::project_workspace(&dir, &options);
+        let _ = std::fs::remove_dir_all(dir);
+        if let Some(path) = file {
+            let _ = std::fs::remove_file(path);
+        }
+        files
+    }
+
+    /// The scaffold's limits as a limits file, each value through `value`.
+    fn limits_declared(value: impl Fn(&str, u64) -> u64) -> String {
+        let sdk = sdk_limits();
+        let table = |name: &str, rows: &[(String, u64)]| {
+            let mut out = format!("[{name}]\n");
+            for (key, v) in rows {
+                out.push_str(&format!("{key} = {}\n", value(key, *v)));
+            }
+            out
+        };
+        format!(
+            "{}\n{}",
+            table("lexlean", &sdk.lexlean),
+            table("prismpm", &sdk.prismpm)
+        )
+    }
+
+    /// The reason a limits file is refused for, read before any workspace:
+    /// the run names no workspace that exists.
+    fn limits_refusal(text: &[u8]) -> String {
+        let path = std::env::temp_dir().join(format!(
+            "uorust-limits-refused-{}-{}.toml",
+            std::process::id(),
+            sha(text)
+        ));
+        std::fs::write(&path, text).expect("a limits file");
+        let options = super::Options {
+            name: "queue".into(),
+            last_modified: "2026-11-11T00:00:00Z".into(),
+            advisories: None,
+            mir: None,
+            limits: Some(path.clone()),
+        };
+        let got = crate::project_workspace(Path::new("/nonexistent-uorust-workspace"), &options);
+        let _ = std::fs::remove_file(&path);
+        match got {
+            Err(UorustError::Limits { reason, .. }) => reason,
+            other => panic!("not refused: {:?}", other.map(|f| f.len())),
+        }
+    }
+
+    /// Without `--limits` the project files state the scaffold's tables,
+    /// byte for byte and in its order, the tool's own default is the
+    /// scaffold's, and the frontier says where they came from.
+    #[test]
+    fn limits_without_a_file_the_projection_states_the_scaffold_and_says_so() {
+        let files = limits_projection("sdk", None).expect("projects");
+        let tail = |text: &str| format!("[limits]\n{}", text.split("[limits]\n").nth(1).unwrap_or(""));
+        let lexlean = String::from_utf8_lossy(&files[LEXLEAN_TOML]).to_string();
+        let prismpm = String::from_utf8_lossy(&files["prismpm.toml"]).to_string();
+        assert!(lexlean.ends_with(&tail(crate::limits::SDK_LEXLEAN)), "{lexlean}");
+        assert!(prismpm.ends_with(&tail(crate::limits::SDK_PRISMPM)), "{prismpm}");
+        assert!(
+            lexlean.contains(&format!("\nmax_file_bytes = {MAX_FILE_BYTES}\n")),
+            "the tool's own default is the scaffold's: {lexlean}"
+        );
+        let limits = toml_of(&files, FRONTIER)["limits"].clone();
+        assert_eq!(limits["source"].as_str(), Some("sdk-scaffold"), "{limits}");
+        assert_eq!(
+            limits["lexlean_sha256"].as_str(),
+            Some(sha(crate::limits::SDK_LEXLEAN.as_bytes()).as_str()),
+            "{limits}"
+        );
+    }
+
+    /// A declared file is what the project files state, in the scaffold's
+    /// order whatever order the file lists its keys in, and the frontier
+    /// names it by its digest, never by its path.
+    #[test]
+    fn limits_a_declared_file_is_what_the_projection_states() {
+        let declared = limits_declared(|key, v| match key {
+            "max_ir_nodes" | "max_entities" => v * 2,
+            _ => v,
+        });
+        // Stated in another order: the [prismpm] table first and the
+        // [lexlean] keys reversed.
+        let (lexlean_table, prismpm_table) = declared.split_once("\n[prismpm]").expect("two tables");
+        let mut lines: Vec<&str> = lexlean_table.lines().skip(1).collect();
+        lines.reverse();
+        let reordered = format!("[prismpm]{prismpm_table}\n[lexlean]\n{}\n", lines.join("\n"));
+        let files = limits_projection("declared", Some(reordered.as_bytes())).expect("projects");
+        let sdk = sdk_limits();
+        let doubled = |rows: &[(String, u64)], key: &str| {
+            let v = rows.iter().find(|(k, _)| k == key).expect("a key").1;
+            format!("\n{key} = {}\n", v * 2)
+        };
+        let lexlean = String::from_utf8_lossy(&files[LEXLEAN_TOML]).to_string();
+        let prismpm = String::from_utf8_lossy(&files["prismpm.toml"]).to_string();
+        let mut expected = sdk.clone();
+        for (key, v) in expected.lexlean.iter_mut().chain(expected.prismpm.iter_mut()) {
+            if key == "max_ir_nodes" || key == "max_entities" {
+                *v *= 2;
+            }
+        }
+        assert!(
+            lexlean.ends_with(&crate::limits::Limits::table_text(&expected.lexlean)),
+            "in the scaffold's order: {lexlean}"
+        );
+        assert!(lexlean.contains(&doubled(&sdk.lexlean, "max_ir_nodes")), "{lexlean}");
+        assert!(prismpm.contains(&doubled(&sdk.prismpm, "max_entities")), "{prismpm}");
+        let limits = toml_of(&files, FRONTIER)["limits"].clone();
+        assert_eq!(limits["source"].as_str(), Some("declared"), "{limits}");
+        assert_eq!(
+            limits["sha256"].as_str(),
+            Some(sha(reordered.as_bytes()).as_str()),
+            "{limits}"
+        );
+        let frontier = String::from_utf8_lossy(&files[FRONTIER]).to_string();
+        assert!(!frontier.contains("limits.toml"), "a path in the frontier");
+        // The lock pins the project file, so it moves with the limits too.
+        let default = limits_projection("default", None).expect("projects");
+        assert_ne!(files["lexlean.lock"], default["lexlean.lock"]);
+    }
+
+    /// A limits file the SDK's project schema does not admit is refused
+    /// naming the table and the key, before the workspace is read; so is a
+    /// file that is not UTF-8, though every key and value in it is valid.
+    #[test]
+    fn limits_a_file_the_schema_does_not_admit_is_refused_naming_the_key() {
+        let valid = limits_declared(|_, v| v);
+        let missing = limits_refusal(valid.replace("max_scope_depth = ", "# ").as_bytes());
+        assert!(
+            missing.contains("[lexlean] states no `max_scope_depth`"),
+            "{missing}"
+        );
+        let unknown = limits_refusal(format!("{valid}max_widgets = 3\n").as_bytes());
+        assert!(
+            unknown.contains("[prismpm] states `max_widgets`"),
+            "{unknown}"
+        );
+        let zero = limits_refusal(valid.replace("max_entities = ", "max_entities = 0#").as_bytes());
+        assert!(
+            zero.contains("`max_entities` is 0, not a positive integer"),
+            "{zero}"
+        );
+        let negative =
+            limits_refusal(valid.replace("max_diagnostics = ", "max_diagnostics = -").as_bytes());
+        assert!(negative.contains("not a positive integer"), "{negative}");
+        let table = limits_refusal(valid.replace("[prismpm]", "[prism]").as_bytes());
+        assert!(table.contains("states no [prismpm] table"), "{table}");
+        let extra = limits_refusal(format!("{valid}\n[lake]\nx = 1\n").as_bytes());
+        assert!(extra.contains("a table `lake`"), "{extra}");
+        let mut bytes = b"# \xff\xfe not utf-8\n".to_vec();
+        bytes.extend(valid.as_bytes());
+        let utf8 = limits_refusal(&bytes);
+        assert!(utf8.contains("not UTF-8"), "{utf8}");
+    }
+
+    /// A declared `max_file_bytes` is the limit the modules are held to:
+    /// one no module fits is refused by the module's size, and a limits
+    /// file the schema does not admit ends the run.
+    #[test]
+    fn limits_a_declared_max_file_bytes_is_the_limit_the_modules_are_held_to() {
+        let declared = limits_declared(|key, v| if key == "max_file_bytes" { 1 } else { v });
+        match limits_projection("tiny", Some(declared.as_bytes())) {
+            Err(UorustError::ModuleTooLarge { limit, .. }) => assert_eq!(limit, 1),
+            other => panic!(
+                "not held to the declared limit: {:?}",
+                other.map(|f| f.len())
+            ),
+        }
+        let refused = limits_projection("refused", Some(b"[lexlean]\n"));
+        assert!(
+            matches!(refused, Err(UorustError::Limits { .. })),
+            "{refused:?}"
+        );
+    }
+
+    /// A declared `max_file_bytes` a module is beyond parts it as UE-30
+    /// parts it at the scaffold's: the module beyond the declared limit is
+    /// written in parts within it, every other file citing a moved record
+    /// by the part it is in, and the projection is held to the declared
+    /// limit, not the scaffold's.
+    #[test]
+    fn limits_a_declared_max_file_bytes_parts_a_module_beyond_it() {
+        // A workspace one generated module of which, the Design facet, a
+        // module of separate records, is beyond every other module of its
+        // projection, fixed ones too.
+        let project_with = |tag: &str, limits: Option<&[u8]>| {
+            let dir = workspace(&format!("limits-{tag}"));
+            let mut source = String::from("//! Q.\n");
+            for i in 0..160 {
+                source.push_str(&format!(
+                    "\n/// Step {i}.\npub fn step{i}(x: u8) -> u8 {{\n    x\n}}\n"
+                ));
+            }
+            source.push_str("\n#[test]\nfn steps() {\n    assert_eq!(step0(1), 1);\n}\n");
+            std::fs::write(dir.join("src/lib.rs"), source).expect("a library");
+            let file = limits.map(|text| {
+                let path = dir.with_extension("limits.toml");
+                std::fs::write(&path, text).expect("a limits file");
+                path
+            });
+            let options = super::Options {
+                name: "queue".into(),
+                last_modified: "2026-11-11T00:00:00Z".into(),
+                advisories: None,
+                mir: None,
+                limits: file.clone(),
+            };
+            let files = crate::project_workspace(&dir, &options);
+            let _ = std::fs::remove_dir_all(dir);
+            if let Some(path) = file {
+                let _ = std::fs::remove_file(path);
+            }
+            files.expect("projects")
+        };
+        let whole = project_with("whole", None);
+        let mut sizes: Vec<(usize, &String)> = whole
+            .iter()
+            .filter(|(path, _)| path.ends_with(super::MODULE_SUFFIX))
+            .map(|(path, bytes)| (bytes.len(), path))
+            .collect();
+        sizes.sort();
+        let module = "src/Design.lex.tex";
+        let (largest, biggest) = sizes[sizes.len() - 1];
+        let (second, _) = sizes[sizes.len() - 2];
+        assert_eq!(biggest, module, "{sizes:?}");
+        assert!(second < largest - 1, "{sizes:?}");
+        let limit = largest - 1;
+        let file =
+            limits_declared(|key, v| if key == "max_file_bytes" { limit as u64 } else { v });
+        let parted = project_with("parted", Some(file.as_bytes()));
+        let config = String::from_utf8_lossy(&parted[LEXLEAN_TOML]).to_string();
+        assert!(config.contains(&format!("\nmax_file_bytes = {limit}\n")), "{config}");
+        assert!(parted.contains_key("src/Design2.lex.tex"), "{:?}", parted.keys());
+        for (path, bytes) in &parted {
+            if path.ends_with(super::MODULE_SUFFIX) {
+                assert!(bytes.len() <= limit, "{path} is {} bytes", bytes.len());
+            }
+        }
+        // Every citation of a record of the module names the part it is in.
+        let first = declared(&String::from_utf8_lossy(&parted[module]));
+        let moved = declared(&String::from_utf8_lossy(&parted["src/Design2.lex.tex"]));
+        let citations = every_citation(&parted, "Design");
+        assert!(!citations.is_empty());
+        for (cited, name) in citations {
+            if cited == "Design" {
+                assert!(
+                    first.contains(&name) || !moved.contains(&name),
+                    "Design::{name} names a record a later part took"
+                );
+            }
+        }
     }
 
     /// The name given with `--name` is the only name the projection writes:
@@ -8394,6 +8719,7 @@ mod tests {
             last_modified: "2026-11-11T00:00:00Z".into(),
             advisories: None,
             mir: None,
+            limits: None,
         };
         std::thread::scope(|scope| {
             std::thread::Builder::new()
@@ -8401,7 +8727,7 @@ mod tests {
                 .spawn_scoped(scope, || {
                     let (ws, syntax) = crate::ingest::workspace(root, None).expect("ingests");
                     let syntax = crate::names::read(root, &ws, syntax).expect("names");
-                    super::project(&ws, &syntax, &options, None, part)
+                    super::project(&ws, &syntax, &options, None, &sdk_limits(), part)
                 })
                 .expect("a thread")
                 .join()
@@ -8570,6 +8896,7 @@ mod tests {
             last_modified: "2026-11-15T00:00:00Z".to_string(),
             advisories: None,
             mir: None,
+            limits: None,
         };
         let files = crate::project_workspace(&dir, &options).expect("a projection");
         let _ = std::fs::remove_dir_all(&dir);

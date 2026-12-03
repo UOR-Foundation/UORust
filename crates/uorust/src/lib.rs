@@ -27,6 +27,7 @@ mod ingest;
 pub mod layouts;
 mod lex;
 mod lift;
+pub mod limits;
 pub mod mir;
 mod names;
 mod order;
@@ -79,6 +80,111 @@ fn project_workspace_here(
     if !is_timestamp(&options.last_modified) {
         return Err(UorustError::BadTimestamp(options.last_modified.clone()));
     }
+    // The limits the projection states ([`limits`]), read before the
+    // workspace so that a refused limits file ends the run before anything
+    // else is read. Without `--limits`, the SDK scaffold's.
+    let limits = {
+        // The `[limits]` table of one of the SDK scaffold's files, in its
+        // order. The scaffold is a fixed asset a test reads whole, so a
+        // table it lacks is a defect of the asset, not of an input.
+        let scaffold = |text: &str| -> Vec<(String, u64)> {
+            let value: toml::Value = toml::from_str(text).unwrap_or(toml::Value::Boolean(false));
+            let mut keys: Vec<(usize, String, u64)> = value
+                .get("limits")
+                .and_then(toml::Value::as_table)
+                .map(|table| {
+                    table
+                        .iter()
+                        .filter_map(|(key, value)| {
+                            let at = text.find(&format!("\n{key} = "))?;
+                            Some((at, key.clone(), u64::try_from(value.as_integer()?).ok()?))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            keys.sort();
+            keys.into_iter()
+                .map(|(_, key, value)| (key, value))
+                .collect()
+        };
+        let sdk = limits::Limits {
+            lexlean: scaffold(limits::SDK_LEXLEAN),
+            prismpm: scaffold(limits::SDK_PRISMPM),
+            source: limits::Source::Sdk,
+        };
+        match &options.limits {
+            None => sdk,
+            // The limits the workspace declares: each of the two tables
+            // holds exactly the keys the scaffold lists, each a positive
+            // integer, and a refusal names the table and the key.
+            Some(path) => {
+                let bytes = std::fs::read(path).map_err(|e| error::io(path, e))?;
+                let refused = |reason: String| UorustError::Limits {
+                    path: path.clone(),
+                    reason,
+                };
+                // TOML is UTF-8: a file that is not is no TOML document, and
+                // reading it lossily would take a file no TOML reader takes.
+                let text = std::str::from_utf8(&bytes).map_err(|e| {
+                    refused(format!("the file is not UTF-8, as TOML requires: {e}"))
+                })?;
+                let value: toml::Value = toml::from_str(text).map_err(|e| refused(format!("{e}")))?;
+                let table = |name: &str,
+                             keys: &[(String, u64)]|
+                 -> Result<Vec<(String, u64)>, UorustError> {
+                    let Some(table) = value.get(name).and_then(toml::Value::as_table) else {
+                        return Err(refused(format!("it states no [{name}] table")));
+                    };
+                    if let Some(key) = table.keys().find(|k| !keys.iter().any(|(s, _)| s == *k)) {
+                        return Err(refused(format!(
+                            "[{name}] states `{key}`, which the SDK's project schema does not list"
+                        )));
+                    }
+                    keys.iter()
+                        .map(|(key, _)| {
+                            let stated = table.get(key).ok_or_else(|| {
+                                refused(format!(
+                                    "[{name}] states no `{key}`, which the SDK requires"
+                                ))
+                            })?;
+                            stated
+                                .as_integer()
+                                .and_then(|n| u64::try_from(n).ok())
+                                .filter(|n| *n > 0)
+                                .map(|n| (key.clone(), n))
+                                .ok_or_else(|| {
+                                    refused(format!(
+                                        "[{name}] `{key}` is {stated}, not a positive integer"
+                                    ))
+                                })
+                        })
+                        .collect()
+                };
+                let lexlean = table("lexlean", &sdk.lexlean)?;
+                let prismpm = table("prismpm", &sdk.prismpm)?;
+                if let Some(other) = value
+                    .as_table()
+                    .and_then(|top| top.keys().find(|k| *k != "lexlean" && *k != "prismpm"))
+                {
+                    return Err(refused(format!(
+                        "it has a table `{other}`; a limits file has only [lexlean] and [prismpm]"
+                    )));
+                }
+                limits::Limits {
+                    lexlean,
+                    prismpm,
+                    source: limits::Source::Declared(project::sha(&bytes)),
+                }
+            }
+        }
+    };
+    // Each module is written in parts beyond the `max_file_bytes` the
+    // projection states, which a declared file requires and the scaffold
+    // states.
+    let part = limits
+        .lexlean("max_file_bytes")
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(usize::MAX);
     let (workspace, syntax) = ingest::workspace(root, options.advisories.as_deref())?;
     let syntax = names::read(root, &workspace, syntax)?;
     let dumps = match &options.mir {
@@ -90,7 +196,8 @@ fn project_workspace_here(
         &syntax,
         options,
         dumps.as_ref(),
-        project::MAX_FILE_BYTES,
+        &limits,
+        part,
     )?;
     let manifest: String = files
         .iter()

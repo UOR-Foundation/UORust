@@ -7120,6 +7120,7 @@ mod tests {
             last_modified: "2026-11-21T00:00:00Z".to_string(),
             advisories: None,
             mir: None,
+            limits: None,
         };
         let out = crate::project_workspace(dir, &options).expect("projects");
         let text = |path: &str| {
