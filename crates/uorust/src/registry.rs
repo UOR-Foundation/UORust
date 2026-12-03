@@ -1203,17 +1203,30 @@ fn lift_apart(name: &str, version: &str, register: &Path, options: &Options<'_>)
 /// an error the tool returned), past the notes a panic prints after it.
 fn why_ended(stderr: &str) -> String {
     let lines: Vec<&str> = stderr.lines().map(str::trim).collect();
-    if let Some(at) = lines.iter().rposition(|l| l.contains(" panicked at ")) {
-        let place = lines[at].split(" panicked at ").nth(1).unwrap_or_default();
-        let message = lines.get(at + 1).copied().unwrap_or_default();
-        return format!("panicked at {place} {message}");
+    // The last line that panicked: its place, and the line after it.
+    let mut place: Option<String> = None;
+    let mut message = String::new();
+    let mut after_panic = false;
+    // The last line that is neither blank nor a note.
+    let mut last = String::new();
+    for line in &lines {
+        if line.contains(" panicked at ") {
+            let at = line.split(" panicked at ").nth(1).unwrap_or_default();
+            place = Some(at.to_string());
+            message = String::new();
+            after_panic = true;
+        } else if after_panic {
+            message = line.to_string();
+            after_panic = false;
+        }
+        if !line.is_empty() && !line.starts_with("note:") {
+            last = line.to_string();
+        }
     }
-    lines
-        .iter()
-        .rev()
-        .find(|l| !l.is_empty() && !l.starts_with("note:"))
-        .map(|l| (*l).to_string())
-        .unwrap_or_default()
+    match place {
+        Some(place) => format!("panicked at {place} {message}"),
+        None => last,
+    }
 }
 
 /// [`LINKS`]: each crate lifted or refused, with its build and its

@@ -6396,8 +6396,10 @@ fn blinded(
     blind: Option<&BTreeSet<String>>,
 ) -> BTreeMap<String, String> {
     let mut out = names.clone();
-    for name in blind.into_iter().flatten() {
-        out.insert(name.clone(), name.clone());
+    if let Some(blind) = blind {
+        for name in blind {
+            out.insert(name.clone(), name.clone());
+        }
     }
     out
 }
