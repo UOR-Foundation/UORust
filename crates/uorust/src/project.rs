@@ -140,6 +140,13 @@ struct Model {
     /// The bare names a function's module binds by a `use` to a type of a
     /// registry crate, each with the crate.
     registry: BTreeMap<FnRef, BTreeMap<String, String>>,
+    /// The bare names a file binds, in every one of its modules, to a
+    /// registered crate's type whose reading the package's lock admits,
+    /// each with its path (`registered::bindings`, SB-78).
+    registered: BTreeMap<(usize, usize), BTreeMap<String, String>>,
+    /// Per package, the registered crates' type paths it reads
+    /// (`registered_paths`, SB-78).
+    readable: BTreeMap<usize, Vec<String>>,
 }
 
 /// What the frontier records, as the facets find it.
@@ -460,6 +467,8 @@ pub(crate) fn project(
         named: BTreeMap::new(),
         enum_routes: BTreeMap::new(),
         registry: BTreeMap::new(),
+        registered: BTreeMap::new(),
+        readable: BTreeMap::new(),
     };
     ctx.registry = ctx
         .all_fns()
@@ -467,6 +476,29 @@ pub(crate) fn project(
         .map(|r| (r, resolver.registry_types((r.pkg, r.file, r.idx))))
         .filter(|(_, bound)| !bound.is_empty())
         .collect();
+    // The registered crates' types each package reads, where its lock pins
+    // an archive their readings were taken from (SB-78).
+    for (pkg, package) in ws.packages.iter().enumerate() {
+        let read = registered_paths(ws, &resolver, pkg);
+        if !ws.replaced.is_empty()
+            && !crate::registered::of_package(package, &ws.lock, &[]).is_empty()
+        {
+            notes.refusals.insert(Refusal::SourceReplaced {
+                config: ws.replaced.join(", "),
+            });
+        }
+        if read.is_empty() {
+            continue;
+        }
+        ctx.readable.insert(pkg, read.clone());
+        for fi in 0..package.files.len() {
+            let bound = resolver.registry_bindings(pkg, fi, &read);
+            let bound = crate::registered::bindings(package, fi, bound);
+            if !bound.is_empty() {
+                ctx.registered.insert((pkg, fi), bound);
+            }
+        }
+    }
     ctx.edges = edges(&ctx);
     let (calls, named, refused) = resolve(&ctx, &resolver);
     ctx.calls = calls;
@@ -3777,6 +3809,11 @@ fn behavior(
                         names.insert(format!("{inner}::{name}"), lex.clone());
                     }
                 }
+                // A bare name every module of the file binds to a
+                // registered crate's type the lock admits (SB-78).
+                if let Some(bound) = ctx.registered.get(&(pkg, fi)) {
+                    names.extend(bound.clone());
+                }
                 overlays.insert((pkg, fi, scope), names);
             }
         }
@@ -3795,6 +3832,11 @@ fn behavior(
                 .filter(|((_, _, name), lex)| *lex != name && !ambiguous[pkg].contains(name))
                 .map(|((_, _, name), lex)| (name.clone(), lex.clone()))
                 .collect();
+            // The registered crates' types whose reading the package's lock
+            // admits, each naming itself (`Types::registered`, SB-78).
+            for path in ctx.readable.get(&pkg).into_iter().flatten().cloned() {
+                aliases.insert(path.clone(), path);
+            }
             let mut enums: Variants = d
                 .enums
                 .into_iter()
@@ -4010,6 +4052,7 @@ fn behavior(
         .map(|(&at, names)| {
             let mut scope = scopes[at.0].clone();
             scope.aliases.extend(names.clone());
+            scope.paths_open = macro_reachable(&ws.packages[at.0], at.1);
             (at, scope)
         })
         .collect();
@@ -6958,6 +7001,43 @@ fn const_sites(ctx: &Model, syntax: &Syntax) -> BTreeSet<FnSite> {
         }
     }
     out
+}
+
+/// Whether an item a macro makes in item position may be what a path of
+/// file `fi` names: the file invokes such a macro (an item's name is not
+/// hygienic, so it lands in the invoking module), or the package does and
+/// a module of the file imports by a glob (SB-78).
+fn macro_reachable(package: &Package, fi: usize) -> bool {
+    let file = &package.files[fi];
+    package.file_makes_items(fi)
+        || (package.makes_items(fi)
+            && file
+                .scopes
+                .iter()
+                .enumerate()
+                .any(|(i, s)| s.outward_glob(i)))
+}
+
+/// The registered crates' type paths a package reads
+/// ([`crate::registered::of_package`]), less those it cannot: a path whose
+/// head (`num_bigint` of `num_bigint::BigInt`) a module, type, function or
+/// `use` of the package binds itself, since a path written relative to a
+/// module starts at what that module binds before it reaches a crate. (A
+/// macro of the package may declare a module of the crate's name: where
+/// it can be reached the lift reads no type by its path,
+/// `Types::paths_open`.) SB-78.
+fn registered_paths(
+    ws: &Workspace,
+    resolver: &crate::names::Resolver<'_>,
+    pkg: usize,
+) -> Vec<String> {
+    let package = &ws.packages[pkg];
+    let mut read = crate::registered::of_package(package, &ws.lock, &ws.replaced);
+    read.retain(|path| {
+        let head = path.split("::").next().unwrap_or(path);
+        !resolver.package_binds(pkg, head)
+    });
+    read
 }
 
 /// The identifiers of Rust tokens, string literals included (a format

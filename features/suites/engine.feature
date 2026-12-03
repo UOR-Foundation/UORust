@@ -292,6 +292,12 @@ Feature: engine
     When the suite exercises SB-05
     Then every callee precedes its callers, the mutual pair stays adjacent, nothing is dropped and the string creates no dependency
 
+  @SB-78 @build
+  Scenario: A locked registered number alias keeps its admitted type reading
+    Given num-bigint 0.4.8 and num-rational 0.4.2 locked to their registered archive checksums
+    When the suite exercises SB-78
+    Then BigRational and BigInt transport lifts by a use and by its path, no stored ratio pair is compared, and a wrong checksum or a replacing Cargo configuration keeps the reading unlifted
+
   @SB-10 @build
   Scenario: The MIR dump flags encode every pre-LLVM body into metadata
     Given a library with a loop, an unused private function, a generic, a closure and an impl method, compiled linked, with the dump flags, and with the dump flags less the forced encoding

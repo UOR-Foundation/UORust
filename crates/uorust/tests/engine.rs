@@ -3201,3 +3201,79 @@ fn a_translated_mut_forwarder_agrees_with_the_by_value_impl_ue_17() {
     }
     let _ = std::fs::remove_dir_all(&work);
 }
+
+/// SB-78: a registered number type keeps the reading its locked archive
+/// admits, and a lock that names another archive leaves it unlifted.
+/// Ported-from: 5522629b (`registered_number_alias_keeps_its_admitted_model_ue_30`).
+#[test]
+fn registered_number_alias_keeps_its_admitted_model_sb_78() {
+    let dir = scratch("registered-number-alias", &[
+        ("Cargo.toml", "[package]\nname = \"number_alias\"\nversion = \"0.1.0\"\nedition = \"2021\"\nrust-version = \"1.97\"\n[dependencies]\nnum-bigint = \"=0.4.8\"\nnum-rational = \"=0.4.2\"\n"),
+        ("src/lib.rs", "use num_rational::BigRational;\nuse num_bigint::BigInt;\npub fn keep(r: BigRational) -> BigRational { r }\npub fn whole(n: BigInt) -> BigInt { n }\npub fn path(n: &::num_bigint::BigInt) -> num_bigint::BigInt { n.clone() }\npub fn both(r: BigRational, n: BigInt) -> (BigRational, BigInt) { (r, n) }\npub fn equal(a: BigRational, b: BigRational) -> bool { a == b }\n"),
+    ]);
+    let locked = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("Cargo lock");
+    assert!(
+        locked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&locked.stderr)
+    );
+    let lifted = |files: &BTreeMap<String, Vec<u8>>| -> Vec<String> {
+        frontier_rows(files, "lifted")
+            .iter()
+            .filter_map(|row| row["function"].as_str().map(str::to_string))
+            .collect()
+    };
+    let files = project(&dir, "number_alias");
+    let read = lifted(&files);
+    for name in ["keep", "whole", "path", "both"] {
+        assert!(
+            read.contains(&format!("number_alias::{name}")),
+            "the registered type lost its model: {name}: {read:?}"
+        );
+    }
+    // The stored pair of a ratio is not its value: no equality is read.
+    assert!(
+        !read.contains(&"number_alias::equal".to_string()),
+        "a ratio's stored pairs were compared as its values"
+    );
+    let lock = dir.join("Cargo.lock");
+    let original = std::fs::read_to_string(&lock).expect("lock");
+    let checksum = "f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824";
+    assert!(
+        original.contains(checksum),
+        "the fixture did not lock the registered archive"
+    );
+    std::fs::write(
+        &lock,
+        original.replace(checksum, &"0".repeat(checksum.len())),
+    )
+    .expect("planted wrong checksum");
+    let read = lifted(&project(&dir, "number_alias"));
+    assert!(
+        !read.contains(&"number_alias::keep".to_string()),
+        "a different archive acquired the registered model"
+    );
+    // The integer's own archive is still the one read.
+    assert!(read.contains(&"number_alias::whole".to_string()));
+    std::fs::write(&lock, &original).expect("restored lock");
+    // A configuration that replaces the source: no reading holds, and the
+    // projection says why.
+    std::fs::create_dir_all(dir.join(".cargo")).expect("config dir");
+    std::fs::write(
+        dir.join(".cargo/config.toml"),
+        "[source.crates-io]\nreplace-with = \"vendored\"\n[source.vendored]\ndirectory = \"vendor\"\n",
+    )
+    .expect("replacing configuration");
+    let files = project(&dir, "number_alias");
+    assert!(lifted(&files).iter().all(|f| f != "number_alias::whole"));
+    let frontier = text(&files, "frontier.toml");
+    assert!(
+        frontier.contains("reason = \"source-replaced\""),
+        "{frontier}"
+    );
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
