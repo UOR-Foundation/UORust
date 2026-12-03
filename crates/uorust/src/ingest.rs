@@ -1019,7 +1019,7 @@ fn package(
 /// calls a generated figure package's macro no literal is read for made one
 /// form outside the lift, named by why: what it computes is not known, and
 /// no default stands in for the literal (`figures::Reached::unresolved`).
-fn figures_refused(
+pub(crate) fn figures_refused(
     reached: &crate::figures::Reached,
     file: &SourceFile,
     mut syntax: FileSyntax,

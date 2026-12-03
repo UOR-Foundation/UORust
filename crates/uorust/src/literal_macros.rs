@@ -164,6 +164,12 @@ pub(crate) fn expand(root: &Path, packages: &[Package], metadata: &Value, syntax
             let Ok(mut parsed) = syn::parse_file(&text) else {
                 continue;
             };
+            // A generated figure package's calls are read as ingest reads
+            // them (UE-21) before any other parameter macro is expanded.
+            let reached = syntax.figures.get(&package.dir);
+            if let Some(reached) = reached {
+                reached.resolve(&mut parsed);
+            }
             visitor.changed = false;
             visitor.visit_file_mut(&mut parsed);
             if !visitor.changed {
@@ -177,6 +183,9 @@ pub(crate) fn expand(root: &Path, packages: &[Package], metadata: &Value, syntax
                 &package.targets[file.target].kind,
                 file.test,
             );
+            if let Some(reached) = reached {
+                expanded = crate::ingest::figures_refused(reached, file, expanded);
+            }
             let original = &syntax.files[&file.rel];
             // Constant questions, like function questions, keep their actual
             // source tokens. Expansion changes only what the lift evaluates.
