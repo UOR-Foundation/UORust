@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import unittest
 
 SOURCE = Path(__file__).resolve().parents[2] / "install.sh"
@@ -121,6 +122,30 @@ if '--signer-workflow' in args and args[args.index('--signer-workflow') + 1] != 
         with self.assertRaises(AssertionError):
             self.check_install("wrong-workflow", source=plant)
         self.assertEqual((self.root / "wrong-workflow/install/uorust").read_bytes(), NEW)
+
+
+class DistributionIdentity(unittest.TestCase):
+    # Source-level checks only; PowerShell execution is a native Windows gate.
+    def test_workspace_distribution_urls(self):
+        package = tomllib.loads((SOURCE.parent / "Cargo.toml").read_text())["workspace"]["package"]
+        self.assertEqual(package["repository"], "https://github.com/" + REPO)
+        self.assertEqual(package["homepage"], "https://uor-foundation.github.io/UORust/")
+
+    def test_windows_default_repository(self):
+        script = (SOURCE.parent / "install.ps1").read_text()
+        self.assertIn("else { 'UOR-Foundation/UORust' }", script)
+
+    def test_windows_workflow_binding_and_refusal_precede_install(self):
+        script = (SOURCE.parent / "install.ps1").read_text()
+        commands = [line.strip() for line in script.splitlines()
+                    if line.strip().startswith("& gh attestation verify ")]
+        self.assertEqual(commands, [
+            '& gh attestation verify $zip --repo $repository --signer-workflow "$repository/.github/workflows/release.yml" | Out-Null'])
+        verification = script.index(commands[0])
+        refusal = script.index("if ($LASTEXITCODE -ne 0)", verification)
+        self.assertLess(refusal, script.index("Expand-Archive"))
+        self.assertLess(refusal, script.index("Copy-Item"))
+        self.assertIn("checksum verified only; build provenance was not checked", script)
 
 
 if __name__ == "__main__":
