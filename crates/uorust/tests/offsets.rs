@@ -61,6 +61,12 @@ const INTERIOR: &str =
 /// it is in (review of #97).
 const SUBARRAY_VIEW: &str =
     "an array pointer cast to a shape other than its array's, which the memory model does not place";
+/// A pointer cast between pointees of different known sizes (review of #97).
+const SIZE_VIEW: &str =
+    "a pointer cast to a pointee of another size, which the memory model does not place";
+/// An offset whose pointee size the layout table does not hold.
+const UNKNOWN_SIZE: &str =
+    "an offset of a pointer whose pointee size the memory model does not hold";
 /// The unit value a zero-sized read returns.
 const UNIT: &str = "(ctor Mir::Value.unit)";
 
@@ -757,7 +763,47 @@ fn cases() -> Vec<Case> {
                 ],
                 &["_0 = const 7_u32;", "return;"],
             ],
-            outcome: ub(OUTSIDE),
+            outcome: undefined(SIZE_VIEW),
+        },
+        // Review of #97 (Codex, 0044d750): a pointer cast between pointees
+        // of different known sizes is a view the memory model does not place.
+        // `(&raw const a[0]) as *const u8` over `[7_u32]` then `add(2)` is
+        // defined natively; refused as a model limit, never undefined behavior.
+        Case {
+            path: "offsets::size_changing_view_is_a_model_limit",
+            params: &[],
+            ret: "u32",
+            locals: &["[u32; 1]", "usize", "*const u32", "*const u8", "*const u8"],
+            blocks: &[
+                &[
+                    "_1 = [const 7_u32];",
+                    "_2 = const 0_usize;",
+                    "_3 = &raw const _1[_2];",
+                    "_4 = copy _3 as *const u8 (PtrToPtr);",
+                    "_5 = intrinsics::offset::<*const u8, usize>(copy _4, const 2_usize) -> [return: bb1, unwind unreachable];",
+                ],
+                &["_0 = const 7_u32;", "return;"],
+            ],
+            outcome: undefined(SIZE_VIEW),
+        },
+        // And an offset whose pointee size the layout table does not hold is
+        // refused before the pointer moves, never claimed defined or UB.
+        Case {
+            path: "offsets::unknown_size_offset_is_a_model_limit",
+            params: &[],
+            ret: "u32",
+            locals: &["[u32; 2]", "usize", "*const u32", "*const Opaque", "*const Opaque"],
+            blocks: &[
+                &[
+                    "_1 = [const 5_u32, const 6_u32];",
+                    "_2 = const 0_usize;",
+                    "_3 = &raw const _1[_2];",
+                    "_4 = copy _3 as *const Opaque (PtrToPtr);",
+                    "_5 = intrinsics::offset::<*const Opaque, usize>(copy _4, const 1_usize) -> [return: bb1, unwind unreachable];",
+                ],
+                &["_0 = const 7_u32;", "return;"],
+            ],
+            outcome: undefined(UNKNOWN_SIZE),
         },
         // And backward from element 0: `p.offset(-1)` keeps the address.
         Case {
