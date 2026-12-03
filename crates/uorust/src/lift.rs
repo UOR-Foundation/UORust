@@ -1400,11 +1400,11 @@ impl Types {
     ) -> Lift<(Vec<Param>, Ty)> {
         // A lifetime parameter says how long a borrow lives, which a value
         // of LexLean does not have: it is erased. A type or const parameter
-        // is not.
-        let generic = sig
-            .generics
-            .iter()
-            .any(|p| !matches!(p, rs::GenericParam::Lifetime(_)));
+        // is erased only where nothing but its bounds names it (UE-41).
+        let generic = sig.generics.iter().any(|p| match p {
+            rs::GenericParam::Lifetime(_) => false,
+            rs::GenericParam::Type(n) | rs::GenericParam::Const(n) => !sig.erased.contains(n),
+        });
         if generic || sig.asyncness || sig.unsafety || sig.variadic {
             return Err(Residue::Signature(
                 "generic, async, unsafe or variadic".to_string(),
@@ -1418,6 +1418,11 @@ impl Types {
         };
         let mut params = Vec::new();
         let mut threaded = false;
+        // The one `&mut` parameter of a function that returns nothing
+        // threads its value (UE-40): it lifts as the function to its new
+        // value, its type the borrowed one.
+        let lent = threaded_param(sig);
+        let mut lent_ty = None;
         for input in &sig.inputs {
             match input {
                 rs::FnArg::Receiver { plain } => match owner {
@@ -1462,13 +1467,32 @@ impl Types {
                         return Err(Residue::Signature("pattern parameter".to_string()));
                     };
                     let rust = name.ident.clone();
-                    params.push((rust.clone(), local_name(&rust), self.ty_in(&pat.ty, named)?));
+                    let ty = match &pat.ty.kind {
+                        rs::TypeKind::Reference {
+                            mutable: true,
+                            elem,
+                        } if lent.as_deref() == Some(rust.as_str()) => {
+                            // Read as the shared borrow of the same value.
+                            let shared = rs::RustType {
+                                text: format!("&{}", elem.text),
+                                kind: rs::TypeKind::Reference {
+                                    mutable: false,
+                                    elem: elem.clone(),
+                                },
+                            };
+                            let ty = self.ty_in(&shared, named)?;
+                            lent_ty = Some(ty.clone());
+                            ty
+                        }
+                        _ => self.ty_in(&pat.ty, named)?,
+                    };
+                    params.push((rust.clone(), local_name(&rust), ty));
                 }
             }
         }
         let result = match (&sig.output, named) {
             (None, Some(name)) if threaded => Ty::Named(name.to_string()),
-            (None, _) => Ty::Unit,
+            (None, _) => lent_ty.unwrap_or(Ty::Unit),
             (Some(t), _) => self.ty_in(t, named)?,
         };
         Ok((params, result))
@@ -1505,6 +1529,231 @@ impl Types {
             }
             _ => self.ty(t),
         }
+    }
+}
+
+/// The `&mut` parameter a function threads (UE-40): the one parameter of a
+/// function that returns nothing whose type is a `&mut` borrow, bound to a
+/// plain name, where the function takes no `&mut self` or `mut self`. The
+/// function lifts as the function to that parameter's new value.
+pub(crate) fn threaded_param(sig: &rs::Signature) -> Option<String> {
+    if sig.output.is_some() {
+        return None;
+    }
+    let mut lent = Vec::new();
+    for input in &sig.inputs {
+        match input {
+            rs::FnArg::Receiver { plain: false } => return None,
+            rs::FnArg::Receiver { plain: true } => {}
+            rs::FnArg::Typed(p) => {
+                if matches!(p.ty.kind, rs::TypeKind::Reference { mutable: true, .. }) {
+                    lent.push(match &*p.pat {
+                        rs::Pat::Ident(i) if !i.by_ref && i.subpat.is_none() => {
+                            Some(i.ident.clone())
+                        }
+                        _ => None,
+                    });
+                }
+            }
+        }
+    }
+    match lent.as_slice() {
+        [Some(name)] => Some(name.clone()),
+        _ => None,
+    }
+}
+
+/// The methods that read a threaded `&mut` parameter or a place of it.
+const LENT_READS: &[&str] = &[
+    "len",
+    "is_empty",
+    "iter",
+    "get",
+    "first",
+    "last",
+    "contains",
+    "starts_with",
+    "ends_with",
+    "to_vec",
+];
+
+/// The vector updates the lift rebinds a local by, which a threaded `&mut`
+/// parameter itself may be the receiver of.
+const LENT_UPDATES: &[&str] = &["push", "extend", "extend_from_slice"];
+
+/// Why a body does not thread its `&mut` parameter `name` as a local
+/// (UE-40), if it does not: the lift holds the borrowed value as a local
+/// and returns it last, which is the value the caller sees only where the
+/// body reads the borrow or writes one of its places, by field, item or
+/// index, or updates it by a method the lift reads. A borrow moved,
+/// reborrowed mutably, dereferenced, captured by a closure, passed on,
+/// shadowed or named in a macro the lift does not read is not threaded.
+fn lent_alone(stmts: &[rs::Stmt], name: &str) -> Lift<()> {
+    let refused = || {
+        Residue::Form(format!(
+            "&mut {name} is used other than by reading it or writing one of its places"
+        ))
+    };
+    if stmts.iter().all(|s| lent_stmt(s, name)) {
+        Ok(())
+    } else {
+        Err(refused())
+    }
+}
+
+/// Whether a statement uses the lent `name` only as [`lent_alone`] admits.
+fn lent_stmt(s: &rs::Stmt, name: &str) -> bool {
+    match s {
+        rs::Stmt::Local(l) => {
+            !pat_binds(&l.pat, name)
+                && l.init.as_ref().is_none_or(|i| {
+                    lent_expr(&i.expr, name)
+                        && i.diverge.as_deref().is_none_or(|d| lent_expr(d, name))
+                })
+        }
+        rs::Stmt::Expr(e, _) => lent_expr(e, name),
+        rs::Stmt::Macro(m) => lent_macro(m, name),
+        rs::Stmt::Other => true,
+    }
+}
+
+/// Whether a macro names the lent `name` only as [`lent_alone`] admits:
+/// its arguments are read as expressions, or it is not admitted.
+fn lent_macro(m: &rs::ExprMacro, name: &str) -> bool {
+    match (&m.args, &m.matches) {
+        (Some(args), _) => args.items.iter().all(|e| lent_expr(e, name)),
+        (None, Some(mm)) => !pat_binds(&mm.pat, name) && lent_expr(&mm.expr, name),
+        (None, None) => false,
+    }
+}
+
+/// The root of a place written by fields, items and indexes: `x` of
+/// `x.f.0[k]`, each index checked by `check`.
+fn place_root<'e>(
+    e: &'e rs::RustExpr,
+    check: &mut dyn FnMut(&rs::RustExpr) -> bool,
+) -> Option<&'e rs::RustExpr> {
+    match e {
+        rs::RustExpr::Field(f) => place_root(&f.base, check),
+        rs::RustExpr::Index(i) if check(&i.index) => place_root(&i.expr, check),
+        rs::RustExpr::Paren(p) => place_root(p, check),
+        rs::RustExpr::Index(_) => None,
+        other => Some(other),
+    }
+}
+
+/// Whether an expression uses the lent `name` only as [`lent_alone`]
+/// admits.
+fn lent_expr(e: &rs::RustExpr, name: &str) -> bool {
+    let is_name = |x: &rs::RustExpr| matches!(x, rs::RustExpr::Path(p) if p.is_ident(name));
+    match e {
+        // The bare borrow: only where it is read whole, never moved.
+        rs::RustExpr::Path(p) => !p.is_ident(name),
+        // A place of it, read or written: each index is checked.
+        rs::RustExpr::Field(_) | rs::RustExpr::Index(_) => {
+            let mut ok = true;
+            let root = place_root(e, &mut |i| {
+                ok &= lent_expr(i, name);
+                true
+            });
+            ok && root.is_some_and(|r| is_name(r) || lent_expr(r, name))
+        }
+        rs::RustExpr::MethodCall(m) => {
+            let mut ok = true;
+            let root = place_root(&m.receiver, &mut |i| {
+                ok &= lent_expr(i, name);
+                true
+            });
+            let on_lent = root.is_some_and(is_name);
+            ok && m.args.iter().all(|a| lent_expr(a, name))
+                && if on_lent {
+                    // A method of the borrow itself, or of one of its places.
+                    LENT_READS.contains(&m.method.as_str())
+                        || is_name(&m.receiver) && LENT_UPDATES.contains(&m.method.as_str())
+                } else {
+                    root.is_some_and(|r| lent_expr(r, name))
+                }
+        }
+        // A shared borrow of the borrow or of a place of it reads it.
+        rs::RustExpr::Reference(r) if !r.mutable => is_name(&r.expr) || lent_expr(&r.expr, name),
+        rs::RustExpr::Reference(r) => lent_expr(&r.expr, name),
+        rs::RustExpr::Unary(u) if matches!(u.op, rs::UnOp::Deref) && is_name(&u.expr) => false,
+        rs::RustExpr::Closure(c) => !mentions_lent(&c.body, name),
+        rs::RustExpr::Macro(m) => lent_macro(m, name),
+        rs::RustExpr::ForLoop(f) => {
+            !pat_binds(&f.pat, name)
+                && lent_expr(&f.expr, name)
+                && f.body.stmts.iter().all(|s| lent_stmt(s, name))
+        }
+        rs::RustExpr::Let(l) => !pat_binds(&l.pat, name) && lent_expr(&l.expr, name),
+        rs::RustExpr::Match(m) => {
+            lent_expr(&m.expr, name)
+                && m.arms
+                    .iter()
+                    .all(|a| !pat_binds(&a.pat, name) && lent_expr(&a.body, name))
+                && m.arms.iter().all(|a| match &a.pat {
+                    rs::Pat::Guard(g) => lent_expr(&g.guard, name),
+                    _ => true,
+                })
+        }
+        other => {
+            let (exprs, blocks) = other.parts();
+            exprs.iter().all(|x| lent_expr(x, name))
+                && blocks
+                    .iter()
+                    .all(|b| b.stmts.iter().all(|s| lent_stmt(s, name)))
+        }
+    }
+}
+
+/// Whether an expression names `name` anywhere, a macro the lift does not
+/// read counting as naming it.
+fn mentions_lent(e: &rs::RustExpr, name: &str) -> bool {
+    match e {
+        rs::RustExpr::Path(p) => p.is_ident(name),
+        rs::RustExpr::Macro(m) => {
+            !lent_macro(m, name)
+                || m.args
+                    .as_ref()
+                    .is_some_and(|a| a.items.iter().any(|x| mentions_lent(x, name)))
+        }
+        other => {
+            let (exprs, blocks) = other.parts();
+            exprs.iter().any(|x| mentions_lent(x, name))
+                || blocks.iter().any(|b| {
+                    b.stmts.iter().any(|s| match s {
+                        rs::Stmt::Local(l) => {
+                            pat_binds(&l.pat, name)
+                                || l.init
+                                    .as_ref()
+                                    .is_some_and(|i| mentions_lent(&i.expr, name))
+                        }
+                        rs::Stmt::Expr(x, _) => mentions_lent(x, name),
+                        rs::Stmt::Macro(m) => !lent_macro(m, name),
+                        rs::Stmt::Other => false,
+                    })
+                })
+        }
+    }
+}
+
+/// Whether a pattern binds `name`.
+fn pat_binds(p: &rs::Pat, name: &str) -> bool {
+    match p {
+        rs::Pat::Ident(i) => {
+            i.ident == name || i.subpat.as_deref().is_some_and(|s| pat_binds(s, name))
+        }
+        rs::Pat::Reference(q) => pat_binds(q, name),
+        rs::Pat::Type(t) => pat_binds(&t.pat, name),
+        rs::Pat::Tuple(ps) | rs::Pat::Slice(ps) | rs::Pat::Or(ps) => {
+            ps.iter().any(|q| pat_binds(q, name))
+        }
+        rs::Pat::TupleStruct(t) => t.elems.iter().any(|q| pat_binds(q, name)),
+        rs::Pat::Struct(s) => s.fields.iter().any(|f| pat_binds(&f.pat, name)),
+        rs::Pat::Guard(g) => pat_binds(&g.pat, name),
+        rs::Pat::Path(q) => q.is_ident(name),
+        rs::Pat::Wild | rs::Pat::Rest | rs::Pat::Lit(_) | rs::Pat::Range(_) => false,
+        rs::Pat::Other => true,
     }
 }
 
@@ -8456,6 +8705,22 @@ fn update_target(e: &rs::RustExpr) -> Option<String> {
     }
 }
 
+/// The local a statement updates: [`update_target`]'s, or the vector
+/// `v.extend_from_slice(s)` extends (UE-39). Kept apart from
+/// `update_target`, whose certified translation stays as it was proved.
+fn statement_target(e: &rs::RustExpr) -> Option<String> {
+    match e {
+        rs::RustExpr::MethodCall(m) if m.method == "extend_from_slice" && m.args.len() == 1 => {
+            let ident = |x: &rs::RustExpr| match x {
+                rs::RustExpr::Path(p) => p.get_ident().cloned(),
+                _ => None,
+            };
+            ident(&m.receiver).or_else(|| ident(&named_field(&m.receiver)?.base))
+        }
+        other => update_target(other),
+    }
+}
+
 /// `x.f`: a named field of a value.
 fn named_field(e: &rs::RustExpr) -> Option<&rs::ExprField> {
     match e {
@@ -8633,8 +8898,11 @@ fn updated(
                 acc,
             ))
         }
-        // `xs.extend(ys)`: the list followed by the items.
-        (rs::RustExpr::MethodCall(m), Ty::List(_)) if m.method == "extend" => {
+        // `xs.extend(ys)`: the list followed by the items, and so
+        // `xs.extend_from_slice(ys)` of a vector, which clones each (UE-39).
+        (rs::RustExpr::MethodCall(m), Ty::List(_))
+            if m.method == "extend" || m.method == "extend_from_slice" =>
+        {
             let (v, acc) = value_of(&m.args[0], ty, acc)?;
             Ok((
                 format!("(prim append {current} {v} : {})", ty.render()),
@@ -8697,7 +8965,7 @@ fn updated(
                 acc,
             ))
         }
-        (rs::RustExpr::MethodCall(m), Ty::Str) => {
+        (rs::RustExpr::MethodCall(m), Ty::Str) if m.method != "extend_from_slice" => {
             let (piece, acc) = match char_text(&m.args[0]) {
                 Some(text) if m.method == "push" => (text, acc),
                 _ if m.method == "push_str" => value_of(&m.args[0], &Ty::Str, acc)?,
@@ -8888,7 +9156,7 @@ fn scan_exprs(exprs: &[&rs::RustExpr]) -> (BTreeSet<String>, BTreeSet<String>) {
         if matches!(e, rs::RustExpr::Closure(_)) {
             continue;
         }
-        updated.extend(update_target(e));
+        updated.extend(statement_target(e));
         let (inner, blocks) = e.parts();
         let (u, d) = scan_exprs(&inner);
         updated.extend(u);
@@ -9969,7 +10237,9 @@ fn block(
             while_loop(w, rest, env, ctx, acc, want)
         }
         // `x = e;`, `x += s;`, `x.push(e);`: the local's next value.
-        [rs::Stmt::Expr(e, true), rest @ ..] if !rest.is_empty() && update_target(e).is_some() => {
+        [rs::Stmt::Expr(e, true), rest @ ..]
+            if !rest.is_empty() && statement_target(e).is_some() =>
+        {
             update_stmt(e, rest, env, ctx, acc, want)
         }
         // `()` as a statement does nothing, nor does a local's name: what
@@ -10267,7 +10537,7 @@ fn update_stmt(
     acc: Acc,
     want: Option<&Ty>,
 ) -> Lift<((Expr, Ty), Acc)> {
-    let Some(target) = update_target(e) else {
+    let Some(target) = statement_target(e) else {
         return Err(Residue::Statements);
     };
     let Some((current, ty)) = ctx.locals.get(&target).cloned() else {
@@ -10787,7 +11057,7 @@ fn use_in(ident: &str, e: &rs::RustExpr, env: &Env, locals: &BTreeMap<String, Ty
             match (m.method.as_str(), m.args.as_slice()) {
                 ("insert" | "push", [x]) => ty(x).map(Use::Element),
                 ("insert", [k, v]) => Some(Use::Entry(ty(k)?, ty(v)?)),
-                ("extend", [x]) => match ty(x)? {
+                ("extend" | "extend_from_slice", [x]) => match ty(x)? {
                     Ty::List(t) | Ty::Set(t, _) => Some(Use::Element(*t)),
                     _ => None,
                 },
@@ -11111,9 +11381,10 @@ pub(crate) struct Candidate<'a> {
     pub(crate) params: Vec<Param>,
     pub(crate) result: Ty,
     pub(crate) block: &'a rs::Block,
-    /// Whether it takes `&mut self` and returns nothing: its body ends in
-    /// the value it threads.
-    pub(crate) threads: bool,
+    /// The binder it threads, where it takes `&mut self` (`self`) or one
+    /// `&mut` parameter (UE-40) and returns nothing: its body ends in the
+    /// value it threads.
+    pub(crate) threads: Option<String>,
     /// The `use` imports of its file: name -> the path it names.
     pub(crate) imports: BTreeMap<String, String>,
     /// How its file reads the names two of its crate's types share: each
@@ -11244,14 +11515,21 @@ pub(crate) fn lift_all(
                 };
             }
             let threaded: Vec<rs::Stmt>;
-            let stmts = if c.threads {
-                let tail = rs::Stmt::Expr(rs::RustExpr::Path(rs::Path::ident("self")), false);
+            let stmts = if let Some(binder) = &c.threads {
+                let tail = rs::Stmt::Expr(rs::RustExpr::Path(rs::Path::ident(binder)), false);
                 threaded = c.block.stmts.iter().cloned().chain([tail]).collect();
                 &threaded[..]
             } else {
                 &c.block.stmts[..]
             };
-            let lifted = block(stmts, &env, &ctx, Acc::default(), Some(&c.result));
+            // A `&mut` parameter threads as a local only where the body
+            // reads it or writes its places (UE-40).
+            let alone = match c.threads.as_deref() {
+                Some(binder) if binder != "self" => lent_alone(&c.block.stmts, binder),
+                _ => Ok(()),
+            };
+            let lifted =
+                alone.and_then(|()| block(stmts, &env, &ctx, Acc::default(), Some(&c.result)));
             let outcome = match lifted {
                 Ok(((body, ty), acc)) if ty.same(&c.result) => {
                     let descends = acc.descends.clone();
@@ -12191,7 +12469,7 @@ mod tests {
 
     fn lift(src: &str, types: &Types) -> Result<String, Residue> {
         let f: syn::ItemFn = syn::parse_str(src).expect("parses");
-        let sig = crate::convert::signature(&f.sig);
+        let sig = crate::convert::signature_of(&f.sig, Some(&f.block));
         let block = crate::convert::block(&f.block);
         let (params, result) = types.signature(&sig, None)?;
         let c = Candidate {
@@ -12200,7 +12478,7 @@ mod tests {
             params,
             result,
             block: &block,
-            threads: false,
+            threads: threaded_param(&sig),
             imports: BTreeMap::from([("Sha256".to_string(), "sha2::Sha256".to_string())]),
             aliases: BTreeMap::new(),
             homonyms: BTreeMap::new(),
@@ -12308,6 +12586,142 @@ mod tests {
         assert_eq!(exact_string("\u{feff}"), None);
         // Neighbouring invisible characters LexLean accepts still lift.
         assert!(lift("fn f(c: char) -> bool { c == '\\u{2060}' }", &plain()).is_ok());
+    }
+
+    /// A type or const parameter that no parameter, the result or the body
+    /// names cannot change the function's value, so it is erased and the
+    /// function lifts as one of its value parameters (UE-41): pinocchio's
+    /// `TokenError::to_str<E>` bounds an `E` it never names. A parameter
+    /// named anywhere, a turbofish or a path through it included, keeps the
+    /// function generic.
+    #[test]
+    fn a_generic_parameter_nothing_names_is_erased_ue_41() {
+        let out = lift(
+            "fn to_str<E>(code: u8) -> &'static str where E: 'static + Clone + TryFrom<u32> \
+             { if code == 0 { \"zero\" } else { \"other\" } }",
+            &plain(),
+        )
+        .expect("an unnamed type parameter is erased");
+        assert!(out.contains("parameters: [code : Nat]"), "{out}");
+        assert!(out.contains("result: String"), "{out}");
+        assert!(lift("fn f<'a, const N: usize>(x: &'a u8) -> u8 { *x }", &plain()).is_ok());
+        let generic = Err(Residue::Signature(
+            "generic, async, unsafe or variadic".to_string(),
+        ));
+        for src in [
+            "fn f<T>(t: T) -> T { t }",
+            "fn f<T>() -> Vec<T> { Vec::new() }",
+            "fn f<T: Default>() -> u8 { let _t = T::default(); 1 }",
+            "fn f<T>() -> usize { core::mem::size_of::<T>() }",
+            "fn f<T>(x: u8) -> u8 { g::<T>(x) }",
+            "fn f<T>(x: u8) -> u8 { m!(T, x) }",
+            "fn f<const N: usize>() -> usize { N }",
+            "fn f<T, U>(u: U) -> u8 { 1 }",
+        ] {
+            assert_eq!(lift(src, &plain()), generic, "{src}");
+        }
+    }
+
+    /// A function that returns nothing and writes through its one `&mut`
+    /// parameter lifts as the function to that parameter's new value, its
+    /// writes threaded as a local's are (UE-40): SPL Token packs its state
+    /// into a `&mut [u8]` buffer. Any other use of the borrow stays residue.
+    #[test]
+    fn a_mut_buffer_parameter_threads_its_value_ue_40() {
+        let out = lift(
+            "fn put(dst: &mut [u8], x: u8) { dst[0] = x; dst[1] = 7; }",
+            &plain(),
+        )
+        .expect("a buffer write lifts");
+        assert!(
+            out.contains("parameters: [dst : (List Nat), x : Nat]"),
+            "{out}"
+        );
+        assert!(out.contains("result: (List Nat)"), "{out}");
+        // Each literal index rewrites its element and keeps the others; the
+        // body ends in the buffer's last value.
+        assert!(out.contains("=> (cons x written1Taili)"), "{out}");
+        assert!(
+            out.contains("(cons written2Head (cons 7 written2Tailii))"),
+            "{out}"
+        );
+        assert!(out.ends_with("dst2))\n}"), "{out}");
+        // Beside `&self`, through a field of a struct, and as an array.
+        let p = types_of("struct P { x: u32, y: u32 }");
+        let out =
+            lift("fn reset(p: &mut P, v: u32) { p.x = v; }", &p).expect("a field write lifts");
+        assert!(out.contains("result: P"), "{out}");
+        assert!(
+            out.contains("(record P {x := v, y := (project p y)})"),
+            "{out}"
+        );
+        let out = lift(
+            "fn seal(b: &mut [u8; 2], x: &[u8]) { if x.is_empty() { b[0] = 1; } }",
+            &plain(),
+        )
+        .expect("a conditional write lifts");
+        assert!(out.contains("result: (List Nat)"), "{out}");
+        // A value returned beside the write, or two borrows, is not threaded.
+        let borrowed = Err(Residue::Type("&mut [u8]".to_string()));
+        assert_eq!(
+            lift("fn f(dst: &mut [u8]) -> u8 { dst[0] = 1; 3 }", &plain()),
+            borrowed
+        );
+        assert_eq!(
+            lift("fn f(a: &mut [u8], b: &mut [u8]) { a[0] = 1; }", &plain()),
+            borrowed
+        );
+        // A borrow moved, shadowed, captured, written by a method the lift
+        // does not read or by a place it does not read stays residue.
+        let escapes = Err(Residue::Form(
+            "&mut dst is used other than by reading it or writing one of its places".to_string(),
+        ));
+        for src in [
+            "fn f(dst: &mut [u8]) { let d = dst; d[0] = 1; }",
+            "fn f(dst: &mut [u8], x: &[u8]) { let dst = x; }",
+            "fn f(dst: &mut [u8]) { let mut g = |v: u8| dst[0] = v; g(1); }",
+            "fn f(dst: &mut [u8]) { dst.fill(0); }",
+            "fn f(dst: &mut [u8], x: &[u8]) { dst[0..2].copy_from_slice(x); }",
+            "fn f(dst: &mut [u8]) { g(dst); }",
+            "fn f(dst: &mut [u8]) { (*dst)[0] = 1; }",
+        ] {
+            assert_eq!(lift(src, &plain()), escapes, "{src}");
+        }
+        assert!(lift("fn f(dst: &mut [u8], i: usize) { dst[i] = 1; }", &plain()).is_err());
+        // An early return leaves the buffer as it is then, which the lift
+        // does not thread: it stays residue, never the unit value.
+        assert!(lift(
+            "fn f(dst: &mut [u8], c: bool) { if c { return; } dst[0] = 1; }",
+            &plain()
+        )
+        .is_err());
+    }
+
+    /// `v.extend_from_slice(s)` of a vector appends the slice's elements, as
+    /// `extend` does: SPL Token packs an instruction by pushing a tag and
+    /// extending by an amount's little-endian bytes (UE-39).
+    #[test]
+    fn a_vector_extended_from_a_slice_appends_it_ue_39() {
+        let out = lifted(
+            "fn pack(amount: u64) -> Vec<u8> { let mut buf: Vec<u8> = Vec::with_capacity(9); \
+             buf.push(3); buf.extend_from_slice(&amount.to_le_bytes()); buf }",
+        );
+        assert!(
+            out.contains("(prim append buf1 (Prelude::leBytes 8 amount) : (List Nat))"),
+            "{out}"
+        );
+        let out = lifted(
+            "fn join(a: &[u8], b: &[u8]) -> Vec<u8> { let mut v = a.to_vec(); \
+             v.extend_from_slice(b); v }",
+        );
+        assert!(out.contains("(prim append v b : (List Nat))"), "{out}");
+        // Only a vector is extended so: a text's update stays residue.
+        assert!(lift(
+            "fn f(a: &str, b: &str) -> String { let mut s = a.to_string(); \
+             s.extend_from_slice(b); s }",
+            &plain()
+        )
+        .is_err());
     }
 
     #[test]
@@ -13486,7 +13900,7 @@ mod tests {
                     aliases: aliases.clone(),
                     homonyms: homonyms.clone(),
                     called: called.clone(),
-                    threads: false,
+                    threads: None,
                     formatter: None,
                 }),
                 Err(r) => {
@@ -13533,7 +13947,7 @@ mod tests {
             aliases: BTreeMap::new(),
             homonyms: BTreeMap::new(),
             called: format!("{owner}::fmt"),
-            threads: false,
+            threads: None,
             formatter: Some("f".to_string()),
         };
         let out = lift_all(&[c], types, &pointer_widths(&[]), &BTreeSet::new());

@@ -4,7 +4,10 @@
 //! is a mechanical map from one `syn` form to its owned counterpart; what
 //! the lift decides is decided over the owned values.
 
+use std::collections::BTreeSet;
+
 use quote::ToTokens;
+use syn::ext::IdentExt;
 use syn::punctuated::Punctuated;
 
 use crate::ast::{
@@ -621,6 +624,47 @@ pub(crate) fn signature(sig: &syn::Signature) -> Signature {
             syn::ReturnType::Default => None,
             syn::ReturnType::Type(_, t) => Some(ty(t)),
         },
+        erased: Vec::new(),
+    }
+}
+
+/// A function's signature with the type and const parameters it can erase
+/// (UE-41): those whose name no token of a parameter, the result or the
+/// body is. Bounds and where clauses only restrict which types a caller
+/// may pick, so a parameter named nowhere else cannot change the value;
+/// any mention, in a macro's tokens included, keeps it. A declaration
+/// without a body erases nothing.
+pub(crate) fn signature_of(sig: &syn::Signature, block: Option<&syn::Block>) -> Signature {
+    let mut out = signature(sig);
+    let Some(block) = block else {
+        return out;
+    };
+    let mut named = BTreeSet::new();
+    let mut tokens = sig.inputs.to_token_stream();
+    tokens.extend(sig.output.to_token_stream());
+    tokens.extend(block.to_token_stream());
+    idents(tokens, &mut named);
+    out.erased = out
+        .generics
+        .iter()
+        .filter_map(|p| match p {
+            GenericParam::Type(n) | GenericParam::Const(n) if !named.contains(n) => Some(n.clone()),
+            _ => None,
+        })
+        .collect();
+    out
+}
+
+/// Every identifier among the tokens, into groups.
+fn idents(tokens: proc_macro2::TokenStream, out: &mut BTreeSet<String>) {
+    for tree in tokens {
+        match tree {
+            proc_macro2::TokenTree::Ident(i) => {
+                out.insert(i.unraw().to_string());
+            }
+            proc_macro2::TokenTree::Group(g) => idents(g.stream(), out),
+            proc_macro2::TokenTree::Punct(_) | proc_macro2::TokenTree::Literal(_) => {}
+        }
     }
 }
 

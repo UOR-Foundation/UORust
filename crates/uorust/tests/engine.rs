@@ -2090,11 +2090,12 @@ fn bytes_flags_and_unit_enums_convert_by_the_prelude_ue_23() {
                  /// Ready.\n    Initialized,\n    /// Stopped.\n    Frozen,\n}\n\n\
                  /// A code whose source sets its values.\npub enum Code {\n    /// Five.\n    A = 5,\n    /// Eight, as an expression.\n    B = 1 << 3,\n}\n\n\
                  /// A mint.\npub struct Mint {\n    /// Its supply.\n    pub supply: [u8; 8],\n    \
-                 /// Its state.\n    pub state: u8,\n    /// Whether it is native.\n    pub native: u8,\n}\n\n\
+                 /// Its state.\n    pub state: u8,\n    /// Whether it is native.\n    pub native: u8,\n    /// Its flag bytes.\n    pub flags: [u8; 4],\n}\n\n\
                  impl Mint {\n    /// The supply.\n    pub fn supply(&self) -> u64 {\n        u64::from_le_bytes(self.supply)\n    }\n\n    \
                  /// Sets the supply.\n    pub fn set_supply(&mut self, supply: u64) {\n        self.supply = supply.to_le_bytes();\n    }\n\n    \
                  /// Sets the state.\n    pub fn set_state(&mut self, state: State) {\n        self.state = state as u8;\n    }\n\n    \
-                 /// Sets the flag.\n    pub fn set_native(&mut self, value: bool) {\n        self.native = value as u8;\n    }\n}\n\n\
+                 /// Sets the flag.\n    pub fn set_native(&mut self, value: bool) {\n        self.native = value as u8;\n    }\n\n    \
+                 /// Sets the first flag byte, as SPL Token's set_native does.\n    pub fn set_flag(&mut self, value: bool) {\n        self.flags[0] = value as u8;\n    }\n}\n\n\
                  /// A code's value.\npub fn code(c: Code) -> u8 {\n    c as u8\n}\n",
             ),
         ],
@@ -2106,6 +2107,7 @@ fn bytes_flags_and_unit_enums_convert_by_the_prelude_ue_23() {
         "bytes::Mint::set_supply",
         "bytes::Mint::set_state",
         "bytes::Mint::set_native",
+        "bytes::Mint::set_flag",
     ] {
         assert!(lifted.iter().any(|l| l == f), "{f} lifts: {lifted:?}");
     }

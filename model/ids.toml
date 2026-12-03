@@ -345,3 +345,21 @@ id = "UE-38"
 level = "build"
 suite = "engine"
 statement = "A string or character literal holding U+FEFF has no LexLean spelling (written raw it is a byte-order mark LexLean forbids inside a file, LLL1001, and written escaped its canonical form makes it raw again), so its function is residue with the stated reason and the projection never writes it; other characters LexLean accepts still lift"
+
+[[id]]
+id = "UE-39"
+level = "build"
+suite = "engine"
+statement = "A vector extended from a slice appends it as `extend` does: `v.extend_from_slice(s)` of a `Vec<T>` rebinds `v` to the list followed by the elements of `s`, so a function that packs bytes by pushing a tag and extending by an integer's little-endian bytes lifts; the method on any other type stays residue"
+
+[[id]]
+id = "UE-40"
+level = "build"
+suite = "engine"
+statement = "A function that writes through its one `&mut` parameter threads it as a local: a function or method that returns nothing, takes no `&mut self` or `mut self` and has exactly one parameter of a `&mut T` type, bound to a plain name, whose `T` the lift reads (a slice, an array, a vector or a struct it names), lifts as the function to that parameter's new value, each write to one of its places rebinding it as UE-22's write of a local does; where the body uses the borrow other than by reading it, writing one of its places by fields, items and literal indexes or updating it whole by push, extend or extend_from_slice (moving it, passing it on, dereferencing it, reborrowing it mutably, capturing it in a closure, shadowing it, or naming it in a macro whose arguments are not expressions) the function is a residue row naming the borrow; a function that returns a value beside the write, or takes two `&mut` parameters, stays a residue row naming the type"
+
+[[id]]
+id = "UE-41"
+level = "build"
+suite = "engine"
+statement = "A type or const parameter that no token of a function's parameters, result or body names, in a macro's tokens included, is erased: its bounds and where clauses only restrict which types a caller may pick and cannot change the function's value, so the function lifts as a function of its value parameters (pinocchio's `TokenError::to_str<E>`), its κ still that of its signature as written; a parameter named anywhere else, by a parameter or result type, a path, a turbofish or a macro, keeps the function a residue row as generic, and a declaration without a body erases nothing"

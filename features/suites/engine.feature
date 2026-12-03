@@ -225,3 +225,21 @@ Feature: engine
     Given functions comparing a character with U+FEFF and returning a string that starts with it
     When the suite exercises UE-38
     Then each is residue with the stated reason, no U+FEFF is written to the projection, and U+2060 still lifts
+
+  @UE-39 @build
+  Scenario: A vector extended from a slice appends it
+    Given functions that push a tag and extend a vector by an amount's little-endian bytes and by another slice, and a text extended so
+    When the suite exercises UE-39
+    Then each vector is rebound to the list followed by the slice's elements, and the text's update is residue
+
+  @UE-40 @build
+  Scenario: A function that writes through its one &mut parameter threads it
+    Given functions returning nothing that write literal indexes of a `&mut [u8]` buffer, a field of a `&mut` struct and an index of a `&mut` array under a condition, and functions that move, shadow, capture, pass on, dereference or write the borrow by a method the lift does not read
+    When the suite exercises UE-40
+    Then each writer lifts as the function to its buffer's new value with every other element kept, each other use is a residue row naming the borrow, and a function that returns a value beside the write or takes two borrows is a residue row naming the type
+
+  @UE-41 @build
+  Scenario: A generic parameter nothing names is erased
+    Given a function bounding a type parameter its parameters, result and body never name, one with an unnamed const parameter beside a lifetime, and functions naming their parameter by a type, a path, a turbofish, a macro or a const value
+    When the suite exercises UE-41
+    Then the unnamed parameters are erased and each such function lifts as a function of its value parameters, and each function naming its parameter is a residue row as generic

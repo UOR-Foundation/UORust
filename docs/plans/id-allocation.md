@@ -20,6 +20,7 @@ include UE-01 to UE-20, UE-30 (#83) and UE-31 (#87).
 | VR-01 | Lane B, #65 | Workspace frontier: lifted, residue and total unlifted, each independent |
 | UE-21 | #45 | As claimed on #45 |
 | UE-22 to UE-28, UT-01 | #15 stack (`wip/agent7-contrib-13-15`) | As claimed there |
+| UE-39 to UE-41 | #12 lane (`lane/d12-solana`) | Solana lift: slice extension, `&mut` buffer threading, unnamed generic parameters |
 | SB-01 to SB-77 | #11 | #11's capabilities beyond main, renumbered from its UE-21..UE-29 and UE-32..UE-99 in order; lane D maps each one |
 
 ## Rule
