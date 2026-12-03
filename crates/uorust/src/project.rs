@@ -11534,4 +11534,70 @@ pub fn fb(n: &Node) -> u8 {
             "{frontier}"
         );
     }
+
+    /// Each library project is held to the limit its own project file
+    /// states, the workspace project's, as the workspace's modules are
+    /// (UE-30): a library project states the same `[limits]`, each of its
+    /// modules is within `max_file_bytes`, parting the workspace's facets
+    /// leaves the library projects byte for byte as they were, and a
+    /// library module beyond the limit is the typed `ModuleTooLarge` naming
+    /// its path under `library/`.
+    #[test]
+    fn library_projects_are_held_to_the_stated_limit_ue_43() {
+        let normal = thermostat_parted(MAX_FILE_BYTES);
+        let libraries: Vec<&String> = normal
+            .keys()
+            .filter(|p| p.starts_with("library/") && p.ends_with(LEXLEAN_TOML))
+            .collect();
+        assert!(!libraries.is_empty(), "the fixture's library project");
+        let limits = toml_of(&normal, LEXLEAN_TOML)["limits"].clone();
+        let limit = limits["max_file_bytes"]
+            .as_integer()
+            .and_then(|n| usize::try_from(n).ok())
+            .expect("a stated max_file_bytes");
+        for config in &libraries {
+            assert_eq!(toml_of(&normal, config)["limits"], limits, "{config}");
+            let dir = config.trim_end_matches(LEXLEAN_TOML);
+            let modules: Vec<(&String, usize)> = normal
+                .iter()
+                .filter(|(p, _)| p.starts_with(dir) && p.ends_with(super::MODULE_SUFFIX))
+                .map(|(p, bytes)| (p, bytes.len()))
+                .collect();
+            assert!(!modules.is_empty(), "{dir}");
+            for (path, bytes) in modules {
+                assert!(bytes <= limit, "{path}: {bytes} > {limit}");
+            }
+        }
+        // Parting the workspace's Interface facet changes no library file.
+        let iface = normal["src/Interface.lex.tex"].len();
+        let parted = thermostat_parted(iface / 3);
+        assert!(parted.contains_key("src/Interface2.lex.tex"));
+        let library = |files: &BTreeMap<String, Vec<u8>>| -> BTreeMap<String, Vec<u8>> {
+            files
+                .iter()
+                .filter(|(p, _)| p.starts_with("library/"))
+                .map(|(p, b)| (p.clone(), b.clone()))
+                .collect()
+        };
+        assert_eq!(library(&parted), library(&normal));
+        // Negative control: a library module one byte beyond the limit.
+        let path = "library/thermo-core/src/Behavior.lex.tex".to_string();
+        let files: BTreeMap<String, Vec<u8>> = [
+            (
+                LEXLEAN_TOML.to_string(),
+                "[limits]\nmax_file_bytes = 8\n".to_string().into_bytes(),
+            ),
+            (path.clone(), vec![b'x'; 9]),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            within_limit(&files, &[]),
+            Err(UorustError::ModuleTooLarge {
+                module: path,
+                bytes: 9,
+                limit: 8,
+            })
+        );
+    }
 }
