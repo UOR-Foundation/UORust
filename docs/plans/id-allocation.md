@@ -18,7 +18,7 @@ include UE-01 to UE-20, UE-30 (#83) and UE-31 (#87).
 | UE-32, UE-33 | Lane C, #90 | Native directory links with early refusal and atomicity; Windows path normalization and membership |
 | UE-37 | #97 (E2) | Offsets of an array's element pointer (provisional until admitted) |
 | CI-08 | C47 clearance lane (confirmed at integration 266ca18c: unique across main, staging and every remote branch; registered in model/ids.toml with its scenario, conformance test and CONFORMANCE.md row) | Ordinary generated-output proposal producer and independent validator; no provider or admission authority |
-| CI-09 | C47 clearance lane (provisional; confirm against active lane allocations) | Offline provider-evidence consistency and bounded outer-archive verification, not live authentication or admission |
+| CI-09 | C47 clearance lane (confirmed at integration 4cb00712: unique across main, staging, every remote branch and the active lane worktrees; registered in model/ids.toml with its scenario, conformance test and CONFORMANCE.md row) | Offline provider-evidence consistency and bounded outer-archive verification, not live authentication or admission |
 | VR-01 | Lane B, #65 | Workspace frontier: lifted, residue and total unlifted, each independent |
 | UE-21 | #45 | As claimed on #45 |
 | UE-22 to UE-28, UT-01 | #15 stack (`wip/agent7-contrib-13-15`) | As claimed there |
