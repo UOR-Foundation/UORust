@@ -2006,3 +2006,277 @@ fn every_core_body_is_embedded_ue_19() {
     assert!(!harness.exists());
     let _ = std::fs::remove_dir_all(&work);
 }
+
+/// UE-17, T5 of the `&mut` slice: the translation of core's
+/// `impl AddAssign<&u8> for u8` (`forward_ref_op_assign!`, whose body passes
+/// its `&mut self` on) agrees with the translation of the by-value
+/// `impl AddAssign for u8` it calls, on concrete inputs, as `lexlean verify`
+/// decides. Both come from the census of the `core-mut-borrow` fixture (real
+/// dumps of the pinned toolchain), as `uorust core` translates them, and are
+/// checked in the project the bridge writes for those dumps (its `Mir` and
+/// `Prelude`), with one module of their declarations and a theorem per
+/// input, proved by reduction.
+///
+/// Core builds these bodies with overflow checks on, so `u8 += u8` panics
+/// past 255 and the by-value translation carries that as its overflow
+/// theorem: the inputs stay within `u8` (0+0, 1+2, 255+0, 200+55). At each,
+/// the forwarder equals the by-value impl and equals core's sum written
+/// independently (0, 3, 255, 255) in the result the translation returns,
+/// `TupleUnitNat` with the new `self` as `item1`. The control: the same
+/// project with one false theorem added (1+2 as 4+0) must be refused, and
+/// only by Lean rejecting that theorem's proof (`LLV7002`) at its lines,
+/// after `lexlean lock` succeeds; the identical project without it
+/// verifies, so syntax, imports, configuration and the lock are not the
+/// cause. With the slice's fix reverted the forwarder is residue
+/// (`mir::Ty: mut u8`) and this test fails there.
+#[test]
+fn a_translated_mut_forwarder_agrees_with_the_by_value_impl_ue_17() {
+    use uorust::mir::core;
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/core-mut-borrow");
+    let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mut-forwarder-agrees");
+    let _ = std::fs::remove_dir_all(&work);
+    let dumps = work.join("mir");
+    std::fs::create_dir_all(dumps.join("ops")).expect("the dumps");
+    for entry in std::fs::read_dir(fixture.join("mir/ops")).expect("the fixture") {
+        let entry = entry.expect("a dump");
+        std::fs::copy(entry.path(), dumps.join("ops").join(entry.file_name())).expect("copied");
+    }
+    std::fs::write(
+        dumps.join("target.toml"),
+        "triple = \"x86_64-unknown-linux-gnu\"\npointer_width = 64\n",
+    )
+    .expect("the target");
+    let scope = core::Scope::library("core", uorust::mir::TOOLCHAIN);
+    let shards = core::census(&scope, &fixture, &dumps, &[]).expect("the census");
+    let rows: Vec<&core::CoreRow> = shards.iter().flat_map(|s| s.rows.iter()).collect();
+    // The forwarder translates: with the fix reverted its row is residue at
+    // the instance name `mut u8`.
+    let forwarder = rows
+        .iter()
+        .find(|r| {
+            r.path
+                .contains("internal_macros.rs:61:9: 61:36>::add_assign")
+        })
+        .expect("the forwarder's row");
+    let forwarded = forwarder.shallow.as_ref().unwrap_or_else(|| {
+        panic!(
+            "the forwarder does not translate: {:?}",
+            forwarder.cause.as_deref()
+        )
+    });
+    // The by-value impl of `u8`: of the two bodies at its path, the one whose
+    // overflow theorem bounds a `u8`.
+    let by_value = rows
+        .iter()
+        .filter(|r| r.path.contains("ops/arith.rs:786:9: 786:36>::add_assign"))
+        .filter_map(|r| r.shallow.as_ref())
+        .find(|s| s.decls.iter().any(|(_, d)| d.contains("(255 <? ")))
+        .expect("the by-value impl of u8 translates, with its overflow theorem");
+    for s in [forwarded, by_value] {
+        let types: Vec<&str> = s.parameters.iter().map(|(_, t)| t.as_str()).collect();
+        assert_eq!(types, ["Nat", "Nat"], "{}'s parameters", s.function);
+    }
+    assert_eq!(forwarded.result, by_value.result, "one result type");
+    // Their definitions, each after those it names; theorems (the overflow
+    // obligations) are left out: the inputs below are within them.
+    let mut decls: Vec<(String, String)> = Vec::new();
+    for (n, d) in forwarded.decls.iter().chain(&by_value.decls) {
+        if !d.trim_start().starts_with("theorem{") && !decls.iter().any(|(m, _)| m == n) {
+            decls.push((n.clone(), d.clone()));
+        }
+    }
+    let names: Vec<String> = decls.iter().map(|(n, _)| n.clone()).collect();
+    let mentions = |text: &str, name: &str| {
+        text.match_indices(name).any(|(i, _)| {
+            let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+            !word(text[..i].chars().next_back()) && !word(text[i + name.len()..].chars().next())
+        })
+    };
+    let mut ordered: Vec<(String, String)> = Vec::new();
+    while ordered.len() < decls.len() {
+        let next = decls
+            .iter()
+            .find(|(n, d)| {
+                !ordered.iter().any(|(m, _)| m == n)
+                    && names
+                        .iter()
+                        .all(|m| m == n || !mentions(d, m) || ordered.iter().any(|(o, _)| o == m))
+            })
+            .unwrap_or_else(|| panic!("a cycle among {names:?}"))
+            .clone();
+        ordered.push(next);
+    }
+    // The bridge's project of the dumps: the evaluator and the prelude the
+    // shallow translations are written against.
+    let (shallow, project) = (work.join("shallow"), work.join("bridge"));
+    uorust::bridge::write_shallow(&shallow, &shards).expect("the shallow translations");
+    uorust::embed::embed(
+        "core",
+        &fixture.join("library"),
+        &dumps,
+        &work.join("embedding"),
+        &[],
+        &uorust::embed::Outputs {
+            bridge: Some((&shallow, &project)),
+            ..Default::default()
+        },
+    )
+    .expect("the embedding and its bridge project");
+    let (f, g) = (&forwarded.function, &by_value.function);
+    // The result both take is `((), u8)` threaded as the tuple the
+    // translation names `TupleUnitNat` (`Ty::Tuple([Unit, Nat])`, rendered
+    // by `Ty::render`), whose value `lift::tuple_value` writes as a record
+    // of `item0` and `item1`: the expected results are written in it.
+    assert_eq!(forwarded.result, "TupleUnitNat", "the forwarder's result");
+    let state = |n: u32| format!("(record TupleUnitNat {{item0 := (), item1 := {n}}})");
+    let theorem = |name: &str, statement: String| {
+        format!("theorem{{\n  name: {name},\n  parameters: [],\n  statement: {statement},\n  proof: reflexivity{{}}\n}}")
+    };
+    let mut agreements = Vec::new();
+    // The forwarder against the by-value impl, and against core's own sum
+    // written independently: 0+0 = 0, 1+2 = 3, 255+0 = 255, 200+55 = 255.
+    for (tag, a, b, sum) in [
+        ("Zero", 0, 0, 0),
+        ("OneTwo", 1, 2, 3),
+        ("Max", 255, 0, 255),
+        ("ToMax", 200, 55, 255),
+    ] {
+        agreements.push(theorem(
+            &format!("t5Agree{tag}"),
+            format!("(({f} {a} {b}) = ({g} {a} {b}))"),
+        ));
+        agreements.push(theorem(
+            &format!("t5Result{tag}"),
+            format!("(({f} {a} {b}) = {})", state(sum)),
+        ));
+    }
+    let module = "BridgePart900000";
+    let path = format!("src/{module}.lex.tex");
+    // The module's text, and the lines `[start, end)` of the theorem named
+    // `refuted`, if it holds one.
+    let render = |theorems: &[(String, String)]| -> (String, Option<(usize, usize)>) {
+        let mut text = format!(
+            "\\begin{{lexlean}}{{{module}}}\n\\useglossary{{lexlean.std.bool@1.2.0}}\n\
+             \\useglossary{{lexlean.std.nat@1.2.0}}\n\\useglossary{{uorust.mir@1.0.0}}\n\
+             \\importmodule{{Mir}}\n\\importmodule{{Prelude}}\n\\title{{Embedded MIR checks}}\n\\begin{{semanticmodule}}\n"
+        );
+        for (_, d) in &ordered {
+            text.push_str(d);
+            text.push_str("\n\n");
+        }
+        let mut lines = None;
+        for (name, t) in theorems {
+            let start = text.matches('\n').count() + 1;
+            text.push_str(t);
+            text.push_str("\n\n");
+            if name == "t5Refuted" {
+                lines = Some((start, text.matches('\n').count() + 1));
+            }
+        }
+        text.push_str("\\end{semanticmodule}\n\\end{lexlean}\n");
+        (text, lines)
+    };
+    let config = project.join("lexlean.toml");
+    let toml_text = std::fs::read_to_string(&config).expect("the project's config");
+    let toml_text: String = toml_text
+        .lines()
+        .map(|l| match l.strip_prefix("entrypoints = [") {
+            Some(rest) if !l.contains(&path) => format!("entrypoints = [\"{path}\", {rest}\n"),
+            _ => format!("{l}\n"),
+        })
+        .collect();
+    std::fs::write(&config, toml_text).expect("the config");
+    let lexlean = |args: &[&str]| {
+        std::process::Command::new("lexlean")
+            .args(args)
+            .current_dir(&project)
+            .output()
+            .expect("lexlean runs (the pinned SDK puts it on PATH)")
+    };
+    // lock, then verify with JSON diagnostics: (lock succeeded, the report).
+    let check = |theorems: &[(String, String)]| {
+        let (text, lines) = render(theorems);
+        std::fs::write(project.join(&path), text).expect("the module");
+        let lock = lexlean(&["lock"]);
+        assert!(
+            lock.status.success(),
+            "lexlean lock: {}",
+            String::from_utf8_lossy(&lock.stderr)
+        );
+        let out = lexlean(&["verify", "--diagnostic-format", "json"]);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+            panic!(
+                "lexlean verify's report: {e}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            )
+        });
+        (out.status.success(), report, lines)
+    };
+    let named: Vec<(String, String)> = agreements
+        .iter()
+        .map(|t| {
+            let name = t
+                .lines()
+                .find_map(|l| l.trim().strip_prefix("name: "))
+                .expect("a theorem's name")
+                .trim_end_matches(',')
+                .to_string();
+            (name, t.clone())
+        })
+        .collect();
+    // Every agreement and every expected result verifies.
+    let (ok, report, _) = check(&named);
+    assert!(
+        ok && report.get("success").and_then(serde_json::Value::as_bool) == Some(true),
+        "the forwarder disagrees: {report}"
+    );
+    // The control: the same project with one false theorem added, 1+2 as
+    // 4+0, is refused, and only by Lean rejecting that theorem's proof
+    // (LLV7002, "Lean rejected", as `uorust prove` records the verifier's
+    // refusals in lift-verdicts.toml), at its lines of the module.
+    let mut planted = named.clone();
+    planted.push((
+        "t5Refuted".to_string(),
+        theorem("t5Refuted", format!("(({f} 1 2) = ({g} 4 0))")),
+    ));
+    let (ok, report, lines) = check(&planted);
+    let (start, end) = lines.expect("the planted theorem's lines");
+    assert!(!ok, "a false agreement verified: {report}");
+    assert_eq!(
+        report.get("success").and_then(serde_json::Value::as_bool),
+        Some(false),
+        "{report}"
+    );
+    let errors: Vec<&serde_json::Value> = report
+        .get("diagnostics")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|d| d.get("severity").and_then(serde_json::Value::as_str) == Some("error"))
+        .collect();
+    assert!(!errors.is_empty(), "a refusal without an error: {report}");
+    for d in &errors {
+        let code = d.get("code").and_then(serde_json::Value::as_str);
+        let message = d
+            .get("message")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let primary = d.get("primary");
+        let at = primary
+            .and_then(|p| p.get("path"))
+            .and_then(serde_json::Value::as_str);
+        let line = primary
+            .and_then(|p| p.get("line_start"))
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|l| usize::try_from(l).ok());
+        assert_eq!(code, Some("LLV7002"), "not a proof refusal: {d}");
+        assert!(message.contains("Lean rejected"), "not Lean's refusal: {d}");
+        let on_theorem = message.contains("t5Refuted")
+            || (at == Some(path.as_str()) && line.is_some_and(|l| (start..end).contains(&l)));
+        assert!(
+            on_theorem,
+            "a refusal not of the planted theorem (lines {start}..{end}): {d}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}
