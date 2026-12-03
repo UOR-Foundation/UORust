@@ -267,3 +267,39 @@ Feature: engine
     Given two owners with an associated function of the same short name, and two packages whose libraries share one crate name
     When the suite exercises UE-45
     Then each qualified assertion binds its own lifted function, an unknown owner is refused, and the shared crate name resolves to the reader's own library or to nothing
+
+  @SB-02 @build
+  Scenario: Exported numeric parameter macros of workspace libraries preserve the surface lift
+    Given a workspace library and its renamed path dependency exporting numeric parameter macros
+    When the suite exercises SB-02
+    Then the direct and constant-mediated literal macros lift, conditional, ambiguous, argument-taking and unknown macros stay residue, and the source is not rewritten
+
+  @SB-03 @build
+  Scenario: A library embedding resolves crate-relative impl spans against the defining crate's sources
+    Given dumps of two mounted library crates whose crate-relative impl spans name the same file, and one library-qualified span
+    When the suite exercises SB-03
+    Then each body is named by its own crate's impl type, an unmounted crate borrows no same-named file, and the qualified span reads the library tree
+
+  @SB-04 @build
+  Scenario: A recursive descent names one of the caller's own parameters
+    Given a recursive call with more arguments than the caller has parameters, a valid descent on a slice tail, and the same call with no parameters
+    When the suite exercises SB-04
+    Then the call past the parameters and the parameterless call are typed form residue, and the valid descent records its one parameter without a panic
+
+  @SB-05 @build
+  Scenario: Surface definitions are ordered across files by the calls their expressions name
+    Given definitions from several files, one mutual pair, and a string literal that spells calls
+    When the suite exercises SB-05
+    Then every callee precedes its callers, the mutual pair stays adjacent, nothing is dropped and the string creates no dependency
+
+  @SB-10 @build
+  Scenario: The MIR dump flags encode every pre-LLVM body into metadata
+    Given a library with a loop, an unused private function, a generic, a closure and an impl method, compiled linked, with the dump flags, and with the dump flags less the forced encoding
+    When the suite exercises SB-10
+    Then the dump flags write metadata and no native archive with the linked inventory byte for byte, and the build without forced encoding differs
+
+  @SC-14 @build
+  Scenario: The MIR reader keeps nullary constructors whose owners hold compound types
+    Given compiler-printed nullary constructors whose owners hold a tuple, an array, a nested Result and a function pointer, and two malformed owners
+    When the suite exercises SC-14
+    Then each keeps its owner and variant as an aggregate with no fields, and the malformed owners stay unmodeled

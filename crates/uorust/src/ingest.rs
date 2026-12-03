@@ -418,6 +418,7 @@ pub(crate) fn workspace(
         packages.push(package);
     }
     packages.sort_by(|a, b| a.name.cmp(&b.name));
+    crate::literal_macros::expand(&root, &packages, &metadata, &mut syntax);
     let deny = root.join("deny.toml");
     let deny_ignores = if deny.is_file() {
         ignores(&read_toml(&deny)?)
@@ -1376,7 +1377,7 @@ fn unparsed(
     (file, FileSyntax::default())
 }
 
-fn source(
+pub(crate) fn source(
     parsed: &syn::File,
     rel: String,
     target: usize,

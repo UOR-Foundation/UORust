@@ -55,12 +55,23 @@ pub(crate) struct CoreLink {
 
 impl CoreLink {
     /// The link of core's dumps `texts` (one body each), with core's
-    /// declarations.
+    /// declarations. A library-qualified span reads from `root`; a
+    /// crate-relative span reads only from `own_root`, never another
+    /// library's same-named source file (SB-03; source UE-23 of PR #11,
+    /// Alexander Flom, 10c8ef5d).
     pub(crate) fn new<'t>(
         decls: CoreDecls,
         root: &std::path::Path,
+        own_root: &std::path::Path,
         texts: impl IntoIterator<Item = (&'t str, &'t String)>,
     ) -> Self {
+        let source_file = |file: &str| {
+            if std::path::Path::new(file).is_absolute() || file.starts_with("library/") {
+                root.join(file)
+            } else {
+                own_root.join(file)
+            }
+        };
         let mut bodies: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut lasts: BTreeMap<String, Vec<String>> = BTreeMap::new();
         // Each body's impl's index among its module's impls, `{impl#N}` in
@@ -120,7 +131,7 @@ impl CoreLink {
                         c2.parse().ok()?,
                     );
                     let lines = sources.entry(file.to_string()).or_insert_with(|| {
-                        std::fs::read_to_string(root.join(file))
+                        std::fs::read_to_string(source_file(file))
                             .map(|t| t.lines().map(str::to_string).collect())
                             .unwrap_or_default()
                     });
@@ -144,7 +155,7 @@ impl CoreLink {
                 }
             }
             if inherent {
-                if let Some(resolved) = super::resolve_impls(root, path) {
+                if let Some(resolved) = super::resolve_impls(root, own_root, path) {
                     aliases.push((resolved, texts.clone()));
                 }
             }
@@ -182,7 +193,7 @@ impl CoreLink {
                     continue;
                 };
                 let lines = sources.entry(file.to_string()).or_insert_with(|| {
-                    std::fs::read_to_string(root.join(file))
+                    std::fs::read_to_string(source_file(file))
                         .unwrap_or_default()
                         .lines()
                         .map(str::to_string)
@@ -1267,6 +1278,62 @@ impl CoreLink {
 mod link_tests {
     use super::*;
 
+    /// SB-03 (source UE-23 of PR #11, Alexander Flom, 10c8ef5d): a
+    /// crate-relative impl span reads the defining crate's own sources; a
+    /// library-qualified span reads the library tree; a crate whose sources
+    /// are not mounted borrows no same-named file of another crate.
+    #[test]
+    fn crate_relative_impl_spans_use_only_the_defining_crate_sb_03() {
+        let root = std::env::temp_dir().join(format!("uorust-impl-context-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (folder, ty) in [
+            ("src", "Bad"),
+            ("library/one/src", "One"),
+            ("library/two/src", "Two"),
+        ] {
+            std::fs::create_dir_all(root.join(folder)).expect("dir");
+            std::fs::write(
+                root.join(folder).join("item.rs"),
+                format!("struct {ty};\nimpl {ty} {{}}\n"),
+            )
+            .expect("write");
+        }
+        let text = "// MIR for `item::<impl at src/item.rs:2:1: 2:9>::get` before ElaborateBoxDerefs\nfn item::<impl at src/item.rs:2:1: 2:9>::get() -> u8 {\n    let mut _0: u8;\n    bb0: { _0 = const 0_u8; return; }\n}\n".to_string();
+        let link = |own: &std::path::Path, name: &str, text: &String| {
+            CoreLink::new(CoreDecls::default(), &root, own, [(name, text)])
+        };
+        let one = link(
+            &root.join("library/one"),
+            "one.item-{impl#0}-get.mir",
+            &text,
+        );
+        assert!(one.path("item::One::get").is_some());
+        assert!(one.path("item::Bad::get").is_none());
+        let two = link(
+            &root.join("library/two"),
+            "two.item-{impl#0}-get.mir",
+            &text,
+        );
+        assert!(two.path("item::Two::get").is_some());
+        assert!(two.path("item::One::get").is_none());
+        let missing = link(
+            &root.join("library/missing"),
+            "missing.item-{impl#0}-get.mir",
+            &text,
+        );
+        assert!(missing.path("item::Bad::get").is_none());
+        let qualified = text.replace("src/item.rs", "library/two/src/item.rs");
+        let library = link(
+            &root.join("library/one"),
+            "one.item-{impl#0}-get.mir",
+            &qualified,
+        );
+        assert!(library.path("item::Two::get").is_some());
+        let flat = link(&root, "flat.item-{impl#0}-get.mir", &text);
+        assert!(flat.path("item::Bad::get").is_some());
+        std::fs::remove_dir_all(root).expect("cleanup");
+    }
+
     /// The link of core's `bool` dumps in `tests/fixtures/core`, read at
     /// run time, with the declarations of its `library/core/src`.
     fn bool_link() -> CoreLink {
@@ -1287,6 +1354,7 @@ mod link_tests {
         texts.sort();
         CoreLink::new(
             super::super::core::core_decls(&root),
+            &root,
             &root,
             texts.iter().map(|(n, t)| (n.as_str(), t)),
         )
