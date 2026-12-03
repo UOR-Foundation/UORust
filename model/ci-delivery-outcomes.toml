@@ -50,4 +50,4 @@ message = "The push failed for a reason other than main moving under it; nothing
 [[outcome]]
 code = "FAILED"
 kind = "failed"
-message = "The census the landing depends on, or its prerequisite refreshed MIR key lookup, failed; nothing was recorded"
+message = "The census the landing depends on, its prerequisite refreshed MIR key lookup, or the ledger record of the refreshed census failed; nothing was pushed again, and nothing a failed record wrote is rolled back"
