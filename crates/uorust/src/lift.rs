@@ -8679,7 +8679,10 @@ fn update_target(e: &rs::RustExpr) -> Option<String> {
     };
     match e {
         // `x.f = v`: the structure `x` with its field `f` replaced.
-        rs::RustExpr::Assign(a) => place(&a.left).map(|(root, _)| root),
+        rs::RustExpr::Assign(a) => match &*a.left {
+            rs::RustExpr::Field(f) if matches!(f.member, rs::Member::Named(_)) => ident(&f.base),
+            left => ident(left),
+        },
         // `*m.entry(k).or_default() += v` and `m.entry(k).or_default().push(v)`
         // update the map.
         rs::RustExpr::Binary(b) if b.op == rs::BinOp::AddAssign => match &*b.left {
@@ -8705,11 +8708,13 @@ fn update_target(e: &rs::RustExpr) -> Option<String> {
     }
 }
 
-/// The local a statement updates: [`update_target`]'s, or the vector
+/// The local a statement updates: the root of the place an assignment
+/// writes (`x` of `x.f.0[k] = v`), [`update_target`]'s, or the vector
 /// `v.extend_from_slice(s)` extends (UE-39). Kept apart from
 /// `update_target`, whose certified translation stays as it was proved.
 fn statement_target(e: &rs::RustExpr) -> Option<String> {
     match e {
+        rs::RustExpr::Assign(a) => place(&a.left).map(|(root, _)| root),
         rs::RustExpr::MethodCall(m) if m.method == "extend_from_slice" && m.args.len() == 1 => {
             let ident = |x: &rs::RustExpr| match x {
                 rs::RustExpr::Path(p) => p.get_ident().cloned(),
