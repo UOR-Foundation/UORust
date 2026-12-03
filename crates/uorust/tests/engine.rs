@@ -1379,6 +1379,58 @@ fn every_function_of_product_code_has_exactly_one_row_ue_16() {
     }
 }
 
+/// Every function has a row of its own path, the inline modules around it
+/// included: three functions of one name, at a file's root, in an inline
+/// module and in an inline module inside it, are three rows under three
+/// paths and three kappas, none read as another (the clause of PR #11's
+/// UE-16,
+/// reconciled per docs/plans/id-allocation.md Q18).
+#[test]
+fn every_function_has_a_row_of_its_own_inline_module_path_ue_16() {
+    let root = scratch(
+        "ue16-inline-paths",
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"paths\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+            ),
+            (
+                "src/lib.rs",
+                "//! P.\n\n/// Root.\npub fn same() -> bool {\n    true\n}\n\n\
+                 /// A.\npub mod a {\n    /// In a.\n    pub fn same() -> bool {\n        false\n    }\n\n\
+                 \x20   /// B.\n    pub mod b {\n        /// In b.\n        pub fn same() -> u8 {\n            7\n        }\n    }\n}\n",
+            ),
+        ],
+    );
+    let files = project(&root, "paths");
+    let frontier: toml::Value =
+        toml::from_str(&text(&files, "frontier.toml")).expect("frontier parses");
+    let mut rows: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for table in ["residue", "foreign", "effect", "lifted"] {
+        for row in frontier
+            .get(table)
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+        {
+            let function = row["function"].as_str().expect("a function").to_string();
+            let kappa = row["kappa"].as_str().expect("a kappa").to_string();
+            rows.entry(function).or_default().push(kappa);
+        }
+    }
+    let paths = ["paths::same", "paths::a::same", "paths::a::b::same"];
+    for path in paths {
+        assert_eq!(
+            rows.get(path).map(Vec::len),
+            Some(1),
+            "{path} has exactly one row of its own: {rows:?}"
+        );
+    }
+    let kappas: std::collections::BTreeSet<&String> = paths.iter().map(|p| &rows[*p][0]).collect();
+    assert_eq!(kappas.len(), 3, "three questions, not one: {rows:?}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// The planted defect: a function the incumbent register records as lifted,
 /// whose own source is unchanged (so its κ is the same question), is decided
 /// unlifted because a function it calls stopped lifting. The gate refuses the
