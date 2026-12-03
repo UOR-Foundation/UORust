@@ -511,6 +511,11 @@ fn lift_source(
                     builds_on.push(lib);
                 }
             }
+            // The target the bodies were built for, the host as the dump
+            // builds, beside the shards: the layouts step reads it as the
+            // embedding does. It is the work directory's, not the register's.
+            let host = crate::shard::host(&dir, Some(&toolchain))?;
+            crate::shard::write_target(&shards, &host, &dir, Some(&toolchain))?;
             layouts(name, &dir, work, &shards, &library, &toolchain)?;
             Some((library, dir, builds_on))
         }
@@ -1308,9 +1313,6 @@ fn embed_crate(
         .map(|(k, d)| (k.as_str(), d.as_path()))
         .collect();
     let toolchain = format!("+{}", crate::mir::spec::TOOLCHAIN);
-    // The target the bodies were built for: the host, as the dump builds.
-    let host = crate::shard::host(dir, Some(&toolchain))?;
-    crate::shard::write_target(shards, &host, dir, Some(&toolchain))?;
     let harness = work.join("harness");
     let census = crate::embed::embed_with(
         name,
