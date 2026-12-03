@@ -315,6 +315,12 @@ Feature: engine
     And capacity, raw backing storage and a non-default storage parameter remain refused
     And replacing the archive checksum refuses the reading
 
+  @SB-20 @build
+  Scenario: Native lowering reuses the lock-admitted registry carriers
+    Given BigInt, BigRational, JSON and default BitVec values passed through looping functions under their registered archive checksums
+    When the suite exercises SB-20
+    Then each function is a native candidate over its source carrier, JSON equality is not admitted, and a wrong BigInt checksum removes its candidate
+
   @SB-78 @build
   Scenario: A locked registered number alias keeps its admitted type reading
     Given num-bigint 0.4.8 and num-rational 0.4.2 locked to their registered archive checksums

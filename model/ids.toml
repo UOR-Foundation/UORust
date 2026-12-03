@@ -449,6 +449,12 @@ suite = "engine"
 statement = "The locked default bitvec 1.0.1 BitVec model retains its logical Boolean sequence for transport and logical length; raw backing storage, allocation capacity and wrong archive checksums remain refused"
 
 [[id]]
+id = "SB-20"
+level = "build"
+suite = "engine"
+statement = "Native type lowering reuses lock-admitted registry carrier readings for passive values, including BigInt, BigRational, JSON and default BitVec; incorrect archive checksums and unmodeled operations remain refused"
+
+[[id]]
 id = "SB-78"
 level = "build"
 suite = "engine"

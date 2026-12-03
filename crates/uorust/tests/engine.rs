@@ -3452,3 +3452,57 @@ fn locked_bit_vectors_retain_logical_bits_without_raw_storage_sb_15() {
     );
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// SB-20: native lowering reuses the lock-admitted carrier readings.
+/// Ported-from: 3a18116f (`native_registry_carriers_require_locked_readings_ue_42`);
+/// the source's `lexlean check` and `prove_bounded` steps need the pinned
+/// SDK and are not run here.
+#[test]
+fn native_registry_carriers_require_locked_readings_sb_20() {
+    let dir = scratch("native-registry-carriers", &[
+        ("Cargo.toml", "[package]\nname = \"native_carriers\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n[dependencies]\nnum-bigint = \"=0.4.8\"\nnum-rational = \"=0.4.2\"\nserde_json = \"=1.0.114\"\nbitvec = \"=1.0.1\"\n"),
+        ("src/lib.rs", "use num_bigint::BigInt;\nuse num_rational::BigRational;\nuse serde_json::{Value, Number};\nuse bitvec::vec::BitVec;\npub fn big(x: BigInt) -> BigInt { let mut n = 1u8; while n > 0 { n -= 1; } x }\npub fn ratio(x: BigRational) -> BigRational { let mut n = 1u8; while n > 0 { n -= 1; } x }\npub fn json(x: Value) -> Value { let mut n = 1u8; while n > 0 { n -= 1; } x }\npub fn number(x: Number) -> Number { let mut n = 1u8; while n > 0 { n -= 1; } x }\npub fn bits(x: BitVec) -> BitVec { let mut n = 1u8; while n > 0 { n -= 1; } x }\npub fn equal(a: Value, b: Value) -> bool { let mut n = 1u8; while n > 0 { n -= 1; } a == b }\n"),
+    ]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock native carriers");
+    assert!(
+        lock.status.success(),
+        "{}",
+        String::from_utf8_lossy(&lock.stderr)
+    );
+    let dumps = dumped(&dir, "native-registry-carriers");
+    let mut opts = options("native_carriers");
+    opts.mir = Some(mir_options(
+        dumps.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).expect("native carriers");
+    let listing = text(&files, uorust::mir::CANDIDATES);
+    for name in ["big", "ratio", "json", "number", "bits"] {
+        assert!(
+            listing.contains(&format!("native_carriers::{name}\"")),
+            "missing native carrier {name}: {listing}\n{}",
+            text(&files, "frontier.toml")
+        );
+    }
+    assert!(
+        !listing.contains("native_carriers::equal\""),
+        "unmodeled JSON equality was admitted"
+    );
+    let lock_path = dir.join("Cargo.lock");
+    let original = std::fs::read_to_string(&lock_path).expect("actual lock");
+    let checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367";
+    assert!(original.contains(checksum));
+    std::fs::write(&lock_path, original.replace(checksum, &"0".repeat(64)))
+        .expect("wrong checksum");
+    let wrong = uorust::project_workspace(&dir, &opts).expect("refused carrier projection");
+    assert!(
+        !text(&wrong, uorust::mir::CANDIDATES).contains("native_carriers::big\""),
+        "wrong checksum admitted native BigInt"
+    );
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
