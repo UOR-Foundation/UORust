@@ -10937,6 +10937,71 @@ pub fn fb(n: &Node) -> u8 {
         }
     }
 
+    /// UE-16 (PR #45's amendment, lane amb2): every function has a row of
+    /// its own path, the inline modules around it included. Homonyms in the
+    /// crate root, an inline module, an inline module of an inline module
+    /// and an inline module of a file module are four rows of four paths
+    /// and four κ, each lifted under its own definition, and each call is
+    /// read as the function its own module declares.
+    #[test]
+    fn every_function_has_a_row_of_its_own_path_inline_modules_included_ue_16() {
+        let (frontier, behavior) = projected(
+            "own",
+            &[
+                (
+                    "src/lib.rs",
+                    "//! Own.\npub mod f;\n/// One.\npub fn go() -> u8 {\n    1\n}\n/// Root's.\n\
+                     pub fn top() -> u8 {\n    go()\n}\n/// Outer.\npub mod outer {\n    \
+                     /// Two.\n    pub fn go() -> u8 {\n        2\n    }\n    /// Deep.\n    \
+                     pub mod deep {\n        /// Three.\n        pub fn go() -> u8 {\n            \
+                     3\n        }\n        /// Deep's.\n        pub fn low() -> u8 {\n            \
+                     go()\n        }\n    }\n}\n",
+                ),
+                (
+                    "src/f.rs",
+                    "//! F.\n/// Inner.\npub mod inner {\n    /// Four.\n    \
+                     pub fn go() -> u8 {\n        4\n    }\n    /// Inner's.\n    \
+                     pub fn run() -> u8 {\n        go()\n    }\n}\n",
+                ),
+            ],
+        );
+        let paths = [
+            ("own::go", "ownGo"),
+            ("own::outer::go", "outerGo"),
+            ("own::outer::deep::go", "outerDeepGo"),
+            ("own::f::inner::go", "fInnerGo"),
+        ];
+        let mut kappas = BTreeSet::new();
+        for (function, lex) in paths {
+            let rows = frontier
+                .split("\n\n")
+                .filter(|r| r.contains(&format!("\nfunction = \"{function}\"\n")))
+                .count();
+            assert_eq!(rows, 1, "{function} has one row of its own:\n{frontier}");
+            let kept = row(&frontier, function);
+            assert!(
+                kept.starts_with("[[lifted]]")
+                    && kept.contains(&format!("definition = \"Behavior::{lex}\"")),
+                "{kept}"
+            );
+            let kappa = kept
+                .lines()
+                .find_map(|l| l.strip_prefix("kappa = "))
+                .expect("a kappa")
+                .to_string();
+            kappas.insert(kappa);
+        }
+        assert_eq!(kappas.len(), paths.len(), "four paths, four kappas");
+        for (caller, callee) in [
+            ("top", "ownGo"),
+            ("low", "outerDeepGo"),
+            ("run", "fInnerGo"),
+        ] {
+            let read = definition(&behavior, caller);
+            assert!(read.contains(&format!("body: ({callee})")), "{read}");
+        }
+    }
+
     #[test]
     fn inline_a_function_of_an_inline_module_in_a_file_module_is_its_own() {
         let (frontier, behavior) = projected(
