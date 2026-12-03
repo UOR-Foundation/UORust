@@ -3898,6 +3898,11 @@ fn read_dependencies(
                     locating.read(&tree, &origin, true);
                     locating.generator = false;
                 }
+                // Some crates ship an expression resource with a .rs suffix
+                // for include!/include_str!. A lone string literal cannot
+                // define a tracked function, rename one, or invoke a macro
+                // (UE-44).
+                Err(_) if syn::parse_str::<syn::LitStr>(&text).is_ok() => {}
                 Err(_) => {
                     locating
                         .unknown
@@ -7966,5 +7971,49 @@ mod tests {
             segments(&syn::parse_str("::a::b").expect("a path")),
             ["a", "b"]
         );
+    }
+
+    /// A dependency's resource that is one string literal (data a crate
+    /// ships with a `.rs` suffix for `include!`) is inert: it names no
+    /// reader, even where its text spells one, and leaves the caller's
+    /// rewrites as they were, while a file that does not parse otherwise
+    /// stays unknown and a real tracked reader is still found (UE-44).
+    #[test]
+    fn figures_dependency_string_resource_does_not_taint_calls_ue_44() {
+        let dir = std::env::temp_dir().join(format!("uorust-ue44-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("fixture directory");
+        let resource = dir.join("resource.rs");
+        let source = "#[track_caller] pub fn entry() -> u32 { probe() }";
+        let check = |text: &str| {
+            std::fs::write(&resource, text).expect("fixture resource");
+            let mut locating = Locating::default();
+            locating.read(
+                &syn::parse_file(source).expect("caller source"),
+                "caller.rs",
+                false,
+            );
+            read_dependencies(
+                &mut locating,
+                Some(&[(dir.clone(), false)]),
+                &BTreeSet::new(),
+            );
+            locating.close(&BTreeSet::new())
+        };
+        for text in [
+            "\"probe requires a feature\"",
+            "r#\"probe: #[track_caller] fn fake() {}\"#",
+        ] {
+            assert!(
+                check(text).calls.is_none(),
+                "a literal resource is inert: {text}"
+            );
+        }
+        assert!(check("#[track_caller] pub fn probe(").calls.is_some());
+        let tracked = check(
+            "#[track_caller] pub fn probe() -> u32 { core::panic::Location::caller().column() }",
+        );
+        assert!(tracked.reading.contains("probe"));
+        assert!(tracked.reading.contains("entry"));
+        std::fs::remove_dir_all(dir).expect("clean fixture");
     }
 }

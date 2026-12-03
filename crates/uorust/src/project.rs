@@ -4843,14 +4843,36 @@ fn behavior(
         if !f.test {
             continue;
         }
-        let (sigs, axioms) = &results[r.pkg];
+        // An assertion calls what its Rust scope resolves the path to: each
+        // path the test writes, as written (an associated function's owner
+        // and a dependency's crate included), keys the lifted signature and
+        // axioms of the one function it resolves to, in whichever package
+        // defines it (UE-45).
+        let mut sigs = BTreeMap::new();
+        let mut axioms = BTreeMap::new();
+        for (written, meant) in ctx.named.get(&r).into_iter().flatten() {
+            let Meant::Fn(callee) = meant else {
+                continue;
+            };
+            let Some((_, definition, _)) = notes.lifted.get(&ctx.path(*callee)) else {
+                continue;
+            };
+            let Some(name) = definition.strip_prefix(&qualified(BEHAVIOR, "")) else {
+                continue;
+            };
+            let (defined, held) = &results[callee.pkg];
+            if let Some((key, sig)) = defined.iter().find(|(_, sig)| sig.name == name) {
+                sigs.insert(written.clone(), sig.clone());
+                axioms.insert(written.clone(), held.get(key).cloned().unwrap_or_default());
+            }
+        }
         for (i, (kind, args)) in syntax
             .function(&ctx.file(r).rel, r.idx)
             .asserts
             .iter()
             .enumerate()
         {
-            if let Some(accepted) = lift::acceptance(kind, args, sigs, types_of(r)) {
+            if let Some(accepted) = lift::acceptance(kind, args, &sigs, types_of(r)) {
                 let name = format!("accept{}{}", pascal(&[&ctx.package(r).name, &f.name]), i);
                 if theorems.insert(name.clone()) {
                     let axioms = axioms.get(&accepted.callee).cloned().unwrap_or_default();
@@ -11434,6 +11456,84 @@ pub fn fb(n: &Node) -> u8 {
             let behavior = library_route_text(&files, &format!("{dir}/src/Behavior.lex.tex"));
             assert!(!behavior.contains(&format!("name: {other},")), "{behavior}");
         }
+    }
+
+    /// An assertion over an explicitly qualified associated function binds
+    /// that function's own lifted signature: two owners' functions of one
+    /// short name stay apart, and an owner with no lifted function is no
+    /// acceptance (from 3dde9dd1, UE-45).
+    #[test]
+    fn qualified_acceptance_retains_its_owner_ue_45() {
+        use crate::lift::{Sig, Ty, Types};
+        let sig = |name: &str| Sig {
+            name: name.into(),
+            params: vec![Ty::Bool],
+            result: Ty::Bool,
+        };
+        let lifted = BTreeMap::from([
+            ("One::empty".to_string(), sig("oneEmpty")),
+            ("Two::empty".to_string(), sig("twoEmpty")),
+        ]);
+        let check = |source: &str| {
+            let expression: syn::Expr = syn::parse_str(source).expect("an expression");
+            crate::lift::acceptance(
+                "assert",
+                &[crate::convert::expr(&expression)],
+                &lifted,
+                &Types::default(),
+            )
+        };
+        assert_eq!(
+            check("One::empty(true)").expect("accepted").check,
+            "(oneEmpty true)"
+        );
+        assert_eq!(
+            check("Two::empty(false)").expect("accepted").check,
+            "(twoEmpty false)"
+        );
+        assert!(check("Other::empty(true)").is_none());
+        assert!(check("empty(true)").is_none());
+    }
+
+    /// A package's claims over two owners' associated functions of one
+    /// short name are each the acceptance root of its own owner's function,
+    /// and the library exports both (UE-45).
+    #[test]
+    fn library_route_qualified_claims_keep_their_owners_roots_ue_45() {
+        let files = library_route_projection(
+            "owners",
+            &[(
+                "omega",
+                "//! Omega.\n\n/// One.\npub struct One;\n\n/// Two.\npub struct Two;\n\n\
+                 impl One {\n    /// Holds of true.\n    pub fn empty(n: bool) -> bool {\n        n\n    }\n}\n\n\
+                 impl Two {\n    /// Holds of false.\n    pub fn empty(n: bool) -> bool {\n        !n\n    }\n}\n",
+                "#[test]\nfn owners_hold() {\n    assert!(omega::One::empty(true));\n    \
+                 assert!(omega::Two::empty(false));\n}\n",
+            )],
+        );
+        let frontier = library_route_text(&files, "frontier.toml");
+        let behavior = library_route_text(&files, "src/Behavior.lex.tex");
+        let root = |i: usize| definition(&behavior, &format!("acceptOmegaOwnersHold{i}Root"));
+        let (first, second) = (root(0), root(1));
+        assert_ne!(first, second, "{behavior}");
+        let value = library_route_text(&files, "library/omega/src/Library.lex.tex");
+        for i in 0..2 {
+            assert!(
+                value.contains(&format!("\"W.Behavior.acceptOmegaOwnersHold{i}Root\"")),
+                "{value}\n{frontier}"
+            );
+        }
+        // Each root calls its own owner's function, with its own argument.
+        let callee = |text: &str| {
+            text.split("body: (")
+                .nth(1)
+                .and_then(|b| b.split_whitespace().next())
+                .map(str::to_string)
+                .expect("a call")
+        };
+        assert_ne!(callee(&first), callee(&second), "{first}\n{second}");
+        assert!(first.contains(" true)"), "{first}");
+        assert!(second.contains(" false)"), "{second}");
     }
 
     /// A binary's functions are in no library: not those of the package's
