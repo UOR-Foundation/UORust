@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 import subprocess
 import sys
 import tempfile
@@ -36,13 +36,31 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+CREDENTIALS = ('C47_READ_TOKEN', 'C47_APP_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN',
+               'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN')
+
+
 def clean_env():
     # Do not pass either credential or inherited Git/GH authentication into
     # subprocesses; explicitly install only the credential for the operation.
     return {k: v for k, v in os.environ.items()
-            if k not in ('C47_READ_TOKEN', 'C47_APP_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN',
-                         'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN')
-            and not k.startswith('GIT_')}
+            if k not in CREDENTIALS and not k.startswith('GIT_')}
+
+
+@contextmanager
+def isolated_environment():
+    """Run local validation without credentials or inherited Git overrides.
+
+    proposal_validation starts its local git subprocesses from os.environ; a
+    token there would reach them, and an inherited GIT_DIR or GIT_INDEX_FILE
+    would silently redirect validation to another store.
+    """
+    saved = {k: os.environ.pop(k) for k in list(os.environ)
+             if k in CREDENTIALS or k.startswith('GIT_')}
+    try:
+        yield
+    finally:
+        os.environ.update(saved)
 
 
 class Provider:
@@ -210,8 +228,9 @@ def deliver(provider, replay, repo, run_id, attempt, artifact_id):
     identity, files = bind(POLICY, latest, exact, artifact, archive, base)
     provider.verify(files['manifest.json'], base, run_id, attempt)
     provider.fetch_base(repo, base)
-    proposal = validate(repo, base, files['manifest.json'], files['payload.zip'],
-                        identity['manifest_digest'])
+    with isolated_environment():
+        proposal = validate(repo, base, files['manifest.json'], files['payload.zip'],
+                            identity['manifest_digest'])
     require(provider.main() == base, 'main moved during validation')
     require(provider.get(f'/actions/runs/{run_id}').get('run_attempt') == attempt,
             'producer attempt superseded')

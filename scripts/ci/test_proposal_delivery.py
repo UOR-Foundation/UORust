@@ -98,7 +98,10 @@ class IntegratedDelivery(unittest.TestCase):
         self.configure(self.head)
 
     def git(self, repo, *args):
-        return subprocess.check_output(['git', '-C', str(repo), *args]).decode().strip()
+        # Like the real provider, fixture Git never inherits credentials or
+        # Git overrides from the adapter's own environment.
+        return subprocess.check_output(['git', '-C', str(repo), *args],
+                                       env=d.clean_env()).decode().strip()
 
     def configure(self, head):
         from proposal_producer import package_transport
@@ -178,6 +181,27 @@ class IntegratedDelivery(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'main moved'):
                 self.deliver()
         self.assertNotIn('publish', self.events)
+
+    def test_validation_subprocesses_inherit_no_credentials_or_git_overrides(self):
+        import os
+        import proposal_validation
+        seen = []
+        real = proposal_validation.subprocess.check_output
+
+        def spy(*args, **kwargs):
+            env = kwargs.get('env')
+            seen.append(dict(os.environ if env is None else env))
+            return real(*args, **kwargs)
+
+        planted = dict(C47_READ_TOKEN='read-secret', C47_APP_TOKEN='app-secret',
+                       GH_TOKEN='gh-secret', GIT_DIR=str(self.root / 'elsewhere'))
+        with patch.dict(os.environ, planted), \
+                patch.object(proposal_validation.subprocess, 'check_output', spy):
+            self.assertEqual(self.deliver()['delivery'], 'PR_CREATED')
+            self.assertEqual(os.environ['C47_APP_TOKEN'], 'app-secret')
+        self.assertTrue(seen)
+        for env in seen:
+            self.assertFalse(set(planted) & set(env), sorted(set(planted) & set(env)))
 
     def test_ambiguous_write_never_retries(self):
         with patch.object(self, 'publish', side_effect=TimeoutError('unknown outcome')):
