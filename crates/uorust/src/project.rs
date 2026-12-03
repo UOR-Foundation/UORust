@@ -3517,14 +3517,14 @@ fn behavior(
     // two types, each lifting under the shortest name that tells it apart.
     type Key = (usize, String, String);
     /// A file and one of its module scopes.
-    type Scope = (usize, usize);
+    type FileScope = (usize, usize);
     /// The lifted kinds of one crate's types, by key, each struct and data
     /// enum with the file that declares it, which its fields are read in.
     #[derive(Default)]
     struct Declared {
         enums: BTreeMap<Key, Vec<String>>,
-        structs: BTreeMap<Key, (Scope, Vec<(String, crate::ast::RustType)>)>,
-        datas: BTreeMap<Key, (Scope, lift::RawVariants)>,
+        structs: BTreeMap<Key, (FileScope, Vec<(String, crate::ast::RustType)>)>,
+        datas: BTreeMap<Key, (FileScope, lift::RawVariants)>,
         spans: BTreeMap<Key, Span>,
         /// The shared names a type's fields write through a path, which
         /// its fields read as no type.

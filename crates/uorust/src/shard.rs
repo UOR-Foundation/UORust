@@ -526,9 +526,21 @@ pub fn mount(
     std::fs::create_dir_all(&mounted).map_err(|e| io(&mounted, e))?;
     let library = std::fs::canonicalize(library).map_err(|e| io(library, e))?;
     let dir = std::fs::canonicalize(dir).map_err(|e| io(dir, e))?;
+    // The host's own directory link, as the registry's library roots are
+    // made (UE-32): a Unix symbolic link or a Windows directory symbolic
+    // link, never a copy.
     let link = |from: &Path, name: &str| {
         let at = mounted.join(name);
-        std::os::unix::fs::symlink(from, &at).map_err(|e| io(&at, e))
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(from, &at);
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_dir(from, &at);
+        #[cfg(not(any(unix, windows)))]
+        let made: std::io::Result<()> = {
+            let _ = from;
+            Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+        };
+        made.map_err(|e| io(&at, e))
     };
     for k in ["core", "alloc", "std"] {
         link(&library.join(k), k)?;
@@ -740,7 +752,24 @@ fn split_view(shards: &Path, view: &Path, only: &[String]) -> Result<(), UorustE
         .filter_map(|o| o.split_once("::").map(|(m, _)| m))
         .collect();
     std::fs::create_dir_all(view).map_err(|x| io(view, x))?;
-    let link = |from: &Path, at: &Path| std::os::unix::fs::symlink(from, at).map_err(|x| io(at, x));
+    // A file or a directory by the host's own link (UE-32): Windows tells
+    // the two apart, Unix does not.
+    let link = |from: &Path, at: &Path| {
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(from, at);
+        #[cfg(windows)]
+        let made = if from.is_dir() {
+            std::os::windows::fs::symlink_dir(from, at)
+        } else {
+            std::os::windows::fs::symlink_file(from, at)
+        };
+        #[cfg(not(any(unix, windows)))]
+        let made: std::io::Result<()> = {
+            let _ = from;
+            Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+        };
+        made.map_err(|x| io(at, x))
+    };
     for entry in std::fs::read_dir(shards).map_err(|x| io(shards, x))? {
         let path = entry.map_err(|x| io(shards, x))?.path();
         let path = std::fs::canonicalize(&path).map_err(|x| io(&path, x))?;

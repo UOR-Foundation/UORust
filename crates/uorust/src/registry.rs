@@ -46,7 +46,7 @@ fn tool(what: &str, reason: impl std::fmt::Display) -> UorustError {
 /// which needs Developer Mode or an elevated shell (UE-32). The registry's
 /// library roots are links to source directories, so the files a dump reads
 /// are the sources themselves, never a copy that could differ from them. A
-/// host compiled with neither (`links` false: callers pass [`LINKS`])
+/// host compiled with neither (`links` false: callers pass [`DIRECTORY_LINKS`])
 /// refuses with a typed error instead (UE-29, #85); `project` and `check`
 /// need no links and build everywhere.
 macro_rules! link_dir {
@@ -92,7 +92,7 @@ macro_rules! link_dir {
 
 /// Whether this host is compiled with directory links: Unix symbolic links,
 /// or Windows directory symbolic links (UE-32).
-const LINKS: bool = cfg!(any(unix, windows));
+const DIRECTORY_LINKS: bool = cfg!(any(unix, windows));
 
 /// The refusal of a registry command on a host that makes no directory
 /// links.
@@ -341,7 +341,7 @@ fn embedding_supported(library: bool, links: bool) -> bool {
     !library || links
 }
 
-/// Whether this host is compiled with directory links ([`LINKS`]). Only a
+/// Whether this host is compiled with directory links ([`DIRECTORY_LINKS`]). Only a
 /// test can withhold them, on its own thread, to exercise the refusal on
 /// every host; no caller of the library can.
 fn host_links() -> bool {
@@ -349,7 +349,7 @@ fn host_links() -> bool {
     if LINKS_WITHHELD.with(std::cell::Cell::get) {
         return false;
     }
-    LINKS
+    DIRECTORY_LINKS
 }
 
 #[cfg(test)]
@@ -431,7 +431,7 @@ pub fn lift_crate(
             let library = std::fs::canonicalize(library).map_err(|e| tool("library", e))?;
             let refused = format!("library: {NO_DIRECTORY_LINKS}");
             for krate in ["core", "alloc", "std"] {
-                link_dir!(&library.join(krate), &root.join(krate), &refused, LINKS)?;
+                link_dir!(&library.join(krate), &root.join(krate), &refused, DIRECTORY_LINKS)?;
             }
         }
         let dir = fetch(name, version, &work, options.checksum)?;
@@ -469,7 +469,7 @@ fn lift_source(
             let refused = format!("library: {NO_DIRECTORY_LINKS}");
             for krate in ["core", "alloc", "std"] {
                 if std::fs::symlink_metadata(root.join(krate)).is_err() {
-                    link_dir!(&library.join(krate), &root.join(krate), &refused, LINKS)?;
+                    link_dir!(&library.join(krate), &root.join(krate), &refused, DIRECTORY_LINKS)?;
                 }
             }
             Some(library)
@@ -501,13 +501,13 @@ fn lift_source(
     let staged = match library {
         Some(library) => {
             let dir = std::fs::canonicalize(dir).map_err(|e| tool("library", e))?;
-            link_dir!(&dir, &root.join(name), "library", LINKS)?;
+            link_dir!(&dir, &root.join(name), "library", DIRECTORY_LINKS)?;
             // The crates it builds on, beside it by their names, whose
             // enums and structs its bodies make values of.
             let mut builds_on = Vec::new();
             for (lib, source) in dependencies(&dir, &toolchain)? {
                 if lib != name && !root.join(&lib).exists() {
-                    link_dir!(&source, &root.join(&lib), "library", LINKS)?;
+                    link_dir!(&source, &root.join(&lib), "library", DIRECTORY_LINKS)?;
                     builds_on.push(lib);
                 }
             }
@@ -1746,7 +1746,7 @@ fn layouts(
     let copy = work.join("layouts").join("library");
     std::fs::create_dir_all(&copy).map_err(|e| tool("layouts", e))?;
     for krate in ["core", "alloc", "std"] {
-        link_dir!(&library.join(krate), &copy.join(krate), "layouts", LINKS,)?;
+        link_dir!(&library.join(krate), &copy.join(krate), "layouts", DIRECTORY_LINKS,)?;
     }
     let own = copy.join(name);
     copy_tree(dir, &own)?;
@@ -1876,7 +1876,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(work.join("src")).expect("source");
         std::fs::write(work.join("src").join("lib.rs"), "").expect("file");
-        link_dir!(&work.join("src"), &work.join("linked"), "library", LINKS).expect("linked");
+        link_dir!(&work.join("src"), &work.join("linked"), "library", DIRECTORY_LINKS).expect("linked");
         let meta = std::fs::symlink_metadata(work.join("linked")).expect("link");
         assert!(meta.file_type().is_symlink());
         assert_eq!(
@@ -1886,7 +1886,7 @@ mod tests {
         assert!(work.join("linked").join("lib.rs").is_file(), "it resolves");
         assert!(
             matches!(
-                link_dir!(&work.join("src"), &work.join("linked"), "library", LINKS),
+                link_dir!(&work.join("src"), &work.join("linked"), "library", DIRECTORY_LINKS),
                 Err(UorustError::Tool(_))
             ),
             "an existing link is refused, never replaced"
