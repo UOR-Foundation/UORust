@@ -121,6 +121,12 @@ Feature: engine
     When the suite exercises UE-19
     Then every body is a value of the MIR datatype whose kinds are rustc's, a long list nests no deeper than its root, the constructs the evaluator does not define are read from its source, each register row records its embedding and what blocks it, and each sampled case is a theorem that the evaluator returns what rustc's build returned
 
+  @UE-29 @build
+  Scenario: On a host compiled with no directory links, neither Unix symbolic links nor Windows directory symbolic links, embedding a registry crate (`uorust crate --library`) is refused as a typed tool error naming Linux, macOS or WSL before anything is fetched or its register is touched, and never copies a source directory in place of the link its library root needs, so it never reads files that can differ from the sources; the crate census without `--library`, core, std, project and check use no links and build on such a host
+    Given a seeded register and a host compiled without directory links
+    When the suite exercises UE-29
+    Then the embedding refuses as a typed tool error naming Linux, macOS or WSL before any work, the register is byte for byte as it was, and nothing is copied or created
+
   @UE-30 @build
   Scenario: A projection writes a facet module beyond the SDK's max_file_bytes as ordered parts, each a module of whole separate records within the limit, cited by the part that holds each record, with the same records, identities and refusals as the module whole; a module that cannot be parted, such as a single record beyond the limit, is refused with the typed ModuleTooLarge naming the module and its size
     Given a projected facet module of separate records beyond the stated max_file_bytes
@@ -132,3 +138,15 @@ Feature: engine
     Given functions with a literal NFC would change, as a character, a string and a match-range bound, and functions with NFC literals of several planes
     When the suite exercises UE-31
     Then each literal NFC would change is residue stating it is not NFC, no scalar is altered, and every NFC literal lifts character for character
+
+  @UE-32 @build
+  Scenario: Embedding a registry crate (`uorust crate --library`) links each source directory its library root needs with the host's own directory link, a Unix symbolic link or a Windows directory symbolic link, never a copy; the library root's core, alloc and std are linked before anything is fetched, so a host that refuses the link, as Windows does without Developer Mode or an elevated shell, is refused as a typed tool error naming that remedy and the host's reason, with a seeded register byte for byte as it was and the work directory removed; and every other link the embedding makes, with the layouts check over them, precedes the first change to the register
+    Given a seeded register, a library with core, alloc and std, and a host that refuses directory links
+    When the suite exercises UE-32
+    Then a native directory link resolves to its source, the refused embedding names Developer Mode or an elevated shell and the host's reason before any fetch, the register and the sources are byte for byte as they were, and the work directory is gone
+
+  @UE-33 @build
+  Scenario: A path the facts hold reads the same on Windows as the paths cargo reports: a verbatim disk or UNC root is read without its prefix, another device namespace keeps it, and spans are relative to the workspace as on Linux; on Windows a path dependency is inside the workspace only by its normalized components, never as a sibling sharing a text prefix and never from a lossy path, and off Windows membership is the native component test, never collapsing a literal backslash or a distinct non-UTF-8 component
+    Given verbatim disk, UNC and device-namespace roots, workspace descendants and siblings, and Unix paths with a literal backslash or non-UTF-8 components
+    When the suite exercises UE-33
+    Then verbatim disk and UNC roots read as cargo's paths with spans relative to the workspace, a device namespace keeps its prefix, siblings and lossy paths are never inside, and Unix membership keeps every literal component

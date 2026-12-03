@@ -5,7 +5,7 @@
 # stops the functions it counts (the detail their rows state, under its
 # cause), the one that stops the most first: the work queue.
 
-# Honesty report: 353 of 1537 functions of product code are lifted; 899
+# Honesty report: 355 of 1539 functions of product code are lifted; 899
 # are residue, 95 foreign and 190 effect rows.
 # Residue by cause:
 #   arithmetic: 1
@@ -490,8 +490,8 @@
 spec = "uorust/register/1"
 
 [lift]
-functions = 1537
-lifted = 353
+functions = 1539
+lifted = 355
 residue = 899
 foreign = 95
 effect = 190
@@ -9501,7 +9501,7 @@ function = "uorust::registry::dump"
 effect = "Fs effect: std::fs::create_dir_all"
 
 [[effect]]
-kappa = "3e4477305ecf4e3e0bddd0ef38ec8af37fbd889e8c0a250d6fc2abec8ff6f3a4"
+kappa = "c2a5b3ef7778c2a7d634d1ed477b85e578387d6aef57cfe236273e070818067d"
 function = "uorust::registry::embed_crate"
 effect = "Process effect: Command::new"
 
@@ -9511,7 +9511,7 @@ function = "uorust::registry::fetch"
 effect = "Process effect: Command::new"
 
 [[effect]]
-kappa = "62dfcceb48e727614a13e5bd67cb23d6ff4a5a56267518c16ed5c6cd40579efb"
+kappa = "ea31b3084b6a8b1d206e1e235aac9f801b7710ba4973f03aab5ab21b8bd807e3"
 function = "uorust::registry::layouts"
 effect = "Fs effect: std::fs::create_dir_all"
 
@@ -9521,7 +9521,7 @@ function = "uorust::registry::lib_name"
 effect = "calls uorust::embed::read_text, which performs a Fs effect: std::fs::read_to_string"
 
 [[effect]]
-kappa = "28ac475b0f4458f8385f8157a84397a2bfc7777b6e4439b3f94cd789e3d61e6e"
+kappa = "48b4a92978c30fdbca64f63da192e5d445bbfac7be9666f3f63d4e1354b21fa6"
 function = "uorust::registry::lift_crate"
 effect = "Env effect: std::env::temp_dir"
 
@@ -11299,6 +11299,16 @@ definition = "Behavior::dumpItem"
 kappa = "e3aa42170a7dac42717ac5dac8ed4b17f76c5745329a305f22084c7e3777fa1c"
 function = "uorust::registry::dump_module"
 definition = "Behavior::dumpModule"
+
+[[lifted]]
+kappa = "e17193555dacb13ccb7655b2c13e63c496523fca9750a003e34c81eadf997a2b"
+function = "uorust::registry::embedding_supported"
+definition = "Behavior::embeddingSupported"
+
+[[lifted]]
+kappa = "bafddcef88a5a2c1f847bea91dd86844e211204a73b5ea1e6b8fdfb9723634fa"
+function = "uorust::registry::host_links"
+definition = "Behavior::uorustHostLinks"
 
 [[lifted]]
 kappa = "9d814fb0efc2849af878f17543c0938b637ae4ec10f4f1cd0bb820232f777904"
