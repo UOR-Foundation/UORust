@@ -213,18 +213,25 @@ const SHADOWABLE_ATTRIBUTES: [&str; 7] = [
 /// Whether a derive path names a standard derive: one segment that the
 /// workspace binds to nothing of its own, or a path from `std` or `core`
 /// (which the workspace does not rebind) ending in a standard derive's name.
-fn standard_derive(p: &syn::Path, shadowed: &BTreeSet<String>) -> bool {
-    let segs: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
+/// The path is given as its segments ([`segments`]) and whether it starts
+/// with `::`, so the decision is a function of plain data.
+fn standard_derive(leading_colon: bool, segs: &[String], shadowed: &BTreeSet<String>) -> bool {
     let Some(last) = segs.last() else {
         return false;
     };
     let named = STANDARD_DERIVES.contains(&last.as_str());
-    let reached = match segs.as_slice() {
-        [one] => p.leading_colon.is_none() && !shadowed.contains(one),
+    let reached = match segs {
+        [one] => !leading_colon && !shadowed.contains(one),
         [root, _, ..] => ["std", "core"].contains(&root.as_str()) && !shadowed.contains(root),
         [] => false,
     };
     named && reached
+}
+
+/// The identifiers of a path's segments, as written: what the decisions on
+/// a path read of it, taken from the `syn` tree here once.
+fn segments(path: &syn::Path) -> Vec<String> {
+    path.segments.iter().map(|s| s.ident.to_string()).collect()
 }
 
 /// Whether an attribute is one the language defines, not a macro: an inert
@@ -238,7 +245,7 @@ fn builtin(meta: &syn::Meta, shadowed: &BTreeSet<String>) -> bool {
     if path.leading_colon.is_some() {
         return false;
     }
-    let segs: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+    let segs = segments(path);
     let free = |name: &str| !SHADOWABLE_ATTRIBUTES.contains(&name) || !shadowed.contains(name);
     match segs.as_slice() {
         [tool, _, ..] => {
@@ -249,7 +256,11 @@ fn builtin(meta: &syn::Meta, shadowed: &BTreeSet<String>) -> bool {
                 && match meta {
                     syn::Meta::List(l) => Punctuated::<syn::Path, syn::Token![,]>::parse_terminated
                         .parse2(l.tokens.clone())
-                        .is_ok_and(|ps| ps.iter().all(|p| standard_derive(p, shadowed))),
+                        .is_ok_and(|ps| {
+                            ps.iter().all(|p| {
+                                standard_derive(p.leading_colon.is_some(), &segments(p), shadowed)
+                            })
+                        }),
                     _ => false,
                 }
         }
@@ -588,31 +599,66 @@ fn checked(f: &Figure) -> bool {
 
 impl Register {
     /// Its counts.
+    ///
+    /// Each count is the length of the list of what it counts, not a `+=`
+    /// tally: a `usize` sum's overflow behaviour is a build setting, which
+    /// the lift does not guess at, while a list's length is exact.
     pub fn counts(&self) -> Counts {
-        let listed = self.listed();
-        let mut c = Counts {
-            sites: self.sites.len(),
-            figures: self.figures.len(),
-            ..Counts::default()
-        };
+        let listed = self.listed_keys();
+        let mut figured: Vec<String> = Vec::new();
+        let mut free: Vec<String> = Vec::new();
+        let mut rewritten: Vec<String> = Vec::new();
+        let mut refused: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for site in &self.sites {
-            if listed.contains_key(site.key.as_str()) {
-                c.figured += 1;
+            if listed.contains(&site.key) {
+                figured.push(site.key.clone());
             } else {
-                c.free += 1;
+                free.push(site.key.clone());
             }
-            if site.form != Form::Literal {
-                c.rewritten += 1;
+            if !matches!(site.form, Form::Literal) {
+                rewritten.push(site.key.clone());
             }
             if let Some(why) = site.place.refusal() {
-                *c.refusals.entry(why.to_string()).or_default() += 1;
+                let mut keys = refused.get(why).cloned().unwrap_or_default();
+                keys.push(site.key.clone());
+                refused.insert(why.to_string(), keys);
             }
         }
-        c.unhomed = self.figures.iter().filter(|f| !homed(f)).count();
-        c.unchecked = self.figures.iter().filter(|f| !checked(f)).count();
-        c.columns = self.columns.clone();
-        c.moved = self.moved.len();
-        c
+        let mut refusals: BTreeMap<String, usize> = BTreeMap::new();
+        for (why, keys) in &refused {
+            refusals.insert(why.clone(), keys.len());
+        }
+        let mut unhomed: Vec<String> = Vec::new();
+        let mut unchecked: Vec<String> = Vec::new();
+        for f in &self.figures {
+            if !homed(f) {
+                unhomed.push(f.name.clone());
+            }
+            if !checked(f) {
+                unchecked.push(f.name.clone());
+            }
+        }
+        Counts {
+            sites: self.sites.len(),
+            free: free.len(),
+            figured: figured.len(),
+            rewritten: rewritten.len(),
+            refusals,
+            figures: self.figures.len(),
+            unhomed: unhomed.len(),
+            unchecked: unchecked.len(),
+            columns: self.columns.clone(),
+            moved: self.moved.len(),
+        }
+    }
+
+    /// Every site key a figure lists.
+    fn listed_keys(&self) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for f in &self.figures {
+            out.extend(f.sites.iter().cloned());
+        }
+        out
     }
 
     /// Each listed site key, with the figure that lists it.
@@ -722,12 +768,13 @@ impl Register {
     /// generated files depend on.
     pub fn figures_digest(&self) -> String {
         let mut text = String::new();
+        // `push_str` of a `format!`, not `writeln!`: the same bytes, and a
+        // form the lift reads (it does not read `fmt::Write`).
         for f in &self.figures {
-            let _ = writeln!(
-                text,
-                "{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}",
+            text.push_str(&format!(
+                "{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\n",
                 f.name, f.value, f.home, f.cites, f.check, f.ty
-            );
+            ));
         }
         hex(&Sha256::digest(text.as_bytes()))
     }
@@ -946,14 +993,20 @@ fn exempt(literal: &str, rules: &Rules) -> bool {
 }
 
 /// The stratum of a file: the one with the longest prefix naming it.
+///
+/// Of prefixes of one length, the last in the rule file's order names it.
+/// Written as loops over the strata and their paths, a form the lift
+/// reads, rather than an iterator chain whose closures it does not.
 fn stratum_of<'r>(file: &str, rules: &'r Rules) -> Option<&'r Stratum> {
-    rules
-        .stratum
-        .iter()
-        .flat_map(|s| s.paths.iter().map(move |p| (p, s)))
-        .filter(|(p, _)| file.starts_with(p.as_str()))
-        .max_by_key(|(p, _)| p.len())
-        .map(|(_, s)| s)
+    let mut best: Option<(usize, &Stratum)> = None;
+    for s in &rules.stratum {
+        for p in &s.paths {
+            if file.starts_with(p.as_str()) && best.is_none_or(|(n, _)| p.len() >= n) {
+                best = Some((p.len(), s));
+            }
+        }
+    }
+    best.map(|(_, s)| s)
 }
 
 /// Byte offsets of line starts, to turn a span's line and column into bytes.
@@ -1230,7 +1283,7 @@ impl Walk<'_> {
     /// one segment, or `std`/`core`/`alloc` and the name, and not a name the
     /// workspace binds to a macro of its own.
     fn standard(&self, path: &syn::Path) -> Option<String> {
-        standard_macro(path, self.shadowed)
+        standard_macro(&segments(path), self.shadowed)
     }
 
     fn mac(&mut self, m: &syn::Macro, whole: (usize, usize)) {
@@ -1623,13 +1676,23 @@ fn rust_block(info: &str) -> bool {
 /// A doc test's line as rustdoc compiles it: a hidden line's `#` (`# x`, a
 /// lone `#`, or the first of `##`) is not compiled, so it is blanked, which
 /// keeps every other character at its column.
+///
+/// The `#` blanked is the line's first: only whitespace precedes it.
 fn doc_code_line(text: &str, at: usize) -> (String, usize) {
     let t = text.trim_start();
-    let lead = text.len() - t.len();
     let hidden = t == "#" || t.starts_with("# ") || t.starts_with("##");
-    let mut line = text.to_string();
-    if hidden {
-        line.replace_range(lead..=lead, " ");
+    if !hidden {
+        return (text.to_string(), at);
+    }
+    let mut line = String::new();
+    let mut blanked = false;
+    for c in text.chars() {
+        if !blanked && c == '#' {
+            blanked = true;
+            line.push(' ');
+        } else {
+            line.push(c);
+        }
     }
     (line, at)
 }
@@ -2266,7 +2329,7 @@ fn bound_macro_names(
             let name = e.ident.to_string();
             let standard = ["std", "core", "alloc"].contains(&name.as_str());
             if e.attrs.iter().any(|a| a.path().is_ident("macro_use")) && !standard {
-                every_standard_name(self.out);
+                self.out.extend(every_standard_name());
             }
         }
         fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
@@ -2332,15 +2395,24 @@ fn without_prelude(file: &syn::File) -> bool {
 }
 
 /// Every name a standard macro, derive or prelude attribute macro has.
-fn every_standard_name(out: &mut BTreeSet<String>) {
-    for name in EXPRESSION_MACROS
-        .iter()
-        .chain(FORMAT_MACROS.iter())
-        .chain(STANDARD_DERIVES.iter())
-        .chain(SHADOWABLE_ATTRIBUTES.iter())
-    {
-        out.insert((*name).to_string());
+///
+/// Returned as a set the caller extends its own by: the lift reads a value,
+/// not a `&mut` parameter written through, nor a chain of iterators.
+fn every_standard_name() -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for name in EXPRESSION_MACROS.iter() {
+        out.insert(name.to_string());
     }
+    for name in FORMAT_MACROS.iter() {
+        out.insert(name.to_string());
+    }
+    for name in STANDARD_DERIVES.iter() {
+        out.insert(name.to_string());
+    }
+    for name in SHADOWABLE_ATTRIBUTES.iter() {
+        out.insert(name.to_string());
+    }
+    out
 }
 
 /// What reads the location of its own call, read from the source of the
@@ -3171,8 +3243,14 @@ struct Source {
 
 impl Source {
     /// The names a rewritten site of this file is read by.
+    // A loop over the map's entries: `values()` is an iterator type the
+    // lift does not name.
+    #[allow(clippy::for_kv_map)]
     fn krates(&self, generated: &str) -> BTreeSet<String> {
-        let mut names: BTreeSet<String> = self.depends.values().flatten().cloned().collect();
+        let mut names: BTreeSet<String> = BTreeSet::new();
+        for (_, bound) in &self.depends {
+            names.extend(bound.iter().cloned());
+        }
         if names.is_empty() {
             names.insert(generated.replace('-', "_"));
         }
@@ -3852,7 +3930,7 @@ fn load(root: &Path, rules: &Rules) -> Result<Loaded, UorustError> {
     // A glob of another crate binds a standard name only where no prelude
     // binds it (`bound_macro_names`).
     if foreign_glob && preludeless {
-        every_standard_name(&mut shadowed);
+        shadowed.extend(every_standard_name());
     }
     // A dependency bound as `std`, `core` or `alloc` makes those paths the
     // workspace's own: no name is then the standard library's for sure.
@@ -3861,7 +3939,7 @@ fn load(root: &Path, rules: &Rules) -> Result<Loaded, UorustError> {
         .iter()
         .any(|(f, _)| standard.iter().any(|n| f.taken.contains(*n)))
     {
-        every_standard_name(&mut shadowed);
+        shadowed.extend(every_standard_name());
         shadowed.extend(standard.map(str::to_string));
     }
     read_dependencies(&mut locating, dependencies.as_deref(), &shadowed);
@@ -3952,16 +4030,19 @@ fn read_loaded(
 /// The moved rows of a register that still stand: those whose site the
 /// source writes as a generated name.
 fn standing(moved: Vec<Moved>, register: &Register) -> Vec<Moved> {
-    let written: BTreeSet<&str> = register
-        .sites
-        .iter()
-        .filter(|s| s.form != Form::Literal)
-        .map(|s| s.key.as_str())
-        .collect();
-    moved
-        .into_iter()
-        .filter(|m| written.contains(m.key.as_str()))
-        .collect()
+    let mut written: BTreeSet<String> = BTreeSet::new();
+    for s in &register.sites {
+        if !matches!(s.form, Form::Literal) {
+            written.insert(s.key.clone());
+        }
+    }
+    let mut out = Vec::new();
+    for m in moved {
+        if written.contains(&m.key) {
+            out.push(m);
+        }
+    }
+    out
 }
 
 /// What [`extract`] did.
@@ -3982,22 +4063,38 @@ pub fn extract(root: &Path, rules: &Path, register: &Path) -> Result<Extracted, 
     let figures = read_figures(register)?;
     let mut reg = read(root, &rules_v, figures)?;
     reg.moved = standing(read_moved(register)?, &reg);
-    let keys: BTreeSet<String> = reg.sites.iter().map(|s| s.key.clone()).collect();
-    let mut vanished = Vec::new();
-    for f in &mut reg.figures {
-        f.sites.retain(|k| {
-            let kept = keys.contains(k);
-            if !kept {
-                vanished.push(format!("{}: {k}", f.name));
-            }
-            kept
-        });
-    }
+    let (figures, vanished) = pruned(std::mem::take(&mut reg.figures), &reg.sites);
+    reg.figures = figures;
     std::fs::write(register, reg.render(&digest)).map_err(|e| io(register, e))?;
     Ok(Extracted {
         counts: reg.counts(),
         vanished,
     })
+}
+
+/// The figure rows with only the site keys `sites` still has, and each key
+/// dropped, with its figure (`name: key`), in row order: the decision
+/// [`extract`] makes, apart from the files it reads and writes.
+fn pruned(figures: Vec<Figure>, sites: &[Site]) -> (Vec<Figure>, Vec<String>) {
+    let mut keys: BTreeSet<String> = BTreeSet::new();
+    for s in sites {
+        keys.insert(s.key.clone());
+    }
+    let mut vanished = Vec::new();
+    let mut out = Vec::new();
+    for mut f in figures {
+        let mut kept = Vec::new();
+        for k in &f.sites {
+            if keys.contains(k) {
+                kept.push(k.clone());
+            } else {
+                vanished.push(format!("{}: {k}", f.name));
+            }
+        }
+        f.sites = kept;
+        out.push(f);
+    }
+    (out, vanished)
 }
 
 /// The generated package's files, by path relative to its directory, and
@@ -4858,11 +4955,12 @@ fn placeable(source: Option<&Source>, site: &Site) -> Placement {
         _ if site.test => &["normal", "dev"],
         _ => &["normal"],
     };
-    let names: BTreeSet<&String> = kinds
-        .iter()
-        .filter_map(|k| source.depends.get(*k))
-        .flatten()
-        .collect();
+    let mut names: BTreeSet<&String> = BTreeSet::new();
+    for k in kinds {
+        if let Some(bound) = source.depends.get(*k) {
+            names.extend(bound.iter());
+        }
+    }
     let mut names = names.into_iter();
     match (names.next(), names.next()) {
         (None, _) => Placement::Refused(format!(
@@ -4974,10 +5072,10 @@ fn moves_location(text: &str, laid: &str, located: &Located) -> bool {
 
 /// The standard macro a path names, when it names one the figures know: one
 /// segment, or `std`/`core`/`alloc` and the name, and not a name the
-/// workspace binds to a macro of its own (`shadowed`).
-fn standard_macro(path: &syn::Path, shadowed: &BTreeSet<String>) -> Option<String> {
-    let segs: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
-    let name = match segs.as_slice() {
+/// workspace binds to a macro of its own (`shadowed`). The path is given as
+/// its segments ([`segments`]).
+fn standard_macro(segs: &[String], shadowed: &BTreeSet<String>) -> Option<String> {
+    let name = match segs {
         [one] => one.clone(),
         [root, name] if ["std", "core", "alloc"].contains(&root.as_str()) => name.clone(),
         _ => return None,
@@ -5029,13 +5127,13 @@ impl Layout<'_> {
             // value as an arm (the semicolon ignored): only a standard
             // macro is known to expand to the same expression in both.
             [syn::Stmt::Expr(syn::Expr::Macro(m), None)] => (m.attrs.is_empty()
-                && standard_macro(&m.mac.path, self.shadowed).is_some())
+                && standard_macro(&segments(&m.mac.path), self.shadowed).is_some())
             .then(|| syn::Expr::Macro(m.clone())),
             [syn::Stmt::Expr(e, None)] => Some(e.clone()),
             [syn::Stmt::Macro(m)]
                 if m.semi_token.is_none()
                     && m.attrs.is_empty()
-                    && standard_macro(&m.mac.path, self.shadowed).is_some() =>
+                    && standard_macro(&segments(&m.mac.path), self.shadowed).is_some() =>
             {
                 Some(syn::Expr::Macro(syn::ExprMacro {
                     attrs: Vec::new(),
@@ -5090,7 +5188,7 @@ impl visit_mut::VisitMut for Layout<'_> {
     }
 
     fn visit_macro_mut(&mut self, m: &mut syn::Macro) {
-        if standard_macro(&m.path, self.shadowed).is_some() {
+        if standard_macro(&segments(&m.path), self.shadowed).is_some() {
             let mut tokens: Vec<TokenTree> = m.tokens.clone().into_iter().collect();
             if matches!(tokens.last(), Some(TokenTree::Punct(p)) if p.as_char() == ',') {
                 tokens.pop();
@@ -5239,6 +5337,120 @@ pub fn rewrite(root: &Path, rules: &Path, register: &Path) -> Result<Rewritten, 
     Ok(done)
 }
 
+/// What fails the gate in a register read from the source now, apart from
+/// the files it compares: each site's findings ([`site_findings`]), then the
+/// register's own ([`register_findings`]).
+fn gate_findings(reg: &Register, rules: &Rules) -> Vec<String> {
+    let listed = reg.listed();
+    let mut names: BTreeSet<&str> = BTreeSet::new();
+    for f in &reg.figures {
+        names.insert(f.name.as_str());
+    }
+    let mut findings = Vec::new();
+    for s in &reg.sites {
+        findings.extend(site_findings(s, &listed, &names));
+    }
+    findings.extend(register_findings(reg, rules));
+    findings
+}
+
+/// What fails the gate at one site: it names a figure the register does not
+/// state, or one other than the figure that lists it (the source is what
+/// the program uses), or no figure lists it, or it writes a literal other
+/// than its figure's value. `listed` is each listed key with its figure,
+/// `names` the figures' names.
+fn site_findings(
+    s: &Site,
+    listed: &BTreeMap<&str, &Figure>,
+    names: &BTreeSet<&str>,
+) -> Vec<String> {
+    let mut findings = Vec::new();
+    let figure = listed.get(s.key.as_str());
+    match &s.form {
+        Form::Macro(n) | Form::Constant(n) => {
+            if !names.contains(n.as_str()) {
+                findings.push(format!(
+                    "{} {}:{}: names the figure {n}, which the register does not state",
+                    s.key, s.file, s.start.0
+                ));
+            } else if let Some(f) = figure {
+                if f.name != *n {
+                    findings.push(format!(
+                        "{} {}:{}: names the figure {n}, and the register lists it under {}",
+                        s.key, s.file, s.start.0, f.name
+                    ));
+                }
+            } else {
+                findings.push(format!(
+                    "{} {}:{}: the literal {} has no figure",
+                    s.key, s.file, s.start.0, s.literal
+                ));
+            }
+        }
+        Form::Literal => {
+            if figure.is_none() {
+                findings.push(format!(
+                    "{} {}:{}: the literal {} has no figure",
+                    s.key, s.file, s.start.0, s.literal
+                ));
+            }
+        }
+    }
+    if let Some(f) = figure {
+        if s.literal != f.value {
+            findings.push(format!(
+                "{}: the site writes {} and the figure {} states {}",
+                s.key, s.literal, f.name, f.value
+            ));
+        }
+    }
+    findings
+}
+
+/// What fails the gate in the register as a whole: a moved row the rules no
+/// longer declare columns for, a figure with no home, more figures naming
+/// no check than the rules' ceiling, and each file not read whole, not
+/// stratified, or not parsed.
+fn register_findings(reg: &Register, rules: &Rules) -> Vec<String> {
+    let mut findings = Vec::new();
+    if rules.locations.is_none() {
+        for m in &reg.moved {
+            findings.push(format!(
+                "{} {}:{}: a rewrite moved its columns from {} by {} under the declaration that \
+                 columns are not behaviour, which the rules no longer make",
+                m.key, m.file, m.line, m.column, m.by
+            ));
+        }
+    }
+    let mut unchecked: Vec<String> = Vec::new();
+    for f in &reg.figures {
+        if !homed(f) {
+            findings.push(format!("the figure {} states no home", f.name));
+        }
+        if !checked(f) {
+            unchecked.push(f.name.clone());
+        }
+    }
+    if unchecked.len() > rules.unchecked_ceiling {
+        findings.push(format!(
+            "{} figures name no check, above the ceiling of {} the rules declare: {}",
+            unchecked.len(),
+            rules.unchecked_ceiling,
+            unchecked.join(", ")
+        ));
+    }
+    for u in &reg.unread {
+        findings.push(format!("{u}: not read for sites"));
+    }
+    for f in &reg.unstratified {
+        findings.push(format!("{f}: no stratum names it"));
+    }
+    for f in &reg.unparsed {
+        findings.push(format!("{f}: does not parse"));
+    }
+    findings
+}
+
 /// What a gate needs to know of a workspace's figures.
 #[derive(Clone, Debug, Default)]
 pub struct Checked {
@@ -5275,75 +5487,7 @@ pub fn check(
             register.display()
         ));
     }
-    let listed = reg.listed();
-    let names: BTreeSet<&str> = reg.figures.iter().map(|f| f.name.as_str()).collect();
-    for s in &reg.sites {
-        match (&s.form, listed.get(s.key.as_str())) {
-            (Form::Macro(n) | Form::Constant(n), _) if !names.contains(n.as_str()) => findings
-                .push(format!(
-                    "{} {}:{}: names the figure {n}, which the register does not state",
-                    s.key, s.file, s.start.0
-                )),
-            // The source is what the program uses: a site written as one
-            // figure's name and listed by another is listed wrongly.
-            (Form::Macro(n) | Form::Constant(n), Some(f)) if f.name != *n => {
-                findings.push(format!(
-                    "{} {}:{}: names the figure {n}, and the register lists it under {}",
-                    s.key, s.file, s.start.0, f.name
-                ))
-            }
-            (_, None) => findings.push(format!(
-                "{} {}:{}: the literal {} has no figure",
-                s.key, s.file, s.start.0, s.literal
-            )),
-            _ => {}
-        }
-        if let Some(f) = listed.get(s.key.as_str()) {
-            if s.literal != f.value {
-                findings.push(format!(
-                    "{}: the site writes {} and the figure {} states {}",
-                    s.key, s.literal, f.name, f.value
-                ));
-            }
-        }
-    }
-    if rules.locations.is_none() {
-        for m in &reg.moved {
-            findings.push(format!(
-                "{} {}:{}: a rewrite moved its columns from {} by {} under the declaration that \
-                 columns are not behaviour, which the rules no longer make",
-                m.key, m.file, m.line, m.column, m.by
-            ));
-        }
-    }
-    for f in &reg.figures {
-        if !homed(f) {
-            findings.push(format!("the figure {} states no home", f.name));
-        }
-    }
-    let unchecked: Vec<&str> = reg
-        .figures
-        .iter()
-        .filter(|f| !checked(f))
-        .map(|f| f.name.as_str())
-        .collect();
-    if unchecked.len() > rules.unchecked_ceiling {
-        findings.push(format!(
-            "{} figures name no check, above the ceiling of {} the rules declare: {}",
-            unchecked.len(),
-            rules.unchecked_ceiling,
-            unchecked.join(", ")
-        ));
-    }
-    for u in &reg.unread {
-        findings.push(format!("{u}: not read for sites"));
-    }
-    for f in &reg.unstratified {
-        findings.push(format!("{f}: no stratum names it"));
-    }
-    for f in &reg.unparsed {
-        findings.push(format!("{f}: does not parse"));
-    }
+    findings.extend(gate_findings(&reg, &rules));
     if let Some(out) = package {
         let w = write(rules_path, register, out, lexlean, true)?;
         for f in w.files {
@@ -5933,7 +6077,7 @@ mod tests {
         if bound_macro_names(&tree, &["p".to_string()].into(), &mut shadowed)
             && without_prelude(&tree)
         {
-            every_standard_name(&mut shadowed);
+            shadowed.extend(every_standard_name());
         }
         figures_sites_with(text, &BTreeMap::new(), &shadowed)
             .into_iter()
@@ -7356,5 +7500,441 @@ mod tests {
         // The constant is no known name: what reads it does not lift.
         assert!(!decided("gone").starts_with("lifted "), "{rows:#?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // The forms the lift reads (loops, lists' lengths, `push_str` of a
+    // `format!`) for functions that were iterator chains, tallies and
+    // `writeln!`: each gives what the earlier form gave. The earlier forms
+    // are kept here, verbatim, as the oracle.
+
+    fn figures_counts_reference(r: &Register) -> Counts {
+        let listed = r.listed();
+        let mut c = Counts {
+            sites: r.sites.len(),
+            figures: r.figures.len(),
+            ..Counts::default()
+        };
+        for site in &r.sites {
+            if listed.contains_key(site.key.as_str()) {
+                c.figured += 1;
+            } else {
+                c.free += 1;
+            }
+            if site.form != Form::Literal {
+                c.rewritten += 1;
+            }
+            if let Some(why) = site.place.refusal() {
+                *c.refusals.entry(why.to_string()).or_default() += 1;
+            }
+        }
+        c.unhomed = r.figures.iter().filter(|f| !homed(f)).count();
+        c.unchecked = r.figures.iter().filter(|f| !checked(f)).count();
+        c.columns = r.columns.clone();
+        c.moved = r.moved.len();
+        c
+    }
+
+    fn figures_digest_reference(r: &Register) -> String {
+        let mut text = String::new();
+        for f in &r.figures {
+            let _ = writeln!(
+                text,
+                "{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}",
+                f.name, f.value, f.home, f.cites, f.check, f.ty
+            );
+        }
+        hex(&Sha256::digest(text.as_bytes()))
+    }
+
+    fn figures_stratum_reference<'r>(file: &str, rules: &'r Rules) -> Option<&'r Stratum> {
+        rules
+            .stratum
+            .iter()
+            .flat_map(|s| s.paths.iter().map(move |p| (p, s)))
+            .filter(|(p, _)| file.starts_with(p.as_str()))
+            .max_by_key(|(p, _)| p.len())
+            .map(|(_, s)| s)
+    }
+
+    fn figures_doc_line_reference(text: &str, at: usize) -> (String, usize) {
+        let t = text.trim_start();
+        let lead = text.len() - t.len();
+        let hidden = t == "#" || t.starts_with("# ") || t.starts_with("##");
+        let mut line = text.to_string();
+        if hidden {
+            line.replace_range(lead..=lead, " ");
+        }
+        (line, at)
+    }
+
+    /// A register with every kind of site and figure the counts tell apart:
+    /// listed and free sites, a rewritten one, refused places, a figure
+    /// with no home and one with no check, a declaration and a moved row.
+    fn figures_counted_register() -> Register {
+        let text = "fn f(x: i32) -> bool {\n    let a = [0u8; 7];\n    \
+                    matches!(x, -5) || matches!(x, 3..=9) || x == 12 || x == 13 || a.len() == 7\n}\n";
+        let mut sites = figures_sites(text);
+        assert!(sites.len() >= 6, "{sites:#?}");
+        sites[1].form = Form::Macro("twelve".to_string());
+        let mut unhomed = figures_figure("seven", "7", &[&sites[0]]);
+        unhomed.home = String::new();
+        let mut checked = figures_figure("twelve", "12", &[&sites[1], &sites[2]]);
+        checked.check = "UE-21".to_string();
+        let unchecked = figures_figure("nine", "9", &[&sites[3]]);
+        Register {
+            figures: vec![unhomed, checked, unchecked],
+            sites,
+            columns: Some(Locations {
+                columns: COLUMNS_NOT_BEHAVIOUR.to_string(),
+                reason: "a synthetic reason".to_string(),
+            }),
+            moved: vec![Moved {
+                key: "k".to_string(),
+                file: "p/src/lib.rs".to_string(),
+                line: 3,
+                column: 4,
+                by: 9,
+            }],
+            ..Register::default()
+        }
+    }
+
+    #[test]
+    fn figures_lifted_form_counts_and_digest_are_the_tallies_they_were_ue_21() {
+        let full = figures_counted_register();
+        for r in [Register::default(), full.clone()] {
+            assert_eq!(r.counts(), figures_counts_reference(&r));
+            assert_eq!(r.figures_digest(), figures_digest_reference(&r));
+        }
+        let c = full.counts();
+        assert!(c.figured > 0 && c.free > 0 && c.rewritten == 1, "{c:#?}");
+        assert!(
+            !c.refusals.is_empty() && c.unhomed == 1 && c.unchecked == 2,
+            "{c:#?}"
+        );
+        // A register's bytes are its counts' and digest's: unchanged.
+        let rendered = full.render("d");
+        assert_eq!(rendered, full.render("d"));
+        assert!(rendered.contains(&format!(
+            "figures = \"{}\"",
+            figures_digest_reference(&full)
+        )));
+    }
+
+    #[test]
+    fn figures_lifted_form_stratum_doc_line_and_standard_names_are_unchanged_ue_21() {
+        let rules: Rules = toml::from_str(
+            "spec = \"uorust/figure-rules/1\"\ncount_tests = false\n\
+             [package]\nname = \"figs\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             [[stratum]]\nname = \"all\"\npaths = [\"\", \"crates/a\"]\n\
+             [[stratum]]\nname = \"core\"\npaths = [\"crates/\"]\n\
+             [[stratum]]\nname = \"same\"\npaths = [\"crates/a\", \"x\"]\n",
+        )
+        .expect("the rules parse");
+        for file in [
+            "crates/a/src/lib.rs",
+            "crates/b/lib.rs",
+            "src/main.rs",
+            "x/y.rs",
+        ] {
+            assert_eq!(
+                stratum_of(file, &rules).map(|s| s.name.as_str()),
+                figures_stratum_reference(file, &rules).map(|s| s.name.as_str()),
+                "{file}"
+            );
+        }
+        // Of two prefixes of one length, the later names the file.
+        assert_eq!(
+            stratum_of("crates/a/x", &rules).map(|s| s.name.as_str()),
+            Some("same")
+        );
+        let none: Rules = toml::from_str(
+            "spec = \"uorust/figure-rules/1\"\ncount_tests = false\n\
+             [package]\nname = \"figs\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .expect("the rules parse");
+        assert!(stratum_of("a.rs", &none).is_none());
+        for line in [
+            "# x",
+            "    # x",
+            "#",
+            "  #",
+            "##y",
+            "  ## a # b",
+            "#x",
+            "x # y",
+            "",
+            "\t# é",
+        ] {
+            assert_eq!(
+                doc_code_line(line, 4),
+                figures_doc_line_reference(line, 4),
+                "{line:?}"
+            );
+        }
+        let chained: BTreeSet<String> = EXPRESSION_MACROS
+            .iter()
+            .chain(FORMAT_MACROS.iter())
+            .chain(STANDARD_DERIVES.iter())
+            .chain(SHADOWABLE_ATTRIBUTES.iter())
+            .map(|n| (*n).to_string())
+            .collect();
+        assert_eq!(every_standard_name(), chained);
+    }
+
+    #[test]
+    fn figures_lifted_form_krates_standing_and_placing_are_unchanged_ue_21() {
+        let mut source = figures_source();
+        source.depends = BTreeMap::new();
+        assert_eq!(source.krates("my-figs"), ["my_figs".to_string()].into());
+        source.depends = [
+            (
+                "normal".to_string(),
+                ["a".to_string(), "b".to_string()].into(),
+            ),
+            ("dev".to_string(), ["b".to_string(), "c".to_string()].into()),
+        ]
+        .into();
+        let flat: BTreeSet<String> = source.depends.values().flatten().cloned().collect();
+        assert_eq!(source.krates("my-figs"), flat);
+        // Placing: two names, one taken name, none, and one.
+        let site = &figures_sites("fn f() -> u8 { 5 }")[0];
+        assert!(figures_placed(placeable(Some(&source), site)).contains("both a and b"));
+        source.depends = [("normal".to_string(), ["z".to_string()].into())].into();
+        source.taken = ["z".to_string()].into();
+        assert!(figures_placed(placeable(Some(&source), site)).contains("binds another crate as z"));
+        source.taken = BTreeSet::new();
+        assert_eq!(figures_placed(placeable(Some(&source), site)), "z");
+        source.kind = "build".to_string();
+        assert!(figures_placed(placeable(Some(&source), site)).contains("does not depend"));
+        assert!(figures_placed(placeable(None, site)).contains("no package"));
+        // Standing: a moved row stays while its site is written as a name.
+        let r = figures_counted_register();
+        let row = |key: &str| Moved {
+            key: key.to_string(),
+            file: "f".to_string(),
+            line: 1,
+            column: 2,
+            by: 3,
+        };
+        let written = r.sites[1].key.clone();
+        let literal = r.sites[0].key.clone();
+        let kept = standing(vec![row(&literal), row(&written), row("gone")], &r);
+        assert_eq!(kept, vec![row(&written)]);
+    }
+
+    /// The gate's findings as `check` reached them in one body before the
+    /// split (verbatim), kept as the oracle of [`gate_findings`].
+    fn figures_gate_reference(reg: &Register, rules: &Rules) -> Vec<String> {
+        let mut findings = Vec::new();
+        let listed = reg.listed();
+        let names: BTreeSet<&str> = reg.figures.iter().map(|f| f.name.as_str()).collect();
+        for s in &reg.sites {
+            match (&s.form, listed.get(s.key.as_str())) {
+                (Form::Macro(n) | Form::Constant(n), _) if !names.contains(n.as_str()) => findings
+                    .push(format!(
+                        "{} {}:{}: names the figure {n}, which the register does not state",
+                        s.key, s.file, s.start.0
+                    )),
+                (Form::Macro(n) | Form::Constant(n), Some(f)) if f.name != *n => {
+                    findings.push(format!(
+                        "{} {}:{}: names the figure {n}, and the register lists it under {}",
+                        s.key, s.file, s.start.0, f.name
+                    ))
+                }
+                (_, None) => findings.push(format!(
+                    "{} {}:{}: the literal {} has no figure",
+                    s.key, s.file, s.start.0, s.literal
+                )),
+                _ => {}
+            }
+            if let Some(f) = listed.get(s.key.as_str()) {
+                if s.literal != f.value {
+                    findings.push(format!(
+                        "{}: the site writes {} and the figure {} states {}",
+                        s.key, s.literal, f.name, f.value
+                    ));
+                }
+            }
+        }
+        if rules.locations.is_none() {
+            for m in &reg.moved {
+                findings.push(format!(
+                    "{} {}:{}: a rewrite moved its columns from {} by {} under the declaration \
+                     that columns are not behaviour, which the rules no longer make",
+                    m.key, m.file, m.line, m.column, m.by
+                ));
+            }
+        }
+        for f in &reg.figures {
+            if !homed(f) {
+                findings.push(format!("the figure {} states no home", f.name));
+            }
+        }
+        let unchecked: Vec<&str> = reg
+            .figures
+            .iter()
+            .filter(|f| !checked(f))
+            .map(|f| f.name.as_str())
+            .collect();
+        if unchecked.len() > rules.unchecked_ceiling {
+            findings.push(format!(
+                "{} figures name no check, above the ceiling of {} the rules declare: {}",
+                unchecked.len(),
+                rules.unchecked_ceiling,
+                unchecked.join(", ")
+            ));
+        }
+        for u in &reg.unread {
+            findings.push(format!("{u}: not read for sites"));
+        }
+        for f in &reg.unstratified {
+            findings.push(format!("{f}: no stratum names it"));
+        }
+        for f in &reg.unparsed {
+            findings.push(format!("{f}: does not parse"));
+        }
+        findings
+    }
+
+    #[test]
+    fn figures_lifted_form_the_gate_s_findings_are_the_ones_check_made_ue_21() {
+        let mut reg = figures_counted_register();
+        // Every kind of site finding: a name no figure has, a name other
+        // than the listing figure's, a named site no figure lists, a free
+        // literal, and a literal other than its figure's value.
+        reg.sites[2].form = Form::Constant("absent".to_string());
+        reg.sites[3].form = Form::Macro("twelve".to_string());
+        reg.sites[4].form = Form::Macro("nine".to_string());
+        reg.sites[0].literal = "8".to_string();
+        reg.unread = vec!["a.md: not spelled as written".to_string()];
+        reg.unstratified = vec!["b.rs".to_string()];
+        reg.unparsed = vec!["c.rs: broken".to_string()];
+        let mut rules = figures_rules();
+        let mut seen = BTreeSet::new();
+        for (declared, ceiling) in [(false, 0), (true, 0), (false, 5)] {
+            rules.locations = declared.then(|| Locations {
+                columns: COLUMNS_NOT_BEHAVIOUR.to_string(),
+                reason: "a synthetic reason".to_string(),
+            });
+            rules.unchecked_ceiling = ceiling;
+            let found = gate_findings(&reg, &rules);
+            assert_eq!(found, figures_gate_reference(&reg, &rules));
+            seen.extend(found);
+        }
+        for phrase in [
+            "which the register does not state",
+            "and the register lists it under",
+            "has no figure",
+            "the site writes 8",
+            "which the rules no longer make",
+            "states no home",
+            "above the ceiling of 0",
+            "not read for sites",
+            "no stratum names it",
+            "does not parse",
+        ] {
+            assert!(
+                seen.iter().any(|f| f.contains(phrase)),
+                "{phrase}: {seen:#?}"
+            );
+        }
+        assert!(gate_findings(&Register::default(), &rules).is_empty());
+    }
+
+    #[test]
+    fn figures_lifted_form_extract_drops_exactly_the_vanished_keys_ue_21() {
+        let reg = figures_counted_register();
+        let mut figures = reg.figures.clone();
+        figures[1].sites.push("gone:1".to_string());
+        figures[2].sites.insert(0, "gone:2".to_string());
+        // The earlier form, verbatim: `retain` with the vanished noted.
+        let keys: BTreeSet<String> = reg.sites.iter().map(|s| s.key.clone()).collect();
+        let mut expected = figures.clone();
+        let mut vanished = Vec::new();
+        for f in &mut expected {
+            f.sites.retain(|k| {
+                let kept = keys.contains(k);
+                if !kept {
+                    vanished.push(format!("{}: {k}", f.name));
+                }
+                kept
+            });
+        }
+        assert_eq!(pruned(figures, &reg.sites), (expected, vanished.clone()));
+        assert_eq!(vanished, vec!["twelve: gone:1", "nine: gone:2"]);
+        // A second extract drops nothing.
+        let (once, _) = pruned(reg.figures.clone(), &reg.sites);
+        assert_eq!(pruned(once.clone(), &reg.sites), (once, Vec::new()));
+    }
+
+    #[test]
+    fn figures_lifted_form_a_path_s_standard_reading_is_read_from_its_segments_ue_21() {
+        // The earlier forms, verbatim, on the `syn` path.
+        fn derive_reference(p: &syn::Path, shadowed: &BTreeSet<String>) -> bool {
+            let segs: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
+            let Some(last) = segs.last() else {
+                return false;
+            };
+            let named = STANDARD_DERIVES.contains(&last.as_str());
+            let reached = match segs.as_slice() {
+                [one] => p.leading_colon.is_none() && !shadowed.contains(one),
+                [root, _, ..] => {
+                    ["std", "core"].contains(&root.as_str()) && !shadowed.contains(root)
+                }
+                [] => false,
+            };
+            named && reached
+        }
+        fn macro_reference(path: &syn::Path, shadowed: &BTreeSet<String>) -> Option<String> {
+            let segs: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+            let name = match segs.as_slice() {
+                [one] => one.clone(),
+                [root, name] if ["std", "core", "alloc"].contains(&root.as_str()) => name.clone(),
+                _ => return None,
+            };
+            let known = EXPRESSION_MACROS.contains(&name.as_str())
+                || FORMAT_MACROS.contains(&name.as_str());
+            (known && !shadowed.contains(&name)).then_some(name)
+        }
+        let paths = [
+            "Debug",
+            "::Debug",
+            "std::fmt::Debug",
+            "core::Clone",
+            "alloc::Clone",
+            "mine::Debug",
+            "Serialize",
+            "assert",
+            "std::assert_eq",
+            "alloc::format",
+            "core::matches",
+            "own::assert",
+            "a::b::assert",
+            "format",
+        ];
+        let shadows: [BTreeSet<String>; 3] = [
+            BTreeSet::new(),
+            ["Debug".to_string(), "assert".to_string()].into(),
+            ["std".to_string(), "format".to_string()].into(),
+        ];
+        let mut read = (0, 0);
+        for text in paths {
+            let p: syn::Path = syn::parse_str(text).expect("a path");
+            for shadowed in &shadows {
+                let derive = standard_derive(p.leading_colon.is_some(), &segments(&p), shadowed);
+                assert_eq!(derive, derive_reference(&p, shadowed), "{text}");
+                let mac = standard_macro(&segments(&p), shadowed);
+                assert_eq!(mac, macro_reference(&p, shadowed), "{text}");
+                read.0 += usize::from(derive);
+                read.1 += usize::from(mac.is_some());
+            }
+        }
+        // Both answers occur, so the comparison tells them apart.
+        assert!(read.0 > 0 && read.1 > 0, "{read:?}");
+        assert_eq!(
+            segments(&syn::parse_str("::a::b").expect("a path")),
+            ["a", "b"]
+        );
     }
 }
