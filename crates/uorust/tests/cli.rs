@@ -227,6 +227,17 @@ fn prove_workspace_with_stand_in(
     name: &str,
     answer: &str,
 ) -> std::process::Output {
+    prove_with_stand_in_args(tmp, workspace, name, answer, &[])
+}
+
+/// `prove_workspace_with_stand_in` with `extra` arguments to `prove`.
+fn prove_with_stand_in_args(
+    tmp: &std::path::Path,
+    workspace: &str,
+    name: &str,
+    answer: &str,
+    extra: &[&str],
+) -> std::process::Output {
     use std::os::unix::fs::PermissionsExt;
     let bin = tmp.join("bin");
     std::fs::create_dir_all(&bin).expect("bin");
@@ -262,6 +273,7 @@ fn prove_workspace_with_stand_in(
             "--verdicts",
             &tmp.join("verdicts.toml").to_string_lossy(),
         ])
+        .args(extra)
         .env("PATH", path)
         .current_dir(manifest_dir())
         .output()
@@ -511,6 +523,72 @@ fn proof_campaign_reports_the_actual_frontier_sb_28() {
     assert_eq!(
         std::fs::read_to_string(blocked.join("keep")).expect("unowned preserved"),
         "unowned"
+    );
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+/// SB-09 (ported from #11 UE-29): `--proof-batch-size` bounds every
+/// verifier trial, and a zero budget is refused before any verifier run.
+/// The stand-in's answer is a planted failure no diagnostic attributes:
+/// a refusal, never proof.
+#[test]
+fn proof_trials_are_bounded_and_a_zero_budget_is_refused_sb_09() {
+    let tmp = mir_scratch("bounded-trials-sb-09");
+    let empty = uorust::mir::verdict::Verdicts::default().to_text();
+    let unattributed = "echo '{\"success\": false, \"diagnostics\": []}'";
+    std::fs::write(tmp.join("verdicts.toml"), &empty).expect("verdicts");
+    let zero = prove_with_stand_in_args(
+        &tmp,
+        "tests/fixtures/mir-path",
+        "walk",
+        unattributed,
+        &["--proof-batch-size", "0"],
+    );
+    assert!(!zero.status.success());
+    assert!(
+        String::from_utf8_lossy(&zero.stderr).contains("the function budget must be positive"),
+        "{}",
+        String::from_utf8_lossy(&zero.stderr)
+    );
+    assert!(!tmp.join("lexlean.log").exists(), "the verifier ran");
+    assert_eq!(
+        std::fs::read_to_string(tmp.join("verdicts.toml")).expect("verdicts"),
+        empty
+    );
+    // Budget 1: each trial holds one translation, so each verifier run
+    // decides exactly one and no trial is ever split.
+    let one = prove_with_stand_in_args(
+        &tmp,
+        "tests/fixtures/mir-path",
+        "walk",
+        unattributed,
+        &["--proof-batch-size", "1"],
+    );
+    let stdout = String::from_utf8_lossy(&one.stdout).to_string();
+    assert!(
+        one.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&one.stderr)
+    );
+    let register =
+        uorust::mir::verdict::Verdicts::read(&tmp.join("verdicts.toml")).expect("written verdicts");
+    let refused = register.rows.len();
+    assert!(refused >= 2, "{stdout}");
+    assert!(register
+        .rows
+        .values()
+        .all(|v| matches!(v.status, uorust::mir::verdict::Decision::Refused(_))));
+    let runs = std::fs::read_to_string(tmp.join("lexlean.log"))
+        .expect("invocations")
+        .lines()
+        .filter(|l| l.starts_with("check "))
+        .count();
+    assert_eq!(runs, refused, "{stdout}");
+    assert!(
+        stdout.starts_with(&format!(
+            "proved 0, refused {refused} in {refused} verifier runs"
+        )),
+        "{stdout}"
     );
     let _ = std::fs::remove_dir_all(tmp);
 }

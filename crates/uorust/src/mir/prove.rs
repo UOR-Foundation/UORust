@@ -1,19 +1,24 @@
 //! `uorust prove`: decide every translation of the MIR path with the
 //! verifier, with no one in the loop.
 //!
-//! The prover projects the workspace with every undecided translation
-//! admitted on trial, writes the projection to a scratch directory, and runs
+//! The prover plans its trials by the dependency graph the candidate listing
+//! states (SB-09): batches of at most a budget of undecided translations,
+//! each after the batches of what it depends on, a recursive component never
+//! divided. For each it projects the workspace with that batch admitted on
+//! trial, writes the projection to a scratch directory, and runs
 //! `lexlean check` and then `lexlean verify` on its Behavior module and that
 //! module's dependency closure. When it verifies, every translation on trial is
 //! proved. When it does not, each diagnostic is attributed to the
-//! declaration it names (or whose source lines it points at): a report of
-//! the axioms a declaration elaborated with is learned, any other refusal
-//! decides that translation refused, with the diagnostic as its cause. A
-//! failure no diagnostic attributes splits the trial in halves until it
-//! does. The verdicts are written after every decision, so an interrupted
-//! run keeps what it decided.
+//! declaration it names (or whose source lines it points at, a line that
+//! opens a declaration being that declaration's): a report of the axioms a
+//! declaration elaborated with is learned, any other refusal decides that
+//! translation refused, with the diagnostic as its cause. A failure no
+//! diagnostic attributes splits the trial between its recursive components
+//! until one does; a trial that is one component is refused whole. The
+//! verdicts are written after every decision, so an interrupted run keeps
+//! what it decided.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 use std::process::Command;
 
@@ -30,6 +35,8 @@ struct Trialled {
     digest: String,
     trial: bool,
     decls: Vec<String>,
+    /// The κ of the listed translations this one calls (SB-09).
+    dependencies: BTreeSet<String>,
 }
 
 /// What a run decided.
@@ -79,6 +86,17 @@ fn candidates(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<Trialled>, Uorust
                 .filter_map(toml::Value::as_str)
                 .map(str::to_string)
                 .collect(),
+            dependencies: row
+                .get("dependencies")
+                .and_then(toml::Value::as_array)
+                .ok_or_else(|| bad("a candidate without dependencies".into()))?
+                .iter()
+                .map(|v| {
+                    v.as_str()
+                        .map(str::to_string)
+                        .ok_or_else(|| bad("a dependency that is not a κ".into()))
+                })
+                .collect::<Result<_, UorustError>>()?,
         });
     }
     Ok(out)
@@ -160,18 +178,26 @@ fn named(d: &Diagnostic, behavior: &str) -> Vec<String> {
         .filter_map(|q| q.rsplit('.').next().map(str::to_string))
         .collect();
     if out.is_empty() && d.path.ends_with("Behavior.lex.tex") && d.line > 0 {
+        let lines: Vec<&str> = behavior.lines().collect();
         let mut current = None;
-        for (i, line) in behavior.lines().enumerate() {
+        for (i, line) in lines.iter().enumerate() {
             if let Some(n) = line.strip_prefix("  name: ") {
-                if behavior
-                    .lines()
-                    .nth(i.wrapping_sub(1))
+                if lines
+                    .get(i.wrapping_sub(1))
                     .is_some_and(|p| p.ends_with('{'))
                 {
                     current = Some(n.trim_end_matches(',').to_string());
                 }
             }
             if i + 1 >= d.line {
+                // A line that opens a declaration belongs to the declaration
+                // it opens, named on the next line, not to the one before
+                // (SB-09).
+                if !line.starts_with(' ') && line.ends_with('{') {
+                    if let Some(n) = lines.get(i + 1).and_then(|l| l.strip_prefix("  name: ")) {
+                        current = Some(n.trim_end_matches(',').to_string());
+                    }
+                }
                 break;
             }
         }
@@ -195,15 +221,104 @@ fn observed(d: &Diagnostic) -> Option<Vec<String>> {
     )
 }
 
+/// The default number of undecided translations one verifier trial holds.
+pub const DEFAULT_PROOF_BATCH_SIZE: usize = 8;
+
+/// The trials a dependency graph of undecided translations is decided in
+/// (SB-09): each at most `maximum` translations, each after the trials of
+/// what its translations depend on, a recursive component always within
+/// one trial, and every translation in exactly one. A zero budget, a
+/// dependency the graph does not hold and a recursive component larger
+/// than the budget are refused before any verification.
+pub fn proof_batches(
+    graph: &BTreeMap<String, BTreeSet<String>>,
+    maximum: usize,
+) -> Result<Vec<BTreeSet<String>>, UorustError> {
+    if maximum == 0 {
+        return Err(UorustError::Tool(
+            "proof batch: the function budget must be positive".to_string(),
+        ));
+    }
+    for (node, dependencies) in graph {
+        for dependency in dependencies {
+            if !graph.contains_key(dependency) {
+                return Err(UorustError::Tool(format!(
+                    "proof batch: {node} names absent dependency {dependency}"
+                )));
+            }
+        }
+    }
+    // What each translation depends on, directly or through others: each
+    // round follows paths twice as long, so enough rounds reach every one.
+    let mut reach: BTreeMap<String, BTreeSet<String>> = graph.clone();
+    let mut span = 1;
+    for _ in graph {
+        if span < graph.len() {
+            span *= 2;
+            let mut wider: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+            for (node, seen) in &reach {
+                let mut all = seen.clone();
+                for dependency in seen {
+                    if let Some(more) = reach.get(dependency) {
+                        all.extend(more.iter().cloned());
+                    }
+                }
+                wider.insert(node.clone(), all);
+            }
+            reach = wider;
+        }
+    }
+    // Each recursive component with the size of what it closes over: what a
+    // component depends on closes over strictly less, so that order puts
+    // every component after its dependencies.
+    let mut ordered: BTreeSet<(usize, BTreeSet<String>)> = BTreeSet::new();
+    for (node, seen) in &reach {
+        let mut component = BTreeSet::new();
+        component.insert(node.clone());
+        for other in seen {
+            if reach.get(other).is_some_and(|back| back.contains(node)) {
+                component.insert(other.clone());
+            }
+        }
+        if component.len() > maximum {
+            return Err(UorustError::Tool(format!(
+                "proof batch: recursive component of {} functions exceeds budget {maximum}: {}",
+                component.len(),
+                component.iter().cloned().collect::<Vec<_>>().join(", ")
+            )));
+        }
+        let mut closed = seen.clone();
+        closed.extend(component.iter().cloned());
+        ordered.insert((closed.len(), component));
+    }
+    let mut batches = Vec::new();
+    let mut batch: BTreeSet<String> = BTreeSet::new();
+    for (_, component) in ordered {
+        if batch.len() + component.len() > maximum {
+            batches.push(batch);
+            batch = BTreeSet::new();
+        }
+        batch.extend(component);
+    }
+    if !batch.is_empty() {
+        batches.push(batch);
+    }
+    Ok(batches)
+}
+
 /// Decide every undecided translation of the workspace at `root`, writing
-/// the verdict register to `verdicts` after each decision.
+/// the verdict register to `verdicts` after each decision, in trials of at
+/// most `maximum` translations (SB-09).
 pub fn prove(
     root: &Path,
     options: &Options,
     dumps: &Path,
     verdicts: &Path,
     scratch: &Path,
+    maximum: usize,
 ) -> Result<Summary, UorustError> {
+    // A budget no trial can keep is refused before anything is read or run.
+    proof_batches(&BTreeMap::new(), maximum)?;
     let mut register = Verdicts::read(verdicts)?;
     let mut summary = Summary::default();
     // Axioms learned for declarations of translations still on trial,
@@ -217,7 +332,45 @@ pub fn prove(
         .filter(|(_, v)| v.status == Decision::Proved)
         .map(|(k, v)| (k.clone(), v.axioms.clone()))
         .collect();
-    let mut groups: VecDeque<Trial> = VecDeque::from([Trial::All]);
+    // The plan: one projection with every undecided translation on trial
+    // lists each with the translations it calls; the trials follow that
+    // graph (SB-09). Planning runs no verifier.
+    let trial_graph = |rows: &[Trialled]| -> BTreeMap<String, BTreeSet<String>> {
+        let pending: BTreeSet<&str> = rows
+            .iter()
+            .filter(|c| c.trial)
+            .map(|c| c.kappa.as_str())
+            .collect();
+        rows.iter()
+            .filter(|c| c.trial)
+            .map(|c| {
+                let on: BTreeSet<String> = c
+                    .dependencies
+                    .iter()
+                    .filter(|d| pending.contains(d.as_str()))
+                    .cloned()
+                    .collect();
+                (c.kappa.clone(), on)
+            })
+            .collect()
+    };
+    let catalogue = crate::project_workspace(
+        root,
+        &Options {
+            mir: Some(MirOptions {
+                dumps: dumps.to_path_buf(),
+                verdicts: register.clone(),
+                trial: Trial::All,
+                learned: learned.clone(),
+            }),
+            ..options.clone()
+        },
+    )?;
+    let listed = candidates(&catalogue)?;
+    let mut groups: VecDeque<Trial> = proof_batches(&trial_graph(&listed), maximum)?
+        .into_iter()
+        .map(Trial::Only)
+        .collect();
     while let Some(trial) = groups.pop_front() {
         let current = register.clone();
         let opts = Options {
@@ -325,36 +478,47 @@ pub fn prove(
             groups.push_front(trial);
             continue;
         }
-        // Nothing attributed: split the trial.
-        let kappas: Vec<String> = on_trial.iter().map(|c| c.kappa.clone()).collect();
-        if let [only] = kappas.as_slice() {
-            let c = on_trial[0];
-            let first = diagnostics
-                .first()
-                .map(|d| {
-                    format!(
-                        "{}: {}",
-                        d.code,
-                        d.message.lines().next().unwrap_or_default()
-                    )
-                })
-                .unwrap_or_else(|| "the verifier failed without a diagnostic".to_string());
+        // Nothing attributed: split the trial by the smallest budget below
+        // its size that keeps each recursive component whole, its parts in
+        // dependency order. Splitting a component would leave a member's
+        // undecided callee out of its trial and lose that work, so a trial
+        // that is one component is refused whole (SB-09).
+        let graph = trial_graph(&all);
+        let mut parts = None;
+        for budget in graph.len().div_ceil(2)..graph.len() {
+            if parts.is_none() {
+                parts = proof_batches(&graph, budget).ok();
+            }
+        }
+        if let Some(parts) = parts {
+            for part in parts.into_iter().rev() {
+                groups.push_front(Trial::Only(part));
+            }
+            continue;
+        }
+        let first = diagnostics
+            .first()
+            .map(|d| {
+                format!(
+                    "{}: {}",
+                    d.code,
+                    d.message.lines().next().unwrap_or_default()
+                )
+            })
+            .unwrap_or_else(|| "the verifier failed without a diagnostic".to_string());
+        for c in &on_trial {
             register.rows.insert(
-                only.clone(),
+                c.kappa.clone(),
                 Verdict {
                     function: c.function.clone(),
                     digest: c.digest.clone(),
-                    status: Decision::Refused(first),
+                    status: Decision::Refused(first.clone()),
                     axioms: BTreeMap::new(),
                 },
             );
             summary.refused += 1;
-            std::fs::write(verdicts, register.to_text()).map_err(|e| io(verdicts, e))?;
-            continue;
         }
-        let half = kappas.len() / 2;
-        groups.push_front(Trial::Only(kappas[half..].iter().cloned().collect()));
-        groups.push_front(Trial::Only(kappas[..half].iter().cloned().collect()));
+        std::fs::write(verdicts, register.to_text()).map_err(|e| io(verdicts, e))?;
     }
     std::fs::write(verdicts, register.to_text()).map_err(|e| io(verdicts, e))?;
     Ok(summary)
@@ -412,5 +576,19 @@ mod tests {
         };
         assert_eq!(named(&at, behavior), ["b"]);
         assert_eq!(observed(&at), None);
+        // The SDK's diagnostic may point at the line that opens a
+        // declaration, before its name: that declaration is the one named,
+        // never the one before it (SB-09).
+        assert_eq!(
+            named(
+                &Diagnostic {
+                    line: 7,
+                    ..at.clone()
+                },
+                behavior
+            ),
+            ["b"]
+        );
+        assert_eq!(named(&Diagnostic { line: 2, ..at }, behavior), ["a"]);
     }
 }

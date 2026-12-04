@@ -5525,13 +5525,23 @@ fn mir_lift(
                 .chain(t.lowered.decls.iter().map(|d| d.name().to_string()))
                 .map(|d| toml_string(&d))
                 .collect();
+            // The listed translations it calls, by κ: the graph the prover
+            // plans its trials by (SB-09).
+            let dependencies: BTreeSet<String> = t
+                .lowered
+                .calls
+                .iter()
+                .filter_map(|c| done.get(c))
+                .map(|callee| toml_string(&callee.kappa))
+                .collect();
             listing.push_str(&format!(
-                "\n[[candidate]]\nkappa = {}\nfunction = {}\ndigest = {}\ntrial = {}\ndecls = [{}]\n",
+                "\n[[candidate]]\nkappa = {}\nfunction = {}\ndigest = {}\ntrial = {}\ndecls = [{}]\ndependencies = [{}]\n",
                 toml_string(&t.kappa),
                 toml_string(&t.path),
                 toml_string(&t.digest),
                 on_trial.contains(&t.name),
-                decls.join(", ")
+                decls.join(", "),
+                dependencies.into_iter().collect::<Vec<_>>().join(", ")
             ));
             if let Some(cause) = causes.get(&t.name) {
                 let span = ctx.func(t.r).span.clone();

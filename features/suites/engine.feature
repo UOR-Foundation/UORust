@@ -340,6 +340,14 @@ Feature: engine
     Then every method has its own candidate and the last method keeps the same declaration name in both views
     And a method no other candidate shares a name with keeps the name and digest it has alone
 
+  @SB-09 @build
+  Scenario: Native MIR proof work is bounded by dependency components
+    Given dependent translations, mutually recursive translations and a positive batch budget
+    When the prover plans and executes its trials
+    Then every eligible translation is scheduled once after its dependencies, recursive components remain together, and each trial holds at most the budget
+    And a verifier diagnostic on a declaration's opening line names that declaration, never the preceding one
+    But zero budgets, dangling dependencies and a recursive component larger than the budget are refused before verification
+
   @SB-10 @build
   Scenario: The MIR dump flags encode every pre-LLVM body into metadata
     Given a library with a loop, an unused private function, a generic, a closure and an impl method, compiled linked, with the dump flags, and with the dump flags less the forced encoding
