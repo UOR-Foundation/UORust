@@ -309,6 +309,19 @@ on any Windows machine is equivalent evidence.
   held tip 498. Not covered by D-1204-8. Held pending a lifting rewrite or a
   bounded exception decision.
 - SB-73: decided (D-1204-11).
+- VR-01 coverage for SB-57/63/68 (integrated e072eb73 under D-1204-8, which is
+  UE-18 only): +21 unlifted rows (residue +18, effect +3; base 7dd8a0a5 1426
+  -> 1447), 14 translator functions plus names::Resolver::{calculate_sysroot_
+  visibility, compiler_definition_type_identity, compiler_type_identity,
+  identity_type, source_type_identity}, names::TypeIdentity::matches,
+  project::compiler_method. No VR-01 decision covers them; pr_ratchet frontier
+  refuses them until one does. Joins the Q5 VR-01 residual with REG's +6,
+  SB-19 +1 and admit_closure +1.
+- SC-04 (held, lane/hold-a-sc04-held e2c2fa93): UE-18 +0; VR-01 +1 effect row
+  `ingest::path_module_functions`, uncovered.
+- SB-46 depends on SB-31 (`lex::proof_closure`) and SB-30's digest binding;
+  SB-09 held (`mir::prove::proof_batches` residue; lifting rewrite in lane
+  PROVE2; re-plan-instead-of-halving is a semantic deviation for review).
 - SB-05 lifting rewrite (lane HOLD-B, held b4096507): `expression_calls` cannot
   lift while treating any Unicode letter or digit as a name character (no
   Unicode table model, lift.rs:6046). The rewrite treats only ASCII letters,
