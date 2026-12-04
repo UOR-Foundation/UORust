@@ -8959,7 +8959,10 @@ fn native_type(text: &str, types: &Types) -> Lift<Ty> {
             p => types.floats.get(p).copied().map(Ty::Float).ok_or_else(|| Residue::Type(original.into())),
         };
     }
-    if original.contains("::<impl ") {
+    if original.rsplit_once("::").is_some_and(|(_, owner)| owner.starts_with("<impl ") && owner.ends_with('>'))
+        && !original.starts_with('&') && !original.starts_with('*')
+        && !original.starts_with('(') && !original.starts_with('[')
+    {
         return Err(Residue::Type(original.into()));
     }
     let t = original;
