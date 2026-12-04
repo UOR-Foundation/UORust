@@ -11018,6 +11018,18 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         bridge: Option<&str>,
         callees: &BTreeMap<String, Callee>,
     ) -> Lift<String> {
+        lowered_test_with_interfaces(text, krate, core, outcomes, bridge, callees, callees)
+    }
+
+    fn lowered_test_with_interfaces(
+        text: &str,
+        krate: &str,
+        core: Option<&super::super::link::CoreLink>,
+        outcomes: bool,
+        bridge: Option<&str>,
+        callees: &BTreeMap<String, Callee>,
+        alternate_callees: &BTreeMap<String, Callee>,
+    ) -> Lift<String> {
         let mut read = super::super::parse::bodies(text);
         assert_eq!(read.len(), 1, "one body");
         let body = read.remove(0);
@@ -11052,7 +11064,8 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             backward: false,
         };
         let lowered = if let Some(kappa) = bridge {
-            lower_outcome_bridge(&cx, &cx, &body, &name, kappa).map(|b| b.lowered)
+            let alternate = Cx { callees: alternate_callees, ..cx.within(&active) };
+            lower_outcome_bridge(&cx, &alternate, &body, &name, kappa).map(|b| b.lowered)
         } else if outcomes {
             lower_outcomes(&cx, &body, &name)
         } else {
@@ -11065,6 +11078,31 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 .map(crate::lex::render_decl)
                 .collect()
         })
+    }
+
+    #[test]
+    fn outcome_bridge_preserves_distinct_normal_and_alternate_dependencies_sb_74() {
+        let text = "fn caller(_1: bool) -> u8 {\n let mut _0: u8;\n bb0: {\n _0 = partial(copy _1) -> [return: bb1, unwind continue];\n }\n bb1: {\n return;\n }\n}\n";
+        let original = Callee {
+            name: "partialNormal".into(), outcomes: false, method: None,
+            params: vec![Ty::Bool], generic: None, result: Ty::Nat(Some(8)), threads: None,
+        };
+        let alternative = Callee { name: "partialOutcome".into(), outcomes: true, ..original.clone() };
+        let normal = BTreeMap::from([("pins::partial".into(), original)]);
+        let alternate = BTreeMap::from([("pins::partial".into(), alternative)]);
+        let key = "a".repeat(64);
+        let bridge = lowered_test_with_interfaces(
+            text, "pins", None, true, Some(&key), &normal, &alternate,
+        ).unwrap();
+        assert!(bridge.contains("partialNormal") && bridge.contains("partialOutcome"), "{bridge}");
+        assert!(bridge.contains("Result.ok") && bridge.contains("Result.error"), "{bridge}");
+        assert!(bridge.contains("nativeEquivalent"), "{bridge}");
+        assert!(lowered_test_with_interfaces(
+            text, "pins", None, true, Some(&key), &normal, &normal,
+        ).is_err());
+        assert!(lowered_test_with_interfaces(
+            text, "pins", None, true, Some(&key), &alternate, &alternate,
+        ).is_err());
     }
 
     #[test]
