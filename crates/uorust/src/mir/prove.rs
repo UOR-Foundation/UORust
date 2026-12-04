@@ -834,6 +834,27 @@ fn write_scratch(scratch: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<()
 #[cfg(test)]
 mod tests {
     #[test]
+    fn catalogue_batch_selection_requires_proved_dependencies_sb_94() {
+        let mk = |key: &str, deps: &[&str]| Trialled {
+            kappa: key.into(), function: key.into(),
+            digest: format!("{}:{}", super::super::verdict::DIGEST_SCHEME, "a".repeat(64)),
+            planned_binding: None, trial: true, decls: vec![key.into()],
+            dependencies: deps.iter().map(|d| d.to_string()).collect(),
+        };
+        let rows = vec![mk("leaf", &[]), mk("root", &["leaf"]), mk("independent", &[])];
+        let trial = Trial::Only(BTreeSet::from(["root".into(), "independent".into()]));
+        let mut register = Verdicts::default();
+        let select = |register: &Verdicts| catalogue_selection(&rows, &trial, register)
+            .iter().filter(|c| c.trial).map(|c| c.kappa.clone()).collect::<BTreeSet<_>>();
+        assert_eq!(select(&register), BTreeSet::from(["independent".into()]));
+        register.record("leaf".into(), Verdict { function: "leaf".into(), digest: rows[0].digest.clone(),
+            model_context_sha256: None, status: Decision::Proved, axioms: BTreeMap::new() });
+        assert_eq!(select(&register), BTreeSet::from(["root".into(), "independent".into()]));
+        register.rows.get_mut("leaf").unwrap().status = Decision::Refused("no".into());
+        assert_eq!(select(&register), BTreeSet::from(["independent".into()]));
+    }
+
+    #[test]
     fn policy_retry_requires_every_diagnostic_to_be_attributed_sb_62() {
         let behavior = r#"\begin{semanticmodule}
 definition{name: root, result: Nat, body: 1}

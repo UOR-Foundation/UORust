@@ -11196,6 +11196,15 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
     }
 
     #[test]
+    fn storage_carriers_require_exact_leaf_identity_sb_48() {
+        assert!(storage_carrier(&Ty::Nat(Some(8)), &Ty::Nat(Some(8))));
+        assert!(!storage_carrier(&Ty::Nat(Some(8)), &Ty::Signed(Some(8))));
+        assert!(!storage_carrier(&Ty::Nat(Some(8)), &Ty::Nat(Some(16))));
+        assert!(!storage_carrier(&Ty::Bool, &Ty::Param("Payload".into())));
+        assert!(!storage_carrier(&Ty::Named("Left".into()), &Ty::Named("Right".into())));
+    }
+
+    #[test]
     fn compiler_primitive_namespace_keeps_builtin_identity_sb_80() {
         let mut types = Types::default();
         types.generic.insert("i32".into(), Ty::Bool);

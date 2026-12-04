@@ -791,3 +791,17 @@ Feature: engine
     When the suite exercises SB-62
     Then only the observed policy fields change and every other input stays intact
     But mixed, conflicting or unattributed diagnostics do not authorize package reuse
+
+  @SB-94 @build
+  Scenario: Native proof batches reuse an immutable catalogue
+    Given a catalogue with independent and dependent native proof candidates
+    When the suite exercises SB-94
+    Then only dependency-ready undecided candidates are selected from the shared model
+    But refused or unproved dependencies cannot authorize a trial
+
+  @SB-48 @build
+  Scenario: Native place writes retain incoming carrier identity
+    Given a nested compiler place update with a typed incoming value
+    When the suite exercises SB-48
+    Then the original carrier reaches the exact storage leaf
+    But different opaque, signedness or width carriers cannot silently overwrite storage
