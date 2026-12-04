@@ -1,49 +1,73 @@
 # accel-1 finite implementation inventory
 
-Checkpoint 2 (2026-12-04). Staging integration/accel-1 at this commit; main base f4332bf0.
+Latest: checkpoint 3 (2026-12-04), below. Main base f4332bf0.
 Mutually exclusive categories; each #11 row (target IDs of docs/plans/reconcile-11.md)
 appears exactly once.
 
 ## #11 (115 rows)
 
+Checkpoint 3 (2026-12-04). Staging integration/accel-1 at this commit (code head
+260301b1); main base f4332bf0.
+
 | Category | Count | Rows |
 |---|---:|---|
 | Fully accepted | 0 | none |
-| Integrated, pending qualification | 34 | SB-02 03 04 05 08 09 10 11 14 15 16 18(a) 19(b) 20 21 23 24 27 28 32 33 35 37 56 57 58 63 68 78 79 87 88 SC-03 SC-14 |
+| Integrated, pending qualification | 35 | SB-02 03 04 05 08 09 10 11 14 15 16 18(a) 19 20 21 23 24 27 28 32 33 35 37 41 56 57 58 63 68 78 79 87 88 SC-03 SC-14 |
 | Demonstrably equivalent or superseded | 4 | SB-01 06 07 (staging-equivalent); SB-40 (retired, D-1204-6) |
-| Implemented but not integrated | 14 | SB-25 (lane/lower2-held); SB-36 SB-41 (lane/lower-held*; SB-36 un-decides lifted `mir::int::helper`); SB-38 39 42 (lane/views-held, UE-18 +12); SC-04 (lane/hold-a-sc04-held, VR-01 +1); SC-05 06 09 10 11 15 16 (lane/resid2, measurement pending) |
-| Actively implementing | 1 | SB-26 (LOWER2) |
-| Externally blocked | 17 | direct: SB-29 83 84 85 93 95 SC-01 02 12; via an external row: SB-34 48 51 53 54 (SB-29), SB-98 SC-07 SC-13 (SB-84/SB-95) |
-| Not implemented, owner decision | 13 | SB-12 13 17 22 30 31 43 46 47 52 62 89 94 |
-| Not implemented, prerequisite not built | 32 | SB-44 45(c) 49 50 55 59 60 61 64 65 66 67 69 70 71 72 73 74 75 76 77 80 81 82 86 90 91 92 96 97 99 SC-08 |
+| Implemented but not integrated | 16 | SB-25 80 (lane/sb25-lift c00cb990 + SB-80 2ed95eae; Types::float now lifts; measurement running); SB-36 (un-decides lifted `mir::int::helper`); SB-38 39 42 55 59 (views-held stack; SOURCE +10 irreducible, UE-17 break: packet A2/A5); SC-04 05 06 09 10 11 15 16 (lane/resid2 + lane/resid-lift 6e42a3cd; 6 irreducible functions: 3 Fs effects, 2 ptr-identity, `lower_paired`) |
+| Actively implementing | 0 | none |
+| Externally blocked | 22 | direct: SB-29 83 84 85 93 95 SC-01 02 12; via an external row: SB-34 48 51 53 54 (SB-29), SB-98 SC-07 SC-13 (SB-84/SB-95), SB-90 91 92 97 SC-08 (SB-83/84/85/95) |
+| Not implemented, owner decision | 16 | SB-12 13 17 22 30 31 43 46 47 52 62 89 94; SB-26 (needs uninventoried #11 29de5756, packet A6); SB-44 45 (trait-dictionary scoping and SB-18 expectation, packet A3) |
+| Not implemented, prerequisite not built | 22 | SB-49 50 60 61 64 65 66 67 69 70 71 72 73 74 75 76 77 81 82 86 96 99 |
 
-(a) partial: generic lifting part missing. (b) adds residue `check_aggregate_fields`; lane
-SB19 attempting a lifting rewrite. (c) needs #11's pre-UE trait-dictionary source lift,
-which has no reconcile row (owner scoping item).
+(a) partial: generic lifting part missing.
 
-### Transitions since checkpoint 1 (782d5adb)
+Prerequisite detail for the 22 rows (lane LOWER3 source analysis):
+- On held SB-42 `mir/source.rs`: SB-50, 67, 70, 71, 72, 75, 77, 81, 96.
+- On the dictionary prerequisite (SB-44/45): SB-49, 82.
+- On owner SB-12: SB-60.
+- On SB-57 identity plus LINK dispatch: SB-99.
+- On generated `lift-verdicts.toml` and on SB-42: SB-61.
+- Owner-dependent chains recorded in the packet: SB-64 to 66, 69, 73, 74, 76, 86.
 
-- Implemented -> Integrated: SB-08, SB-09 (proof_batches rewritten to lift), SB-57, SB-63,
-  SB-68 (UE-18-A inventory).
-- Active -> Integrated: SB-23.
-- Active -> Implemented: SB-25 (held), SB-42 (held).
-- Not implemented -> Implemented: SB-39 (held).
-- Active -> Owner decision: SB-46 (depends on SB-31 and SB-30).
-- Prerequisite -> Owner decision: SB-43 (blocked by SB-12's RcCellRef hunk).
-- Integrated count 28 -> 34; implemented-not-integrated 16 -> 14; active 5 -> 1.
+### Transitions since checkpoint 2 (a0423cb8)
+
+- Implemented -> Integrated: SB-41 (e64a5944).
+- Integrated, deviation resolved:
+  - SB-19 residue removed by a lifting rewrite (5c88aa6a); no exception.
+  - SB-05 Unicode-preserving lifting rewrite (260301b1, D-1204-14); the
+    ASCII rewrite is not admitted.
+- Prerequisite -> Implemented: SB-55, SB-59 (views-held), SB-80 (lane/lower3).
+- Active -> Owner decision: SB-26 (needs 29de5756).
+- Prerequisite -> Owner decision: SB-44, SB-45 (A3).
+- Prerequisite -> Externally blocked: SB-90, 91, 92, 97, SC-08 (A4).
+- Counts:
+
+  | Category | Checkpoint 2 | Checkpoint 3 |
+  |---|---:|---|
+  | Integrated | 34 | 35 |
+  | Implemented, not integrated | 14 | 16 |
+  | Active | 1 | 0 |
+  | Externally blocked | 17 | 22 |
+  | Owner decision | 13 | 16 |
+  | Prerequisite not built | 32 | 22 |
+  | Accepted | 0 | 0 |
 
 ## Frontier (host measurements, translator scope = uorust::mir/lift/lex)
 
-| Register | uncertified (UE-18, raw) | non-lifted translator | workspace unlifted (VR-01) |
-|---|---:|---:|---:|
-| main f4332bf0 committed | 491 | 491 | 1184 |
-| combined f2b48410 (staging c9e6f202 + SB-41 + SB-36) | 504 | 481 | 1441 |
+| Register | lifted | residue | unlifted (VR-01) | uncertified (UE-18, raw) | non-lifted translator |
+|---|---:|---:|---:|---:|---:|
+| main f4332bf0 committed | 353 | 899 | 1184 | 491 | 491 |
+| checkpoint 2 (021aa012 + SB-41) | 483 | 984 | 1460 | 520 | 493 |
+| **checkpoint 3 staging 260301b1** | **511** | **974** | **1450** | **521** | **487** |
 
-Raw uncertified counts lifted functions not yet certified (certified at the final hosted
-export, Q4). Projection after Q4, if every lifted translator function certifies: UE-18
-equals the non-lifted translator count, 481 for the combined tree, against the actual
-baseline 491 (and a counterfactual 495). VR-01 is count-based against main: +257 unlifted
-(Q5, open).
+- Raw uncertified counts lifted functions that are not yet certified;
+  certification happens at the final hosted export (Q4). Both raw counts
+  include the UE-18-A inventory (17 raw, 14 non-lifted).
+- Projected UE-18 after Q4: 487 - 14 = 473, against the actual baseline 491
+  (counterfactual 495). The D-1204-10 exception is not needed.
+- VR-01 against main: +266 unlifted (Q5, open; it was +276 at checkpoint 2).
+  No function lifted at main is unlifted at 260301b1 [V: vr01check].
 
 ## Other finite items
 
@@ -53,6 +77,6 @@ baseline 491 (and a counterfactual 495). VR-01 is count-based against main: +257
 | #45 ownership reading (UT-02, lane/e45b aa1e352b) | Implemented but not integrated (owner packet) |
 | C47 provider delivery + writer migration (70bbe8c5) | Integrated, pending qualification |
 | Ratchet exception mechanism, SB-02 reductions + inventory | Integrated, pending qualification |
-| SB-05 Unicode-preserving lifting rewrite | Actively implementing (HOLD-B) |
+| SB-05 Unicode-preserving lifting rewrite | Integrated, pending qualification (260301b1) |
 | Native Windows workflow (ci/windows-native-85) | Implemented; PR at freeze (D-1204-7) |
 | Translator crash fix (lane I); Pages / Bootstrap CI / README | Integrated, pending qualification |
