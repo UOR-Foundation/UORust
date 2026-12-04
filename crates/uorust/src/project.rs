@@ -5243,6 +5243,7 @@ fn behavior(
                     ctx.path(r),
                     crate::mir::lower::Callee {
                         name: c.name.clone(),
+                        outcomes: false,
                         method: compiler_method(ctx, resolver, r),
                         params: c.params.iter().map(|(_, _, t)| t.clone()).collect(),
                         generic: c.generic.clone(),
@@ -6326,6 +6327,7 @@ fn mir_lift(
                         path.clone(),
                         lower::Callee {
                             name: name.clone(),
+                            outcomes: false,
                             method: compiler_method(ctx, resolver, r),
                             params,
                             generic: (!generic.types.is_empty() || !generic.dictionary.is_empty())
@@ -6486,6 +6488,7 @@ fn mir_lift(
             }
             let callee = lower::Callee {
                 name: name.clone(),
+                outcomes: false,
                 method,
                 params,
                 generic: None,

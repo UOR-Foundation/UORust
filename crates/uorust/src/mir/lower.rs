@@ -41,6 +41,8 @@ use crate::lift::{self, Lift, Residue, Ty, Types};
 #[derive(Clone, Debug)]
 pub(crate) struct Callee {
     pub(crate) name: String,
+    /// Distinct computed outcome ABI; never callable as a normal value.
+    pub(crate) outcomes: bool,
     /// For a method of a registered trait impl: its owner, trait and name
     /// as Rust type identities. Only such a method can be bound by a
     /// compiler-qualified trait call (SB-56, SB-57).
@@ -269,6 +271,7 @@ fn saved_tag<'a>(op: &IrOperand, st: &'a State) -> Option<&'a TagRead> {
 /// argument (by position), and the guard of a guarded `Option`.
 struct Called {
     term: String,
+    outcomes: bool,
     updates: BTreeMap<usize, String>,
     guard: Option<String>,
     /// A callee that threads `&mut` parameters: `term` is its tuple, of
@@ -288,6 +291,7 @@ impl Called {
     fn value(term: String) -> Self {
         Self {
             term,
+            outcomes: false,
             updates: BTreeMap::new(),
             guard: None,
             threads: None,
@@ -295,6 +299,11 @@ impl Called {
             backward: None,
         }
     }
+}
+
+enum CallFlow {
+    Binding(String, String, String),
+    Outcome { binding: (String, String, String), value: String, result: Ty },
 }
 
 /// A condition a branch establishes.
@@ -2644,17 +2653,35 @@ impl Fun<'_, '_> {
                     }
                     return self.unreachable(&st, callee);
                 };
-                let binding = self.call_into(destination, callee, args, *target, &mut st)?;
-                let rest = self.goto(*target, st)?;
-                Ok(match binding {
-                    Some((name, ty, value)) => Expr::Let {
-                        name,
-                        ty,
-                        value: Box::new(Expr::Flat(value)),
-                        body: Box::new(rest),
-                    },
-                    None => rest,
-                })
+                match self.call_into(destination, callee, args, *target, &mut st)? {
+                    Some(CallFlow::Outcome { binding: (name, ty, term), value, result }) => {
+                        let returned = self.fresh(Some("returned"), destination.local);
+                        let reason = self.fresh(Some("panicReason"), destination.local);
+                        let mut success = st.clone();
+                        success.binders.push((returned.clone(), result.clone()));
+                        success.path.push(MirStep::Match(value.clone(),
+                            format!("(ctor Result.ok [{}, String] {returned})", result.render())));
+                        self.write(destination, Val::V(returned.clone(), result), &mut success)?;
+                        let success = self.goto(*target, success)?;
+                        st.binders.push((reason.clone(), Ty::Str));
+                        let failure = self.outcome_exit(&st, &reason)?;
+                        Ok(Expr::Let {
+                            name, ty, value: Box::new(Expr::Flat(term)),
+                            body: Box::new(Expr::Match {
+                                scrutinee: value,
+                                arms: vec![
+                                    Arm { pattern: format!("Result.ok {returned}"), body: success },
+                                    Arm { pattern: format!("Result.error {reason}"), body: failure },
+                                ],
+                            }),
+                        })
+                    }
+                    Some(CallFlow::Binding(name, ty, value)) => Ok(Expr::Let {
+                        name, ty, value: Box::new(Expr::Flat(value)),
+                        body: Box::new(self.goto(*target, st)?),
+                    }),
+                    None => self.goto(*target, st),
+                }
             }
             IrTerminator::Other(k, _) => Err(kind(k.path(), "")),
         }
@@ -2663,11 +2690,11 @@ impl Fun<'_, '_> {
     /// Assertion failure returns the same tracked mutable state as a normal
     /// exit, but with a compiler assertion-kind tag rather than a fake value.
     fn panic_exit(&mut self, st: &State, assertion: spec::MirAssertKind) -> Lift<Expr> {
-        let failure = format!(
-            "(ctor Result.error [{}, String] {})",
-            self.ret.render(),
-            toml::Value::String(assertion.path().into())
-        );
+        self.outcome_exit(st, &toml::Value::String(assertion.path().into()).to_string())
+    }
+
+    fn outcome_exit(&mut self, st: &State, reason: &str) -> Lift<Expr> {
+        let failure = format!("(ctor Result.error [{}, String] {reason})", self.ret.render());
         let mut items = vec![failure];
         for local in self.threads() {
             items.push(self.read(&IrPlace { local, projection: Vec::new() }, st)?.0);
@@ -3020,7 +3047,7 @@ impl Fun<'_, '_> {
         args: &[IrOperand],
         target: IrBlockId,
         st: &mut State,
-    ) -> Lift<Option<(String, String, String)>> {
+    ) -> Lift<Option<CallFlow>> {
         if let Some(g) = self
             .selected(callee, args)
             .filter(|_| destination.projection.is_empty())
@@ -3123,6 +3150,7 @@ impl Fun<'_, '_> {
         };
         let Called {
             term,
+            outcomes,
             mut updates,
             guard,
             threads,
@@ -3187,6 +3215,30 @@ impl Fun<'_, '_> {
             };
             self.grow(new)?;
             self.write(&place, Val::V(new.clone(), vals[i].1.clone()), st)?;
+        }
+        if outcomes {
+            if !self.outcomes || guard.is_some() || backward.is_some() || memory
+                || !destination.projection.is_empty() || st.placed.contains_key(&destination.local)
+                || st.lends.contains_key(&destination.local)
+                || mut_target(&dest_text).is_some()
+                || syn::parse_str::<syn::Type>(&dest_text).ok()
+                    .is_some_and(|t| super::views::borrows_mutably(&crate::convert::ty(&t)))
+            {
+                return Err(kind(spec::MirTerminatorKind::Call.path(),
+                    "a panic outcome needs a closed value-state destination"));
+            }
+            let (binding, value) = match binding {
+                Some(binding) => (binding, term),
+                None => {
+                    let name = self.fresh(Some("calledOutcome"), destination.local);
+                    let ty = Ty::Outcome(Box::new(dt.clone()), Box::new(Ty::Str));
+                    self.mention(&ty);
+                    st.facts.insert(format!("({name} = {term})"));
+                    st.binders.push((name.clone(), ty.clone()));
+                    ((name.clone(), ty.render(), term), name)
+                }
+            };
+            return Ok(Some(CallFlow::Outcome { binding, value, result: dt }));
         }
         let v = term;
         let value = match (guard, &dt) {
@@ -3265,7 +3317,7 @@ impl Fun<'_, '_> {
         } else {
             self.write(destination, value, st)?;
         }
-        Ok(binding)
+        Ok(binding.map(|(name, ty, value)| CallFlow::Binding(name, ty, value)))
     }
 
     /// In core's scope, the function a call of the intrinsic
@@ -4170,7 +4222,7 @@ impl Fun<'_, '_> {
             .or_else(|| self.cx.callees.get(path))
             .cloned()
         {
-            if c.generic.is_some()
+            if c.outcomes || c.generic.is_some()
                 || c.threads.is_some()
                 || c.name == self.name
                 || c.params.is_empty()
@@ -6367,6 +6419,7 @@ impl Fun<'_, '_> {
             }
             return Ok(Called {
                 term,
+                outcomes: false,
                 updates: BTreeMap::from([(0, env.clone())]),
                 guard: None,
                 threads: None,
@@ -6426,6 +6479,11 @@ impl Fun<'_, '_> {
             })
             .or_else(|| self.cx.callees.get(&erased).filter(|c| c.generic.is_some()))
         {
+            if c.outcomes && (!self.outcomes || c.generic.is_some() || c.result != *dt
+                || c.params.iter().zip(&args).any(|(p, (_, a))| p != a))
+            {
+                return Err(kind(k, "a native panic outcome needs its exact caller interface"));
+            }
             if c.name == self.name {
                 return Err(kind(
                     k,
@@ -6503,7 +6561,13 @@ impl Fun<'_, '_> {
                     &format!("{callee}, at other types than the lift gives it"),
                 ));
             }
-            self.import_compiler_definition(c)?;
+            if c.outcomes {
+                if self.cx.compiler_definitions.contains_key(&c.name) {
+                    return Err(kind(k, "an outcome dependency cannot import a normal compiler body"));
+                }
+            } else {
+                self.import_compiler_definition(c)?;
+            }
             self.calls.insert(c.name.clone());
             let term = if args.is_empty() {
                 format!("({})", c.name)
@@ -6512,6 +6576,7 @@ impl Fun<'_, '_> {
                 format!("({} {})", c.name, a.join(" "))
             };
             return Ok(Called {
+                outcomes: c.outcomes,
                 threads: c.threads.clone(),
                 ..Called::value(term)
             });
@@ -6639,6 +6704,7 @@ impl Fun<'_, '_> {
                 float::Kind::Assign if typed && *dt == Ty::Unit => {
                     return Ok(Called {
                         term: "()".into(),
+                        outcomes: false,
                         updates: BTreeMap::from([(0, f.term(op, &terms))]),
                         guard: None,
                         threads: None,
@@ -6675,6 +6741,7 @@ impl Fun<'_, '_> {
             }
             return Ok(Called {
                 term: applied.term,
+                outcomes: false,
                 updates: applied.updates,
                 guard: applied.guard,
                 threads: None,
@@ -11242,6 +11309,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         let active = ["pinsCaller".to_string()];
         let definition = |name: &str| Callee {
             name: name.into(),
+            outcomes: false,
             method: None,
             generic: None,
             params: vec![Ty::Nat(Some(8))],
