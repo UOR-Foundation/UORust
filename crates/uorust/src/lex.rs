@@ -9,11 +9,21 @@
 /// The formatter's line width.
 const WIDTH: usize = 100;
 
-/// Keep complete emitted declarations reachable from every proof obligation.
-/// Strings are opaque and mutual groups are indivisible. The retained bytes
-/// are unchanged; this only scopes native trials, never full-project output.
-pub(crate) fn proof_closure(text: &str, roots: &[String]) -> Result<String, crate::UorustError> {
-    use std::collections::{BTreeMap, BTreeSet};
+/// Token offsets and complete declaration blocks from the emitted module.
+/// Shared by proof scoping and diagnostic attribution; neither guesses
+/// a declaration from a preceding line.
+struct ModuleSyntax<'a> {
+    start: usize,
+    finish: usize,
+    tokens: Vec<(usize, usize, &'a str)>,
+    blocks: Vec<(usize, usize, Option<&'a str>)>,
+    names: std::collections::BTreeMap<&'a str, usize>,
+    groups: std::collections::BTreeMap<&'a str, Vec<usize>>,
+}
+
+#[allow(clippy::too_many_lines)]
+fn module_syntax(text: &str) -> Result<ModuleSyntax<'_>, crate::UorustError> {
+    use std::collections::BTreeMap;
     let bad = |reason: &str| crate::UorustError::Tool(format!("proof closure: {reason}"));
     let begin = "\\begin{semanticmodule}";
     let end = "\\end{semanticmodule}";
@@ -114,10 +124,8 @@ pub(crate) fn proof_closure(text: &str, roots: &[String]) -> Result<String, crat
                     if name.replace(value).is_some() {
                         return Err(bad("duplicate name field"));
                     }
-                } else {
-                    if group.replace(value).is_some() {
-                        return Err(bad("duplicate mutual field"));
-                    }
+                } else if group.replace(value).is_some() {
+                    return Err(bad("duplicate mutual field"));
                 }
             }
             match token {
@@ -144,6 +152,38 @@ pub(crate) fn proof_closure(text: &str, roots: &[String]) -> Result<String, crat
         }
         blocks.push((first, pos, group));
     }
+    Ok(ModuleSyntax { start, finish, tokens, blocks, names, groups })
+}
+
+/// A diagnostic's line must be within a complete, unique declaration.
+/// Blank lines and module-level metadata never belong to a function.
+pub(crate) fn declaration_at_line(text: &str, line: usize) -> Option<String> {
+    if line == 0 {
+        return None;
+    }
+    let syntax = module_syntax(text).ok()?;
+    let mut found = None;
+    for (name, index) in syntax.names {
+        let (first, last, _) = syntax.blocks[index];
+        let start = text[..syntax.tokens[first].0].bytes().filter(|b| *b == b'\n').count() + 1;
+        let end = text[..syntax.tokens[last - 1].1].bytes().filter(|b| *b == b'\n').count() + 1;
+        if (start..=end).contains(&line) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(name.to_string());
+        }
+    }
+    found
+}
+
+/// Keep complete emitted declarations reachable from every proof obligation.
+/// Strings are opaque and mutual groups are indivisible. The retained bytes
+/// are unchanged; this only scopes native trials, never full-project output.
+pub(crate) fn proof_closure(text: &str, roots: &[String]) -> Result<String, crate::UorustError> {
+    use std::collections::BTreeSet;
+    let bad = |reason: &str| crate::UorustError::Tool(format!("proof closure: {reason}"));
+    let ModuleSyntax { start, finish, tokens, blocks, names, groups } = module_syntax(text)?;
     let mut pending = Vec::new();
     for root in roots {
         pending.push(
@@ -171,11 +211,11 @@ pub(crate) fn proof_closure(text: &str, roots: &[String]) -> Result<String, crat
         }
     }
     let mut out = text[..start].to_string();
-    out.push('\n');
     for index in kept {
+        out.push('\n');
         let (first, last, _) = blocks[index];
         out.push_str(&text[tokens[first].0..tokens[last - 1].1]);
-        out.push_str("\n\n");
+        out.push('\n');
     }
     out.push_str(&text[finish..]);
     Ok(out)

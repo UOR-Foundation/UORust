@@ -225,31 +225,8 @@ fn named(d: &Diagnostic, behavior: &str) -> Vec<String> {
         .filter(|q| q.contains(".Behavior."))
         .filter_map(|q| q.rsplit('.').next().map(str::to_string))
         .collect();
-    if out.is_empty() && d.path.ends_with("Behavior.lex.tex") && d.line > 0 {
-        let lines: Vec<&str> = behavior.lines().collect();
-        let mut current = None;
-        for (i, line) in lines.iter().enumerate() {
-            if let Some(n) = line.strip_prefix("  name: ") {
-                if lines
-                    .get(i.wrapping_sub(1))
-                    .is_some_and(|p| p.ends_with('{'))
-                {
-                    current = Some(n.trim_end_matches(',').to_string());
-                }
-            }
-            if i + 1 >= d.line {
-                // A line that opens a declaration belongs to the declaration
-                // it opens, named on the next line, not to the one before
-                // (SB-09).
-                if !line.starts_with(' ') && line.ends_with('{') {
-                    if let Some(n) = lines.get(i + 1).and_then(|l| l.strip_prefix("  name: ")) {
-                        current = Some(n.trim_end_matches(',').to_string());
-                    }
-                }
-                break;
-            }
-        }
-        out.extend(current);
+    if out.is_empty() && d.path.ends_with("Behavior.lex.tex") {
+        out.extend(crate::lex::declaration_at_line(behavior, d.line));
     }
     out
 }
@@ -834,7 +811,7 @@ mod tests {
             observed(&d),
             Some(vec!["Quot.sound".to_string(), "propext".to_string()])
         );
-        let behavior = "x\ndefinition{\n  name: a,\n  body: 1\n}\n\ntheorem{\n  name: b,\n  statement: (1 = 1)\n}\n";
+        let behavior = "\\begin{semanticmodule}\ndefinition{\n  name: a,\n  body: 1\n}\n\ntheorem{\n  name: b,\n  statement: (1 = 1)\n}\n\\end{semanticmodule}\n";
         let at = Diagnostic {
             code: "LLV7001".into(),
             message: "omega could not prove the goal".into(),
@@ -856,6 +833,11 @@ mod tests {
             ),
             ["b"]
         );
-        assert_eq!(named(&Diagnostic { line: 2, ..at }, behavior), ["a"]);
+        assert_eq!(named(&Diagnostic { line: 2, ..at.clone() }, behavior), ["a"]);
+        for line in [1, 6, 11, 12] {
+            assert!(named(&Diagnostic { line, ..at.clone() }, behavior).is_empty());
+        }
+        let flat = "\\begin{semanticmodule}\ndefinition{name: flat, result: Bool, body: true}\n\\end{semanticmodule}";
+        assert_eq!(named(&Diagnostic { line: 2, ..at }, flat), ["flat"]);
     }
 }
