@@ -543,3 +543,15 @@ id = "SB-87"
 level = "build"
 suite = "engine"
 statement = "In core's scope (compiler-owned bodies), fixed-width plain MIR integer `Add`, `Sub` and `Mul` reuse the existing modular `wrapping_add`, `wrapping_sub` and `wrapping_mul` intrinsic kernels with no range obligation; explicit overflow assertions and the unchecked operations keep their obligations, workspace bodies keep the range obligation of a plain operation, and a pointer-sized width that differs between the declared targets or a non-integer carrier remains refused"
+
+[[id]]
+id = "SB-79"
+level = "build"
+suite = "engine"
+statement = "Qualified type paths in fields and signatures (crate::, self::, super:: and a path through the scope's own child modules) are resolved in their declaring module before localization, distinguishing homonymous declarations and retaining the binding of bare imported types; a qualified path that leads to no declaration of the crate stays refused, and a shared name written through a path in a function body still reads as no type"
+
+[[id]]
+id = "SB-18"
+level = "build"
+suite = "engine"
+statement = "Renamed imports (use .. as) of workspace types retain their declared type in fields and signatures of their scope, and a function's own type parameters and its impl block's shadow such a module import rather than being rebound to it"

@@ -428,3 +428,15 @@ Feature: engine
     Given plain and unchecked fixed-width integer operations in a body lowered in core's scope and in a workspace body, a usize whose width differs between targets, and a boolean operand
     When the suite exercises SB-87
     Then core's plain operations lower through the wrapping kernels with no range theorem, the unchecked operation and the workspace operation keep their range theorems, and the varying width and the boolean stay refused
+
+  @SB-79 @build
+  Scenario: Qualified field and signature types retain their declaring scope
+    Given two modules declaring different types with the same short name, and a holder that uses a qualified type and a conflicting bare imported type
+    When the suite exercises SB-79
+    Then both field getters and the qualified signatures lift with the types their written paths identify, and an unresolved qualified path remains refused
+
+  @SB-18 @build
+  Scenario: Renamed imports keep their declared type without rebinding generic parameters
+    Given a module importing a workspace type under two new names, one spelled like a function's own type parameter
+    When the suite exercises SB-18
+    Then the fields and signatures written with the renamed import lift with the declared type, and the generic function's parameter is not read as the import
