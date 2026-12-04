@@ -600,6 +600,108 @@ pub fn prove(
     Ok(summary)
 }
 
+/// Exact isolated qualification result. Neither result is a normal
+/// function verdict; in particular a proved outcome with a failed
+/// equivalence check does not authorize normal-return admission.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutcomeQualification {
+    pub source_kappa: String,
+    pub source_function: String,
+    pub original_digest: String,
+    pub identity: String,
+    pub outcome_input_sha256: String,
+    pub equivalence_input_sha256: String,
+    pub outcome_project_sha256: String,
+    pub equivalence_project_sha256: String,
+    pub outcome_receipt_sha256: String,
+    pub equivalence_receipt_sha256: String,
+    pub outcome_proved: bool,
+    pub equivalence_proved: bool,
+}
+
+/// Explicitly qualify one computed outcome and its original-interface
+/// conversion in two independent scratch projects. Does not mutate the
+/// verdict register, lift frontier, or ordinary proof campaign.
+pub fn qualify_outcome(
+    root: &Path,
+    options: &Options,
+    dumps: &Path,
+    verdicts: &Path,
+    scratch: &Path,
+    source_kappa: &str,
+) -> Result<OutcomeQualification, UorustError> {
+    let bad = |reason: &str| UorustError::Tool(format!("outcome qualification: {reason}"));
+    if !super::verdict::valid_sha256(source_kappa) {
+        return Err(bad("invalid original question identity"));
+    }
+    let register = Verdicts::read(verdicts)?;
+    let mut files = crate::project_workspace(root, &Options {
+        mir: Some(MirOptions {
+            dumps: dumps.to_path_buf(),
+            verdicts: register,
+            trial: Trial::Outcome(source_kappa.to_string()),
+            learned: BTreeMap::new(),
+        }),
+        ..options.clone()
+    })?;
+    let listing = files.remove(CANDIDATES).ok_or_else(|| bad("missing isolated candidate listing"))?;
+    let text = std::str::from_utf8(&listing).map_err(|_| bad("candidate listing is not UTF-8"))?;
+    let doc: toml::Value = toml::from_str(text).map_err(|_| bad("malformed candidate listing"))?;
+    let rows = doc.get("outcome_candidate").and_then(toml::Value::as_array)
+        .ok_or_else(|| bad("no eligible direct outcome candidate"))?;
+    let [candidate] = rows.as_slice() else {
+        return Err(bad("ambiguous outcome candidate"));
+    };
+    let field = |key: &str| candidate.get(key).and_then(toml::Value::as_str)
+        .ok_or_else(|| bad("incomplete outcome candidate"));
+    if field("source_kappa")? != source_kappa {
+        return Err(bad("candidate question mismatch"));
+    }
+    let identity = field("identity")?;
+    if !super::verdict::valid_sha256(identity) {
+        return Err(bad("invalid outcome identity"));
+    }
+    let input = |kind: &str| -> Result<(&str, String), UorustError> {
+        let text = field(&format!("{kind}_input"))?;
+        let digest = field(&format!("{kind}_input_sha256"))?;
+        if crate::project::sha(text.as_bytes()) != digest {
+            return Err(bad("scoped proof bytes differ from candidate binding"));
+        }
+        Ok((text, digest.to_string()))
+    };
+    let (outcome, outcome_input_sha256) = input("outcome")?;
+    let (equivalence, equivalence_input_sha256) = input("equivalence")?;
+    let run = |kind: &str, input: &str| -> Result<(bool, String, String), UorustError> {
+        let mut isolated = files.clone();
+        isolated.insert("src/Behavior.lex.tex".into(), input.as_bytes().to_vec());
+        // Ordered path and content digest pairs bind every submitted
+        // project file, including SDK assets and project configuration.
+        let manifest: Vec<_> = isolated.iter().map(|(path, bytes)| {
+            (path, crate::project::sha(bytes))
+        }).collect();
+        let project_sha256 = crate::project::sha(serde_json::json!(manifest).to_string().as_bytes());
+        let dir = scratch.join(kind);
+        write_scratch(&dir, &isolated)?;
+        let proved = verify(&dir)?.is_none();
+        let receipt = dir.join("uorust-proof-result.json");
+        let receipt_sha256 = crate::project::sha(&std::fs::read(&receipt).map_err(|e| io(&receipt, e))?);
+        Ok((proved, project_sha256, receipt_sha256))
+    };
+    let (outcome_proved, outcome_project_sha256, outcome_receipt_sha256) = run("outcome", outcome)?;
+    let (equivalence_proved, equivalence_project_sha256, equivalence_receipt_sha256) =
+        run("equivalence", equivalence)?;
+    Ok(OutcomeQualification {
+        source_kappa: source_kappa.into(),
+        source_function: field("source_function")?.into(),
+        original_digest: field("original_digest")?.into(),
+        identity: identity.into(),
+        outcome_input_sha256, equivalence_input_sha256,
+        outcome_project_sha256, equivalence_project_sha256,
+        outcome_receipt_sha256, equivalence_receipt_sha256,
+        outcome_proved, equivalence_proved,
+    })
+}
+
 /// Replace the scratch projection with `files`, keeping the verifier's
 /// build cache, whose entries are content-addressed.
 fn write_scratch(scratch: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<(), UorustError> {

@@ -49,7 +49,7 @@ mod std_vectors;
 pub(crate) mod stdlib;
 pub mod verdict;
 
-pub use prove::{proof_batches, prove, Summary, DEFAULT_PROOF_BATCH_SIZE};
+pub use prove::{proof_batches, prove, qualify_outcome, OutcomeQualification, Summary, DEFAULT_PROOF_BATCH_SIZE};
 
 /// The toolchain the MIR path is pinned to, for the binary's scopes.
 pub const TOOLCHAIN: &str = spec::TOOLCHAIN;
@@ -87,13 +87,16 @@ pub enum Trial {
     All,
     /// Those of these κ.
     Only(BTreeSet<String>),
+    /// Isolated outcome qualification for one exact original κ. Never
+    /// admits a normal translation or writes a normal proof verdict.
+    Outcome(String),
 }
 
 impl Trial {
     /// Whether a translation of `kappa` without a verdict is admitted.
     pub(crate) fn admits(&self, kappa: &str) -> bool {
         match self {
-            Self::Off => false,
+            Self::Off | Self::Outcome(_) => false,
             Self::All => true,
             Self::Only(set) => set.contains(kappa),
         }

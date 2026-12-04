@@ -942,10 +942,8 @@ pub(crate) fn lower(cx: &Cx<'_>, body: &IrBody, name: &str) -> Lift<Lowered> {
     lower_mode(cx, body, name, false)
 }
 
-/// Source slice SB-73: an explicitly selected internal outcome model.
-/// It is not eligible for ordinary admission until the original contract
-/// conversion and independently checked equivalence are implemented.
-#[cfg(test)]
+/// Explicit internal outcome model. The normal admission path never
+/// selects it; only an isolated, identity-bound qualification can.
 fn lower_outcomes(cx: &Cx<'_>, body: &IrBody, name: &str) -> Lift<Lowered> {
     if body.has_cleanup || body.blocks.iter().any(|b| matches!(b.terminator, IrTerminator::Drop(_))) {
         return Err(kind("TerminatorKind::Assert", "panic cleanup needs an admitted effect interface"));
@@ -967,13 +965,19 @@ fn lower_outcomes(cx: &Cx<'_>, body: &IrBody, name: &str) -> Lift<Lowered> {
 /// original question. A panic cannot produce a value of the old ABI.
 /// The SDK must establish the total-success equivalence before this could
 /// stand in for the original normal-return model (D-1204-11).
-#[cfg(test)]
-fn lower_outcome_bridge(
+pub(crate) struct OutcomeBridge {
+    pub(crate) lowered: Lowered,
+    pub(crate) identity: String,
+    pub(crate) outcome_roots: Vec<String>,
+    pub(crate) equivalence_root: String,
+}
+
+pub(crate) fn lower_outcome_bridge(
     cx: &Cx<'_>,
     body: &IrBody,
     original: &str,
     source_kappa: &str,
-) -> Lift<Lowered> {
+) -> Lift<OutcomeBridge> {
     let refuse = |reason: &str| kind("TerminatorKind::Return", reason);
     if !super::verdict::valid_sha256(source_kappa) {
         return Err(refuse("outcome conversion needs an exact source question identity"));
@@ -1016,6 +1020,9 @@ fn lower_outcome_bridge(
         return Err(refuse("outcome conversion identity collides"));
     }
     let mut outcome = lower_outcomes(cx, body, &outcome_name)?;
+    let outcome_roots = outcome.aux.keys().cloned()
+        .chain(outcome.decls.iter().map(|d| d.name().to_string()))
+        .collect();
     let Some(Decl::Definition { parameters: outcome_parameters, result: outcome_type, type_parameters, .. }) =
         outcome.decls.iter().find(|d| d.name() == outcome_name)
     else {
@@ -1083,7 +1090,7 @@ fn lower_outcome_bridge(
     // This is an obligation, not a receipt. In particular the equality
     // cannot hold for an input whose computed outcome is a panic.
     outcome.decls.push(Decl::Theorem {
-        name: proof_name,
+        name: proof_name.clone(),
         type_parameters: Vec::new(),
         parameters: parameters.clone(),
         statement: format!("({} = (ctor Option.some [{}] {}))",
@@ -1110,7 +1117,7 @@ fn lower_outcome_bridge(
     outcome.types.extend(normal.types);
     outcome.types.extend(optional.mentions());
     outcome.types.insert(optional);
-    Ok(outcome)
+    Ok(OutcomeBridge { lowered: outcome, identity, outcome_roots, equivalence_root: proof_name })
 }
 
 fn lower_mode(cx: &Cx<'_>, body: &IrBody, name: &str, outcomes: bool) -> Lift<Lowered> {
@@ -10899,7 +10906,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             backward: false,
         };
         let lowered = if let Some(kappa) = bridge {
-            lower_outcome_bridge(&cx, &body, &name, kappa)
+            lower_outcome_bridge(&cx, &body, &name, kappa).map(|b| b.lowered)
         } else if outcomes {
             lower_outcomes(&cx, &body, &name)
         } else {

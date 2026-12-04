@@ -727,6 +727,13 @@ fn project_attempt(
         entrypoints.push(path.clone());
         files.insert(path, text.into_bytes());
     }
+    // An explicit outcome qualification can have no ordinary lifted
+    // Behavior declarations. Its scratch verifier still has this root.
+    if matches!(options.mir.as_ref().map(|m| &m.trial), Some(crate::mir::Trial::Outcome(_)))
+        && !entrypoints.iter().any(|p| p == "src/Behavior.lex.tex")
+    {
+        entrypoints.push("src/Behavior.lex.tex".into());
+    }
     entrypoints.sort();
     let toolchain = files.get("lean-toolchain").cloned().unwrap_or_default();
     files.extend(config(
@@ -5718,6 +5725,45 @@ fn planned_proof_contexts(
     }).collect()
 }
 
+/// Assemble isolated proof inputs with the normal schema and declaration
+/// emitter. No bridge declaration is added to the ordinary Behavior
+/// module, and no bridge identity is a function-register question.
+fn outcome_candidate_listing(
+    inputs: &BehaviorProofInputs<'_>,
+    bridge: &crate::mir::lower::OutcomeBridge,
+    enums: &BTreeMap<String, Vec<String>>,
+    source_kappa: &str,
+    source_path: &str,
+    original_digest: &str,
+    limit: usize,
+) -> Option<String> {
+    // Initial production boundary: direct models only. Native dependency
+    // outcome propagation is SB-74; do not silently read its missing ABI.
+    if !bridge.lowered.calls.is_empty() {
+        return None;
+    }
+    let mut mentioned = inputs.mentioned.clone();
+    mentioned.extend(bridge.lowered.types.iter().cloned());
+    let native = bridge.lowered.aux.values().chain(&bridge.lowered.decls).cloned().collect();
+    let module = behavior_module(behavior_declarations(
+        inputs.initial.to_vec(), inputs.source.to_vec(), native, inputs.types,
+        &mentioned, inputs.ordered, enums.clone(),
+    )).render();
+    let indexed = crate::lex::ProofModule::parse(&module).ok()?;
+    let outcome = indexed.closure(&bridge.outcome_roots).ok()?;
+    let equivalence = indexed.closure(std::slice::from_ref(&bridge.equivalence_root)).ok()?;
+    if outcome.text.len() > limit || equivalence.text.len() > limit {
+        return None;
+    }
+    Some(format!(
+        "\n[[outcome_candidate]]\nsource_kappa = {}\nsource_function = {}\noriginal_digest = {}\nidentity = {}\noutcome_input_sha256 = {}\nequivalence_input_sha256 = {}\noutcome_input = {}\nequivalence_input = {}\n",
+        toml_string(source_kappa), toml_string(source_path), toml_string(original_digest),
+        toml_string(&bridge.identity), toml_string(&sha(outcome.text.as_bytes())),
+        toml_string(&sha(equivalence.text.as_bytes())), toml_string(&outcome.text),
+        toml_string(&equivalence.text),
+    ))
+}
+
 /// Emit native declarations with precisely the policy observations and
 /// shared-kernel selection used by the normal projection.
 fn native_declarations(
@@ -6966,6 +7012,25 @@ fn mir_lift(
         }
         let mut listing = String::from("spec = \"uorust/mir-candidates/1\"\n");
         listing.push_str(&provider_listing);
+        if let crate::mir::Trial::Outcome(key) = &options.trial {
+            // Explicit qualification only. A stored refusal is neither
+            // the selector nor authority for an alternative interface.
+            let selected: Vec<_> = todo.iter().filter(|(r, name, _)| {
+                done.get(name).is_some_and(|t| &t.kappa == key && t.r == *r)
+                    && !recoveries.contains_key(r)
+                    && !pass.multi.contains(&ctx.path(*r))
+            }).collect();
+            if let [(r, name, body)] = selected.as_slice() {
+                if let Ok(bridge) = lower::lower_outcome_bridge(&context(*r), body, name, key) {
+                    if let Some(candidate) = outcome_candidate_listing(
+                        proof_inputs, &bridge, &out.enums, key, &ctx.path(*r),
+                        &done[name].digest, ctx.limits.max_file_bytes,
+                    ) {
+                        listing.push_str(&candidate);
+                    }
+                }
+            }
+        }
         for n in &order {
             let t = &done[n];
             let row = Row::Lifted(
