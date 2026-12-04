@@ -178,15 +178,125 @@ pub(crate) fn closed_providers<'a>(
     native: &BTreeSet<&'a str>,
     graph: &BTreeMap<&'a str, Vec<Vec<&'a str>>>,
 ) -> BTreeMap<&'a str, usize> {
-    solve_domain(native, graph, || {})
+    provider_domain(native, graph).0
 }
 
-/// [`closed_providers`], calling `visit_edge` at each provider incidence it
+/// [`closed_providers`], with the number of provider incidences it
 /// visits. Removals propagate along the transpose of the
 /// provider-to-dependency relation, so each incidence is visited at most
 /// twice: once when the relation is read and once when its dependency is
 /// removed (SC-15; source UE-134 of PR #11, Alexander Flom, 3a47d42d).
+///
+/// Each function is removed at most once (its count of viable providers
+/// reaches zero once), so the removals, taken first in first out, are done
+/// within as many steps as there are functions; the greatest
+/// dependency-closed set, and so the selection and the visits, do not
+/// depend on the order removals are taken in. A provider is dead where a
+/// native function it calls is not provided or has been removed.
+fn provider_domain<'a>(
+    native: &BTreeSet<&'a str>,
+    graph: &BTreeMap<&'a str, Vec<Vec<&'a str>>>,
+) -> (BTreeMap<&'a str, usize>, u64) {
+    let nodes = provider_index(graph);
+    let mut visits = 0u64;
+    let mut consumers: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+    let mut dead: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut counts: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut removed: Vec<usize> = Vec::new();
+    for (owner, providers) in graph.values().enumerate() {
+        for (priority, needs) in providers.iter().enumerate() {
+            let mut valid = true;
+            for &need in needs {
+                visits = visits.saturating_add(1);
+                if native.contains(need) {
+                    if let Some(&dependency) = nodes.get(need) {
+                        consumers
+                            .entry(dependency)
+                            .or_default()
+                            .push((owner, priority));
+                    } else {
+                        valid = false;
+                    }
+                }
+            }
+            if !valid {
+                dead.insert((owner, priority));
+            }
+        }
+        let count = providers
+            .iter()
+            .enumerate()
+            .filter(|(priority, _)| !dead.contains(&(owner, *priority)))
+            .count();
+        if count == 0 {
+            removed.push(owner);
+        }
+        counts.insert(owner, count);
+    }
+    let bound = graph.len();
+    let mut step = 0usize;
+    while step < bound {
+        if let Some(&dependency) = removed.get(step) {
+            if let Some(incidences) = consumers.get(&dependency) {
+                for &(owner, priority) in incidences {
+                    visits = visits.saturating_add(1);
+                    if !dead.contains(&(owner, priority)) {
+                        dead.insert((owner, priority));
+                        let left = counts.get(&owner).copied().unwrap_or(0);
+                        if let Some(rest) = left.checked_sub(1) {
+                            counts.insert(owner, rest);
+                            if rest == 0 {
+                                removed.push(owner);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        step += 1;
+    }
+    let selected = graph
+        .iter()
+        .enumerate()
+        .filter_map(|(owner, (&name, providers))| {
+            providers
+                .iter()
+                .enumerate()
+                .find(|(priority, _)| !dead.contains(&(owner, *priority)))
+                .map(|(priority, _)| (name, priority))
+        })
+        .collect();
+    (selected, visits)
+}
+
+/// Each function of `graph` by its position in the graph's order.
+fn provider_index<'a>(graph: &BTreeMap<&'a str, Vec<Vec<&'a str>>>) -> BTreeMap<&'a str, usize> {
+    graph
+        .keys()
+        .enumerate()
+        .map(|(i, &name)| (name, i))
+        .collect()
+}
+
+/// [`provider_domain`], calling `visit_edge` once for each provider
+/// incidence it visits: the instrumented reading the SC-15 tests take.
+#[cfg(test)]
 fn solve_domain<'a>(
+    native: &BTreeSet<&'a str>,
+    graph: &BTreeMap<&'a str, Vec<Vec<&'a str>>>,
+    mut visit_edge: impl FnMut(),
+) -> BTreeMap<&'a str, usize> {
+    let (selected, visits) = provider_domain(native, graph);
+    for _ in 0..visits {
+        visit_edge();
+    }
+    selected
+}
+
+/// The provider domain as committed before its lift rewrite (`solve_domain`
+/// at 1d3369af), kept verbatim as the reference.
+#[cfg(test)]
+fn solve_domain_reference<'a>(
     native: &BTreeSet<&'a str>,
     graph: &BTreeMap<&'a str, Vec<Vec<&'a str>>>,
     mut visit_edge: impl FnMut(),
@@ -469,5 +579,112 @@ mod tests {
             item("k.f.2-2-009.ElaborateBoxDerefs.before.mir", RUNTIME),
             None
         );
+    }
+}
+
+/// The lift rewrite of the provider domain (SC-06, SC-15): the committed
+/// implementation, kept verbatim as the reference, against the rewrite.
+#[cfg(test)]
+mod lift_rewrite {
+    use super::{closed_providers, provider_domain, solve_domain_reference};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    fn xorshift(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    /// The reference's selection and the number of incidences it visits.
+    fn reference<'a>(
+        native: &BTreeSet<&'a str>,
+        graph: &BTreeMap<&'a str, Vec<Vec<&'a str>>>,
+    ) -> (BTreeMap<&'a str, usize>, u64) {
+        let mut visits = 0u64;
+        let selected = solve_domain_reference(native, graph, || visits += 1);
+        (selected, visits)
+    }
+
+    /// Over generated graphs (functions with zero to three providers of
+    /// zero to four calls each, among provided, missing, and not native
+    /// names, duplicates and self calls included) and generated native
+    /// sets, the rewrite selects exactly the reference's providers and
+    /// visits exactly as many incidences.
+    #[test]
+    fn provider_domain_agrees_with_the_worklist_reading() {
+        let names = ["a", "b", "c", "d", "e", "f", "g", "h", "missing", "other"];
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut selections = 0usize;
+        let mut removals = 0usize;
+        for round in 0..60_000u32 {
+            let size = 1 + (xorshift(&mut state) % 8) as usize;
+            let graph: BTreeMap<&str, Vec<Vec<&str>>> = (0..size)
+                .map(|i| {
+                    let providers = (0..xorshift(&mut state) % 4)
+                        .map(|_| {
+                            (0..xorshift(&mut state) % 5)
+                                .map(|_| {
+                                    names[(xorshift(&mut state) % names.len() as u64) as usize]
+                                })
+                                .collect()
+                        })
+                        .collect();
+                    (names[i], providers)
+                })
+                .collect();
+            let native: BTreeSet<&str> = if round.is_multiple_of(7) {
+                names.iter().copied().collect()
+            } else {
+                names
+                    .iter()
+                    .copied()
+                    .filter(|_| !xorshift(&mut state).is_multiple_of(4))
+                    .collect()
+            };
+            let expected = reference(&native, &graph);
+            assert_eq!(
+                provider_domain(&native, &graph),
+                expected,
+                "{native:?} {graph:?}"
+            );
+            assert_eq!(closed_providers(&native, &graph), expected.0);
+            selections += expected.0.len();
+            removals += graph.len() - expected.0.len();
+        }
+        assert!(
+            selections > 10_000 && removals > 10_000,
+            "{selections} {removals}"
+        );
+    }
+
+    /// Long chains and cycles, closed and blocked, select and visit as the
+    /// reference does.
+    #[test]
+    fn provider_domain_agrees_on_chains_and_cycles() {
+        let ids: Vec<String> = (0..300).map(|n| format!("node{n}")).collect();
+        for length in [1usize, 2, 3, 17, 256, 299] {
+            for (blocked, cyclic) in [(false, false), (true, false), (false, true), (true, true)] {
+                let mut graph: BTreeMap<&str, Vec<Vec<&str>>> = ids[..length]
+                    .windows(2)
+                    .map(|pair| (pair[0].as_str(), vec![vec![pair[1].as_str()]]))
+                    .collect();
+                let last = ids[length - 1].as_str();
+                let mut tail = Vec::new();
+                if cyclic {
+                    tail.push(ids[0].as_str());
+                }
+                if blocked {
+                    tail.push(ids[299].as_str());
+                }
+                graph.insert(last, vec![tail]);
+                let native: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
+                assert_eq!(
+                    provider_domain(&native, &graph),
+                    reference(&native, &graph),
+                    "{length} {blocked} {cyclic}"
+                );
+            }
+        }
     }
 }
