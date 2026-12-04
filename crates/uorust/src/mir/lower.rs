@@ -129,8 +129,8 @@ enum Val {
     /// The pair an overflow-checked operator yields: the exact value, and
     /// whether it leaves the type's range.
     Checked(String, String, Ty),
-    /// The discriminant of the value at a place.
-    Disc(IrPlace),
+    /// The discriminant of an enum, captured when MIR reads it.
+    Disc(Box<TagRead>),
     /// A mutable borrow of a place (a local or a part of one): a call that
     /// takes it returns the place's new value as well (its backward
     /// function, as in Aeneas), and a write through it writes the place.
@@ -147,6 +147,29 @@ enum Val {
         value: String,
         item: Ty,
     },
+}
+
+/// An enum as it was when MIR read its discriminant: its value and type,
+/// its one inhabited variant where its type has one, and, for a guarded
+/// option, its guard and held value. A later write of the enum does not
+/// change a tag already read.
+#[derive(Clone, Debug)]
+struct TagRead {
+    value: String,
+    ty: Ty,
+    only: Option<Inhabited>,
+    guarded: Option<(String, String)>,
+}
+
+/// The tag read saved in the local `op` names.
+fn saved_tag<'a>(op: &IrOperand, st: &'a State) -> Option<&'a TagRead> {
+    let (IrOperand::Copy(place) | IrOperand::Move(place)) = op else {
+        return None;
+    };
+    match st.env.get(&place.local) {
+        Some(Val::Disc(tag)) if place.projection.is_empty() => Some(tag),
+        _ => None,
+    }
 }
 
 /// What a call gives: its value, the new value of each mutably borrowed
@@ -996,6 +1019,30 @@ impl Fun<'_, '_> {
     /// The type of the value at the place `steps` reach from the local
     /// `l`: a borrow (shared or mutable) is the value it borrows, so a
     /// dereference keeps the type.
+    /// The Rust type MIR prints for an operand, where it prints one.
+    fn operand_type(&self, operand: &IrOperand) -> Option<String> {
+        match operand {
+            IrOperand::Copy(place) | IrOperand::Move(place) => {
+                let mut written = self.body.locals.get(place.local)?.clone();
+                for projection in &place.projection {
+                    written = match projection {
+                        IrProjection::Deref => referent(&written)?,
+                        IrProjection::Field(_, ty) => ty.clone(),
+                        IrProjection::Downcast(_) => written,
+                        _ => return None,
+                    };
+                }
+                Some(written)
+            }
+            IrOperand::Constant(IrConstant::Int(_, suffix)) => Some(suffix.clone()),
+            IrOperand::Constant(IrConstant::Bool(_)) => Some("bool".into()),
+            IrOperand::Constant(IrConstant::Char(_)) => Some("char".into()),
+            IrOperand::Constant(IrConstant::Str(_)) => Some("&str".into()),
+            IrOperand::Constant(IrConstant::Unit) => Some("()".into()),
+            _ => None,
+        }
+    }
+
     fn local_ty(&self, l: IrLocal, steps: &[IrProjection]) -> Lift<Ty> {
         let text = self
             .body
@@ -1630,20 +1677,21 @@ impl Fun<'_, '_> {
                     };
                     // A switch on a guarded option's discriminant exits on
                     // its guard: `None` is 0 and `Some` is 1.
-                    let (c, on_true, on_false) = match self.guarded_disc(op, &st) {
-                        Some((guard, _, _)) => (guard, target(1), target(0)),
-                        None => {
-                            let (c, t) = self.operand(op, &st)?;
-                            if t != Ty::Bool {
-                                return Ok(None);
+                    let (c, on_true, on_false) =
+                        match saved_tag(op, &st).and_then(|tag| tag.guarded.as_ref()) {
+                            Some((guard, _)) => (guard.clone(), target(1), target(0)),
+                            None => {
+                                let (c, t) = self.operand(op, &st)?;
+                                if t != Ty::Bool {
+                                    return Ok(None);
+                                }
+                                match arms.as_slice() {
+                                    [(0, f)] => (c, *otherwise, *f),
+                                    [(1, t)] => (c, *t, *otherwise),
+                                    _ => return Ok(None),
+                                }
                             }
-                            match arms.as_slice() {
-                                [(0, f)] => (c, *otherwise, *f),
-                                [(1, t)] => (c, *t, *otherwise),
-                                _ => return Ok(None),
-                            }
-                        }
-                    };
+                        };
                     return Ok(
                         match (region.contains(&on_true), region.contains(&on_false)) {
                             (true, false) => Some((c, true)),
@@ -1849,7 +1897,7 @@ impl Fun<'_, '_> {
                 }
                 let v = match st.env.get(&0) {
                     // A returned borrow is the value of the place it borrows.
-                    Some(Val::V(..) | Val::Mut(_)) => self.read(&whole, &st)?.0,
+                    Some(Val::V(..) | Val::Mut(_) | Val::Disc(_)) => self.read(&whole, &st)?.0,
                     _ if self.ret == Ty::Unit => "()".into(),
                     _ => {
                         return Err(kind(
@@ -2006,7 +2054,17 @@ impl Fun<'_, '_> {
     /// value is replaced in a new value of the local, and a write through a
     /// mutable borrow writes the place it borrows.
     fn write(&mut self, p: &IrPlace, v: Val, st: &mut State) -> Lift<()> {
-        if let Some((view, steps)) = self.view_of(p, st)? {
+        let view = self.view_of(p, st)?;
+        // A tag stored into a part of a value, or through a view, is its
+        // integer at the destination's type.
+        let v = match v {
+            Val::Disc(tag) if !p.projection.is_empty() || view.is_some() => {
+                let dt = self.local_ty(p.local, &p.projection)?;
+                Val::V(self.tag_integer(&tag, &dt)?, dt)
+            }
+            value => value,
+        };
+        if let Some((view, steps)) = view {
             return self.store(&view, &steps, v, st);
         }
         let k = spec::MirStatementKind::Assign.path();
@@ -2597,26 +2655,6 @@ impl Fun<'_, '_> {
         Ok(())
     }
 
-    /// The guard, held value and item type of the guarded option whose
-    /// discriminant `op` reads.
-    fn guarded_disc(&self, op: &IrOperand, st: &State) -> Option<(String, String, Ty)> {
-        let (IrOperand::Copy(p) | IrOperand::Move(p)) = op else {
-            return None;
-        };
-        let Some(Val::Disc(place)) = st.env.get(&p.local) else {
-            return None;
-        };
-        if !(p.projection.is_empty() && place.projection.is_empty()) {
-            return None;
-        }
-        match st.env.get(&place.local) {
-            Some(Val::Guarded { guard, value, item }) => {
-                Some((guard.clone(), value.clone(), item.clone()))
-            }
-            _ => None,
-        }
-    }
-
     fn unreachable(&mut self, st: &State, what: &str) -> Lift<Expr> {
         self.obligation(st, "(false = true)", what);
         let result = self.result.clone();
@@ -2636,20 +2674,8 @@ impl Fun<'_, '_> {
         otherwise: IrBlockId,
         st: State,
     ) -> Lift<Expr> {
-        if let Some((guard, value, _)) = self.guarded_disc(op, &st) {
-            return self.guarded_switch(op, &guard, &value, arms, otherwise, st);
-        }
-        let disc = match op {
-            IrOperand::Copy(p) | IrOperand::Move(p) if p.projection.is_empty() => {
-                match st.env.get(&p.local) {
-                    Some(Val::Disc(place)) => Some(place.clone()),
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
-        if let Some(place) = disc {
-            return self.match_on(&place, arms, otherwise, st);
+        if let Some(tag) = saved_tag(op, &st).cloned() {
+            return self.match_on(tag, arms, otherwise, st);
         }
         let (c, t) = self.operand(op, &st)?;
         let target = |v: i128| {
@@ -2711,64 +2737,47 @@ impl Fun<'_, '_> {
         }
     }
 
-    /// A switch on a guarded option's discriminant: an `if` on the guard,
-    /// whose `Some` arm reads the held value as the variant's field.
-    fn guarded_switch(
-        &mut self,
-        op: &IrOperand,
-        guard: &str,
-        value: &str,
-        arms: &[(i128, IrBlockId)],
-        otherwise: IrBlockId,
-        st: State,
-    ) -> Lift<Expr> {
-        let target = |v: i128| {
-            arms.iter()
-                .find(|(a, _)| *a == v)
-                .map_or(otherwise, |(_, b)| *b)
-        };
-        let (IrOperand::Copy(p) | IrOperand::Move(p)) = op else {
-            return Err(kind(spec::MirRvalue::Discriminant.path(), "of a constant"));
-        };
-        let Some(Val::Disc(place)) = st.env.get(&p.local).cloned() else {
-            return Err(kind(spec::MirRvalue::Discriminant.path(), "of no place"));
-        };
-        let mut yes = st.clone();
-        yes.path.push(MirStep::If(guard.to_string(), true));
-        let (scrutinee, ty) = self.read(&place, &st)?;
-        yes.bound.insert(
-            (variant_key(&scrutinee, &ty), "Some".into()),
-            vec![value.to_string()],
-        );
-        let mut no = st;
-        no.path.push(MirStep::If(guard.to_string(), false));
-        let then = self.goto(target(1), yes)?;
-        let otherwise = self.goto(target(0), no)?;
-        Ok(Expr::If {
-            condition: Box::new(Expr::Flat(guard.to_string())),
-            then: Box::new(then),
-            otherwise: Box::new(otherwise),
-        })
-    }
-
     /// A switch on a discriminant: a `match` with one arm per constructor,
     /// in declaration order, which is the discriminant's value.
     fn match_on(
         &mut self,
-        place: &IrPlace,
+        tag: TagRead,
         arms: &[(i128, IrBlockId)],
         otherwise: IrBlockId,
         st: State,
     ) -> Lift<Expr> {
-        let (scrutinee, t) = self.read(place, &st)?;
+        let TagRead {
+            value: scrutinee,
+            ty: t,
+            only,
+            guarded,
+        } = tag;
         let key = variant_key(&scrutinee, &t);
+        // A guarded option's switch is an `if` on its guard, whose `Some`
+        // arm reads the held value as the variant's field: `None` is 0 and
+        // `Some` is 1.
+        if let Some((guard, value)) = guarded {
+            let target = |v: i128| {
+                arms.iter()
+                    .find(|(a, _)| *a == v)
+                    .map_or(otherwise, |(_, b)| *b)
+            };
+            let mut yes = st.clone();
+            yes.path.push(MirStep::If(guard.clone(), true));
+            yes.bound.insert((key, "Some".into()), vec![value]);
+            let mut no = st;
+            no.path.push(MirStep::If(guard.clone(), false));
+            let then = self.goto(target(1), yes)?;
+            let otherwise = self.goto(target(0), no)?;
+            return Ok(Expr::If {
+                condition: Box::new(Expr::Flat(guard)),
+                then: Box::new(then),
+                otherwise: Box::new(otherwise),
+            });
+        }
         // An enum with one inhabited variant is that variant's field: the
         // switch takes that arm, whose field is the value itself.
-        let printed = (place.projection.is_empty())
-            .then(|| self.body.locals.get(place.local))
-            .flatten()
-            .and_then(|text| inhabited_variant(text));
-        if let Some(only) = printed {
+        if let Some(only) = only {
             let target = arms
                 .iter()
                 .find(|(a, _)| *a == only.discriminant)
@@ -3555,43 +3564,11 @@ impl Fun<'_, '_> {
                     ))
                 }
             },
-            // A discriminant read as a value: of an enum of unit variants,
-            // the value its source sets for each variant (its index where
-            // it sets none), at the local's unsigned type.
-            Val::Disc(place) if p.projection.is_empty() => {
-                let k = spec::MirRvalue::Discriminant.path();
-                let as_value = || kind(k, "a discriminant read as a value");
-                let declared = self
-                    .body
-                    .locals
-                    .get(p.local)
-                    .cloned()
-                    .ok_or_else(as_value)?;
-                let dt = ty(&declared, self.cx.types)?;
-                let (x, et) = self.read(&place, st)?;
-                let Ty::Named(n) = &et else {
-                    return Err(as_value());
-                };
-                let vs = self.cx.types.enums.get(n).ok_or_else(as_value)?;
-                let values: Vec<i128> = match self.cx.types.discriminants.get(n) {
-                    Some(v) => v.iter().map(|x| i128::from(*x)).collect(),
-                    None if !self.cx.explicit.contains(n) => (0..vs.len() as i128).collect(),
-                    None => return Err(as_value()),
-                };
-                let fits = |v: &i128| match dt {
-                    Ty::Nat(Some(bits)) => *v >= 0 && *v < (1i128 << bits),
-                    Ty::Nat(None) => *v >= 0,
-                    _ => false,
-                };
-                if values.len() != vs.len() || !values.iter().all(fits) {
-                    return Err(as_value());
-                }
-                let arms: Vec<String> = vs
-                    .iter()
-                    .zip(&values)
-                    .map(|(v, d)| format!("| {n}.{v} => {d}"))
-                    .collect();
-                return Ok((format!("(match ({x} : {n}) {})", arms.join(" ")), dt));
+            // A discriminant read as a value: the integer of the variant
+            // the enum held when MIR read it, at the local's type.
+            Val::Disc(tag) if p.projection.is_empty() => {
+                let dt = self.local_ty(p.local, &[])?;
+                return Ok((self.tag_integer(&tag, &dt)?, dt));
             }
             Val::Disc(_) => {
                 return Err(kind(
@@ -4071,7 +4048,27 @@ impl Fun<'_, '_> {
                 Ok(Val::V(v, t))
             }
             IrRvalue::Ref(spec::MirBorrowKind::Mut, p) => self.borrowed(p, st).map(Val::Mut),
-            IrRvalue::Discriminant(p) => Ok(Val::Disc(p.clone())),
+            IrRvalue::Discriminant(p) => {
+                let (value, ty) = self.read(p, st)?;
+                let only = p
+                    .projection
+                    .is_empty()
+                    .then(|| self.body.locals.get(p.local))
+                    .flatten()
+                    .and_then(|text| inhabited_variant(text));
+                let guarded = match st.env.get(&p.local) {
+                    Some(Val::Guarded { guard, value, .. }) if p.projection.is_empty() => {
+                        Some((guard.clone(), value.clone()))
+                    }
+                    _ => None,
+                };
+                Ok(Val::Disc(Box::new(TagRead {
+                    value,
+                    ty,
+                    only,
+                    guarded,
+                })))
+            }
             IrRvalue::Unary(op, o) => {
                 let (v, t) = self.operand(o, st)?;
                 match (op, &t) {
@@ -4176,6 +4173,14 @@ impl Fun<'_, '_> {
             IrRvalue::Cast(k, o, target) => {
                 let (v, from) = self.operand(o, st)?;
                 let to = self.local_ty(dest.local, &dest.projection)?;
+                // A reinterpretation is core's `transmute`: one kernel for
+                // both forms.
+                if *k == spec::MirCastKind::Transmute {
+                    let source = self.operand_type(o).unwrap_or_default();
+                    return self
+                        .reinterpret(&v, &from, &to, (&source, target), k.path(), st)
+                        .map(|term| Val::V(term, to));
+                }
                 // A reference coerced to a trait object the table models as
                 // a function (`&dyn fmt::Debug`): the trait's method applied
                 // to the value, as an `rt::Argument` is.
@@ -4345,14 +4350,6 @@ impl Fun<'_, '_> {
                         let (e, m) = (f.exp.to_string(), f.frac.to_string());
                         Ok(Val::V(g.term("Convert", &[&e, &m, &v]), to))
                     }
-                    // A float is its bit pattern: `transmute` to or from the
-                    // unsigned integer of its width is the value itself.
-                    (spec::MirCastKind::Transmute, Ty::Float(f), Ty::Nat(Some(w)))
-                    | (spec::MirCastKind::Transmute, Ty::Nat(Some(w)), Ty::Float(f))
-                        if 1 + f.exp + f.frac == *w =>
-                    {
-                        Ok(Val::V(v, to))
-                    }
                     // `ptr as usize`, `expose_provenance`: the address. The
                     // provenance it exposes matters only to
                     // `with_exposed_provenance`, which is residue.
@@ -4367,13 +4364,6 @@ impl Fun<'_, '_> {
                     // type is unchanged. A raw pointer's metadata may change.
                     (spec::MirCastKind::PointerCoercion, f, t) if f == t && !is_pointer(f) => {
                         Ok(Val::V(v, to))
-                    }
-                    (spec::MirCastKind::Transmute, f, Ty::Nat(None)) if is_pointer(f) => {
-                        self.observes_address = true;
-                        Ok(Val::V(address(&v), to))
-                    }
-                    (spec::MirCastKind::Transmute, Ty::Nat(None), t) if is_pointer(t) => {
-                        Ok(Val::V(pointer_value("0", &v, "0"), to))
                     }
                     _ => Err(kind(
                         k.path(),
@@ -6113,8 +6103,6 @@ impl Fun<'_, '_> {
                     Err(kind(k, &format!("{path} of {}, which panics", t.render())))
                 }
             }
-            // `transmute` between two types the lift holds alike.
-            (Some(M::Transmute), [(v, t)], [_, _]) if t == dt => Ok(v.clone()),
             // `discriminant_value` of an enum whose variants set no
             // discriminant of their own: the index of `v`'s variant, read by
             // a match on it.
@@ -6139,50 +6127,7 @@ impl Fun<'_, '_> {
                     None => None,
                 };
                 let int = Int::of(dt, self.cx.widths).ok_or_else(unmodeled)?;
-                let ctors = match (vt, values.is_some()) {
-                    // The source's own variants, in order, where the lift's
-                    // enum holds them (as `CmpOrdering` holds `Ordering`'s).
-                    (Ty::Named(n), true) => self
-                        .cx
-                        .types
-                        .enums
-                        .get(n)
-                        .ok_or_else(unmodeled)?
-                        .iter()
-                        .map(|v| (v.clone(), format!("{n}.{v}"), Vec::new()))
-                        .collect(),
-                    _ => constructors(vt, self.cx.types, self.cx.explicit)?,
-                };
-                if values.as_ref().is_some_and(|vs| vs.len() != ctors.len()) {
-                    // A variant the source declares under a `cfg` the
-                    // census's target leaves out.
-                    return Err(kind(
-                        k,
-                        &format!(
-                            "{path} of {printed}, whose variants its source declares by target"
-                        ),
-                    ));
-                }
-                let mut arms = Vec::new();
-                for (i, (variant, ctor, fields)) in ctors.iter().enumerate() {
-                    let n = match &values {
-                        Some(vs) => Some(super::core::discriminant(vs[i], int.signed)),
-                        None => i128::try_from(i).ok(),
-                    };
-                    let value = n
-                        .and_then(|n| super::int::literal(n, int))
-                        .ok_or_else(unmodeled)?;
-                    let mut pattern = ctor.clone();
-                    for j in 0..fields.len() {
-                        pattern.push(' ');
-                        pattern.push_str(
-                            &self.fresh(Some(&format!("{}{j}", variant.to_lowercase())), j),
-                        );
-                    }
-                    arms.push(format!("| {pattern} => {value}"));
-                }
-                self.mention(vt);
-                Ok(format!("(match {v} {})", arms.join(" ")))
+                self.tag_value(v, vt, int, values.as_deref(), k)
             }
             // A transmute between types of one layout: the scalar the
             // source wraps, rewrapped as the destination wraps it. Into an
@@ -6198,107 +6143,7 @@ impl Fun<'_, '_> {
             // Into a `char`, the value is a scalar value, and into a `str`,
             // the bytes are UTF-8: core's preconditions, obligations.
             (Some(M::Transmute), [(v, src)], [ps, pd]) => {
-                if *dt == Ty::Scalar && *src != Ty::Scalar {
-                    self.obligation(st, &format!("({} = true)", scalar_value(v)), k);
-                }
-                // Into a `str`, the bytes are UTF-8: they decode.
-                if *dt == Ty::Str && matches!(src, Ty::List(b) if **b == Ty::Nat(Some(u8::BITS))) {
-                    self.obligation(
-                        st,
-                        &format!(
-                            "((prim equal (prim utf8_decode ({}::shaBytesOf {v}) : (Option String)) (ctor Option.none [String]) : Bool) = false)",
-                            lift::PRELUDE
-                        ),
-                        k,
-                    );
-                }
-                let st = src;
-                let unrelated = || {
-                    kind(
-                        k,
-                        &format!(
-                            "{path} from {} to {}, of layouts the lift does not relate",
-                            st.render(),
-                            dt.render()
-                        ),
-                    )
-                };
-                if let Some(t) = self.transmuted(v, st, dt) {
-                    return Ok(t);
-                }
-                // (total bits, the element width of an array side).
-                let shape = |t: &Ty, printed: &str| match t {
-                    Ty::List(e) => {
-                        let e = fixed(e)?;
-                        let n: u32 = printed
-                            .strip_prefix('[')?
-                            .strip_suffix(']')?
-                            .rsplit_once("; ")?
-                            .1
-                            .parse()
-                            .ok()?;
-                        Some((e.checked_mul(n)?, Some(e)))
-                    }
-                    // A scalar's width is its size in every target's layout.
-                    _ => {
-                        let size = super::layout::agreed(t, self.cx.layouts).ok()?.size;
-                        let w = u32::try_from(size.checked_mul(u64::from(u8::BITS))?).ok()?;
-                        (Int::of(t, self.cx.widths)?.held == w).then_some((w, None))
-                    }
-                };
-                let orders: BTreeSet<bool> = self.cx.layouts.iter().map(|l| l.big_endian).collect();
-                let orders: Vec<bool> = orders.into_iter().collect();
-                let (Some((sw, se)), Some((dw, de)), [big]) =
-                    (shape(st, ps), shape(dt, pd), orders.as_slice())
-                else {
-                    return Err(unrelated());
-                };
-                if sw != dw || (se.is_none() && de.is_none()) {
-                    return Err(unrelated());
-                }
-                // The shift of element `i` of the `n` of width `e`.
-                let big = *big;
-                let shift = |i: u32, n: u32, e: u32| if big { e * (n - 1 - i) } else { e * i };
-                let whole = match (se, st) {
-                    (Some(e), Ty::List(et)) => {
-                        let n = sw / e;
-                        let et = et.render();
-                        let held = self.fresh(Some("held"), usize::MAX);
-                        let mut sum = "0".to_string();
-                        for i in 0..n {
-                            sum = format!(
-                                "({sum} + ((match (prim index {v} {i} : (Option {et})) | Option.none => 0 | Option.some {held} => {held}) * {}))",
-                                super::int::pow2(shift(i, n, e))
-                            );
-                        }
-                        sum
-                    }
-                    _ => v.clone(),
-                };
-                match (de, dt) {
-                    (Some(e), Ty::List(et)) => {
-                        let n = dw / e;
-                        // An array source's sum, bound once.
-                        let bits = self.fresh(Some("bits"), usize::MAX);
-                        let (bound, whole) = match se {
-                            Some(_) => (Some(whole), bits.clone()),
-                            None => (None, whole),
-                        };
-                        let mut out = format!("(nil {})", et.render());
-                        for i in (0..n).rev() {
-                            out = format!(
-                                "(cons (prim remainder (prim quotient {whole} {} 0 : Nat) {} 0 : Nat) {out})",
-                                super::int::pow2(shift(i, n, e)),
-                                super::int::pow2(e)
-                            );
-                        }
-                        Ok(match bound {
-                            Some(sum) => format!("(let {bits} : Nat := {sum}; {out})"),
-                            None => out,
-                        })
-                    }
-                    _ => Ok(whole),
-                }
+                self.reinterpret(v, src, dt, (ps, pd), k, st)
             }
             // `three_way_compare` of two integers: `Less` where `a < b` by
             // the type's order, `Equal` where they are equal.
@@ -6419,6 +6264,226 @@ impl Fun<'_, '_> {
                 lift::tuple_value(&pair, &[applied.value, over])
             }
         })
+    }
+
+    /// The integer of a captured tag at the integer type `dt`.
+    fn tag_integer(&mut self, tag: &TagRead, dt: &Ty) -> Lift<String> {
+        let k = spec::MirRvalue::Discriminant.path();
+        let int = Int::of(dt, self.cx.widths)
+            .filter(|_| matches!(dt, Ty::Nat(_) | Ty::Signed(_)))
+            .ok_or_else(|| kind(k, "a discriminant read at a noninteger type"))?;
+        if let Some(only) = &tag.only {
+            return super::int::literal(only.discriminant, int)
+                .ok_or_else(|| kind(k, "an out-of-range discriminant"));
+        }
+        let values = match &tag.ty {
+            Ty::Named(name) => self.cx.types.discriminants.get(name).cloned(),
+            _ => None,
+        };
+        self.tag_value(&tag.value, &tag.ty, int, values.as_deref(), k)
+    }
+
+    /// The discriminant of the enum `v` as an integer of `int`, by a match
+    /// on its constructors in their order: the discriminants its source
+    /// sets (`values`), else each variant's index. A discriminant read and
+    /// core's `discriminant_value` share it.
+    fn tag_value(
+        &mut self,
+        v: &str,
+        vt: &Ty,
+        int: Int,
+        values: Option<&[i64]>,
+        k: &str,
+    ) -> Lift<String> {
+        let ctors = match (vt, values.is_some()) {
+            // The source's own variants, in order, where the lift's enum
+            // holds them (as `CmpOrdering` holds `Ordering`'s).
+            (Ty::Named(n), true) => self
+                .cx
+                .types
+                .enums
+                .get(n)
+                .ok_or_else(|| kind(k, "unknown or unrepresentable discriminant"))?
+                .iter()
+                .map(|v| (v.clone(), format!("{n}.{v}"), Vec::new()))
+                .collect(),
+            _ => constructors(vt, self.cx.types, self.cx.explicit)?,
+        };
+        if values.is_some_and(|vs| vs.len() != ctors.len()) {
+            // A variant the source declares under a `cfg` the census's
+            // target leaves out.
+            return Err(kind(
+                k,
+                "an enum whose variants its source declares by target",
+            ));
+        }
+        let mut arms = Vec::new();
+        for (i, (variant, ctor, fields)) in ctors.iter().enumerate() {
+            let n = match values {
+                Some(vs) => Some(super::core::discriminant(vs[i], int.signed)),
+                None => i128::try_from(i).ok(),
+            };
+            let value = n
+                .and_then(|n| super::int::literal(n, int))
+                .ok_or_else(|| kind(k, "unknown or unrepresentable discriminant"))?;
+            let mut pattern = ctor.clone();
+            for j in 0..fields.len() {
+                pattern.push(' ');
+                pattern.push_str(&self.fresh(Some(&format!("{}{j}", variant.to_lowercase())), j));
+            }
+            arms.push(format!("| {pattern} => {value}"));
+        }
+        self.mention(vt);
+        Ok(format!("(match {v} {})", arms.join(" ")))
+    }
+
+    /// One representation kernel for MIR reinterpret casts and core's
+    /// `transmute` intrinsic: a pointer view is kept only between views of
+    /// one wrapper, a scalar or UTF-8 destination states its validity as an
+    /// obligation, and a layout change between integers and arrays needs
+    /// the targets' one byte order.
+    fn reinterpret(
+        &mut self,
+        v: &str,
+        src: &Ty,
+        dt: &Ty,
+        printed: (&str, &str),
+        k: &str,
+        st: &mut State,
+    ) -> Lift<String> {
+        let (ps, pd) = printed;
+        // Erasing a pointer view does not establish a stronger destination
+        // invariant or ownership view. Keep those constructions unadmitted.
+        if is_pointer(dt) && !pd.trim().starts_with("*const ") && !pd.trim().starts_with("*mut ") {
+            let source_view = wrapper(ps).map(|(name, _)| name);
+            let target_view = wrapper(pd).map(|(name, _)| name);
+            if target_view.is_none() || source_view != target_view {
+                return Err(kind(
+                    k,
+                    "a pointer view requires an admitted destination validity model",
+                ));
+            }
+        }
+        if src == dt {
+            return Ok(v.to_string());
+        }
+        match (src, dt) {
+            (Ty::Float(f), Ty::Nat(Some(w))) | (Ty::Nat(Some(w)), Ty::Float(f))
+                if 1 + f.exp + f.frac == *w =>
+            {
+                return Ok(v.to_string())
+            }
+            (source, Ty::Nat(None)) if is_pointer(source) => {
+                self.observes_address = true;
+                return Ok(address(v));
+            }
+            (Ty::Nat(None), target) if is_pointer(target) => return Ok(pointer_value("0", v, "0")),
+            _ => {}
+        }
+        if matches!(dt, Ty::Scalar | Ty::Char) && !matches!(src, Ty::Scalar | Ty::Char) {
+            let scalar = self
+                .transmuted(v, src, &Ty::Scalar)
+                .ok_or_else(|| kind(k, "a scalar validity check needs its native bit carrier"))?;
+            self.obligation(st, &format!("({} = true)", scalar_value(&scalar)), k);
+        }
+        // Into a `str`, the bytes are UTF-8: they decode.
+        if *dt == Ty::Str && matches!(src, Ty::List(b) if **b == Ty::Nat(Some(u8::BITS))) {
+            self.obligation(
+                st,
+                &format!(
+                    "((match (prim utf8_decode ({}::shaBytesOf {v}) : (Option String)) | Option.none => false | Option.some validText => true) = true)",
+                    lift::PRELUDE
+                ),
+                k,
+            );
+        }
+        let source = src;
+        let unrelated = || {
+            kind(
+                k,
+                &format!(
+                    "reinterpretation from {} to {}, of layouts the lift does not relate",
+                    source.render(),
+                    dt.render()
+                ),
+            )
+        };
+        if let Some(t) = self.transmuted(v, source, dt) {
+            return Ok(t);
+        }
+        // (total bits, the element width of an array side).
+        let shape = |t: &Ty, printed: &str| match t {
+            Ty::List(e) => {
+                let e = fixed(e)?;
+                let n: u32 = printed
+                    .strip_prefix('[')?
+                    .strip_suffix(']')?
+                    .rsplit_once("; ")?
+                    .1
+                    .parse()
+                    .ok()?;
+                Some((e.checked_mul(n)?, Some(e)))
+            }
+            // A scalar's width is its size in every target's layout.
+            _ => {
+                let size = super::layout::agreed(t, self.cx.layouts).ok()?.size;
+                let w = u32::try_from(size.checked_mul(u64::from(u8::BITS))?).ok()?;
+                (Int::of(t, self.cx.widths)?.held == w).then_some((w, None))
+            }
+        };
+        let orders: BTreeSet<bool> = self.cx.layouts.iter().map(|l| l.big_endian).collect();
+        let orders: Vec<bool> = orders.into_iter().collect();
+        let (Some((sw, se)), Some((dw, de)), [big]) =
+            (shape(source, ps), shape(dt, pd), orders.as_slice())
+        else {
+            return Err(unrelated());
+        };
+        if sw != dw || (se.is_none() && de.is_none()) {
+            return Err(unrelated());
+        }
+        // The shift of element `i` of the `n` of width `e`.
+        let big = *big;
+        let shift = |i: u32, n: u32, e: u32| if big { e * (n - 1 - i) } else { e * i };
+        let whole = match (se, source) {
+            (Some(e), Ty::List(et)) => {
+                let n = sw / e;
+                let et = et.render();
+                let held = self.fresh(Some("held"), usize::MAX);
+                let mut sum = "0".to_string();
+                for i in 0..n {
+                    sum = format!(
+                        "({sum} + ((match (prim index {v} {i} : (Option {et})) | Option.none => 0 | Option.some {held} => {held}) * {}))",
+                        super::int::pow2(shift(i, n, e))
+                    );
+                }
+                sum
+            }
+            _ => v.to_string(),
+        };
+        match (de, dt) {
+            (Some(e), Ty::List(et)) => {
+                let n = dw / e;
+                // An array source's sum, bound once.
+                let bits = self.fresh(Some("bits"), usize::MAX);
+                let (bound, whole) = match se {
+                    Some(_) => (Some(whole), bits.clone()),
+                    None => (None, whole),
+                };
+                let mut out = format!("(nil {})", et.render());
+                for i in (0..n).rev() {
+                    out = format!(
+                        "(cons (prim remainder (prim quotient {whole} {} 0 : Nat) {} 0 : Nat) {out})",
+                        super::int::pow2(shift(i, n, e)),
+                        super::int::pow2(e)
+                    );
+                }
+                Ok(match bound {
+                    Some(sum) => format!("(let {bits} : Nat := {sum}; {out})"),
+                    None => out,
+                })
+            }
+            _ => Ok(whole),
+        }
     }
 
     /// `v` of type `from` as a value of type `to` of the same layout.
@@ -9370,6 +9435,135 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 .map(crate::lex::render_decl)
                 .collect()
         })
+    }
+
+    /// SC-03 (source UE-122 of PR #11, Alexander Flom, 53320728): a
+    /// discriminant is captured when MIR reads it. A tag saved before its
+    /// enum is replaced is the original variant's, as a returned value, a
+    /// switch and a field write, so each body lowers exactly as the body
+    /// that reads the original directly; a tag read after the replacement
+    /// is the replacement's.
+    #[test]
+    fn discriminants_are_captured_at_the_read_sc_03() {
+        let body = |stmts: &str| {
+            format!(
+                "fn tag(_1: Option<u8>, _2: Option<u8>) -> isize {{\n    let mut _0: isize;\n    let mut _3: isize;\n    let mut _4: (isize, isize);\n    let mut _5: (bool, bool);\n\n    bb0: {{\n{stmts}\n    }}\n\n    bb1: {{\n        _0 = const 0_isize;\n        return;\n    }}\n\n    bb2: {{\n        _0 = const 1_isize;\n        return;\n    }}\n}}\n"
+            )
+        };
+        let direct = lowers(&body("        _0 = discriminant(_1);\n        return;"));
+        let of_second = lowers(&body("        _0 = discriminant(_2);\n        return;"));
+        assert_ne!(direct, of_second);
+        assert!(direct.contains("Option.none"), "{direct}");
+        let saved = lowers(&body(
+            "        _3 = discriminant(_1);\n        _1 = move _2;\n        _0 = copy _3;\n        return;",
+        ));
+        assert_eq!(saved, direct, "the saved tag is the original's");
+        let after = lowers(&body(
+            "        _1 = move _2;\n        _3 = discriminant(_1);\n        _0 = copy _3;\n        return;",
+        ));
+        assert_eq!(after, of_second, "a later read is the replacement's");
+        let switch = |first: &str| {
+            body(&format!(
+                "        _3 = discriminant({first});\n        switchInt(move _3) -> [0: bb1, otherwise: bb2];"
+            ))
+        };
+        let branch = lowers(&body(
+            "        _3 = discriminant(_1);\n        _1 = move _2;\n        switchInt(move _3) -> [0: bb1, otherwise: bb2];",
+        ));
+        assert_eq!(branch, lowers(&switch("_1")));
+        assert_ne!(branch, lowers(&switch("_2")));
+        let field = lowers(&body(
+            "        _4 = (const 0_isize, const 0_isize);\n        (_4.0: isize) = discriminant(_1);\n        _1 = move _2;\n        _0 = copy (_4.0: isize);\n        return;",
+        ));
+        assert!(field.contains("Option.none"), "{field}");
+        let field_second = lowers(&body(
+            "        _4 = (const 0_isize, const 0_isize);\n        (_4.0: isize) = discriminant(_2);\n        _0 = copy (_4.0: isize);\n        return;",
+        ));
+        assert_ne!(field, field_second);
+        // A tag stored at a type that is not an integer stays refused.
+        let refused = lowered(&body(
+            "        _5 = (const false, const false);\n        (_5.0: bool) = discriminant(_1);\n        _0 = const 0_isize;\n        return;",
+        ))
+        .unwrap_err();
+        assert!(refused.detail().contains("noninteger"), "{refused:?}");
+    }
+
+    /// SB-88 (source UE-108 of PR #11, Alexander Flom, 3987765d): a MIR
+    /// `Transmute` cast and core's `transmute` intrinsic share one
+    /// representation kernel. The cast now relates a word to its byte
+    /// array in the targets' one byte order, states a `char`'s scalar
+    /// validity and a `str`'s UTF-8 validity as obligations, refuses to
+    /// make a pointer view out of a raw pointer, and refuses targets whose
+    /// byte orders differ and layouts whose sizes differ.
+    #[test]
+    fn mir_reinterpretation_keeps_validity_and_layout_guards_sb_88() {
+        let types = Types::default();
+        let target: toml::Table =
+            toml::from_str("triple = \"x86_64-test\"\ndata_layout = \"e-p:64:64-i64:64\"\n")
+                .expect("a target");
+        let layouts = super::super::layout::from_target_toml(&target).expect("a layout");
+        let (callees, none, consts, closures) = (
+            BTreeMap::new(),
+            BTreeSet::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+        );
+        let widths = [(64, vec!["x86_64-test".to_string()])];
+        let cx = Cx {
+            types: &types,
+            widths: &widths,
+            callees: &callees,
+            krate: "test".into(),
+            taken: &none,
+            explicit: &none,
+            limit: 1_000_000,
+            consts: &consts,
+            closures: &closures,
+            active: &[],
+            core: None,
+            layouts: &layouts,
+            backward: false,
+        };
+        let body = |from: &str, to: &str| {
+            super::super::parse::bodies(&format!(
+                "fn view(_1: {from}) -> {to} {{\nlet mut _0: {to};\nbb0: {{\n_0 = copy _1 as {to} (Transmute);\nreturn;\n}}\n}}\n"
+            ))
+            .remove(0)
+        };
+        let theorems = |l: &Lowered| {
+            l.decls
+                .iter()
+                .filter_map(|d| match d {
+                    Decl::Theorem { statement, .. } => Some(statement.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(lower(&cx, &body("u32", "[u8; 4]"), "word").is_ok());
+        assert!(lower(&cx, &body("*const u8", "std::ptr::NonNull<u8>"), "nonnull").is_err());
+        let scalar = lower(&cx, &body("u32", "char"), "scalar").expect("a scalar lowers");
+        assert!(
+            theorems(&scalar).iter().any(|s| s.contains("55296")),
+            "{:?}",
+            theorems(&scalar)
+        );
+        let text = lower(&cx, &body("&[u8]", "&str"), "text").expect("a text view lowers");
+        assert!(
+            theorems(&text).iter().any(|s| s.contains("utf8_decode")),
+            "{:?}",
+            theorems(&text)
+        );
+        assert!(lower(&cx, &body("u64", "[u8; 4]"), "sizes").is_err());
+        let mut big = layouts[0].clone();
+        big.big_endian = true;
+        big.target = "big-test".into();
+        let mixed = [layouts[0].clone(), big];
+        let inconsistent = Cx {
+            layouts: &mixed,
+            ..cx
+        };
+        assert!(lower(&inconsistent, &body("u32", "[u8; 4]"), "mixed").is_err());
+        assert!(lower(&inconsistent, &body("u64", "[u8; 4]"), "wrong_size").is_err());
     }
 
     /// SB-87 (source UE-107 of PR #11, Alexander Flom, 270bfd43): in core's
