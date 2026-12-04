@@ -427,6 +427,12 @@ Feature: engine
     When the suite exercises SB-33
     Then each is a translation candidate, binding the matched value's fields rather than a temporary local's
 
+  @SB-41 @build
+  Scenario: Compiler control-flow regions compose through explicit exit states
+    Given native functions with doubly and triply nested loops, an early return, labelled continue and break exits, and a nested loop writing through a mutable borrow
+    When the suite exercises SB-41
+    Then the loop functions are translation candidates whose nested helpers return explicit exit and return constructors, and the borrowed region is refused
+
   @SC-14 @build
   Scenario: The MIR reader keeps nullary constructors whose owners hold compound types
     Given compiler-printed nullary constructors whose owners hold a tuple, an array, a nested Result and a function pointer, and two malformed owners

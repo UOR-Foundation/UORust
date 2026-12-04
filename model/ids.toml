@@ -539,6 +539,12 @@ suite = "engine"
 statement = "Native enum matches bind variant fields under the typed immutable value matched rather than the compiler local that held it, so copied references and tuple-pattern aliases retain the established variant, a value changed by a later write cannot reuse a stale binding, and a field read outside a match on its variant remains refused"
 
 [[id]]
+id = "SB-41"
+level = "build"
+suite = "engine"
+statement = "Compiler-derived natural control-flow regions compose through explicit exit-state packets: a nested loop's helper returns a region datatype with a Return constructor and one Exit constructor per region exit carrying the live values the region writes, and its caller continues each exit, supporting nested loops, distinct exits and early returns without cyclic continuations; irreducible or partially overlapping regions, edges to missing blocks, and nested regions holding memory or mutable-borrow state remain typed refusals, and the SDK still decides every termination and overflow obligation"
+
+[[id]]
 id = "SC-14"
 level = "build"
 suite = "engine"

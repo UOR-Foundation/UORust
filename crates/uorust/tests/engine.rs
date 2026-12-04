@@ -4368,3 +4368,49 @@ pub fn equal(mut n:u8,x:&Value,y:&Value)->bool {while n>0 {n-=1;} <Value as Part
     std::fs::rename(dir.join("held.toml"), &held).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// SB-41 (source UE-63): region composition is derived from compiler edges:
+/// nested loops, distinct exits and early returns are translated through
+/// explicit exit states, and a nested region holding a borrow is not.
+#[test]
+fn compiler_regions_compose_nested_continuations_sb_41() {
+    let dir=scratch("compiler-regions",&[("Cargo.toml","[package]\nname=\"compiler_regions\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),("src/lib.rs",r#"
+pub fn nested(mut n:u8,m:u8,mut v:bool)->bool {while n>0 {n-=1;let mut j=m;while j>0 {j-=1;v=!v;}}v}
+pub fn triple(mut n:u8,m:u8,mut v:bool)->bool {while n>0 {n-=1;let mut j=m;while j>0 {j-=1;let mut k=m;while k>0 {k-=1;v=!v;}}}v}
+pub fn early(mut n:u8,m:u8,mut v:bool)->bool {while n>0 {n-=1;let mut j=m;while j>0 {j-=1;if j==2 && v {return false;}v=!v;}}v}
+pub fn exits(mut n:u8,m:u8,mut v:bool)->bool {'outer:while n>0 {n-=1;let mut j=m;while j>0 {j-=1;if j==1 {continue 'outer;}if j==2 {break;}v=!v;}}v}
+pub fn borrowed(mut n:u8,m:u8,value:&mut bool)->bool {while n>0 {n-=1;let reference=&mut *value;let mut j=m;while j>0 {j-=1;*reference=!*reference;}}*value}
+"#)]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock");
+    assert!(lock.status.success());
+    let mut opts = options("compiler_regions");
+    opts.mir = Some(mir_options(
+        dumped(&dir, "compiler-regions"),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let proposed = uorust::project_workspace(&dir, &opts).expect("region candidates");
+    let listing = text(&proposed, uorust::mir::CANDIDATES);
+    for f in ["nested", "triple", "early", "exits"] {
+        let path = format!("compiler_regions::{f}");
+        assert!(
+            listing.contains(&format!("{path}\"")),
+            "{path}: {:?}",
+            residue_detail(&proposed, &path)
+        );
+    }
+    assert!(
+        !listing.contains("compiler_regions::borrowed\""),
+        "borrow state must not be snapshotted"
+    );
+    let behavior = text(&proposed, "src/Behavior.lex.tex");
+    assert!(
+        behavior.contains(".Exit") && behavior.contains(".Return"),
+        "no explicit exit-state packet"
+    );
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
