@@ -5145,10 +5145,19 @@ impl Fun<'_, '_> {
                     vals.push(value);
                     operand_types.push(ty);
                 }
-                self.check_aggregate_fields(agg, &t, ops, &operand_types)?;
                 // The admitted declaration, not the printed path's casing,
                 // decides a constructor's kind (SB-68).
                 let resolved = self.resolved_aggregate(agg, &t);
+                if let Some(expected) = self.aggregate_field_types(&resolved, &t, ops, &operand_types)? {
+                    if expected.len() != operand_types.len() {
+                        return Err(kind(spec::MirRvalue::Aggregate.path(), "aggregate field representation arity mismatch"));
+                    }
+                    for ((value, actual), expected) in vals.iter_mut().zip(&operand_types).zip(&expected) {
+                        *value = self.representation(value, actual, expected).ok_or_else(|| kind(
+                            spec::MirRvalue::Aggregate.path(), &format!("aggregate field {actual:?} cannot be stored as {expected:?}"),
+                        ))?;
+                    }
+                }
                 let v = self.aggregate(&resolved, &t, ops, vals)?;
                 self.mention(&t);
                 Ok(Val::V(v, t))
@@ -5959,13 +5968,14 @@ impl Fun<'_, '_> {
     /// free binders from a caller or recursive container branch.
     fn representation(&mut self, value: &str, from: &Ty, to: &Ty) -> Option<String> {
         if storage_carrier(from, to) { return Some(value.into()); }
+        let codec_input = super::codec::binding("codecInput", self.cx.taken);
         if let Some(converted) = super::codec::scalar(
-            "codecInput", from, to, self.cx.widths, self.cx.taken,
+            &codec_input, from, to, self.cx.widths, self.cx.taken,
         ) {
             let identity = crate::project::sha(format!("integer-carrier/1\\0{from:?}\\0{to:?}\\0{}\\0{:?}", converted.value, converted.valid).as_bytes());
             let name = format!("mirIntegerCarrier{identity}");
             if self.cx.taken.contains(&name) { return None; }
-            let parameters = vec![("codecInput".into(), from.render())];
+            let parameters = vec![(codec_input, from.render())];
             let mut declarations = converted.declarations;
             for (i, statement) in converted.valid.into_iter().enumerate() {
                 declarations.push(Decl::Theorem {
@@ -6048,13 +6058,13 @@ impl Fun<'_, '_> {
     /// Written in the forms the lift reads: the fields a construction
     /// leaves unchecked are `None`, and a struct field no operand names is
     /// the one error found before the comparison.
-    fn check_aggregate_fields(
+    fn aggregate_field_types(
         &self,
         agg: &IrAggregate,
         target: &Ty,
         ops: &[(Option<String>, IrOperand)],
         actual: &[Ty],
-    ) -> Lift<()> {
+    ) -> Lift<Option<Vec<Ty>>> {
         let k = spec::MirRvalue::Aggregate.path();
         let name = match agg {
             IrAggregate::Adt(path, None) => wrapper(path)
@@ -6066,7 +6076,7 @@ impl Fun<'_, '_> {
             name,
             Some("ManuallyDrop" | "MaybeUninit" | "NonNull" | "Unique")
         ) {
-            return Ok(());
+            return Ok(None);
         }
         let expected: Result<Option<Vec<&Ty>>, Residue> = match (agg, target) {
             (IrAggregate::Tuple, Ty::Unit) if actual.is_empty() => Ok(Some(Vec::new())),
@@ -6117,7 +6127,15 @@ impl Fun<'_, '_> {
             },
             _ => Ok(None),
         };
-        let expected = expected?;
+        Ok(expected?.map(|fields| fields.into_iter().cloned().collect()))
+    }
+
+    fn check_aggregate_fields(
+        &self, agg: &IrAggregate, target: &Ty,
+        ops: &[(Option<String>, IrOperand)], actual: &[Ty],
+    ) -> Lift<()> {
+        let k = spec::MirRvalue::Aggregate.path();
+        let expected = self.aggregate_field_types(agg, target, ops, actual)?;
         match expected {
             None => Ok(()),
             Some(expected) if expected.len() != actual.len() => {
