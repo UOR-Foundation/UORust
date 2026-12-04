@@ -946,3 +946,9 @@ id = "SB-93"
 level = "build"
 suite = "engine"
 statement = "Resolved qualified workspace type identities survive later registry and local alias rewrites, including parent reexports and nested types; unresolved qualified paths and ambiguous external glob bindings do not borrow a local declaration identity"
+
+[[id]]
+id = "SB-25"
+level = "build"
+suite = "engine"
+statement = "Ordinary workspace native scopes bind language-fixed binary32 and binary64 from core primitive format constants, preserving local root type declarations and using exact existing IEEE transport, literal, arithmetic, classification and bit-conversion kernels; unsupported calls remain refused"

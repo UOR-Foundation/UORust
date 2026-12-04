@@ -889,3 +889,10 @@ Feature: engine
     When the suite exercises SB-93
     Then the resolved declaration remains the exact type through nested carrier reads
     But an unknown qualified path or ambiguous bare glob name does not acquire that identity
+
+  @SB-25 @build
+  Scenario: Workspace MIR reads primitive IEEE formats without replacing declared types
+    Given a compiler body over f32 or f64 and an exact workspace scope
+    When the suite exercises SB-25
+    Then the existing IEEE kernels read the primitive formats and their bit carriers
+    But root declaration shadows and unrelated trait identities remain distinct

@@ -7242,3 +7242,46 @@ fn outcome_qualification_is_separate_from_normal_admission_sb_73() {
     assert_eq!(std::fs::read_to_string(&register_path).unwrap(), before);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+
+#[test]
+fn native_workspace_float_formats_preserve_bits_and_root_shadow_sb_25() {
+    for (name, source, accepted, refused) in [
+        ("float_workspace", r#"
+pub fn transport(mut n:u8,x:f32)->f32 {while n>0 {n-=1;} x}
+pub fn bits(mut n:u8,x:f64)->u64 {while n>0 {n-=1;} x.to_bits()}
+pub fn rebuild(mut n:u8,x:u64)->f64 {while n>0 {n-=1;} f64::from_bits(x)}
+pub fn arithmetic(mut n:u8,x:f64,y:f64)->f64 {while n>0 {n-=1;} (x+y).abs()}
+pub fn negative_zero(mut n:u8)->u64 {while n>0 {n-=1;} (-0.0f64).to_bits()}
+pub fn finite(mut n:u8,x:f64)->bool {while n>0 {n-=1;} x.is_finite()}
+pub fn unsupported(mut n:u8,x:f64)->f64 {while n>0 {n-=1;} x.sin()}
+"#, &["transport", "bits", "rebuild", "arithmetic", "negative_zero", "finite"][..], &["unsupported"][..]),
+        ("float_shadow", r#"
+#[allow(non_camel_case_types)] pub struct f64 {pub flag:bool}
+pub fn transport(mut n:u8,x:f64)->bool {while n>0 {n-=1;} x.flag}
+"#, &["transport"][..], &[][..]),
+    ] {
+        let manifest = format!("[package]\nname=\"{name}\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n");
+        let dir = scratch(name, &[("Cargo.toml", manifest.as_str()), ("src/lib.rs", source)]);
+        let lock = std::process::Command::new("cargo").args(["generate-lockfile", "--offline"])
+            .current_dir(&dir).output().expect("lock");
+        assert!(lock.status.success());
+        let mut opts = options(name);
+        opts.mir = Some(mir_options(dumped(&dir, name), Default::default(), uorust::mir::Trial::All));
+        let files = uorust::project_workspace(&dir, &opts).expect("float projection");
+        let listing = text(&files, uorust::mir::CANDIDATES);
+        for function in accepted {
+            assert!(listing.contains(&format!("{name}::{function}\"")), "{listing}");
+        }
+        for function in refused {
+            assert!(!listing.contains(&format!("{name}::{function}\"")), "{listing}");
+        }
+        let out = dir.join("projection");
+        uorust::write(&out, &files).expect("write projection");
+        let checked = std::process::Command::new("lexlean")
+            .args(["check", "src/Behavior.lex.tex", "--diagnostic-format", "json"])
+            .current_dir(&out).output().expect("pinned SDK");
+        assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stdout));
+        std::fs::remove_dir_all(dir).expect("cleanup");
+    }
+}

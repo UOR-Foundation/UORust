@@ -1069,6 +1069,21 @@ mod tests {
     }
 
     #[test]
+    fn primitive_formats_and_exact_trait_owners_sb_25() {
+        assert_eq!(Format::primitive("f32"), Some(F32));
+        assert_eq!(Format::primitive("f64"), Some(F64));
+        for name in ["f16", "f128", "other::f64"] {
+            assert_eq!(Format::primitive(name), None);
+        }
+        assert_eq!(trait_name("core::ops::arith::Add", false), Some("Add"));
+        assert_eq!(trait_name("std::cmp::PartialEq", false), Some("PartialEq"));
+        assert_eq!(trait_name("ops::arith::Add", true), Some("Add"));
+        for name in ["workspace::Add", "workspace::cmp::PartialEq", "ops::arith::Add", "core::fake::Add"] {
+            assert_eq!(trait_name(name, false), None);
+        }
+    }
+
+    #[test]
     fn literals_and_named_constants_round_to_nearest() {
         deep(|| {
             let ev = Eval::new();
@@ -1089,6 +1104,8 @@ mod tests {
                 assert_eq!(ev.term(&literal(F32, text).unwrap()), bits(host), "{text}");
             }
             for text in [
+                "0",
+                "-0",
                 "1.0E+22",
                 "1.0E-4",
                 "2.2250738585072014E-308",
