@@ -73,11 +73,14 @@ def bind(policy, latest, attempt, artifact, archive, current_main, jobs=None):
     conclusion = latest.get('conclusion')
     allowed_conclusions = ('success', 'failure') if writer == 'crates' else ('success',)
     require(conclusion in allowed_conclusions, 'run or attempt conclusion')
+    events = ('push', 'schedule', 'workflow_dispatch')
+    if writer == 'release-bump':
+        events += ('workflow_run',)
     for run in (latest, attempt):
         require(run.get('id') == run_id and run.get('run_attempt') == run_attempt
                 and run.get('workflow_id') == workflow_id and run.get('path') == path
                 and run.get('head_branch') == 'main' and run.get('head_sha') == current_main
-                and run.get('event') in ('push', 'schedule', 'workflow_dispatch')
+                and run.get('event') in events
                 and run.get('status') == 'completed' and run.get('conclusion') == conclusion,
                 'run or attempt mismatch')
         for key in ('repository', 'head_repository'):

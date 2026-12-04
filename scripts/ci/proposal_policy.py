@@ -7,6 +7,7 @@ No executable, lock, workflow, arbitrary source or cross-writer output is allowe
 The producer and consumer each enforce the complete Git diff independently.
 """
 import re
+from proposal_release import PATHS as RELEASE_PATHS
 
 REPOSITORY = 'UOR-Foundation/UORust'
 REPOSITORY_ID = 1454313193
@@ -16,6 +17,7 @@ WORKFLOWS = {
     'std': (416814443, '.github/workflows/std.yml'),
     'crates': (416814441, '.github/workflows/crates.yml'),
     'certified': (417301183, '.github/workflows/certified.yml'),
+    'release-bump': (417310848, '.github/workflows/release-bump.yml'),
 }
 
 
@@ -51,10 +53,14 @@ def allows(writer, path, ordinary_paths):
                          'crates/certified/src/lib.rs', 'crates/uorust/src/certified.rs')
                 or re.fullmatch(r'crates/certified/roots/uorust_certified_[a-zA-Z0-9_]+\.rs', path)
                 is not None)
+    if writer == 'release-bump':
+        return path in RELEASE_PATHS
     return False
 
 
 def change_allowed(writer, path, old_mode, new_mode, status):
+    if writer == 'release-bump' and path == 'install.sh':
+        return (old_mode, new_mode, status) == ('100755', '100755', 'M')
     if (old_mode, new_mode, status) == ('100644', '100644', 'M'):
         return True
     return (((writer == 'crates' and path.startswith('crates/uorust/crates/'))
@@ -66,6 +72,8 @@ def change_allowed(writer, path, old_mode, new_mode, status):
 def max_rows(writer, ordinary_paths):
     if writer == 'ordinary':
         return len(ordinary_paths)
+    if writer == 'release-bump':
+        return len(RELEASE_PATHS)
     if writer in ('core', 'std', 'crates', 'certified'):
         return 256
     raise ValueError('unknown writer scope')

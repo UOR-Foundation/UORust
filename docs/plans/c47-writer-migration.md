@@ -104,3 +104,18 @@ with the original 13 transport controls and 12 certified scope/transport smoke
 checks, all passing. This is not execution of the expanded 23-control suite,
 formal model verification, or actual SDK/provider qualification. The successor
 adds exact matrix-artifact inventory and static CI-07 wiring assertions.
+
+## Release-bump authority boundary (source component)
+
+Separate release-bump producer workflow identity and exact path scope. A signed
+manifest carries the exact successful Bootstrap run/attempt/head observation;
+the protected adapter independently re-reads that run and attempt before
+validation and before reservation. The release verifier recomputes cadence
+from the ancestor's committed registers, enforces exact append-only history,
+version-only hand-kept files, unchanged external Cargo dependencies and
+unchanged LexLean package/compiler identities. install.sh retains mode 100755
+only for this writer. No ordinary credential can be used for release-bump;
+its dedicated PR-only credential is not provisioned. This does not grant tag
+or publication authority. Renderer wiring, SDK verification and actual provider
+permission enforcement remain outstanding. New offline tests are included in
+the mandatory script suite inventory; no full suite result claimed here.

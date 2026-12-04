@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from proposal_policy import allows, change_allowed, max_rows
+from proposal_release import observation_shape
 
 # Deliberately independent of the privileged consumer. Keep this narrow
 # ordinary-output contract aligned by round-trip and refusal controls.
@@ -71,12 +72,13 @@ def package(repo, base, candidate, writer='ordinary'):
         rows.append(dict(path=path, old=None if before is None else digest(before),
                          next=None if after is None else digest(after),
                          oldMode=old_mode, newMode=mode, bytes=size))
+    modes = {row['path']: int(row['newMode'], 8) for row in rows}
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w') as z:
         for path in sorted(payload):
             info = zipfile.ZipInfo(path, (1980, 1, 1, 0, 0, 0))
             info.create_system = 3
-            info.external_attr = 0o100644 << 16
+            info.external_attr = modes[path] << 16
             z.writestr(info, payload[path], compress_type=zipfile.ZIP_DEFLATED)
     archive = buf.getvalue()
     require(len(archive) <= LIMIT, 'archive ceiling')
@@ -145,13 +147,20 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--worktree', action='store_true',
                         help='capture the entire working tree at base; candidate must equal base')
-    parser.add_argument('--writer', choices=('ordinary', 'core', 'std', 'crates', 'certified'), default='ordinary')
+    parser.add_argument('--writer', choices=('ordinary', 'core', 'std', 'crates', 'certified', 'release-bump'), default='ordinary')
+    parser.add_argument('--observation', type=Path, help='release-bump only: exact green run identity')
     args = parser.parse_args()
+    require((args.writer == 'release-bump') == (args.observation is not None), 'release observation required only for release-bump')
     if args.worktree:
         require(args.base == args.candidate, 'worktree capture requires base identity')
         manifest, archive = package_worktree(args.repo, args.base, args.writer)
     else:
         manifest, archive = package_transport(args.repo, args.base, args.candidate, args.writer)
+    if args.observation is not None:
+        require(args.observation.stat().st_size <= 4096, 'release observation byte ceiling')
+        m = json.loads(manifest)
+        m['releaseObservation'] = observation_shape(json.loads(args.observation.read_bytes()))
+        manifest = (json.dumps(m, sort_keys=True) + '\n').encode()
     require(len(manifest) <= 64 * 1024 and len(manifest) + len(archive) <= LIMIT - 4096,
             'provider envelope byte ceiling')
     args.output.mkdir(mode=0o700)

@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from proposal_policy import allows, change_allowed, max_rows
+from proposal_release import verify_release, observation_shape
 
 # Ordinary regeneration only. Brand authority, release versions, SDK and
 # translator export have separate authorization; never accept directory globs.
@@ -72,7 +73,7 @@ def restore_candidate(git, base, candidate, rows, archive, writer):
                 {'path', 'old', 'next', 'oldMode', 'newMode', 'bytes'}, 'transport row shape')
         path = row['path']
         mode_pair = (row['oldMode'], row['newMode'])
-        status = {('100644', '100644'): 'M', ('000000', '100644'): 'A',
+        status = {('100644', '100644'): 'M', ('100755', '100755'): 'M', ('000000', '100644'): 'A',
                   ('100644', '000000'): 'D'}.get(mode_pair) if all(isinstance(m, str) for m in mode_pair) else None
         require(isinstance(path, str) and allows(writer, path, PATHS) and path not in paths
                 and change_allowed(writer, path, *mode_pair, status)
@@ -97,7 +98,7 @@ def restore_candidate(git, base, candidate, rows, archive, writer):
             if row['oldMode'] == '000000':
                 require(not line, 'transport addition already exists')
             else:
-                require(len(fields) == 4 and fields[:2] == ['100644', 'blob']
+                require(len(fields) == 4 and fields[:2] == [row['oldMode'], 'blob']
                         and fields[3] == path, 'transport base path or mode')
                 old_size = int(git('cat-file', '-s', fields[2]))
                 total += old_size
@@ -108,7 +109,7 @@ def restore_candidate(git, base, candidate, rows, archive, writer):
             after = None
             if row['newMode'] != '000000':
                 info = by_path[path]
-                require(info.create_system == 3 and info.external_attr >> 16 == 0o100644
+                require(info.create_system == 3 and info.external_attr >> 16 == int(row['newMode'], 8)
                         and info.compress_type == zipfile.ZIP_DEFLATED and not info.flag_bits & 1
                         and info.file_size == row['bytes'], 'transport entry type or size')
                 total += info.file_size
@@ -120,6 +121,7 @@ def restore_candidate(git, base, candidate, rows, archive, writer):
             require(before != after, 'transport unchanged blob')
             payload[path] = after
 
+    modes = {row['path']: row['newMode'] for row in rows}
     with tempfile.TemporaryDirectory(prefix='uorust-proposal-') as temp:
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(temp) / 'index'))
         git('read-tree', base, env=env)
@@ -128,7 +130,7 @@ def restore_candidate(git, base, candidate, rows, archive, writer):
                 git('update-index', '--force-remove', '--', path, env=env)
             else:
                 oid = git('hash-object', '-w', '--stdin', data=data).decode().strip()
-                git('update-index', '--add', '--cacheinfo', f'100644,{oid},{path}', env=env)
+                git('update-index', '--add', '--cacheinfo', f'{modes[path]},{oid},{path}', env=env)
         tree = git('write-tree', env=env).decode().strip()
         require(canonical_commit(git, base, tree) == candidate, 'transport candidate mismatch')
 
@@ -142,9 +144,10 @@ def validate(repo, current_main, manifest_bytes, archive, expected_digest, write
     require(isinstance(expected_digest, str) and digest(manifest_bytes) == expected_digest,
             'manifest authentication binding mismatch')
     m = json.loads(manifest_bytes, object_pairs_hook=unique_object)
-    require(isinstance(m, dict) and set(m) == {
-        'schema', 'base', 'candidate', 'files', 'archiveDigest', 'archiveBytes', 'claim', 'acceptance'},
-        'manifest shape')
+    keys = {'schema', 'base', 'candidate', 'files', 'archiveDigest', 'archiveBytes', 'claim', 'acceptance'}
+    if writer == 'release-bump':
+        keys.add('releaseObservation')
+    require(isinstance(m, dict) and set(m) == keys, 'manifest shape')
     require(m['schema'] == 'uor/research-producer/1' and m['claim'] == 'producer'
             and m['acceptance'] is False, 'producer claim is not acceptance')
     require(type(m['archiveBytes']) is int and m['archiveBytes'] == len(archive)
@@ -194,16 +197,29 @@ def validate(repo, current_main, manifest_bytes, archive, expected_digest, write
                          next=None if after is None else digest(after), oldMode=old_mode,
                          newMode=mode, bytes=size))
     require(m['files'] == sorted(rows, key=lambda row: row['path']), 'manifest differs from Git diff')
+    modes = {row['path']: int(row['newMode'], 8) for row in rows}
     with zipfile.ZipFile(io.BytesIO(archive)) as z:
         infos = z.infolist()
         require([i.filename for i in infos] == sorted(payload), 'archive inventory differs from Git diff')
         for info in infos:
             expected = payload[info.filename]
-            require(info.create_system == 3 and info.external_attr >> 16 == 0o100644
+            require(info.create_system == 3 and info.external_attr >> 16 == modes[info.filename]
                     and info.compress_type == zipfile.ZIP_DEFLATED and not info.flag_bits & 1
                     and info.file_size == len(expected), 'archive entry type or size mismatch')
             with z.open(info) as source:
                 require(source.read(len(expected) + 1) == expected, 'archive bytes differ from Git')
+    if writer == 'release-bump':
+        obs = observation_shape(m['releaseObservation'])
+        require(git('merge-base', base, obs['head']).decode().strip() == obs['head'],
+                'release observation is not an ancestor of base')
+
+        def read(revision, path):
+            ref = revision + ':' + path
+            size = int(git('cat-file', '-s', ref))
+            require(0 < size <= LIMIT, 'release input size')
+            return git('cat-file', 'blob', ref)
+
+        verify_release(read, base, candidate, obs)
     return {'base': base, 'candidate': candidate, 'manifestDigest': expected_digest,
             'archiveDigest': m['archiveDigest'], 'outcome': 'NO_CHANGE' if not rows else 'VALIDATED_PROPOSAL',
             'acceptance': False}

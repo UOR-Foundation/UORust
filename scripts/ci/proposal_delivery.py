@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from proposal_custody import bind, LIMIT, require
 from proposal_validation import validate
 from proposal_policy import WORKFLOWS, policy as writer_policy
+from proposal_release import check_green, observation_shape
 
 REPO = 'UOR-Foundation/UORust'
 POLICY = dict(repository=REPO, repository_id=1454313193,
@@ -41,16 +42,17 @@ def clean_env():
     # Do not pass either credential or inherited Git/GH authentication into
     # subprocesses; explicitly install only the credential for the operation.
     return {k: v for k, v in os.environ.items()
-            if k not in ('C47_READ_TOKEN', 'C47_APP_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN',
+            if k not in ('C47_READ_TOKEN', 'C47_APP_TOKEN', 'C47_RELEASE_PR_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN',
                          'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN')
             and not k.startswith('GIT_')}
 
 
 class Provider:
-    def __init__(self, read_token, app_token):
+    def __init__(self, read_token, app_token, release_authority=False):
         require(bool(read_token) and bool(app_token) and read_token != app_token,
                 'separate protected credentials required')
         self.read_token, self.app_token = read_token, app_token
+        self.release_authority = release_authority
         self.opener = urllib.request.build_opener(NoRedirect())
 
     def request(self, path, body=None, limit=2 * 1024 * 1024):
@@ -142,12 +144,21 @@ class Provider:
                 timeout=120, check=True)
             verify_attempt(json.loads(result.stdout), run_id, attempt)
 
+    def verify_release_observation(self, manifest):
+        require(self.release_authority, 'separate release proposal authority required')
+        observation = observation_shape(json.loads(manifest)['releaseObservation'])
+        run, attempt = observation['run'], observation['attempt']
+        check_green(observation, self.get(f'/actions/runs/{run}'),
+                    self.get(f'/actions/runs/{run}/attempts/{attempt}'))
+
     def publish(self, repo, base, candidate, branch, identity=None):
         require(re.fullmatch(r'generated/c47-[0-9a-f]{40}', branch)
                 and branch == 'generated/c47-' + candidate, 'invalid proposal branch')
         identity = identity or dict(writer='ordinary', producer_conclusion='success')
         writer = identity['writer']
         conclusion = identity['producer_conclusion']
+        require((writer == 'release-bump') == getattr(self, 'release_authority', False),
+                'wrong PR authority for writer')
         require(writer in WORKFLOWS and conclusion in ('success', 'failure')
                 and (writer == 'crates' or conclusion == 'success'), 'invalid publication identity')
         require(self.main() == base, 'main moved before branch write')
@@ -239,6 +250,8 @@ def deliver(provider, replay, repo, run_id, attempt, artifact_id, writer='ordina
         provider.verify(files['manifest.json'], base, run_id, attempt)
     else:
         provider.verify(files['manifest.json'], base, run_id, attempt, policy=policy)
+    if writer == 'release-bump':
+        provider.verify_release_observation(files['manifest.json'])
     provider.fetch_base(repo, base)
     proposal = validate(repo, base, files['manifest.json'], files['payload.zip'],
                         identity['manifest_digest'], writer=writer)
@@ -248,6 +261,8 @@ def deliver(provider, replay, repo, run_id, attempt, artifact_id, writer='ordina
     proposal = dict(proposal, writer=writer, producer_conclusion=identity['producer_conclusion'])
     if proposal['outcome'] == 'NO_CHANGE':
         return dict(proposal, delivery='NO_CHANGE')
+    if writer == 'release-bump':
+        provider.verify_release_observation(files['manifest.json'])
     replay.reserve(identity, proposal)
     number = provider.publish(repo, base, proposal['candidate'],
                               'generated/c47-' + proposal['candidate'], identity=identity)
@@ -263,7 +278,11 @@ def main():
         p.add_argument(arg, type=int)
     p.add_argument('--writer', choices=tuple(WORKFLOWS), default='ordinary')
     args = p.parse_args()
-    provider = Provider(os.environ['C47_READ_TOKEN'], os.environ['C47_APP_TOKEN'])
+    release = args.writer == 'release-bump'
+    token = os.environ['C47_RELEASE_PR_TOKEN' if release else 'C47_APP_TOKEN']
+    if release:
+        require(token != os.environ.get('C47_APP_TOKEN'), 'release and ordinary PR credentials must differ')
+    provider = Provider(os.environ['C47_READ_TOKEN'], token, release_authority=release)
     print(json.dumps(deliver(provider, Replay(args.state_db), args.repo,
                              args.run_id, args.attempt, args.artifact_id, writer=args.writer), sort_keys=True))
 
