@@ -3239,7 +3239,10 @@ impl Fun<'_, '_> {
                     let lit = p
                         .strip_suffix(t.as_str())
                         .map(|l| l.strip_suffix('_').unwrap_or(l));
-                    let named = p.strip_prefix(&format!("{t}::<impl {t}>::"));
+                    let named = p
+                        .rsplit_once("::")
+                        .filter(|(owner, _)| super::int::primitive_owner(owner) == Some(t.as_str()))
+                        .map(|(_, literal)| literal);
                     lit.or(named).and_then(|l| float::literal(*f, l)).is_some()
                 }) =>
             {
@@ -3250,7 +3253,12 @@ impl Fun<'_, '_> {
                         let lit = p
                             .strip_suffix(t.as_str())
                             .map(|l| l.strip_suffix('_').unwrap_or(l));
-                        let named = p.strip_prefix(&format!("{t}::<impl {t}>::"));
+                        let named = p
+                            .rsplit_once("::")
+                            .filter(|(owner, _)| {
+                                super::int::primitive_owner(owner) == Some(t.as_str())
+                            })
+                            .map(|(_, literal)| literal);
                         let term = lit.or(named).and_then(|l| float::literal(*f, l))?;
                         Some((term, Ty::Float(*f)))
                     })
@@ -7442,11 +7450,15 @@ fn std_printed(segs: &[&str], name: &str, args: &[Ty]) -> Option<Ty> {
 
 /// A type as MIR prints it, as the lift names it.
 pub(crate) fn ty(text: &str, types: &Types) -> Lift<Ty> {
-    let t = text.trim();
+    let original = text.trim();
+    // A compiler-owned primitive owner (`core::num::<impl i32>`) is that
+    // builtin primitive, never a registered or workspace type (SB-80).
+    let primitive = super::int::primitive_owner(original);
+    let t = primitive.unwrap_or(original);
     let bad = || Err(Residue::Type(t.to_string()));
     // A registered crate's type, where the package's lock admits its
     // reading: the source lift's carrier (SB-20).
-    if let Some(reading) = types.registered(t) {
+    if let Some(reading) = types.registered(t).filter(|_| primitive.is_none()) {
         return Ok(reading);
     }
     // `!`, the type of no value: a place of it is never written, so its
@@ -8766,6 +8778,34 @@ impl Fun<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SB-80: rustc's compiler-owned primitive owner paths read as the
+    /// builtin primitive; workspace lookalikes and mismatched namespaces
+    /// do not.
+    #[test]
+    fn compiler_primitive_paths_bind_builtin_owner_sb_80() {
+        let types = Types::default();
+        assert_eq!(
+            ty("core::num::<impl i32>", &types),
+            Ok(Ty::Signed(Some(32)))
+        );
+        assert_eq!(ty("std::num::<impl usize>", &types), Ok(Ty::Nat(None)));
+        for path in [
+            "workspace::num::<impl i32>",
+            "core::num::<impl Workspace>",
+            "core::f32::<impl f64>",
+        ] {
+            assert!(ty(path, &types).is_err(), "{path}");
+        }
+        assert_eq!(
+            super::super::int::primitive_owner("f64::<impl f64>"),
+            Some("f64")
+        );
+        assert_eq!(
+            super::super::int::primitive_owner("core::f32::<impl f64>"),
+            None
+        );
+    }
 
     /// `(x,)` where `x` is itself a tuple (the arguments std's MIR passes
     /// `FnOnce::call_once` for a closure of one tuple parameter): the

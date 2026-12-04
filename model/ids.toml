@@ -573,3 +573,9 @@ id = "SB-25"
 level = "build"
 suite = "engine"
 statement = "Ordinary workspace MIR scopes read the primitive f32 and f64 types as the IEEE 754 binary formats core's constants state, by the same scope reading as core's own formats, for transport, literals, bit conversions and supported IEEE operations, including core and std facade paths to their inherent methods, without replacing workspace declarations under primitive names; unsupported float operations remain refused"
+
+[[id]]
+id = "SB-80"
+level = "build"
+suite = "engine"
+statement = "Compiler-owned primitive namespaces (`core::num::<impl i32>`, `core::f64::<impl f64>`) bind the existing native primitive type and constant kernels without changing their semantics; workspace lookalike owners and mismatched owner paths remain refused"

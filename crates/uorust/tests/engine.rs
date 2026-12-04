@@ -4109,3 +4109,49 @@ fn native_workspace_floats_share_source_readings_sb_25() {
     // the pinned SDK, which this environment does not provide.
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// SB-80: compiler-owned primitive namespaces (`core::num::<impl i32>`,
+/// `core::f64::<impl f64>`) reuse the existing constant kernels. Ported
+/// from 4dd857a4; its SDK vectors (prove_bounded, lexlean verify) are not
+/// run here, so this checks that the reader is a candidate.
+#[test]
+fn compiler_primitive_namespaces_reuse_kernels_sb_80() {
+    let dir=scratch("primitive-namespaces", &[
+      ("Cargo.toml", "[package]\nname=\"primitive_namespaces\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),
+      ("src/lib.rs",r#"
+pub fn read(x:u8)->u128 {
+ let mut n=1u8;while n>0 {n-=1;}
+ match x {
+ 0=>i8::MIN as u8 as u128,
+ 1=>i32::MIN as u32 as u128,
+ 2=>i64::MAX as u64 as u128,
+ 3=>u128::MAX,
+ 4=>f64::INFINITY.to_bits() as u128,
+ 5=>f32::NEG_INFINITY.to_bits() as u128,
+ _=>u16::BITS as u128,
+ }
+}
+"#),
+    ]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock source");
+    assert!(lock.status.success());
+    let dumps = dumped(&dir, "primitive-namespaces");
+    let mut opts = options("primitive_namespaces");
+    opts.mir = Some(mir_options(
+        dumps,
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    let path = "primitive_namespaces::read";
+    assert!(
+        text(&files, uorust::mir::CANDIDATES).contains(&format!("{path}\"")),
+        "{path}: {:?}",
+        residue_detail(&files, path)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

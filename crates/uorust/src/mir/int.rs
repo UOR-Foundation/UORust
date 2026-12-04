@@ -62,6 +62,35 @@ impl Int {
     }
 }
 
+/// The language's primitive types a path of one segment may name (the
+/// source's `lift::PRIMITIVE_TYPES`).
+const PRIMITIVE_TYPES: [&str; 17] = [
+    "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64",
+    "i128", "isize", "f32", "f64",
+];
+
+/// The primitive an inherent owner printed by rustc names
+/// (`core::num::<impl i32>`, `f64::<impl f64>`). Compiler-owned namespaces
+/// cannot be rebound by a workspace alias or similarly named module.
+pub(super) fn primitive_owner(owner: &str) -> Option<&str> {
+    let owner = match owner.strip_prefix("core::") {
+        Some(rest) => rest,
+        None => match owner.strip_prefix("std::") {
+            Some(rest) => rest,
+            None => owner,
+        },
+    };
+    let (namespace, implementation) = owner.split_once("::")?;
+    let opened = implementation.strip_prefix("<impl ")?;
+    let primitive = opened.strip_suffix('>')?;
+    let known = PRIMITIVE_TYPES.contains(&primitive) || primitive == "f16" || primitive == "f128";
+    if (namespace == "num" || namespace == primitive) && known {
+        Some(primitive)
+    } else {
+        None
+    }
+}
+
 /// `2^e` in decimal, for any `e`.
 pub(crate) fn pow2(e: u32) -> String {
     if e < 128 {

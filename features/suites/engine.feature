@@ -460,3 +460,10 @@ Feature: engine
     Then each is a native candidate whose primitive header keeps the bit carrier
     And a workspace declaration under a primitive name retains its own type
     But an operation outside the IEEE model stays unlifted
+
+  @SB-80 @build
+  Scenario: Compiler primitive namespaces retain their existing kernels
+    Given compiler-owned qualified primitive type and inherent owner paths
+    When native MIR reads their types and constants
+    Then the same primitive kernels supply the captured types and values
+    But workspace lookalikes and mismatched owner paths cannot select them
