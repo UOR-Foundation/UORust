@@ -3575,3 +3575,72 @@ fn source_identified_implementations_keep_separate_compiler_pairs_sc_10() {
     assert!(!has(first_path), "{first_path} lost its pair");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A caller of a compiler-generated (macro-expanded) implementation whose
+/// primary body leaves a residue imports that dependency through its
+/// catalogue-bound paired runtime body, in the dependency's own frame,
+/// while the caller keeps its primary body; without the pair the caller
+/// stays unlifted (SC-11; source UE-130 of PR #11, Alexander Flom,
+/// 2cc50b5e). The source's SDK proof (`prove_bounded`) needs the pinned
+/// SDK and is not run here.
+#[test]
+fn compiler_generated_dependencies_recover_their_own_pair_sc_11() {
+    let dir = scratch("paired-generated-dependency", &[
+        ("Cargo.toml", "[package]\nname=\"pair_import\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n[profile.dev]\nopt-level=3\n"),
+        ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"pair_import\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs", r#"
+pub struct Mark;
+pub trait Inspect { fn observed(x:u32)->u32; }
+extern "C" { fn external(x:u32)->u32; }
+macro_rules! implement { () => { impl Inspect for Mark {
+    #[inline(never)] fn observed(x:u32)->u32 {
+        if std::mem::size_of::<u32>() == 0 { unsafe { external(x) } } else { x }
+    }
+}}}
+implement!();
+pub fn read(mut countdown:u8,x:u32)->u32 {
+    while countdown>0 {countdown-=1;}
+    <Mark as Inspect>::observed(x)
+}
+"#),
+    ]);
+    let dump = dumped(&dir, "paired-generated-dependency");
+    let catalogue = std::fs::read_to_string(dump.join("compiler-definitions.toml"))
+        .unwrap()
+        .parse::<toml::Table>()
+        .unwrap();
+    let row = catalogue["definition"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["identity"].as_str() == Some("<Mark as Inspect>::observed"))
+        .expect("one generated compiler method");
+    let index = dump.join("lib-pair_import/residue-mir/pairs.json");
+    let all: BTreeMap<String, String> =
+        serde_json::from_slice(&std::fs::read(&index).unwrap()).unwrap();
+    let primary = row["body_sha256"].as_str().unwrap();
+    let selected = BTreeMap::from([(primary, all.get(primary).expect("runtime body"))]);
+    // Keep only the dependency's pair: the caller keeps its primary body.
+    std::fs::write(&index, serde_json::to_vec(&selected).unwrap()).unwrap();
+    let mut opts = options("pair_import");
+    opts.mir = Some(mir_options(
+        dump.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let caller = "pair_import::read";
+    let lifted = |files: &BTreeMap<String, Vec<u8>>| {
+        frontier_rows(files, "lifted")
+            .iter()
+            .any(|r| r["function"].as_str() == Some(caller))
+    };
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    assert!(
+        lifted(&files),
+        "generated dependency did not close: {:?}",
+        residue_detail(&files, caller)
+    );
+    std::fs::write(&index, b"{}").unwrap();
+    assert!(!lifted(&uorust::project_workspace(&dir, &opts).unwrap()));
+    std::fs::remove_dir_all(dir).unwrap();
+}

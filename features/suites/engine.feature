@@ -368,3 +368,10 @@ Feature: engine
     When each is translated by its compiler source identity
     Then each recovers from its own pair, recorded with its own digests
     But removing one pair leaves that implementation unrecovered and the other recovered
+
+  @SC-11 @build
+  Scenario: A refused generated dependency is imported from its paired body
+    Given a caller of a macro-generated implementation whose primary body leaves a residue
+    When only the dependency's catalogue-bound pair is kept
+    Then the dependency is imported from its runtime body in its own frame and the caller lifts from its primary body
+    But without the pair the caller stays unlifted

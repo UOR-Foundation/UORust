@@ -57,6 +57,8 @@ pub(crate) struct Callee {
 /// crate's type environment and constants.
 pub(crate) struct CompilerDefinition<'a> {
     pub(crate) body: &'a IrBody,
+    /// The body's paired runtime body, where its dump has one (SC-11).
+    pub(crate) runtime: Option<&'a IrBody>,
     pub(crate) types: &'a Types,
     pub(crate) consts: &'a BTreeMap<String, IrBody>,
     pub(crate) krate: String,
@@ -743,6 +745,17 @@ fn through_pointer(what: &str) -> Residue {
         spec::MirProjectionElem::Deref.path(),
         &format!("a {what} through a raw pointer, into memory the value model does not hold"),
     )
+}
+
+/// `body` lowered, or else its paired runtime body `runtime` in the same
+/// frame, the primary residue kept where both fail: a closure's
+/// environment and an imported dependency keep their owner's frame, and a
+/// primary body that lowers always takes precedence (SC-09, SC-11).
+fn lower_paired(cx: &Cx<'_>, body: &IrBody, runtime: Option<&IrBody>, name: &str) -> Lift<Lowered> {
+    lower(cx, body, name).or_else(|reason| match runtime {
+        Some(alternate) => lower(cx, alternate, name).map_err(|_| reason),
+        None => Err(reason),
+    })
 }
 
 /// Translate one body to the definition `name`.
@@ -5176,14 +5189,7 @@ impl Fun<'_, '_> {
                 .map_or("", String::as_str);
             // A closure whose primary body leaves a residue may take its
             // paired runtime body, which reads the same environment.
-            let lowered = lower(&cx, body, &name)
-                .or_else(|primary| {
-                    let alternate = cx
-                        .residual_closures
-                        .get(closure)
-                        .ok_or_else(|| primary.clone())?;
-                    lower(&cx, alternate, &name).map_err(|_| primary)
-                })
+            let lowered = lower_paired(&cx, body, cx.residual_closures.get(closure), &name)
                 .map_err(|r| kind(k, &format!("{}: {}", body.path, r.detail())))?;
             for d in lowered.decls {
                 self.aux.insert(d.name().to_string(), d);
@@ -6511,7 +6517,7 @@ impl Fun<'_, '_> {
         cx.consts = definition.consts;
         cx.krate.clone_from(&definition.krate);
         cx.compiler_scope = &callee.name;
-        let lowered = lower(&cx, definition.body, &callee.name)?;
+        let lowered = lower_paired(&cx, definition.body, definition.runtime, &callee.name)?;
         // A free function's body is its whole interface: one that threads
         // a `&mut` parameter back is not a closed native dependency (SC-04).
         if callee.method.is_none() && callee.threads.is_some() {

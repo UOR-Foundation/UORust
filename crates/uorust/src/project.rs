@@ -5317,7 +5317,15 @@ fn mir_lift(
                 "{}:{}:{}:{}",
                 key.krate, body.path, definition.identity, definition.body_sha256
             );
-            providers.push((*at, key.krate.clone(), body, identity, Some(method)));
+            let runtime = dumps.definition_alternate(key, body).map(|pair| &pair.0);
+            providers.push((
+                *at,
+                key.krate.clone(),
+                body,
+                runtime,
+                identity,
+                Some(method),
+            ));
         }
         // A free function of a literal path module (SC-04), in the one
         // target that includes it, bound to its module source and its own
@@ -5360,6 +5368,7 @@ fn mir_lift(
                         (pkg, *target),
                         krate.clone(),
                         body,
+                        dumps.alternate(krate.clone(), body).map(|pair| &pair.0),
                         format!("{krate}:{path}:{source_hash}:{hash}"),
                         None,
                     ));
@@ -5368,7 +5377,7 @@ fn mir_lift(
         }
         // Each free provider by its target and path: what a call there names.
         let mut direct_paths: BTreeMap<((usize, usize), &str), String> = BTreeMap::new();
-        for (at, krate, body, identity, method) in providers {
+        for (at, krate, body, runtime, identity, method) in providers {
             let Some(types) = scopes.get(&at) else {
                 continue;
             };
@@ -5407,11 +5416,17 @@ fn mir_lift(
             callees.insert(name.clone(), callee.clone());
             base_callees.insert(name.clone(), callee);
             base_names.insert(name.clone());
-            definition_frames.insert(name.clone(), (at, crate::mir::identity::references(body)));
+            // A paired runtime body's calls are bound in the same frame.
+            let mut references = crate::mir::identity::references(body);
+            if let Some(alternate) = runtime {
+                references.extend(crate::mir::identity::references(alternate));
+            }
+            definition_frames.insert(name.clone(), (at, references));
             compiler_definitions.insert(
                 name,
                 lower::CompilerDefinition {
                     body,
+                    runtime,
                     types,
                     consts: consts_of.get(&krate).unwrap_or(&no_consts),
                     krate,

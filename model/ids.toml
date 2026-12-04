@@ -495,3 +495,9 @@ id = "SC-10"
 level = "build"
 suite = "engine"
 statement = "A uniquely catalogued implementation may recover its own compiler-paired body across otherwise ambiguous method paths, subject to exact source, compiler-catalogue and interface bindings: an impl body's pair is kept by its compiler source identity, read only while it is that identity's own body and the compiler-definition catalogue binds the same primary dump bytes, and an identity two bodies share has no pair"
+
+[[id]]
+id = "SC-11"
+level = "build"
+suite = "engine"
+statement = "A caller may recover a locally refused compiler-generated dependency from its catalogue-bound paired implementation in the dependency's own target frame, while the caller keeps its primary body: an imported compiler body (a catalogued implementation or a literal path module's free function) carries its pair, a primary body that lowers takes precedence, the pair's calls are bound in the dependency's frame, and without the pair the dependency stays refused"
