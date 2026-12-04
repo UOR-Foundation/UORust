@@ -536,7 +536,7 @@ pub(crate) fn project(
     }
     let security = security(&ctx, options);
     let mir = dumps.zip(options.mir.as_ref());
-    let (behavior, candidates) = behavior(&ctx, syntax, &resolver, &mut notes, mir);
+    let (behavior, candidates) = behavior(&ctx, syntax, &resolver, &mut notes, mir)?;
     let supply = supply(&ctx);
     // What a library package offers by Rust's own rule: its `pub` functions.
     let public: BTreeSet<String> = ctx
@@ -3658,7 +3658,7 @@ fn behavior(
     resolver: &crate::names::Resolver<'_>,
     notes: &mut Notes,
     mir: Option<(&crate::mir::Dumps, &crate::mir::MirOptions)>,
-) -> (Module, Option<String>) {
+) -> Result<(Module, Option<String>), UorustError> {
     let ws = &ctx.ws;
     let mut decls = Vec::new();
     // Each crate's type names that two of its modules declare (an inline
@@ -5293,6 +5293,7 @@ fn behavior(
     let mut listing = None;
     let mut translated = Vec::new();
     let mut path_enum_schemas = BTreeMap::new();
+    let mut rooted_admissions = Vec::new();
     if let Some((dumps, options)) = mir {
         // The selected dictionary member appears in the translated term and
         // its dependency identity (SB-44).
@@ -5332,6 +5333,7 @@ fn behavior(
         path_enum_schemas = out.enums;
         translated = out.decls;
         listing = out.listing;
+        rooted_admissions = out.rooted_admissions;
     }
     decls = behavior_declarations(
         decls, lifted, translated, &types, &mentioned, &ordered, path_enum_schemas,
@@ -5416,10 +5418,20 @@ fn behavior(
             }
         }
     }
-    (
-        behavior_module(decls),
-        listing,
-    )
+    let module = behavior_module(decls);
+    if !rooted_admissions.is_empty() {
+        let rendered = module.render();
+        let indexed = crate::lex::ProofModule::parse(&rendered)?;
+        for (roots, expected) in &rooted_admissions {
+            let closure = indexed.closure(roots)?;
+            if sha(closure.text.as_bytes()) != *expected {
+                return Err(UorustError::Tool(
+                    "rooted proof admission: emitted closure differs from its binding".into(),
+                ));
+            }
+        }
+    }
+    Ok((module, listing))
 }
 
 /// The common emitter for source, schema, comparison and native declarations.
@@ -5532,6 +5544,7 @@ fn planned_proof_contexts(
     path_enum_schemas: &BTreeMap<String, Vec<String>>,
     options: &crate::mir::MirOptions,
     limits: &crate::limits::Limits,
+    project_name: &str,
 ) -> BTreeMap<String, (String, String)> {
     let selected: BTreeMap<_, _> = done.keys()
         .map(|name| (name.clone(), !blocked.contains_key(name)))
@@ -5541,7 +5554,7 @@ fn planned_proof_contexts(
     for name in done.keys() {
         place_after_callees(name, done, &selected, &mut placed, &mut order);
     }
-    let (native, native_types) = native_declarations(done, &order, options);
+    let (native, native_types) = native_declarations(done, &order, options, None);
     let mut mentioned = inputs.mentioned.clone();
     mentioned.extend(native_types);
     let module = behavior_module(behavior_declarations(
@@ -5558,6 +5571,8 @@ fn planned_proof_contexts(
     };
     let static_context = serde_json::json!({
         "spec": "uorust/rooted-native-model/1",
+        "project": project_name,
+        "compiler_semantics": compiler_semantics(),
         "proof_strategy": "reachable-declarations/1",
         "sdk": sha(include_str!("../../../prismpm.lock").as_bytes()),
         "assets": crate::assets::FIXED.iter()
@@ -5633,6 +5648,7 @@ fn native_declarations(
     done: &BTreeMap<String, Translation>,
     order: &[String],
     options: &crate::mir::MirOptions,
+    planned: Option<&BTreeMap<String, (String, String)>>,
 ) -> (Vec<Decl>, BTreeSet<Ty>) {
     use crate::mir::verdict::Decision;
     let mut types = BTreeSet::new();
@@ -5658,13 +5674,24 @@ fn native_declarations(
     let mut body_decls = Vec::new();
     for n in order {
         let t = &done[n];
-        let learned = options
-            .verdicts
-            .rows
-            .get(&t.kappa)
-            .filter(|v| v.matches_rooted(&t.digest, None))
-            .map(|v| v.axioms.clone())
+        let row = options.verdicts.rows.get(&t.kappa)
+            .filter(|v| v.function == t.path);
+        // Planning may replay old policies as hints only. Final emission
+        // uses them as a decision's evidence only after the rooted match.
+        let matched = row.filter(|v| v.matches_rooted(
+            &t.digest,
+            planned.and_then(|m| m.get(n)).map(|(model, _)| model.as_str()),
+        ));
+        let learned = matched.map(|v| v.axioms.clone())
             .or_else(|| options.learned.get(&t.kappa).cloned())
+            .or_else(|| {
+                if planned.is_none() {
+                    row.filter(|v| v.status == Decision::Proved)
+                        .map(|v| v.axioms.clone())
+                } else {
+                    None
+                }
+            })
             .unwrap_or_default();
         for (k, d) in &t.lowered.aux {
             match aux.get(k) {
@@ -5705,6 +5732,8 @@ struct MirOut {
     enums: BTreeMap<String, Vec<String>>,
     /// The trial run's listing of the translations it admitted on trial.
     listing: Option<String>,
+    /// Rooted admissions must also match the final emitted Behavior module.
+    rooted_admissions: Vec<(Vec<String>, String)>,
 }
 
 /// One function's translation.
@@ -6745,6 +6774,20 @@ fn mir_lift(
                 break;
             }
         }
+        let enums = scopes.values()
+            .flat_map(|scope| {
+                scope.path_enum_types.values()
+                    .filter_map(|name| Some((name.clone(), scope.enums.get(name)?.clone())))
+            }).collect();
+        let planned = if options.trial != crate::mir::Trial::Off
+            || options.verdicts.rows.values().any(|v| v.model_context_sha256.is_some())
+        {
+            planned_proof_contexts(
+                proof_inputs, &done, &blocked, &enums, options, &ctx.limits, &ctx.name,
+            )
+        } else {
+            BTreeMap::new()
+        };
         for t in done.values() {
             if let Some(callee) = blocked.get(&t.name) {
                 causes.insert(
@@ -6758,7 +6801,10 @@ fn mir_lift(
                 .verdicts
                 .rows
                 .get(&t.kappa)
-                .filter(|v| v.matches_rooted(&t.digest, None));
+                .filter(|v| v.function == t.path && v.matches_rooted(
+                    &t.digest,
+                    planned.get(&t.name).map(|(model, _)| model.as_str()),
+                ));
             let ok = match verdict.map(|v| &v.status) {
                 Some(Decision::Proved) => true,
                 Some(Decision::Refused(cause)) => {
@@ -6815,30 +6861,29 @@ fn mir_lift(
         for n in &names_in {
             place_after_callees(n, &done, &admitted, &mut placed, &mut order);
         }
+        let (native, native_types) = native_declarations(&done, &order, options, Some(&planned));
         let mut out = MirOut {
-            decls: Vec::new(),
-            types: BTreeSet::new(),
+            decls: native,
+            types: native_types,
             listing: None,
-            enums: scopes
-                .values()
-                .flat_map(|scope| {
-                    scope
-                        .path_enum_types
-                        .values()
-                        .filter_map(|name| Some((name.clone(), scope.enums.get(name)?.clone())))
-                })
-                .collect(),
+            enums,
+            rooted_admissions: Vec::new(),
         };
-        let (native, native_types) = native_declarations(&done, &order, options);
-        out.decls = native;
-        out.types = native_types;
-        let planned = if options.trial == crate::mir::Trial::Off {
-            BTreeMap::new()
-        } else {
-            planned_proof_contexts(
-                proof_inputs, &done, &blocked, &out.enums, options, &ctx.limits,
-            )
-        };
+        for n in &order {
+            let t = &done[n];
+            if let Some((model, closure)) = planned.get(n) {
+                if options.verdicts.rows.get(&t.kappa).is_some_and(|v| {
+                    v.function == t.path && v.status == Decision::Proved
+                        && v.model_context_sha256.is_some()
+                        && v.matches_rooted(&t.digest, Some(model))
+                }) {
+                    let roots = t.lowered.aux.keys().cloned()
+                        .chain(t.lowered.decls.iter().map(|d| d.name().to_string()))
+                        .collect();
+                    out.rooted_admissions.push((roots, closure.clone()));
+                }
+            }
+        }
         let mut listing = String::from("spec = \"uorust/mir-candidates/1\"\n");
         listing.push_str(&provider_listing);
         for n in &order {

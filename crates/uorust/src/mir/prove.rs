@@ -33,6 +33,7 @@ struct Trialled {
     kappa: String,
     function: String,
     digest: String,
+    planned_binding: Option<(String, String)>,
     trial: bool,
     decls: Vec<String>,
     /// The κ of the listed translations this one calls (SB-09).
@@ -70,7 +71,23 @@ fn candidates(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<Trialled>, Uorust
                 .map(str::to_string)
                 .ok_or_else(|| bad(format!("a candidate without {n}")))
         };
+        let planned_binding = match (
+            row.get("planned_model_context_sha256"),
+            row.get("planned_proof_closure_sha256"),
+        ) {
+            (None, None) => None,
+            (Some(model), Some(closure)) => {
+                let read = |value: &toml::Value| {
+                    value.as_str().filter(|s| super::verdict::valid_sha256(s))
+                        .map(str::to_string)
+                        .ok_or_else(|| bad("invalid planned proof binding".into()))
+                };
+                Some((read(model)?, read(closure)?))
+            }
+            _ => return Err(bad("incomplete planned proof binding".into())),
+        };
         out.push(Trialled {
+            planned_binding,
             kappa: field("kappa")?,
             function: field("function")?,
             digest: field("digest")?,
@@ -100,6 +117,18 @@ fn candidates(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<Trialled>, Uorust
         });
     }
     Ok(out)
+}
+
+/// Only attach a planned identity if the individual closure extracted
+/// from the actual trial bytes is identical. A mismatch retains exact-digest
+/// evidence only; the planned model never supplies a verifier decision.
+fn verified_trial_binding(
+    candidate: &Trialled,
+    actual: &crate::lex::ProofModule<'_>,
+) -> Option<String> {
+    let (model, expected) = candidate.planned_binding.as_ref()?;
+    let closure = actual.closure(&candidate.decls).ok()?;
+    (crate::project::sha(closure.text.as_bytes()) == *expected).then(|| model.clone())
 }
 
 /// A verifier diagnostic.
@@ -464,12 +493,16 @@ pub fn prove(
                 .map_or(&[][..], Vec::as_slice),
         )
         .into_owned();
+        let actual = crate::lex::ProofModule::parse(&behavior)?;
+        let bindings: BTreeMap<_, _> = on_trial.iter()
+            .filter_map(|c| Some((c.kappa.clone(), verified_trial_binding(c, &actual)?)))
+            .collect();
         let Some(diagnostics) = verify(scratch)? else {
             for c in &on_trial {
                 register.record(
                     c.kappa.clone(),
                     Verdict {
-                        model_context_sha256: None,
+                        model_context_sha256: bindings.get(&c.kappa).cloned(),
                         function: c.function.clone(),
                         digest: c.digest.clone(),
                         status: Decision::Proved,
@@ -506,12 +539,12 @@ pub fn prove(
                             entry.insert(decl.clone(), axioms);
                             progress = true;
                         }
-                    } else if register.rows.get(&c.kappa).is_none_or(|v| !v.matches_rooted(&c.digest, None)) {
+                    } else if register.rows.get(&c.kappa).is_none_or(|v| !v.matches_rooted(&c.digest, bindings.get(&c.kappa).map(String::as_str))) {
                         let first = d.message.lines().next().unwrap_or_default();
                         register.record(
                             c.kappa.clone(),
                             Verdict {
-                                model_context_sha256: None,
+                                model_context_sha256: bindings.get(&c.kappa).cloned(),
                                 function: c.function.clone(),
                                 digest: c.digest.clone(),
                                 status: Decision::Refused(format!("{}: {first}", d.code)),
