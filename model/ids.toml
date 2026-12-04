@@ -597,3 +597,9 @@ id = "SB-55"
 level = "build"
 suite = "engine"
 statement = "Native calls of admitted parameterless source definitions materialize explicit SDK applications through the common call boundary, in returned values, constructed fields and mutable final state; the original dependency bindings remain mandatory"
+
+[[id]]
+id = "SB-59"
+level = "build"
+suite = "engine"
+statement = "Native calls import existing source semantics for immutable ABI-compatible receiver and associated call forms, including parameterless standard factories, through the common source model binder; workspace lookalikes and mutable or incompatible interfaces remain typed residue"

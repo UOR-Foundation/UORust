@@ -4318,3 +4318,39 @@ fn native_calls_apply_parameterless_source_models_sb_55() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// SB-59: the source model importer serves associated (constructor-form)
+/// compiler calls as well as receiver calls. Ported from 5bdf5a10; the
+/// source extends the UE-64 test, here a separate test keeps SB-42's
+/// registered expectations unchanged. SDK vectors are not run here.
+#[test]
+fn native_calls_import_associated_source_models_sb_59() {
+    let dir=scratch("associated-source-models",&[("Cargo.toml","[package]\nname=\"associated_models\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),("src/lib.rs",r#"
+pub fn capacity(mut n:u8,x:usize)->Vec<u8> {while n>0 {n-=1;} Vec::with_capacity(x)}
+pub fn empty_map(mut n:u8)->std::collections::BTreeMap<u8,u8> {while n>0 {n-=1;} std::collections::BTreeMap::new()}
+pub fn empty_text(mut n:u8)->String {while n>0 {n-=1;} String::new()}
+"#)]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock source");
+    assert!(lock.status.success());
+    let dumps = dumped(&dir, "associated-source-models");
+    let mut opts = options("associated_models");
+    opts.mir = Some(mir_options(
+        dumps,
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let proposed = uorust::project_workspace(&dir, &opts).unwrap();
+    for f in ["capacity", "empty_map", "empty_text"] {
+        let path = format!("associated_models::{f}");
+        assert!(
+            text(&proposed, uorust::mir::CANDIDATES).contains(&format!("{path}\"")),
+            "{path}: {:?}",
+            residue_detail(&proposed, &path)
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
