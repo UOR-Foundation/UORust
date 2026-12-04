@@ -964,14 +964,70 @@ fn lower_outcomes(cx: &Cx<'_>, body: &IrBody, name: &str) -> Lift<Lowered> {
     {
         return Err(kind("TerminatorKind::Return", "a panic outcome needs an admitted returned-borrow interface"));
     }
-    if !body.blocks.iter().any(|b| match &b.terminator {
-        IrTerminator::Assert { .. } => true,
-        IrTerminator::Call { callee, .. } => cx.callee(callee).is_some_and(|c| c.outcomes),
-        _ => false,
-    }) {
+    if !outcome_required(cx, body) {
         return Err(kind("TerminatorKind::Assert", "no compiler assertion or outcome dependency exit"));
     }
     lower_mode(cx, body, name, true)
+}
+
+/// Whether this body directly computes an assertion or calls an already
+/// constructed outcome ABI. The caller must not fall back to its normal ABI
+/// when this is true and the alternate lowering refuses.
+pub(crate) fn outcome_required(cx: &Cx<'_>, body: &IrBody) -> bool {
+    body.blocks.iter().any(|b| match &b.terminator {
+        IrTerminator::Assert { .. } => true,
+        IrTerminator::Call { callee, .. } => cx.callee(callee).is_some_and(|c| c.outcomes),
+        _ => false,
+    })
+}
+
+/// Read an alternate interface from its actual declaration. Threaded
+/// positions are inherited only from the exact original value-state ABI.
+fn outcome_callee(normal: &Callee, decl: &Decl, types: &Types) -> Lift<Callee> {
+    let refuse = || kind("TerminatorKind::Call", "incompatible native outcome provider interface");
+    let Decl::Definition { name, parameters, result, type_parameters, .. } = decl else {
+        return Err(refuse());
+    };
+    if normal.outcomes || normal.generic.is_some() || name == &normal.name
+        || !type_parameters.is_empty() || parameters.len() != normal.params.len()
+        || parameters.iter().zip(&normal.params).any(|((_, p), t)| *p != t.render())
+    {
+        return Err(refuse());
+    }
+    let outcome = Ty::Outcome(Box::new(normal.result.clone()), Box::new(Ty::Str));
+    let threads = if let Some((full, positions)) = &normal.threads {
+        if positions.is_empty() || positions.windows(2).any(|p| p[0] >= p[1]) {
+            return Err(refuse());
+        }
+        let values: Vec<_> = positions.iter().map(|&i| normal.params.get(i).cloned())
+            .collect::<Option<_>>().ok_or_else(refuse)?;
+        if *full != threaded_result(&normal.result, &values, types) {
+            return Err(refuse());
+        }
+        Some((threaded_result(&outcome, &values, types), positions.clone()))
+    } else {
+        None
+    };
+    let expected = threads.as_ref().map_or(&outcome, |(full, _)| full);
+    if *result != expected.render() {
+        return Err(refuse());
+    }
+    Ok(Callee { name: name.clone(), outcomes: true, threads, ..normal.clone() })
+}
+
+/// Construct just the alternate provider, without creating or presuming
+/// an equivalence verdict for its original interface.
+pub(crate) fn lower_outcome_provider(
+    cx: &Cx<'_>, body: &IrBody, normal: &Callee, name: &str,
+) -> Lift<(Callee, Lowered)> {
+    if cx.taken.contains(name) || super::closure_type(body).is_some() {
+        return Err(kind("TerminatorKind::Call", "invalid native outcome provider identity"));
+    }
+    let model = lower_outcomes(cx, body, name)?;
+    let decl = model.decls.iter().find(|d| d.name() == name)
+        .ok_or_else(|| kind("TerminatorKind::Call", "missing native outcome provider declaration"))?;
+    let interface = outcome_callee(normal, decl, cx.types)?;
+    Ok((interface, model))
 }
 
 /// Build an isolated conversion candidate from the same compiler body and
@@ -982,11 +1038,13 @@ pub(crate) struct OutcomeBridge {
     pub(crate) lowered: Lowered,
     pub(crate) identity: String,
     pub(crate) outcome_roots: Vec<String>,
+    pub(crate) outcome_calls: BTreeSet<String>,
     pub(crate) equivalence_root: String,
 }
 
 pub(crate) fn lower_outcome_bridge(
     cx: &Cx<'_>,
+    outcome_cx: &Cx<'_>,
     body: &IrBody,
     original: &str,
     source_kappa: &str,
@@ -1032,7 +1090,8 @@ pub(crate) fn lower_outcome_bridge(
     {
         return Err(refuse("outcome conversion identity collides"));
     }
-    let mut outcome = lower_outcomes(cx, body, &outcome_name)?;
+    let mut outcome = lower_outcomes(outcome_cx, body, &outcome_name)?;
+    let outcome_calls = outcome.calls.clone();
     let outcome_roots = outcome.aux.keys().cloned()
         .chain(outcome.decls.iter().map(|d| d.name().to_string()))
         .collect();
@@ -1112,7 +1171,8 @@ pub(crate) fn lower_outcome_bridge(
         axioms: Vec::new(),
     });
     for d in normal.decls.iter().chain(normal.aux.values()) {
-        if outcome.decls.iter().chain(outcome.aux.values()).any(|o| o.name() == d.name() && o != d) {
+        if outcome.decls.iter().chain(outcome.aux.values()).any(|o| o.name() == d.name()
+            && crate::lex::render_decl(o) != crate::lex::render_decl(d)) {
             return Err(refuse("original and outcome declaration collision"));
         }
     }
@@ -1130,7 +1190,7 @@ pub(crate) fn lower_outcome_bridge(
     outcome.types.extend(normal.types);
     outcome.types.extend(optional.mentions());
     outcome.types.insert(optional);
-    Ok(OutcomeBridge { lowered: outcome, identity, outcome_roots, equivalence_root: proof_name })
+    Ok(OutcomeBridge { lowered: outcome, identity, outcome_roots, outcome_calls, equivalence_root: proof_name })
 }
 
 fn lower_mode(cx: &Cx<'_>, body: &IrBody, name: &str, outcomes: bool) -> Lift<Lowered> {
@@ -10992,7 +11052,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             backward: false,
         };
         let lowered = if let Some(kappa) = bridge {
-            lower_outcome_bridge(&cx, &body, &name, kappa).map(|b| b.lowered)
+            lower_outcome_bridge(&cx, &cx, &body, &name, kappa).map(|b| b.lowered)
         } else if outcomes {
             lower_outcomes(&cx, &body, &name)
         } else {

@@ -5732,7 +5732,7 @@ fn planned_proof_contexts(
 fn outcome_dependency_closure(
     root: &crate::mir::lower::Lowered,
     providers: &BTreeMap<String, &crate::mir::lower::Lowered>,
-) -> Option<(Vec<Decl>, BTreeSet<Ty>, usize)> {
+) -> Option<(Vec<Decl>, BTreeSet<Ty>, Vec<String>)> {
     use crate::mir::lower::Lowered;
 
     fn collect(
@@ -5746,7 +5746,7 @@ fn outcome_dependency_closure(
             let name = declaration.name().to_string();
             local.insert(name.clone());
             if let Some(prior) = declarations.get(&name) {
-                if prior != declaration {
+                if crate::lex::render_decl(prior) != crate::lex::render_decl(declaration) {
                     return None;
                 }
             } else {
@@ -5763,12 +5763,14 @@ fn outcome_dependency_closure(
     let mut types = BTreeSet::new();
     let mut active = BTreeSet::new();
     let mut reached = BTreeSet::new();
+    let mut provider_order = Vec::new();
     let mut pending: Vec<_> = collect(root, &mut declarations, &mut order, &mut types)?
         .into_iter().map(|name| (name, false)).collect();
     while let Some((name, exiting)) = pending.pop() {
         if exiting {
             active.remove(&name);
-            reached.insert(name);
+            reached.insert(name.clone());
+            provider_order.push(name);
             continue;
         }
         if reached.contains(&name) {
@@ -5788,7 +5790,18 @@ fn outcome_dependency_closure(
     // Preserve original declaration and mutual-member order. The shared
     // Behavior emitter then places dependencies before their users.
     let ordered = order.into_iter().map(|name| declarations.remove(&name)).collect::<Option<Vec<_>>>()?;
-    Some((ordered, types, reached.len()))
+    Some((ordered, types, provider_order))
+}
+
+/// Substitute by the already resolved declaration identity, never by a
+/// method's spelling or by a fresh resolution in another scope.
+fn outcome_bindings(
+    original: &BTreeMap<String, crate::mir::lower::Callee>,
+    alternatives: &BTreeMap<String, crate::mir::lower::Callee>,
+) -> BTreeMap<String, crate::mir::lower::Callee> {
+    original.iter().map(|(path, callee)| {
+        (path.clone(), alternatives.get(&callee.name).unwrap_or(callee).clone())
+    }).collect()
 }
 
 /// Assemble isolated proof inputs with the normal schema and declaration
@@ -5813,7 +5826,21 @@ fn outcome_candidate_listing(
         &mentioned, inputs.ordered, enums.clone(),
     )).render();
     let indexed = crate::lex::ProofModule::parse(&module).ok()?;
-    let outcome = indexed.closure(&bridge.outcome_roots).ok()?;
+    // The outcome proof includes the obligations of every provider it
+    // actually invokes, but not the discarded normal ABI of an alternate.
+    let root_names: BTreeSet<_> = bridge.outcome_roots.iter().map(String::as_str).collect();
+    let outcome_only = crate::mir::lower::Lowered {
+        decls: bridge.lowered.decls.iter()
+            .filter(|d| root_names.contains(d.name())).cloned().collect(),
+        aux: bridge.lowered.aux.iter()
+            .filter(|(n, _)| root_names.contains(n.as_str()))
+            .map(|(n, d)| (n.clone(), d.clone())).collect(),
+        calls: bridge.outcome_calls.clone(),
+        types: BTreeSet::new(),
+    };
+    let (outcome_decls, _, _) = outcome_dependency_closure(&outcome_only, providers)?;
+    let roots: Vec<_> = outcome_decls.iter().map(|d| d.name().to_string()).collect();
+    let outcome = indexed.closure(&roots).ok()?;
     let equivalence = indexed.closure(std::slice::from_ref(&bridge.equivalence_root)).ok()?;
     if outcome.text.len() > limit || equivalence.text.len() > limit {
         return None;
@@ -5822,7 +5849,7 @@ fn outcome_candidate_listing(
     let equivalence_digest = sha(equivalence.text.as_bytes());
     // Keep the direct bridge identity; a dependency-bearing candidate has
     // a distinct identity tied to both exact scoped proof inputs.
-    let identity = if reached == 0 {
+    let identity = if reached.is_empty() {
         bridge.identity.clone()
     } else {
         sha(canonical_json(&serde_json::json!([
@@ -7098,20 +7125,77 @@ fn mir_lift(
                     && !pass.multi.contains(&ctx.path(*r))
             }).collect();
             if let [(r, name, body)] = selected.as_slice() {
-                if let Ok(bridge) = lower::lower_outcome_bridge(&context(*r), body, name, key) {
-                    // Use raw translations, not admission decisions or
-                    // learned policies: the isolated verifier must see and
-                    // prove the exact dependency declarations itself.
-                    let providers = done.iter()
-                        .filter(|(_, t)| !recoveries.contains_key(&t.r))
+                let candidate = (|| {
+                    // Use raw translations, never verdict admission or
+                    // learned policy. Recovered and ambiguous providers
+                    // are not eligible for the isolated alternate ABI.
+                    let mut providers: BTreeMap<_, _> = done.iter()
+                        .filter(|(_, t)| !recoveries.contains_key(&t.r)
+                            && !pass.multi.contains(&t.path))
                         .map(|(name, t)| (name.clone(), &t.lowered))
                         .collect();
-                    if let Some(candidate) = outcome_candidate_listing(
+                    let (_, _, dependency_order) =
+                        outcome_dependency_closure(&done[name].lowered, &providers)?;
+                    let mut alternate_interfaces = BTreeMap::new();
+                    let mut alternate_models = BTreeMap::new();
+                    for dependency in dependency_order {
+                        let t = done.get(&dependency)?;
+                        let (_, _, provider_body) = todo.iter()
+                            .find(|(pr, pn, _)| *pr == t.r && pn == &dependency)?;
+                        let normal = context(t.r);
+                        let direct = outcome_bindings(normal.callees, &alternate_interfaces);
+                        let bindings = normal.compiler_bindings.iter().map(|(frame, imports)| {
+                            (frame.clone(), outcome_bindings(imports, &alternate_interfaces))
+                        }).collect();
+                        let alternate = lower::Cx {
+                            callees: &direct, compiler_bindings: &bindings, ..normal
+                        };
+                        if !lower::outcome_required(&alternate, provider_body) {
+                            continue;
+                        }
+                        let interface = callees.get(&t.path)?;
+                        if interface.name != dependency {
+                            return None;
+                        }
+                        let dependencies: Vec<_> = t.lowered.calls.iter()
+                            .filter_map(|n| alternate_interfaces.get(n).map(|c| &c.name))
+                            .collect();
+                        let identity = sha(canonical_json(&serde_json::json!([
+                            "uorust/native-outcome-provider/1", t.kappa, t.digest,
+                            dependencies,
+                        ])).as_bytes());
+                        let alternate_name = format!("nativeProviderOutcome{identity}");
+                        let (interface, model) = lower::lower_outcome_provider(
+                            &alternate, provider_body, interface, &alternate_name,
+                        ).ok()?;
+                        if alternate_models.insert(alternate_name, model).is_some() {
+                            return None;
+                        }
+                        alternate_interfaces.insert(dependency, interface);
+                    }
+                    let normal = context(*r);
+                    let direct = outcome_bindings(normal.callees, &alternate_interfaces);
+                    let bindings = normal.compiler_bindings.iter().map(|(frame, imports)| {
+                        (frame.clone(), outcome_bindings(imports, &alternate_interfaces))
+                    }).collect();
+                    let alternate = lower::Cx {
+                        callees: &direct, compiler_bindings: &bindings, ..context(*r)
+                    };
+                    let bridge = lower::lower_outcome_bridge(
+                        &normal, &alternate, body, name, key,
+                    ).ok()?;
+                    for (name, model) in &alternate_models {
+                        if providers.insert(name.clone(), model).is_some() {
+                            return None;
+                        }
+                    }
+                    outcome_candidate_listing(
                         proof_inputs, &bridge, &out.enums, key, &ctx.path(*r),
                         &done[name].digest, ctx.limits.max_file_bytes, &providers,
-                    ) {
-                        listing.push_str(&candidate);
-                    }
+                    )
+                })();
+                if let Some(candidate) = candidate {
+                    listing.push_str(&candidate);
                 }
             }
         }
