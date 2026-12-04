@@ -333,3 +333,10 @@ Feature: engine
     Given two literal path modules outside the source directories, each with a free function of one name, and a module declared under complementary cfgs
     When the suite exercises SC-04
     Then each caller imports its own module's function through its compiler body, generic, conditional and outside modules contribute none, and a changed module is refused
+
+  @SC-05 @build
+  Scenario: A native residue selects another compiler representation of the same function
+    Given paired compiler bodies with a common source identity and interface
+    When normal lowering of the primary body leaves a residue
+    Then the runtime body can enter the same dependency and SDK proof gates
+    But a changed compiler body cannot supply another function's implementation

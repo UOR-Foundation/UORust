@@ -5488,6 +5488,9 @@ fn mir_lift(
             .collect();
         // Translate each.
         let mut done: BTreeMap<String, Translation> = BTreeMap::new();
+        // A function translated from its paired runtime body: the primary
+        // body's residue and both dump digests (SC-05).
+        let mut recoveries: BTreeMap<FnRef, (String, String, String)> = BTreeMap::new();
         for (r, name, body) in todo {
             let path = ctx.path(r);
             // An isolated function is translated as it was before any function
@@ -5517,7 +5520,34 @@ fn mir_lift(
                 layouts: &layouts,
                 backward: false,
             };
-            match lower::lower(&cx, body, &name) {
+            // Only a lowering residue of the dump's own body for this path
+            // asks for its paired runtime body, under the same context.
+            let lowered = lower::lower(&cx, body, &name).or_else(|reason| {
+                let krate = ctx.crate_ident(r);
+                let own = dumps
+                    .crates
+                    .get(&krate)
+                    .and_then(|rows| rows.get(&body.path))
+                    .is_some_and(|original| std::ptr::eq(original, body));
+                let pair = own
+                    .then(|| dumps.residual_bodies.get(&(krate, body.path.clone())))
+                    .flatten();
+                if let Some((alternate, primary, runtime)) = pair {
+                    if let Ok(recovered) = lower::lower(&cx, alternate, &name) {
+                        recoveries.insert(
+                            r,
+                            (
+                                mir_residue(reason).detail(),
+                                primary.clone(),
+                                runtime.clone(),
+                            ),
+                        );
+                        return Ok(recovered);
+                    }
+                }
+                Err(reason)
+            });
+            match lowered {
                 Ok(lowered) => {
                     let text: String = lowered
                         .aux
@@ -5693,6 +5723,14 @@ fn mir_lift(
                 on_trial.contains(&t.name),
                 decls.join(", ")
             ));
+            if let Some((residue, primary, runtime)) = recoveries.get(&t.r) {
+                listing.push_str(&format!(
+                    "primary_residue = {}\nprimary_mir_sha256 = {}\nruntime_mir_sha256 = {}\n",
+                    toml_string(residue),
+                    toml_string(primary),
+                    toml_string(runtime)
+                ));
+            }
             if let Some(cause) = causes.get(&t.name) {
                 let span = ctx.func(t.r).span.clone();
                 let row = Row::Residue(span, Residue::Mir(cause.clone()));

@@ -465,3 +465,9 @@ id = "SC-04"
 level = "build"
 suite = "engine"
 statement = "Native callers may import closed free functions from source-bound workspace path modules through their exact compiler bodies and dependency frames: a literal `#[path]` module reachable from one target root, inside the workspace, contributes its unconditional, non-generic, safe free functions bound to its source digest and to their own dump files, a call binds the function of the module the caller's target names, registered functions keep their own provider, and a changed module refuses the catalogue of other source bytes"
+
+[[id]]
+id = "SC-05"
+level = "build"
+suite = "engine"
+statement = "A native lowering residue may retry the same function through the pinned compiler's paired runtime MIR, preserving its argument and result interface, dependency checks and SDK proof requirements: the dump pairs each function's primary body with the runtime-optimized body of the same item from the same compiler invocation by their exact bytes, only a residue of the dump's own body for that path asks for the pair, a pair of another path or interface supplies nothing, and the candidate listing records the primary residue and both dump digests"

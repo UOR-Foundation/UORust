@@ -38,6 +38,7 @@ mod int;
 mod intrinsic;
 pub(crate) mod ir;
 mod prove;
+pub(crate) mod residual;
 // Generated: its layout is the generator's, which the std test compares.
 #[cfg(test)]
 #[rustfmt::skip]
@@ -106,7 +107,9 @@ impl Trial {
 pub const FLAGS: &[&str] = &[
     "--cfg=uorust_lift",
     "-Ztrim-diagnostic-paths=no",
-    "-Zdump-mir=ElaborateBoxDerefs",
+    // The runtime-optimized body of each function is kept as its paired
+    // alternative (SC-05).
+    "-Zdump-mir=ElaborateBoxDerefs|runtime-optimized",
     "-Coverflow-checks=on",
     "-Cdebug-assertions=off",
     "--emit=metadata",
@@ -254,6 +257,7 @@ pub fn dump(
                 ));
             }
             definitions::collect(&dir, out, &mut compiler_definitions)?;
+            residual::collect(&dir)?;
             // Only the bodies the translator reads are kept.
             for entry in std::fs::read_dir(&dir).map_err(|e| io(&dir, e))? {
                 let path = entry.map_err(|e| io(&dir, e))?.path();
@@ -261,7 +265,7 @@ pub fn dump(
                     .file_name()
                     .and_then(|n| n.to_str())
                     .is_some_and(|n| n.ends_with(DUMPED));
-                if !keep {
+                if path.is_file() && !keep {
                     std::fs::remove_file(&path).map_err(|e| io(&path, e))?;
                 }
             }
@@ -395,6 +399,9 @@ pub(crate) struct Dumps {
     /// header both name it; kept only with a compiler-definition catalogue
     /// (SC-04).
     pub(crate) free_body_hashes: BTreeMap<(String, String), String>,
+    /// A function's paired runtime body from the same compiler invocation,
+    /// by crate and path, with the primary and runtime dump digests (SC-05).
+    pub(crate) residual_bodies: BTreeMap<(String, String), (IrBody, String, String)>,
     /// The constants' bodies (promoted constants and constant items), by
     /// crate and the path MIR prints for them where they are used.
     pub(crate) consts: BTreeMap<String, BTreeMap<String, IrBody>>,
@@ -478,6 +485,7 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
             })
             .collect();
         files.sort();
+        let pairs = residual::index(&target)?;
         let entry = dumps.crates.entry(krate.clone()).or_default();
         for file in files {
             let text = std::fs::read_to_string(&file).map_err(|e| io(&file, e))?;
@@ -519,6 +527,11 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
                         .or_default()
                         .insert(t, body.clone());
                 }
+                let alternative = if pairs.is_empty() {
+                    None
+                } else {
+                    residual::read(&target, &pairs, &text, &body)?
+                };
                 // A compiler-generated impl (a derive's) has no source header
                 // to name it by; its body is kept by its source identity.
                 let resolved = resolve_impls(root, root, &body.path);
@@ -537,6 +550,14 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
                 let Some(path) = resolved else {
                     continue;
                 };
+                if let Some(mut alternate) = alternative {
+                    alternate.path.clone_from(&path);
+                    let primary = crate::project::sha(text.as_bytes());
+                    let runtime = pairs[&primary].clone();
+                    dumps
+                        .residual_bodies
+                        .insert((krate.clone(), path.clone()), (alternate, primary, runtime));
+                }
                 if entry.insert(path.clone(), body).is_some() {
                     ambiguous.push((krate.clone(), path));
                 }
@@ -769,6 +790,8 @@ mod tests {
             .collect();
         let mut linked = common.clone();
         linked.push("--emit=link");
+        let mut linked_encoded = linked.clone();
+        linked_encoded.push("-Zalways-encode-mir");
         let omitted: Vec<&str> = FLAGS
             .iter()
             .copied()
@@ -777,6 +800,7 @@ mod tests {
         let mut inventories = BTreeMap::new();
         for (name, flags) in [
             ("linked", linked),
+            ("linked_encoded", linked_encoded),
             ("production", FLAGS.to_vec()),
             ("omitted", omitted),
         ] {
@@ -824,9 +848,22 @@ mod tests {
             inventories.insert(name, files);
         }
         assert!(!inventories["linked"].is_empty());
-        assert_eq!(inventories["linked"], inventories["production"]);
+        // Metadata encoding also asks for the runtime-optimized bodies of
+        // private functions that a native link never generates (SC-05): with
+        // encoding both outputs agree at every pass, and the pass the
+        // translator reads agrees with a plain link's.
+        assert_eq!(inventories["linked_encoded"], inventories["production"]);
+        let pre_llvm = |mode| {
+            inventories[mode]
+                .iter()
+                .filter(|(name, _)| name.to_string_lossy().contains(".ElaborateBoxDerefs."))
+                .collect::<BTreeMap<_, _>>()
+        };
+        assert!(!pre_llvm("linked").is_empty());
+        assert_eq!(pre_llvm("linked"), pre_llvm("production"));
         assert_ne!(
-            inventories["linked"], inventories["omitted"],
+            pre_llvm("linked"),
+            pre_llvm("omitted"),
             "missing encoding must be detected"
         );
         std::fs::remove_dir_all(&dir).expect("cleanup");

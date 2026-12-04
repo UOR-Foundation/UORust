@@ -3316,3 +3316,50 @@ pub fn right(a: bool, b: bool) -> bool { second::run(a,b) }
     std::fs::write(source, original).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A function whose primary MIR leaves a lowering residue is translated
+/// from its paired runtime-optimized body of the same compiler invocation,
+/// and the candidate listing binds the recovery to both dump digests;
+/// without the pair index the residue stands (SC-05; source UE-124 of PR
+/// #11, Alexander Flom, 4c0964e0). The source's SDK proof of the recovered
+/// translation (`prove_bounded`) needs the pinned SDK and is not run here.
+#[test]
+fn residue_recovery_from_paired_compiler_mir_sc_05() {
+    let dir = scratch("compiler-residue-recovery", &[
+        ("Cargo.toml", "[package]\nname=\"pass_pair\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n[profile.dev]\nopt-level=3\n"),
+        ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"pass_pair\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs", "extern \"C\" { fn opaque(x:u32)->u32; }\npub fn identity(x:u32)->u32 { if std::mem::size_of::<u32>() == 0 {unsafe {opaque(x)}} else {x} }\n")
+    ]);
+    let dump = dumped(&dir, "pass-pair");
+    let mut opts = options("pass_pair");
+    opts.mir = Some(mir_options(
+        dump.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let name = "pass_pair::identity";
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    let candidates = text(&files, uorust::mir::CANDIDATES)
+        .parse::<toml::Table>()
+        .unwrap();
+    let row = candidates["candidate"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["function"].as_str() == Some(name))
+        .expect("a candidate of the recovered function");
+    assert!(row["primary_residue"]
+        .as_str()
+        .is_some_and(|r| !r.is_empty()));
+    assert_ne!(row["primary_mir_sha256"], row["runtime_mir_sha256"]);
+    assert!(frontier_rows(&files, "lifted")
+        .iter()
+        .any(|r| r["function"].as_str() == Some(name)));
+    let index = dump.join("lib-pass_pair/residue-mir/pairs.json");
+    std::fs::remove_file(index).unwrap();
+    let original = uorust::project_workspace(&dir, &opts).unwrap();
+    assert!(!frontier_rows(&original, "lifted")
+        .iter()
+        .any(|r| r["function"].as_str() == Some(name)));
+    std::fs::remove_dir_all(dir).unwrap();
+}
