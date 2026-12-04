@@ -3511,6 +3511,69 @@ pub fn cell(mut n:u8,value:&Arc<Mutex<u32>>)->u32 {while n>0 {n-=1;} *value.lock
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// SB-38: lookup is independent of a hash map's unmodeled iteration order.
+#[test]
+fn native_hash_map_reads_reuse_logical_lookup_models_sb_38() {
+    let dir=scratch("hash-map-reads",&[("Cargo.toml","[package]\nname=\"hash_reads\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),("src/lib.rs",r#"
+use std::collections::HashMap;
+use std::hash::{Hash,Hasher,BuildHasher};
+#[derive(Clone,Eq,PartialEq,Ord,PartialOrd,Hash)] pub struct Key {pub id:u32}
+pub fn source_less(a:&Key,b:&Key)->bool {a<b}
+#[derive(Eq)] pub struct Parity(pub u8);
+impl PartialEq for Parity {fn eq(&self,other:&Self)->bool {self.0%2==other.0%2}}
+impl Hash for Parity {fn hash<H:Hasher>(&self,state:&mut H){(self.0%2).hash(state)}}
+pub fn get_num<'a>(mut n:u8,map:&'a HashMap<u32,u8>,key:&u32)->Option<&'a u8> {while n>0 {n-=1;} map.get(key)}
+pub fn has_num(mut n:u8,map:&HashMap<u32,u8>,key:&u32)->bool {while n>0 {n-=1;} map.contains_key(key)}
+pub fn get_text<'a>(mut n:u8,map:&'a HashMap<String,u8>,key:&str)->Option<&'a u8> {while n>0 {n-=1;} map.get(key)}
+pub fn has_text(mut n:u8,map:&HashMap<String,u8>,key:&str)->bool {while n>0 {n-=1;} map.contains_key(key)}
+pub fn get_key<'a>(mut n:u8,map:&'a HashMap<Key,u8>,key:&Key)->Option<&'a u8> {while n>0 {n-=1;} map.get(key)}
+pub fn has_key(mut n:u8,map:&HashMap<Key,u8>,key:&Key)->bool {while n>0 {n-=1;} map.contains_key(key)}
+pub fn sizes(mut n:u8,map:&HashMap<u32,u8>)->bool {while n>0 {n-=1;} map.is_empty()==(map.len()==0)}
+pub fn custom<'a>(mut n:u8,map:&'a HashMap<Parity,u8>,key:&Parity)->Option<&'a u8> {while n>0 {n-=1;} map.get(key)}
+pub fn observe(mut n:u8,map:&HashMap<u32,u8>)->u64 {while n>0 {n-=1;} map.hasher().build_hasher().finish()}
+pub fn iteration(mut n:u8,map:&HashMap<u32,u8>)->Option<&u32> {while n>0 {n-=1;} map.keys().next()}
+#[test] fn reference(){for pairs in [[(3,7),(1,4)],[(1,4),(3,7)]] {let map=HashMap::from(pairs);assert_eq!(get_num(2,&map,&3),Some(&7));assert_eq!(get_num(2,&map,&2),None);assert!(has_num(2,&map,&3));assert!(!has_num(2,&map,&2));assert!(sizes(2,&map));let named=map.iter().map(|(k,v)|(Key{id:*k},*v)).collect();assert_eq!(get_key(2,&named,&Key{id:3}),Some(&7));assert!(!has_key(2,&named,&Key{id:2}));} let text=HashMap::from([("z".to_string(),7),("a".to_string(),4)]);assert_eq!(get_text(2,&text,"z"),Some(&7));assert!(!has_text(2,&text,"missing"));assert!(sizes(2,&HashMap::new()));}
+"#)]);
+    let rust = std::process::Command::new("cargo")
+        .args(["test", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("Rust lookup vectors");
+    assert!(
+        rust.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rust.stderr)
+    );
+    let dumps = dumped(&dir, "hash-map-reads");
+    let mut opts = options("hash_reads");
+    opts.mir = Some(mir_options(
+        dumps.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let proposed = uorust::project_workspace(&dir, &opts).expect("lookup candidates");
+    let functions = [
+        "get_num", "has_num", "get_text", "has_text", "get_key", "has_key", "sizes",
+    ];
+    for f in functions {
+        let path = format!("hash_reads::{f}");
+        assert!(
+            text(&proposed, uorust::mir::CANDIDATES).contains(&format!("{path}\"")),
+            "{path}: {:?}",
+            residue_detail(&proposed, &path)
+        );
+    }
+    for f in ["custom", "observe", "iteration"] {
+        assert!(
+            residue_detail(&proposed, &format!("hash_reads::{f}")).is_some(),
+            "{f}"
+        );
+    }
+    // The SDK proof campaign and closed vectors of the source test need the
+    // pinned SDK, which this environment does not provide.
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn native_numeric_observations_follow_locked_values_sb_27() {
     let dir = scratch("native-numeric-observations", &[
