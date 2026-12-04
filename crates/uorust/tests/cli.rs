@@ -1121,6 +1121,65 @@ fn the_cli_admits_a_register_against_its_parent() {
     );
 }
 
+/// `admit` holds the closure measure apart from the lift (UE-42): a parent
+/// whose measure states a function that is not lifted closed refuses a
+/// candidate that states no measure, naming the function; `--reopen` of
+/// exactly its κ admits the transition, and an authorization of a κ the
+/// parent does not state closed is refused.
+#[test]
+fn the_cli_holds_a_closed_kappa_and_reopens_it_only_by_name_ue_42() {
+    use uorust::register::{Closure, EmbeddedAt, Register, Status};
+    let register = "tests/fixtures/thermostat-prism/frontier.toml";
+    let path = manifest_dir().join(register);
+    let text = std::fs::read_to_string(&path).expect("the register");
+    let parsed = Register::parse(&path, &text).expect("a register");
+    let (kappa, row) = parsed
+        .rows
+        .iter()
+        .find(|(_, r)| !matches!(r.status, Status::Lifted(_)))
+        .expect("a row that is not lifted");
+    let mut closure = Closure::default();
+    closure.closed.insert(
+        kappa.clone(),
+        vec![EmbeddedAt {
+            configuration: "default features".into(),
+            project: "a".repeat(64),
+            body: "b".repeat(64),
+        }],
+    );
+    let tmp = std::env::temp_dir().join(format!("uorust-admit-closure-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).expect("scratch");
+    let parent = tmp.join("parent.toml");
+    std::fs::write(
+        &parent,
+        format!(
+            "{text}{}",
+            closure.text(&parsed, &std::collections::BTreeMap::new(), true)
+        ),
+    )
+    .expect("the parent");
+    let parent = parent.to_string_lossy().to_string();
+    let refused = uorust(&["admit", "--parent", &parent, register]);
+    assert!(!refused.status.success(), "{refused:?}");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains(&row.function) && stderr.contains(kappa.as_str()),
+        "{stderr}"
+    );
+    let reopened = uorust(&["admit", "--parent", &parent, register, "--reopen", kappa]);
+    assert!(reopened.status.success(), "{reopened:?}");
+    let other = "f".repeat(64);
+    let stale = uorust(&[
+        "admit", "--parent", &parent, register, "--reopen", kappa, "--reopen", &other,
+    ]);
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert!(!stale.status.success(), "{stale:?}");
+    assert!(
+        String::from_utf8_lossy(&stale.stderr).contains(&other),
+        "{stale:?}"
+    );
+}
+
 /// `library-mir` dumps core, alloc or std only: any other crate is refused
 /// before anything is built.
 #[test]

@@ -248,7 +248,7 @@ Feature: engine
   Scenario: Embedded-closed bodies are a measure apart from the lift
     Given a projection with `--embedding` over records of every declared configuration, bodies closed in all of them, a body open in one, one that drops or calls a value, and registers misstating an embedded row's κ, function, count or digest
     When the suite exercises UE-42
-    Then the register states the closure counts and one embedded row per closed function, every row keeps its table and the lift counts, totals and queue are identical without `--embedding`, the open bodies are not embedded, and each misstated register is refused
+    Then the register states the closure counts and one embedded row per closed function, every row keeps its table and the lift counts, totals and queue are identical without `--embedding`, the open bodies are not embedded, and each misstated register is refused, and `uorust admit --parent` refuses a candidate that reopens a closed κ, drops one of its configurations or states no measure, admits one that lifts it or keeps it closed, admits a reopening only under `--reopen` of exactly that κ, and refuses an authorization of a κ that is not closed or not reopened
 
   @UE-43 @build
   Scenario: Each library package is a native-library project of its own admitted closure
