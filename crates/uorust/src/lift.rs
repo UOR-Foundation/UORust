@@ -511,6 +511,9 @@ pub(crate) const PRIMITIVE_TYPES: [&str; 17] = [
     "i128", "isize", "f32", "f64",
 ];
 
+/// Internal declaration tags cannot be Rust identifiers.
+pub(crate) const FROZEN_TYPE_PREFIX: &str = "@type_";
+
 pub(crate) const PARAMETRIC_STRUCT: &str = "a struct with type or const parameters";
 
 /// A name two declarations of one module share: one type per build
@@ -1256,10 +1259,12 @@ impl Types {
             },
             None => rust,
         };
-        self.aliases
-            .get(bare)
-            .cloned()
-            .unwrap_or_else(|| bare.to_string())
+        let resolved = self.aliases.get(bare).map(String::as_str).unwrap_or(bare);
+        if !bare.starts_with(FROZEN_TYPE_PREFIX) && resolved.starts_with(FROZEN_TYPE_PREFIX) {
+            self.aliases.get(resolved).cloned().unwrap_or_else(|| resolved.to_string())
+        } else {
+            resolved.to_string()
+        }
     }
 
     /// Fixed Prelude bytes are bound by the projection's semantic context.

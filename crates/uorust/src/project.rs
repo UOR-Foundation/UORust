@@ -3971,6 +3971,15 @@ fn behavior(
     // otherwise none. An inline module is a scope of its own: Rust gives it
     // neither the types nor the `use` bindings of the module around it, and
     // gives the module around it none of its own.
+    let frozen = |lex: &str| format!("{}{}", lift::FROZEN_TYPE_PREFIX, sha(lex.as_bytes()));
+    let known_names: BTreeSet<String> = ws.packages.iter().flat_map(|package| {
+        package.files.iter().flat_map(|file| {
+            file.declared.iter().map(|(_, name, _)| name.clone())
+                .chain(file.scopes.iter().flat_map(|scope| scope.uses.iter().map(|(name, _)| name.clone())))
+        })
+    }).collect();
+    let local_lex: BTreeSet<&str> = lexes.iter().flat_map(|named| named.values().map(String::as_str)).collect();
+    let mut qualified_overlays = BTreeMap::new();
     let mut overlays: BTreeMap<(usize, usize, usize), BTreeMap<String, String>> = BTreeMap::new();
     for (pkg, package) in ws.packages.iter().enumerate() {
         for (fi, file) in package.files.iter().enumerate() {
@@ -4062,6 +4071,45 @@ fn behavior(
                 if let Some(bound) = ctx.registered.get(&(pkg, fi)) {
                     names.extend(bound.clone());
                 }
+                // Inspect only written type/signature paths. Resolve reexports
+                // through the existing visibility-aware module resolver before
+                // localization can shorten them to an unrelated bare name.
+                let read = &syntax.files[&file.rel];
+                let fields = file.structs.iter().zip(&read.structs)
+                    .filter(|(st, _)| st.scope == scope)
+                    .flat_map(|(_, fs)| fs.iter().map(|(_, ty)| ty.text.as_str()));
+                let variants = file.enums.iter().zip(&read.enums)
+                    .filter(|(e, _)| e.scope == scope)
+                    .flat_map(|(_, vs)| vs.iter().flat_map(|(_, fs)| fs.iter().map(|(_, ty)| ty.text.as_str())));
+                let signatures = file.fns.iter().filter(|f| f.scope == scope).map(|f| f.signature.as_str());
+                let written: Vec<&str> = fields.chain(variants).chain(signatures).collect();
+                let mut qualified: BTreeMap<String, String> = names.iter()
+                    .filter(|(path, lex)| path.contains("::") && local_lex.contains(lex.as_str()))
+                    .map(|(path, lex)| (path.clone(), frozen(lex))).collect();
+                for path in written.iter().flat_map(|text| shared_path_uses(text, &known_names))
+                    .filter_map(|(_, path)| path).collect::<BTreeSet<_>>() {
+                    if let Some((p, t, m, n)) = resolver.declared_type_path(pkg, file.target, &reader, &path) {
+                        if let Some(lex) = lexes.get(p).and_then(|named| named.get(&(t, m, n))) {
+                            qualified.insert(path.clone(), frozen(lex));
+                            names.insert(path, lex.clone());
+                        }
+                    } else if path.starts_with("crate::") || path.starts_with("self::") || path.starts_with("super::") {
+                        // An unresolved explicitly local path cannot acquire a
+                        // same-spelled declaration through localization.
+                        let missing = format!("@type_unknown_{}", sha(path.as_bytes()));
+                        qualified.insert(path.clone(), missing.clone());
+                        names.insert(path, missing);
+                    }
+                }
+                let words: BTreeSet<&str> = written.iter()
+                    .flat_map(|text| text.split(|c: char| !c.is_alphanumeric() && c != '_'))
+                    .filter(|word| known_names.contains(*word)).collect();
+                for word in words {
+                    if resolver.external_glob_type(pkg, file.target, &reader, word) {
+                        names.insert(word.to_string(), format!("@type_unknown_{}", sha(word.as_bytes())));
+                    }
+                }
+                qualified_overlays.insert((pkg, fi, scope), qualified);
                 overlays.insert((pkg, fi, scope), names);
             }
         }
@@ -4080,6 +4128,9 @@ fn behavior(
                 .filter(|((_, _, name), lex)| *lex != name && !ambiguous[pkg].contains(name))
                 .map(|((_, _, name), lex)| (name.clone(), lex.clone()))
                 .collect();
+            // Freeze every declared local identity before reading its fields.
+            // Dependency scopes copy the same tags along with admitted types.
+            aliases.extend(named.values().map(|lex| (frozen(lex), lex.clone())));
             // The registered crates' types whose reading the package's lock
             // admits, each naming itself (`Types::registered`, SB-78).
             for path in ctx.readable.get(&pkg).into_iter().flatten().cloned() {
@@ -4117,7 +4168,7 @@ fn behavior(
                 |fi: usize, scope: usize, blind: &BTreeSet<String>, t: &crate::ast::RustType| {
                     let overlay = &overlays[&(pkg, fi, scope)];
                     let imports = &package.files[fi].imports;
-                    let t = expanded(pkg, &t.qualified(overlay).localized(imports));
+                    let t = expanded(pkg, &t.qualified(&qualified_overlays[&(pkg, fi, scope)]).localized(imports));
                     t.renamed(&blinded(overlay, Some(blind)))
                 };
             let mut structs: Fields = d
@@ -4580,7 +4631,7 @@ fn behavior(
             for ty in written {
                 let ty = expanded(
                     r.pkg,
-                    &ty.qualified(&overlays[&(r.pkg, r.file, ctx.func(r).scope)])
+                    &ty.qualified(&qualified_overlays[&(r.pkg, r.file, ctx.func(r).scope)])
                         .localized(&ctx.file(r).imports),
                 );
                 if let Err(reason @ Residue::Type(_)) = types.ty(&ty) {
@@ -4706,7 +4757,7 @@ fn behavior(
         };
         // A qualified path the signature writes, read as the type it leads
         // to (SB-79).
-        let signature_names = &overlays[&(r.pkg, r.file, ctx.func(r).scope)];
+        let signature_names = &qualified_overlays[&(r.pkg, r.file, ctx.func(r).scope)];
         let mut sig = fn_syntax.signature.clone();
         for input in &mut sig.inputs {
             if let crate::ast::FnArg::Typed(t) = input {
