@@ -32,6 +32,7 @@ from contextlib import redirect_stderr, redirect_stdout
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "scripts/ci/pr_ratchet.py"
+EXCEPTIONS_SOURCE = ROOT / "scripts/ci/ratchet_exceptions.py"
 spec = importlib.util.spec_from_file_location("pr_ratchet", SOURCE)
 pr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pr)
@@ -393,6 +394,111 @@ class Frontier(unittest.TestCase):
                 self.assertEqual((row["code"], row["kind"], row["message"]), (code, model[code]["kind"], model[code]["message"]))
 
 
+# ------------------------------------------------ VR-01: the exception inventory
+def named(rows):
+    """A register of ROWS, (table, function) pairs, with its [lift] counts."""
+    counts = {table: sum(1 for t, _ in rows if t == table) for table in pr.TABLES}
+    out = [f"[lift]\nfunctions = {len(rows)}\n" + "".join(f"{k} = {v}\n" for k, v in counts.items())]
+    out += [f'[[{table}]]\nkappa = "{n:064x}"\nfunction = "{function}"\n' for n, (table, function) in enumerate(rows, 1)]
+    return "\n".join(out)
+
+
+BASE_ROWS = [("lifted", "fixture::f1"), ("lifted", "fixture::f2"), ("residue", "fixture::f3"), ("residue", "fixture::f4"),
+             ("foreign", "fixture::f5"), ("effect", "fixture::f6")]
+BASE = named(BASE_ROWS)
+
+
+def inventory(functions, decision="VR-01-SB-02", status=None, limit=4, extra=""):
+    """A VR-01 inventory of one decision listing FUNCTIONS."""
+    text = (f'schema = "uorust/ratchet-exceptions/1"\n\n[[decision]]\nid = "{decision}"\nratchet = "VR-01"\n'
+            f'owner = "owner"\ndate = "2026-12-04"\nsource = "planted"\nrows = ["SB-02"]\nlimit = {limit}\n'
+            f'statement = "planted"\n' + (f'status = "{status}"\n' if status else ""))
+    for function in functions:
+        text += (f'\n[[exception]]\nratchet = "VR-01"\nfunction = "{function}"\nsource = "crates/uorust/src/lib.rs:1"\n'
+                 f'row = "SB-02"\ndecision = "{decision}"\npurpose = "planted"\nblocker = "planted"\n'
+                 f'necessity = "planted"\nexpiry = "remove when lifted"\n{extra}')
+    return text
+
+
+def excepted(merge, listed=None, base=BASE, base_listed=None):
+    """The frontier's (code, reason) or record for MERGE against BASE, the
+    merge's commit holding LISTED as its inventory and the base's BASE_LISTED."""
+    head_change = {"head.txt": "head\n", **({"model/ratchet-exceptions.toml": listed} if listed is not None else {})}
+    fork = {"model/ratchet-exceptions.toml": base_listed} if base_listed is not None else None
+    fx = FrontierFixture(base, merge, head_change=head_change, fork=fork)
+    try:
+        refusal = frontier_refusal(fx)
+        return refusal if refusal else fx.frontier()
+    finally:
+        fx.close()
+
+
+class FrontierExceptions(unittest.TestCase):
+    """Planted controls of the owner-authorized VR-01 exceptions: the
+    frontier leaves out exactly the listed functions and nothing else."""
+
+    def test_a_listed_function_is_left_out_and_an_unlisted_one_still_fails(self):
+        one = named(BASE_ROWS + [("residue", "fixture::new")])
+        two = named(BASE_ROWS + [("residue", "fixture::new"), ("effect", "fixture::other")])
+        record = excepted(one, inventory(["fixture::new"]))
+        self.assertEqual(record["exceptions"], ["fixture::new"])
+        self.assertEqual(record["merge_totals"]["residue"], 3)
+        self.assertEqual(excepted(one)[0], pr.FRONTIER)
+        code, reason = excepted(two, inventory(["fixture::new"]))
+        self.assertEqual(code, pr.FRONTIER)
+        self.assertIn("unlifted functions grew from 4 to 5", reason)
+        self.assertNotIn("residue functions grew", reason)
+        # Listing a function the base already counts makes no room.
+        grown = named(BASE_ROWS + [("residue", "fixture::other")])
+        code, reason = excepted(grown, inventory(["fixture::f3"]))
+        self.assertEqual(code, pr.FRONTIER)
+        self.assertIn("residue functions grew from 1 to 2", reason)
+
+    def test_a_stale_entry_is_refused(self):
+        code, reason = excepted(BASE, inventory(["fixture::gone"]))
+        self.assertEqual(code, pr.FRONTIER)
+        self.assertIn("fixture::gone: absent from the register", reason)
+
+    def test_a_lifted_entry_is_refused(self):
+        code, reason = excepted(BASE, inventory(["fixture::f1"]))
+        self.assertEqual(code, pr.FRONTIER)
+        self.assertIn("fixture::f1: lifted at the head (expired: remove when lifted)", reason)
+
+    def test_a_lifted_function_never_turns_unlifted_listed_or_not(self):
+        swapped = named([("residue", "fixture::f1"), ("lifted", "fixture::f2"), ("lifted", "fixture::f3"),
+                         ("residue", "fixture::f4"), ("foreign", "fixture::f5"), ("effect", "fixture::f6")])
+        code, reason = excepted(swapped)
+        self.assertEqual(code, pr.FRONTIER)
+        self.assertIn("fixture::f1 is lifted in the base and residue in the merge", reason)
+        code, reason = excepted(swapped, inventory(["fixture::f1"]))
+        self.assertEqual(code, pr.FRONTIER)
+        self.assertIn("fixture::f1: the base lifted it", reason)
+
+    def test_patterns_counts_and_unbounded_entries_are_refused(self):
+        one = named(BASE_ROWS + [("residue", "fixture::new")])
+        for label, text, code, reason in (
+            ("glob", inventory(["fixture::*"]), pr.FRONTIER_EVIDENCE, "not one exact crate path"),
+            ("count", inventory(["fixture::new"], extra="count = 4\n"), pr.FRONTIER_EVIDENCE, "keys outside the schema"),
+            ("total", "allowed = 516\n" + inventory(["fixture::new"]), pr.FRONTIER_EVIDENCE, "keys outside the schema"),
+            ("limit", inventory(["fixture::new", "fixture::f3"], limit=1), pr.FRONTIER_EVIDENCE, "allows 1 entries and 2"),
+            ("status", inventory(["fixture::new"], decision="VR-01-D45-3", status="effect"), pr.FRONTIER, "allows only effect rows"),
+        ):
+            with self.subTest(label):
+                refusal = excepted(one, text)
+                self.assertEqual(refusal[0], code, refusal)
+                self.assertIn(reason, refusal[1])
+
+    def test_an_entry_ends_only_when_its_function_lifts(self):
+        one = named(BASE_ROWS + [("residue", "fixture::new")])
+        listed = inventory(["fixture::new"])
+        self.assertEqual(excepted(one, listed, base=one, base_listed=listed)["exceptions"], ["fixture::new"])
+        code, reason = excepted(one, inventory([]), base=one, base_listed=listed)
+        self.assertEqual(code, pr.FRONTIER)
+        self.assertIn("fixture::new: its exception was dropped", reason)
+        lifted = named(BASE_ROWS + [("lifted", "fixture::new")])
+        self.assertEqual(excepted(lifted, inventory([]), base=one, base_listed=listed)["exceptions"], [])
+
+
 def mutant(old, new):
     """pr_ratchet.py with OLD (which it holds exactly once) replaced by NEW,
     loaded as a module: a check with its logic disabled."""
@@ -400,6 +506,7 @@ def mutant(old, new):
     assert text.count(old) == 1, f"the planted defect's anchor occurs {text.count(old)} times: {old!r}"
     path = pathlib.Path(tempfile.mkdtemp(prefix="pr-ratchet-mutant-")) / "pr_ratchet.py"
     path.write_text(text.replace(old, new))
+    shutil.copy(EXCEPTIONS_SOURCE, path.parent / "ratchet_exceptions.py")
     spec = importlib.util.spec_from_file_location("pr_ratchet_mutant", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -507,7 +614,7 @@ class StrictRecipe(unittest.TestCase):
 
     def fixture(self, **sides):
         self.fx = Fixture(**sides)
-        for path in ("scripts/ci/pr_ratchet.py", "model/ci-ratchet-diagnostics.toml"):
+        for path in ("scripts/ci/pr_ratchet.py", "scripts/ci/ratchet_exceptions.py", "model/ci-ratchet-diagnostics.toml"):
             target = pathlib.Path(self.fx.dir) / path
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / path, target)
@@ -562,9 +669,13 @@ class StrictRecipe(unittest.TestCase):
         target = pathlib.Path(fx.dir) / "target/ratchet"
         self.assertEqual((target / "base.toml").read_text(), tree()["frontier.toml"])
         self.assertIn("uorust::mir::head", (target / "head.toml").read_text())
+        # UE-18's exception step leaves out only listed functions: with none
+        # listed, the registers certify ratchet compares are both sides' own.
+        for side in ("base.toml", "head.toml"):
+            self.assertEqual((target / "ue-18" / side).read_text(), (target / side).read_text())
         last = self.calls()[-1]
-        self.assertIn("certify ratchet --register target/ratchet/head.toml", last)
-        self.assertIn("--base-register target/ratchet/base.toml --base-manifest target/ratchet-base/crates/certified/manifest.toml", last)
+        self.assertIn("certify ratchet --register target/ratchet/ue-18/head.toml", last)
+        self.assertIn("--base-register target/ratchet/ue-18/base.toml --base-manifest target/ratchet-base/crates/certified/manifest.toml", last)
 
     def test_the_frontier_reads_the_pair_the_strict_ratchet_wrote(self):
         """VR-01 on CI-07's own pair: the strict ratchet writes the base's and
@@ -902,6 +1013,12 @@ REQUIRED_NAMES = (
     "Frontier.test_the_cli_prints_the_record_or_a_modeled_refusal",
     "FrontierControls.test_a_skipped_binding_lets_a_foreign_checkout_through",
     "FrontierControls.test_each_disabled_check_lets_its_case_through",
+    "FrontierExceptions.test_a_lifted_entry_is_refused",
+    "FrontierExceptions.test_a_lifted_function_never_turns_unlifted_listed_or_not",
+    "FrontierExceptions.test_a_listed_function_is_left_out_and_an_unlisted_one_still_fails",
+    "FrontierExceptions.test_a_stale_entry_is_refused",
+    "FrontierExceptions.test_an_entry_ends_only_when_its_function_lifts",
+    "FrontierExceptions.test_patterns_counts_and_unbounded_entries_are_refused",
     "Inventory.test_incomplete_results_are_refused",
     "Inventory.test_the_vr_01_selection_is_complete_and_its_own",
     "StrictRecipe.test_a_base_not_named_by_its_full_id_fails_closed",
@@ -918,7 +1035,7 @@ REQUIRED_NAMES = (
 
 
 # VR-01's controls, which `--only vr-01` runs alone.
-VR01_NAMES = tuple(name for name in REQUIRED_NAMES if name.startswith(("Frontier.", "FrontierControls.")) or name in (
+VR01_NAMES = tuple(name for name in REQUIRED_NAMES if name.startswith(("Frontier.", "FrontierControls.", "FrontierExceptions.")) or name in (
     "Cli.test_every_code_is_modeled_and_emitted",
     "Inventory.test_incomplete_results_are_refused",
     "Inventory.test_the_vr_01_selection_is_complete_and_its_own",

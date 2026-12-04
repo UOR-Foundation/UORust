@@ -114,6 +114,7 @@ Feature: engine
     Given this workspace's lift register and the certified translator's manifest, and the parent commit's
     When the suite exercises UE-18
     Then each lifted translator function is a production root, a root the compiler finds ineligible is refused with its diagnostic, every certified source matches the SHA-256 its bundle records, the share counts the translator functions reachable from the translate entry and those certified, and a commit with more uncertified translator functions than its parent is refused naming each new one and its cause
+    And only the functions the owner's exception inventory lists by exact path are left out of that count, so an unlisted new function still fails beside a listed one, and a stale, certified, pattern, count, unbounded or prematurely dropped exception entry is refused
 
   @UE-19 @build
   Scenario: Every body of core is embedded and its evaluator checked against rustc

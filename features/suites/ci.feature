@@ -67,3 +67,4 @@ Feature: ci
     And an absent, unreadable, uncounted, empty or misstated register on either side is refused with CI_RATCHET_FRONTIER_EVIDENCE_REFUSED and never passes
     And the comparison runs only after the binding is verified again, in the pr-ratchet job after the strict ratchet, with its permissions unchanged
     And disabling any one of the comparisons or evidence checks is caught by a planted-defect control
+    And a lifted function of the base that the merge does not lift is refused listed or not, and only the functions the merge's exception inventory lists for VR-01 by exact path are left out of the counts, so an unlisted new function still fails and a stale, lifted, pattern, count, unbounded or prematurely dropped entry is refused
