@@ -3456,3 +3456,58 @@ fn provider_listing_records_the_native_relation_sc_15() {
     assert!(!text(&off, uorust::mir::CANDIDATES).contains("[[provider]]"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A closure whose primary body leaves a residue takes its paired runtime
+/// body, which reads the same capture environment, and so discharges its
+/// caller's residue; the caller keeps its own primary body (SC-09; source
+/// UE-128 of PR #11, Alexander Flom, 464c22f3). The source's SDK proof
+/// (`prove_bounded`) needs the pinned SDK and is not run here.
+#[test]
+fn closure_residue_uses_the_same_compiler_environment_sc_09() {
+    let dir = scratch("paired-closure-environment", &[
+        ("Cargo.toml", "[package]\nname=\"closure_pair\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n[profile.dev]\nopt-level=3\n"),
+        ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"closure_pair\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs", r#"
+extern "C" { fn opaque(value: bool) -> bool; }
+pub fn evaluate(mut n:u8, input:bool, expected:bool)->bool {
+    while n>0 {n-=1;}
+    let check = |v:bool| if std::mem::size_of::<u32>()==0 {unsafe {opaque(v)}} else {v==expected};
+    check(input)
+}
+"#),
+    ]);
+    let dump = dumped(&dir, "closure-pair");
+    // Keep only the closure's pair: its caller must keep its primary MIR.
+    let index = dump.join("lib-closure_pair/residue-mir/pairs.json");
+    let mut pairs: BTreeMap<String, String> =
+        serde_json::from_slice(&std::fs::read(&index).unwrap()).unwrap();
+    pairs.retain(|_, hash| {
+        std::fs::read_to_string(index.parent().unwrap().join(hash))
+            .unwrap()
+            .lines()
+            .next()
+            .is_some_and(|line| line.contains("evaluate::{closure#0}"))
+    });
+    assert_eq!(pairs.len(), 1);
+    let mut opts = options("closure_pair");
+    opts.mir = Some(mir_options(
+        dump.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let lifted = |files: &BTreeMap<String, Vec<u8>>| {
+        frontier_rows(files, "lifted")
+            .iter()
+            .any(|r| r["function"].as_str() == Some("closure_pair::evaluate"))
+    };
+    std::fs::write(&index, b"{}").unwrap();
+    assert!(!lifted(&uorust::project_workspace(&dir, &opts).unwrap()));
+    std::fs::write(&index, serde_json::to_vec(&pairs).unwrap()).unwrap();
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    assert!(
+        lifted(&files),
+        "paired closure must discharge its caller's residue: {:?}",
+        residue_detail(&files, "closure_pair::evaluate")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

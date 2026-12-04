@@ -127,9 +127,8 @@ pub(super) fn read(
     if crate::project::sha(bytes.as_bytes()) != *digest {
         return Err(bad());
     }
-    // Only functions are alternative providers. The primary capture still
-    // owns constants, closure capture environments and compiler identities.
-    if !text.lines().any(|s| s.starts_with("fn ")) || super::closure_type(primary).is_some() {
+    // Constants and compiler identities stay with the primary capture.
+    if !text.lines().any(|s| s.starts_with("fn ")) {
         return Ok(None);
     }
     let header = format!("// MIR for `{}`", primary.path);
@@ -147,6 +146,17 @@ pub(super) fn read(
     };
     if parsed.next().is_some() || body.path != primary.path {
         return Err(bad());
+    }
+    // The caller builds a closure's environment from the primary MIR: the
+    // runtime body must read exactly the same ordered, named, typed
+    // captures of the same closure type (SC-09; source UE-128, 464c22f3).
+    if primary.path.contains("{closure#")
+        && (super::closure_type(primary).is_none()
+            || super::closure_type(primary) != super::closure_type(&body)
+            || primary.upvars != body.upvars
+            || primary.upvars.iter().any(Option::is_none))
+    {
+        return Ok(None);
     }
     // A later phase can specialize the printed interface; such a body
     // cannot discharge this primary interface.
@@ -311,6 +321,35 @@ mod tests {
                 ("optional", 0)
             ])
         );
+    }
+
+    /// A closure's runtime body pairs only with the same capture types,
+    /// names and fields; one naming another closure is refused.
+    #[test]
+    fn closure_pairs_reject_changed_capture_fields_and_owners_sc_09() {
+        let root = scratch("closure-fields");
+        let primary = "// MIR for `owner::{closure#0}` before ElaborateBoxDerefs\n\nfn owner::{closure#0}(_1: {closure@src/lib.rs:1:23: 1:26}, _2: bool) -> bool {\n    debug flag => (*(_1.0: &bool));\n    let mut _0: bool;\n    bb0: {\n        _0 = copy _2;\n        return;\n    }\n}\n";
+        let baseline = parse::bodies(primary).remove(0);
+        assert_eq!(baseline.upvars.len(), 1);
+        let runtime = primary.replace("before ElaborateBoxDerefs", "after runtime-optimized");
+        let early = root.join("test.owner-{closure#0}.2-2-009.ElaborateBoxDerefs.before.mir");
+        let late = root.join("test.owner-{closure#0}.3-3-000.runtime-optimized.after.mir");
+        std::fs::write(&early, primary).unwrap();
+        let inspect = |text: &str| {
+            std::fs::write(&late, text).unwrap();
+            collect(&root).unwrap();
+            read(&root, &index(&root).unwrap(), primary, &baseline)
+        };
+        assert!(inspect(&runtime).unwrap().is_some());
+        for changed in [
+            runtime.replace("_1.0: &bool", "_1.0: &u16"),
+            runtime.replace("debug flag", "debug other"),
+            runtime.replace("(_1.0:", "(_1.1:"),
+        ] {
+            assert!(inspect(&changed).unwrap().is_none());
+        }
+        assert!(inspect(&runtime.replace("owner::{closure#0}", "other::{closure#0}")).is_err());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// Over every pair of functions with every pair of ordered provider

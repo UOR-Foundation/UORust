@@ -402,6 +402,9 @@ pub(crate) struct Dumps {
     /// A function's paired runtime body from the same compiler invocation,
     /// by crate and path, with the primary and runtime dump digests (SC-05).
     pub(crate) residual_bodies: BTreeMap<(String, String), (IrBody, String, String)>,
+    /// A closure's paired runtime body, by the closure's type, where no
+    /// other body has that environment (SC-09).
+    pub(crate) residual_closures: BTreeMap<String, IrBody>,
     /// The constants' bodies (promoted constants and constant items), by
     /// crate and the path MIR prints for them where they are used.
     pub(crate) consts: BTreeMap<String, BTreeMap<String, IrBody>>,
@@ -430,6 +433,7 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
     let mut dumps = Dumps::default();
     let mut ambiguous: Vec<(String, String)> = Vec::new();
     let mut ambiguous_definitions = std::collections::BTreeSet::new();
+    let mut seen_closures = BTreeSet::new();
     if !dir.is_dir() {
         return Ok(dumps);
     }
@@ -520,18 +524,24 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
                         .or_default()
                         .insert(body.path.clone(), body.clone());
                 }
+                let alternative = if pairs.is_empty() {
+                    None
+                } else {
+                    residual::read(&target, &pairs, &text, &body)?
+                };
                 if let Some(t) = closure_type(&body) {
+                    // A closure environment two bodies share pairs neither.
+                    if !seen_closures.insert(t.clone()) {
+                        dumps.residual_closures.remove(&t);
+                    } else if let Some(runtime) = &alternative {
+                        dumps.residual_closures.insert(t.clone(), runtime.clone());
+                    }
                     dumps
                         .closures
                         .entry(krate.clone())
                         .or_default()
                         .insert(t, body.clone());
                 }
-                let alternative = if pairs.is_empty() {
-                    None
-                } else {
-                    residual::read(&target, &pairs, &text, &body)?
-                };
                 // A compiler-generated impl (a derive's) has no source header
                 // to name it by; its body is kept by its source identity.
                 let resolved = resolve_impls(root, root, &body.path);

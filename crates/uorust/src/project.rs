@@ -5515,6 +5515,7 @@ fn mir_lift(
                 limit: ctx.limits.max_file_bytes,
                 consts: consts_of.get(&ctx.crate_ident(r)).unwrap_or(&no_consts),
                 closures: &closures,
+                residual_closures: &dumps.residual_closures,
                 active: &[],
                 core: None,
                 layouts: &layouts,

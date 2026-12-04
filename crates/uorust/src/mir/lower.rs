@@ -92,6 +92,9 @@ pub(crate) struct Cx<'a> {
     pub(crate) consts: &'a BTreeMap<String, IrBody>,
     /// The closures' bodies, by the closure's type as MIR prints it.
     pub(crate) closures: &'a BTreeMap<String, IrBody>,
+    /// A closure's paired runtime body, by the closure's type, where its
+    /// compiler environment is unique (SC-09).
+    pub(crate) residual_closures: &'a BTreeMap<String, IrBody>,
     /// The std instances being translated, outermost first: one that would
     /// translate itself again is residue.
     pub(crate) active: &'a [String],
@@ -126,6 +129,7 @@ impl<'a> Cx<'a> {
             limit: self.limit,
             consts: self.consts,
             closures: self.closures,
+            residual_closures: self.residual_closures,
             active,
             core: self.core,
             layouts: self.layouts,
@@ -5170,7 +5174,16 @@ impl Fun<'_, '_> {
                 .closure_scopes
                 .get(closure)
                 .map_or("", String::as_str);
+            // A closure whose primary body leaves a residue may take its
+            // paired runtime body, which reads the same environment.
             let lowered = lower(&cx, body, &name)
+                .or_else(|primary| {
+                    let alternate = cx
+                        .residual_closures
+                        .get(closure)
+                        .ok_or_else(|| primary.clone())?;
+                    lower(&cx, alternate, &name).map_err(|_| primary)
+                })
                 .map_err(|r| kind(k, &format!("{}: {}", body.path, r.detail())))?;
             for d in lowered.decls {
                 self.aux.insert(d.name().to_string(), d);
@@ -9305,6 +9318,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             limit: crate::project::MAX_FILE_BYTES,
             consts: &consts,
             closures: &closures,
+            residual_closures: &BTreeMap::new(),
             active: &active,
             core,
             layouts: &[],
@@ -9360,6 +9374,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 limit: crate::project::MAX_FILE_BYTES,
                 consts: &consts,
                 closures: &closures,
+                residual_closures: &BTreeMap::new(),
                 active: &active,
                 core: None,
                 layouts: &[],
@@ -9469,6 +9484,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 limit: crate::project::MAX_FILE_BYTES,
                 consts: &consts,
                 closures: &closures,
+                residual_closures: &BTreeMap::new(),
                 active: &active,
                 core: None,
                 layouts: &[],

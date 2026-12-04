@@ -354,3 +354,10 @@ Feature: engine
     When the provider domain is solved
     Then every function of the greatest dependency-closed set takes its earliest viable provider and each incidence is visited at most twice
     And a full trial lists the provider relation with the selected witness
+
+  @SC-09 @build
+  Scenario: A refused closure uses its paired runtime body
+    Given a closure whose primary body leaves a residue and its paired runtime body with the same capture layout
+    When its caller is translated from the caller's own primary body
+    Then the closure is translated from its runtime body and the caller lifts
+    But a runtime body with changed capture types, names or fields supplies nothing, and one naming another closure is refused

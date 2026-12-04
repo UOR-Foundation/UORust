@@ -499,6 +499,7 @@ pub(crate) fn shard(
             limit: crate::project::MAX_FILE_BYTES,
             consts: &consts,
             closures: &closures,
+            residual_closures: &BTreeMap::new(),
             active: &active,
             core: Some(link),
             layouts,
