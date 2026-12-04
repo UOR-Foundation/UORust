@@ -429,6 +429,40 @@ pub(crate) fn project(
     part: usize,
     records: Option<&[crate::embedding::Recorded]>,
 ) -> Result<BTreeMap<String, Vec<u8>>, UorustError> {
+    let mut current = options.clone();
+    // A mismatching rooted decision is excluded from this projection,
+    // never erased from the caller's evidence. Rebuild every dependent
+    // facet and admission from the same inputs, rather than editing files
+    // or the frontier after projection. Each retry removes at least one
+    // active verdict, so this cannot grow into an unbounded retry.
+    loop {
+        let mut rejected = BTreeSet::new();
+        let result = project_attempt(ws, syntax, &current, dumps, limits, part, records, &mut rejected);
+        if rejected.is_empty() {
+            return result;
+        }
+        let Some(mir) = current.mir.as_mut() else {
+            return result;
+        };
+        let previous = mir.verdicts.rows.len();
+        mir.verdicts.rows.retain(|k, _| !rejected.contains(k));
+        if mir.verdicts.rows.len() == previous {
+            return result;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn project_attempt(
+    ws: &Workspace,
+    syntax: &Syntax,
+    options: &Options,
+    dumps: Option<&crate::mir::Dumps>,
+    limits: &crate::limits::Limits,
+    part: usize,
+    records: Option<&[crate::embedding::Recorded]>,
+    rejected: &mut BTreeSet<String>,
+) -> Result<BTreeMap<String, Vec<u8>>, UorustError> {
     let mut notes = Notes::default();
     // Items under `cfg` predicates no build holds together are one fact:
     // the projection states the variant its configuration compiles.
@@ -638,7 +672,12 @@ pub(crate) fn project(
     // Each module within the limit the project file below states, in parts
     // where it is beyond it and its declarations can be written apart.
     let (written, mut parted) = sized(&modules, part);
-    validate_rooted_admissions(&written, &rooted_admissions)?;
+    rejected.extend(mismatched_rooted_admissions(&written, &rooted_admissions));
+    if !rejected.is_empty() {
+        return Err(UorustError::Tool(
+            "rooted proof admission: emitted closure differs from its binding".into(),
+        ));
+    }
     // The files that cite a record by its ID name the part it moved to: the
     // feature register names each feature, call and acceptance row, and the
     // frontier names the record a refused collision would have been.
@@ -5425,30 +5464,50 @@ fn behavior(
 /// A cached proved decision must describe the actual serialized module,
 /// including any effect of acceptance-root emission and module sizing.
 struct RootedAdmission {
+    kappa: String,
     roots: Vec<String>,
     closure_sha256: String,
 }
 
-fn validate_rooted_admissions(
+fn mismatched_rooted_admissions(
     written: &[(String, String)],
     admissions: &[RootedAdmission],
-) -> Result<(), UorustError> {
+) -> BTreeSet<String> {
     if admissions.is_empty() {
-        return Ok(());
+        return BTreeSet::new();
     }
-    let (_, rendered) = written.iter()
+    let indexed = written.iter()
         .find(|(path, _)| path == "src/Behavior.lex.tex")
-        .ok_or_else(|| UorustError::Tool("rooted proof admission: missing Behavior module".into()))?;
-    let indexed = crate::lex::ProofModule::parse(rendered)?;
-    for admission in admissions {
-        let closure = indexed.closure(&admission.roots)?;
-        if sha(closure.text.as_bytes()) != admission.closure_sha256 {
-            return Err(UorustError::Tool(
-                "rooted proof admission: emitted closure differs from its binding".into(),
-            ));
-        }
-    }
-    Ok(())
+        .and_then(|(_, text)| crate::lex::ProofModule::parse(text).ok());
+    admissions.iter().filter(|admission| {
+        indexed.as_ref().and_then(|module| module.closure(&admission.roots).ok())
+            .is_none_or(|closure| sha(closure.text.as_bytes()) != admission.closure_sha256)
+    }).map(|admission| admission.kappa.clone()).collect()
+}
+
+#[cfg(test)]
+#[test]
+fn rooted_admission_mismatch_excludes_only_affected_evidence_sb_46() {
+    let text = r"\begin{semanticmodule}
+definition{name: a, result: Nat, body: 1}
+definition{name: b, result: Nat, body: 2}
+\end{semanticmodule}";
+    let module = crate::lex::ProofModule::parse(text).unwrap();
+    let admission = |key: &str| {
+        let roots = vec![key.to_string()];
+        let closure_sha256 = sha(module.closure(&roots).unwrap().text.as_bytes());
+        RootedAdmission { kappa: key.to_string(), roots, closure_sha256 }
+    };
+    let admissions = vec![admission("a"), admission("b")];
+    let path = "src/Behavior.lex.tex".to_string();
+    let unchanged = vec![(path.clone(), text.to_string())];
+    assert!(mismatched_rooted_admissions(&unchanged, &admissions).is_empty());
+    let changed = vec![(path.clone(), text.replace("body: 2", "body: 3"))];
+    assert_eq!(mismatched_rooted_admissions(&changed, &admissions), BTreeSet::from(["b".into()]));
+    let malformed = vec![(path, "not a module".into())];
+    let both = BTreeSet::from(["a".into(), "b".into()]);
+    assert_eq!(mismatched_rooted_admissions(&malformed, &admissions), both);
+    assert_eq!(mismatched_rooted_admissions(&[], &admissions), both);
 }
 
 /// The common emitter for source, schema, comparison and native declarations.
@@ -6898,6 +6957,7 @@ fn mir_lift(
                         .chain(t.lowered.decls.iter().map(|d| d.name().to_string()))
                         .collect();
                     out.rooted_admissions.push(RootedAdmission {
+                        kappa: t.kappa.clone(),
                         roots,
                         closure_sha256: closure.clone(),
                     });
