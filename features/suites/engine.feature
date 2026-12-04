@@ -589,3 +589,25 @@ Feature: engine
     When native callers match on each module's result
     Then each enum is declared under its own content-bound name in its declared order and both callers lift
     But conditional variants, data variants and explicit discriminants supply no enum
+
+  @SB-12 @build
+  Scenario: Shared mutable owners retain references instead of frozen contents
+    Given Rc and Arc owners of RefCell and Cell, including two fields that may alias
+    When the suite exercises SB-12
+    Then owner transport and cloning lift over the allocation reference carriers
+    But heap allocation, content reads and writes, owner counts and value equality stay unlifted
+    And native roots reaching these reference carriers are refused individually
+
+  @SB-13 @build
+  Scenario: Long type names generate canonical declarations
+    Given a structure field and recursive tree with long qualified type names
+    When the suite exercises SB-13
+    Then each wide field and long proof record breaks onto lines within the formatter's width
+    But the pinned SDK formatter run is not part of this suite
+
+  @SB-17 @build
+  Scenario: An alias expands in its defining scope
+    Given an alias of nested tuples whose element type has homonyms in other modules
+    When the suite exercises SB-17
+    Then its fields retain the original element type and alias type parameters retain their own binding
+    But an alias of an unread interior-mutable type stays unlifted

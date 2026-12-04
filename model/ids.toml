@@ -687,3 +687,22 @@ id = "SC-16"
 level = "build"
 suite = "engine"
 statement = "Native dependencies from literal path modules can carry their source-bound fieldless enums across the compiler ABI. Qualified module identity and source digest select the enum: a literal path module's enum of unconditional unit variants with implicit discriminants is read in declaration order under a name bound to its crate, path and module digest, only where a free function's own dump of that module binds the same digest in a crate of one target, read by its exact rustc-qualified path, and declared where a translation names it; conditional variants, data variants and explicit discriminants remain outside"
+
+
+[[id]]
+id = "SB-12"
+level = "build"
+suite = "engine"
+statement = "Passive Rc and Arc ownership of RefCell and Cell retains allocation identity in explicit reference carriers rather than snapshotting mutable contents; transport and cloning lift, while allocation, content reads and writes, owner counts, value equality and native export without a heap model remain refused"
+
+[[id]]
+id = "SB-13"
+level = "build"
+suite = "engine"
+statement = "Generated structure fields and recursive size-proof records retain the pinned LexLean canonical layout when qualified and nested type names exceed an inline line's width"
+
+[[id]]
+id = "SB-17"
+level = "build"
+suite = "engine"
+statement = "Workspace type aliases retain the scope of their defining module when expanded inside fields and signatures, including nested tuple arguments, generic parameter shadowing and homonymous types at the use site; unresolved alias targets remain refused"

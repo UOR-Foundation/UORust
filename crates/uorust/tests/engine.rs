@@ -5149,3 +5149,115 @@ fn module_enum_providers_retain_nominal_results_sc_16() {
     assert_eq!(names.len(), 2, "{names:?}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// SB-12: an alias transports its reference, never a frozen cell value.
+/// Ported-from: adc11652
+/// (`shared_cell_references_transport_without_snapshotting_contents_ue_34`);
+/// the source's `lexlean verify` of the projection needs the pinned SDK and
+/// is not run here.
+#[test]
+fn shared_cell_references_transport_without_snapshotting_contents_sb_12() {
+    let dir = scratch("shared-cell-references", &[
+        ("Cargo.toml", "[package]\nname = \"shared_cells\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        ("src/lib.rs", "use std::{cell::{Cell, RefCell}, rc::Rc, sync::Arc};\n#[derive(PartialEq)] pub struct Held { pub first: Rc<RefCell<u8>>, pub second: Rc<RefCell<u8>>, pub id: u8 }\npub fn keep(x: Rc<RefCell<u8>>) -> Rc<RefCell<u8>> { x }\npub fn cloned(x: &Rc<RefCell<u8>>) -> Rc<RefCell<u8>> { Rc::clone(x) }\npub fn pair(x: Rc<RefCell<u8>>) -> (Rc<RefCell<u8>>, Rc<RefCell<u8>>) { (x.clone(), x) }\npub fn field(h: &Held) -> Rc<RefCell<u8>> { h.first.clone() }\npub fn id(h: &Held) -> u8 { h.id }\npub fn arc_keep(x: Arc<Cell<u8>>) -> Arc<Cell<u8>> { x }\npub fn read(x: &Rc<RefCell<u8>>) -> u8 { *x.borrow() }\npub fn write(x: &Rc<RefCell<u8>>, value: u8) { *x.borrow_mut() = value; }\npub fn make(value: u8) -> Rc<RefCell<u8>> { Rc::new(RefCell::new(value)) }\npub fn counts(x: &Rc<RefCell<u8>>) -> usize { Rc::strong_count(x) }\npub fn equal(x: Rc<RefCell<u8>>, y: Rc<RefCell<u8>>) -> bool { x == y }\npub fn held_equal(x: Held, y: Held) -> bool { x == y }\n"),
+    ]);
+    let files = project(&dir, "shared_cells");
+    let lifted: Vec<String> = frontier_rows(&files, "lifted")
+        .iter()
+        .filter_map(|row| row["function"].as_str().map(str::to_string))
+        .collect();
+    for name in ["keep", "cloned", "pair", "field", "id", "arc_keep"] {
+        assert!(
+            lifted.contains(&format!("shared_cells::{name}")),
+            "reference transport did not lift: {name}: {lifted:?}"
+        );
+    }
+    for name in ["read", "write", "make", "counts", "equal", "held_equal"] {
+        assert!(
+            !lifted.contains(&format!("shared_cells::{name}")),
+            "unmodeled shared heap operation lifted: {name}"
+        );
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// SB-13: wide field and recursive-proof records are laid out in the pinned
+/// canonical layout. Ported-from: adc11652
+/// (`long_type_declarations_are_canonical_without_rewriting_ue_35`); the
+/// source's `lexlean fmt --check` needs the pinned SDK and is not run here
+/// (D-1204-21): this checks the generated Behavior lays out each wide field
+/// on its own lines and keeps its declaration members within the width.
+#[test]
+fn long_type_declarations_are_canonical_without_rewriting_sb_13() {
+    let dir = scratch("wide-type-layout", &[
+        ("Cargo.toml", "[package]\nname = \"wide_types\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        ("src/lib.rs", "pub struct PayloadWithAnIntentionallyLongQualifiedNameForCanonicalLayout { pub value: u8 }\npub struct Holder { pub overridesWithAnIntentionallyWideFieldName: Vec<PayloadWithAnIntentionallyLongQualifiedNameForCanonicalLayout> }\npub enum RecursiveTreeWithAnIntentionallyLongQualifiedNameForCanonicalLayout { End, Next(Box<RecursiveTreeWithAnIntentionallyLongQualifiedNameForCanonicalLayout>) }\npub fn keep(h: Holder) -> Holder { h }\npub fn depth(t: &RecursiveTreeWithAnIntentionallyLongQualifiedNameForCanonicalLayout) -> u32 { match t { RecursiveTreeWithAnIntentionallyLongQualifiedNameForCanonicalLayout::End => 0, RecursiveTreeWithAnIntentionallyLongQualifiedNameForCanonicalLayout::Next(rest) => depth(rest).saturating_add(1) } }\n"),
+    ]);
+    let files = project(&dir, "wide_types");
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    assert!(
+        behavior
+            .contains("      name: overridesWithAnIntentionallyWideFieldName,\n      type: (List"),
+        "{behavior}"
+    );
+    // Declaration members (fields, proofs), unlike a body's arms, break to
+    // fit the formatter's width.
+    for line in behavior
+        .lines()
+        .filter(|l| l.contains("type:") || l.contains("proof:") || l.contains("definitions:"))
+    {
+        assert!(line.len() <= 100, "line over the formatter width: {line}");
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// SB-17: expanding an alias must not rebind its element names at the use
+/// site. Ported-from: f6dd5c58
+/// (`aliases_keep_their_declaring_scope_through_nested_types_ue_39`); the
+/// source's `lexlean verify` of the projection needs the pinned SDK and is
+/// not run here (D-1204-21).
+#[test]
+fn aliases_keep_their_declaring_scope_through_nested_types_sb_17() {
+    let dir=scratch("scoped-aliases", &[
+        ("Cargo.toml","[package]\nname = \"scoped_aliases\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        ("src/lib.rs","pub mod left; pub mod right; pub mod holder;\n"),
+        ("src/left.rs","use std::collections::BTreeMap;\npub struct Node { pub value: u8 }\npub type Pool = BTreeMap<String, Vec<(String, Vec<Node>)>>;\npub type Items<Node> = Vec<Node>;\npub type Nested = Pool;\npub struct Local { pub pool: Pool }\npub fn keep(x: Local) -> Local { x }\n"),
+        ("src/right.rs","pub struct Node { pub flag: bool }\npub type Pool = Vec<Node>;\n"),
+        ("src/holder.rs","use crate::left::{Nested as Pool, Items};\nuse crate::right::Node;\npub struct Held { pub pool: Pool, pub flags: Items<Node>, pub others: crate::right::Pool }\npub fn keep(x: Held) -> Held { x }\npub fn retained(x: Held) -> crate::left::Nested { x.pool }\npub fn unread(x: std::cell::UnsafeCell<u8>) -> std::cell::UnsafeCell<u8> { x }\n"),
+    ]);
+    let rust = std::process::Command::new("cargo")
+        .args(["check", "--offline"])
+        .env("CARGO_TARGET_DIR", dir.join("rust-check"))
+        .current_dir(&dir)
+        .output()
+        .expect("check source fixture");
+    assert!(
+        rust.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rust.stderr)
+    );
+    let files = project(&dir, "scoped_aliases");
+    let lifted: Vec<String> = frontier_rows(&files, "lifted")
+        .iter()
+        .filter_map(|r| r["function"].as_str().map(str::to_string))
+        .collect();
+    for name in [
+        "scoped_aliases::left::keep",
+        "scoped_aliases::holder::keep",
+        "scoped_aliases::holder::retained",
+    ] {
+        assert!(
+            lifted.contains(&name.to_string()),
+            "alias scope did not lift: {name}"
+        );
+    }
+    assert!(!lifted.contains(&"scoped_aliases::holder::unread".to_string()));
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    assert!(behavior.contains("LeftNode"), "{behavior}");
+    assert!(behavior.contains("RightNode"), "{behavior}");
+    assert!(
+        behavior.contains("{name: flags, type: (List ScopedAliasesRightNode)}"),
+        "generic alias parameter was rebound: {behavior}"
+    );
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}

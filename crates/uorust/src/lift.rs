@@ -1325,6 +1325,35 @@ impl Types {
             .and_then(|_| crate::registered::reading(path))
     }
 
+    /// Whether a written type is a `RefCell` or `Cell` of the standard
+    /// library (by its full path, or by its name where the workspace
+    /// declares none) holding one type (SB-12).
+    fn shared_cell(&self, t: &rs::RustType) -> bool {
+        let rs::TypeKind::Path { qself: false, path } = &t.kind else {
+            return false;
+        };
+        let Some(last) = path.segments.last() else {
+            return false;
+        };
+        if !matches!(last.ident.as_str(), "RefCell" | "Cell") {
+            return false;
+        }
+        let full = match path.segments.as_slice() {
+            [root, m, _] => {
+                matches!(root.ident.as_str(), "std" | "core" | "alloc")
+                    && m.ident == "cell"
+                    && root.arguments == rs::PathArguments::None
+                    && m.arguments == rs::PathArguments::None
+            }
+            _ => false,
+        };
+        let library = full || (path.segments.len() == 1 && !self.declares(&last.ident));
+        let rs::PathArguments::AngleBracketed(args) = &last.arguments else {
+            return false;
+        };
+        library && matches!(args.as_slice(), [rs::GenericArgument::Type(_)])
+    }
+
     /// The type one path segment names, with its arguments: a type of the
     /// standard library the lift reads, or one of the workspace. `library`
     /// is a segment reached by the library's own full path.
@@ -1385,6 +1414,13 @@ impl Types {
             // atomic) is not read: it stays outside, the leaf of every
             // chain through it.
             ("Box", 1) => *arg(0)?,
+            // A shared mutable cell is an allocation reference, never its
+            // current contents (SB-12): transport and owner clones keep the
+            // identity, and no heap read, write, allocation or equality is
+            // read. Locks (`Mutex`, `RwLock`) stay outside.
+            ("Rc" | "Arc", 1) if imported && self.shared_cell(written[0]) => {
+                Ty::Named(format!("Prelude::{name}CellRef"))
+            }
             ("Rc" | "Arc", 1) if imported => *arg(0)?,
             ("BTreeMap", 2) => Ty::Map(arg(0)?, arg(1)?, true),
             ("HashMap", 2) => Ty::Map(arg(0)?, arg(1)?, false),
@@ -4503,10 +4539,10 @@ fn std_call(
             let ((v, vt), acc) = flat_of(a, env, ctx, acc, want)?;
             flat_some(v, vt, acc)
         }
-        ([s, n], [rs::RustExpr::Reference(a)], _)
-            if matches!(s.as_str(), "Rc" | "Arc") && n == "clone" && !a.mutable =>
+        ([s, n], [a], _)
+            if matches!(s.as_str(), "Rc" | "Arc") && n == "clone" && !env.types.declares(s) =>
         {
-            let ((v, vt), acc) = flat_of(&a.expr, env, ctx, acc, want)?;
+            let ((v, vt), acc) = flat_of(a, env, ctx, acc, want)?;
             flat_some(v, vt, acc)
         }
         ([s, n], [a], _) if s == "String" && n == "from" => {
@@ -13839,9 +13875,13 @@ mod tests {
                 field("deep", Ty::List(Box::new(Ty::Nat(Some(8))))),
             ]
         );
-        // A cell that changes behind a shared borrow is the leaf, whatever
-        // shares it and whatever it holds.
-        assert_eq!(types.outside["Cellular"], "Cellular.inner: RefCell<u32>");
+        // A cell that changes behind a shared borrow is the leaf where
+        // nothing shares it; a shared one holds the allocation reference,
+        // not a snapshot (SB-12, D-1204-20).
+        assert_eq!(
+            fields(&types, "Cellular"),
+            [field("inner", Ty::Named("Prelude::RcCellRef".into()))]
+        );
         assert_eq!(types.outside["Counted"], "Counted.hits: Cell<u32>");
         assert_eq!(types.outside["Locked"], "Locked.state: Mutex<Vec<u8>>");
         // Another owner, and a new one, are the content.
@@ -13860,6 +13900,64 @@ mod tests {
             own.outside["Holder"],
             format!("Holder.inner: Rc: {PARAMETRIC_STRUCT}")
         );
+    }
+
+    /// SB-12: a shared `RefCell` or `Cell` is the allocation reference.
+    /// Ported-from: adc11652 (lift part of UE-34).
+    #[test]
+    fn shared_cells_keep_allocation_identity_sb_12() {
+        let types = types_of(
+            "struct Cellular { inner: Rc<RefCell<u32>> } \
+             struct Atomic { inner: Arc<Cell<u8>> } \
+             struct Pair { left: Rc<RefCell<u32>>, right: std::rc::Rc<std::cell::RefCell<u32>> } \
+             struct Locked { state: Arc<Mutex<u8>> }",
+        );
+        assert_eq!(
+            fields(&types, "Cellular"),
+            [field("inner", Ty::Named("Prelude::RcCellRef".into()))]
+        );
+        assert_eq!(
+            fields(&types, "Atomic"),
+            [field("inner", Ty::Named("Prelude::ArcCellRef".into()))]
+        );
+        assert_eq!(
+            fields(&types, "Pair"),
+            [
+                field("left", Ty::Named("Prelude::RcCellRef".into())),
+                field("right", Ty::Named("Prelude::RcCellRef".into())),
+            ]
+        );
+        // A lock still needs a synchronization model.
+        assert_eq!(types.outside["Locked"], "Locked.state: Mutex<u8>");
+        // Transport and owner clones keep the identity.
+        let out = lift(
+            "fn again(c: &Cellular) -> Rc<RefCell<u32>> { Rc::clone(&c.inner) }",
+            &types,
+        )
+        .expect("lifts");
+        assert!(out.contains("body: (project c inner)"), "{out}");
+        assert!(out.contains("Prelude::RcCellRef"), "{out}");
+        // Contents, mutation and allocation are no operation the lift reads.
+        assert!(lift("fn read(m: &Cellular) -> u32 { *m.inner.borrow() }", &types).is_err());
+        assert!(lift(
+            "fn write(m: &Cellular) { *m.inner.borrow_mut() = 1; }",
+            &types
+        )
+        .is_err());
+        assert!(lift(
+            "fn make(n: u32) -> Rc<RefCell<u32>> { Rc::new(RefCell::new(n)) }",
+            &types
+        )
+        .is_err());
+        assert!(lift(
+            "fn count(m: &Cellular) -> usize { Rc::strong_count(&m.inner) }",
+            &types
+        )
+        .is_err());
+        // A cell type the workspace declares is not the library's.
+        let own =
+            types_of("struct RefCell<T> { value: T } struct Holder { inner: Rc<RefCell<u8>> }");
+        assert!(own.outside.contains_key("Holder"));
     }
 
     #[test]
