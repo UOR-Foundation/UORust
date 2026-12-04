@@ -73,7 +73,7 @@ older aggregate wording
 | UE-28 | SB-08 | MIR translations of methods with the same owner and short name receive stable source-qualified names, independent of which compiler bodies are ... | missing | #11: 65bbc3bb (tests/engine.rs:2168). Staging: staging project.rs mir_lift names a colliding MIR translation by package prefix only, dependent on the selected dumps; no source-reserved homonym names | stopped (owner decision + SDK): renaming colliding MIR translations by kappa changes translation text, so the digests of SDK-proved verdicts in lift-verdicts.toml that use the package-prefix fallback go stale; a lifted function could stop lifting until an SDK re-prove (UE-16/VR-01 risk); staging mir_lift (project.rs:5160-5175) is also restructured (reached/keyed passes) |
 | UE-29 | SB-09 | MIR proof trials are partitioned by their dependency graph into bounded batches that keep recursive components together, reject zero budgets, ... | missing | #11: 65bbc3bb (tests/engine.rs:2241). Staging: extends `uorust prove` campaign/verdict reuse; staging `crates/uorust/src/mir/prove.rs` (374 lines) has no batch planner, catalogue, rooted bindings or policy-hint reuse; no proof_batches/prove_bounded | stopped (owner decision + SDK): 65bbc3bb also changes `uorust prove` semantics (drops non-live verdicts, refuses a whole recursive component on an unattributed failure; later reversed in part by UE-46/UE-59) and adds uorust::mir::prove functions that count under UE-18 until certified; validation needs the SDK verifier |
 | UE-30 | SB-78 | A locked registered number alias retains its admitted type reading before generic registry alias expansion, while an incorrect archive checksum ... | missing | #11: 5522629b (tests/engine.rs:2308). Staging: needs the registry carrier register `crates/uorust/src/registered.rs` and its lift/names readings (source 5522629b, +395/+1260/+1077 lines); staging has no registered.rs, no BigInt/BitVec/JSON carrier in `assets/project/src/Prelude.lex.tex` | REG workstream first; then native carriers |
-| UE-31 | SB-79 | Qualified type paths in fields and signatures are resolved in their declaring module before localization, distinguishing homonymous declarations ... | missing | #11: 58f8f08f (src/project.rs:10538). Staging: probe of the source test on staging: fails (pathed::inner::number is residue `one of several types of this name in its crate, which the file does not tell apart`: sound refusal, no scoped resolution) | stopped (owner decision): the port rewrites existing staging expectations (project.rs construct-site test `at("a::Node")` and the `paths::theirs` qualified-path test that asserts non-lifting), i.e. a semantic change to the UE-16 construct-site and name-resolution contract |
+| UE-31 | SB-79 | Qualified type paths in fields and signatures are resolved in their declaring module before localization, distinguishing homonymous declarations ... | missing | #11: 58f8f08f (src/project.rs:10538). Staging: probe of the source test on staging: fails (pathed::inner::number is residue `one of several types of this name in its crate, which the file does not tell apart`: sound refusal, no scoped resolution) | built here (round 2, D-1204-4): `qualified_fields_keep_their_scope_sb_79` (failing first: `pathed::inner::number` was residue); two staging expectations changed on rustc evidence, see "Round 2 evidence" below |
 | UE-32 | SB-10 | Dumped workspace targets encode every body into metadata without emitting native target objects, retaining the exact pre-LLVM body inventory and ... | implemented in lane E11 | #11: 58f8f08f (src/mir/mod.rs:823). Staging: staging crates/uorust/src/mir/mod.rs:100 FLAGS lack `--emit=metadata` and `-Zalways-encode-mir`; dumps still emit target objects; built here: c5d8c198 (narrower statement, see below) | none in this lane (generated outputs owed below) |
 | UE-33 | SB-11 | Locked serde_json values and numbers have explicit recursive carrier models for passive transport, preserving numeric storage variants and object ... | missing | #11: 3970cdc3 (src/project/library.rs:1219; tests/engine.rs:2353). Staging: needs the registry carrier register `crates/uorust/src/registered.rs` and its lift/names readings (source 5522629b, +395/+1260/+1077 lines); staging has no registered.rs, no BigInt/BitVec/JSON carrier in `assets/project/src/Prelude.lex.tex` | REG workstream first; then native carriers |
 | UE-34 | SB-12 | Passive Rc and Arc ownership of RefCell and Cell retains allocation identity in explicit reference carriers rather than snapshotting mutable ... | missing | #11: adc11652 (src/project/library.rs:1235; tests/engine.rs:2429). Staging: needs the registry carrier register `crates/uorust/src/registered.rs` and its lift/names readings (source 5522629b, +395/+1260/+1077 lines); staging has no registered.rs, no BigInt/BitVec/JSON carrier in `assets/project/src/Prelude.lex.tex` | REG workstream first; then native carriers |
@@ -233,12 +233,64 @@ functions than the base, so WS1 and WS2 as committed would be refused by VR-01 u
 owner admits the increase or the helpers are rewritten to lift (WS1's two helpers are the
 candidates; WS2's syn-typed functions cannot lift without a syn model).
 
+## Round 2 evidence (owner decisions D-1204-4 and D-1204-6, 2026-12-04; ledger section 7 at `f4ce20da`; lane E11b, base `7dd8a0a5`)
+
+The owner authorized SB-79, SB-18 and the SB-40 retirement, accepting a changed staging
+expectation only where independent semantic evidence establishes it. Each probe below was
+compiled with rustc 1.97.0 (`rustc --edition 2021`, `--emit=mir` for the MIR lines); probe
+sources are not committed.
+
+### SB-79 (UE-31): qualified type paths
+
+Rust semantics: a path whose first segment is `crate`, `self` or `super` is resolved from the
+crate root, the current module or its parent (Rust Reference, Paths: path qualifiers), and a
+first segment naming a child module of the current module resolves to that module (2018
+uniform paths; a same-named import would be E0255). The path names the declaration at its end,
+whatever the current scope binds to the bare last segment.
+
+rustc behaviour, on the SB-79 test's crate plus the `paths` crate of the existing test:
+
+- `Holder.number: crate::a::Declared` reads `_0 = copy (((*_1).0: a::Declared).0: u8)` in
+  `inner::number`, and `Holder.flag: Declared` (imported `crate::b::Declared`) reads
+  `(((*_1).1: b::Declared).0: bool)`. `std::any::type_name` prints `pathed::a::Declared` and
+  `pathed::b::Declared`. `h.number.right` is E0609 ("no field `right` on type `a::Declared`").
+- `fn direct(_1: &a::Declared) -> u8` and `fn nested(_1: Vec<a::Declared>) -> Vec<a::Declared>`.
+- `fn theirs(_1: inner::P) -> u8` (written `crate::inner::P` in the root) and `fn back(_1: P)
+  -> u8` (written `super::P` in `inner`). Coercing `theirs` to `fn(P) -> u8` (the root's `P`)
+  is E0308.
+- In the construct-site fixture, `fn fa(_1: &a::Node)` and `fn fb(_1: &b::Node)` (written
+  `a::Node`/`b::Node` from the root).
+
+Changed expectations, and why the old ones were wrong:
+
+1. `project.rs` `inline_a_type_written_through_a_module_path_is_not_the_readers_own`: the old
+   test asserted that `paths::theirs` and `paths::inner::back` do not lift. That was a sound
+   refusal, not a semantic fact: it compensated for the reader shortening a path to its last
+   segment (`ast::Path::localized`). With the path read first (`RustType::qualified`), they
+   lift with `parameters: [p : PathsInnerP]` and `[p : PathsP]`, the types rustc's MIR gives.
+   `paths::make` (a `crate::inner::P { .. }` literal in its body) still does not lift: the
+   body reader still uses the last segment, so a shared name written through a path in a body
+   stays blinded.
+2. `project.rs` `register_kai_a_type_construct_is_sited_where_its_names_are_written`: the old
+   test expected `fa`/`fb` to stop at the constructs `a::Node`/`b::Node` (the path read as no
+   type). rustc types those parameters as the inline modules' own `Node`, whose field
+   `c: RefCell<u8>` is outside the lift. The stops are now `KaisitesANode.c: RefCell<u8>` and
+   `KaisitesBNode.c: RefCell<u8>`, sited at the same lines 25 and 34. (#11 wrote
+   `UnsafeCell<u8>` because its fixture differs; staging's fixture uses `RefCell`.)
+
+Implementation on staging: each scope overlay also maps `crate::`, `self::` and `super::`
+paths to every type of the crate. The UE-28 child-module path rule no longer excludes names
+that two of the crate's modules declare. Field and signature types are qualified before
+`localized`. A shared name is blinded only where a path to it does not resolve (fields), or
+where it is written through a path in a function body. `project.rs` and `ast.rs` are outside
+UE-18 translator scope; `lift.rs` is unchanged.
+
 ## Owner decisions needed
 
 1. VR-01: admit +2 residue/+4 foreign-or-effect from WS1/WS2, or require WS1's helpers to be
    rewritten to lift before integration (WS2 cannot lift its syn-typed functions).
-2. SB-79 (UE-31) and SB-18 (UE-40): both rewrite existing staging expectations for type
-   construct sites and qualified paths (UE-16 construct-site contract).
+2. SB-79 (UE-31) and SB-18 (UE-40): decided 2026-12-04 (accept on independent semantic
+   evidence; see Round 2 evidence).
 3. SB-08 (UE-28) and SB-09 (UE-29): renaming colliding MIR translations and the bounded
    prove loop change SDK verdict digests and `uorust prove` refusal semantics.
 4. SB-40 (UE-62): a second delivery-policy authority (model/delivery-policy.json) beside

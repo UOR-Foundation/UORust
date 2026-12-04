@@ -415,3 +415,9 @@ Feature: engine
     Given two impls whose methods erase to one owner/method path, a repeated compiler source identity, and an inherent method sharing a trait method's name
     When the suite exercises SB-56
     Then each impl span keeps its own body, the repeated identity keeps none, and only a registered trait method satisfies the trait call's fallback
+
+  @SB-79 @build
+  Scenario: Qualified field and signature types retain their declaring scope
+    Given two modules declaring different types with the same short name, and a holder that uses a qualified type and a conflicting bare imported type
+    When the suite exercises SB-79
+    Then both field getters and the qualified signatures lift with the types their written paths identify, and an unresolved qualified path remains refused

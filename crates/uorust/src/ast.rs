@@ -336,6 +336,90 @@ impl RustType {
         let text = written(&kind);
         RustType { text, kind }
     }
+
+    /// The type with each path of two or more segments that `names` maps,
+    /// as written (`crate::a::Declared`, `super::P`), written as the one
+    /// name it maps to with the last segment's arguments, in its arguments
+    /// too. A qualified path names the declaration at its path, not a
+    /// same-named type the reader's scope binds, so it is read before
+    /// [`RustType::localized`] would shorten it to its last segment
+    /// (SB-79; ported from UE-31 of PR #11, Alexander Flom, 58f8f08f).
+    pub(crate) fn qualified(&self, names: &BTreeMap<String, String>) -> RustType {
+        let inner = |t: &RustType| Box::new(t.qualified(names));
+        let kind = match &self.kind {
+            TypeKind::Reference { mutable, elem } => TypeKind::Reference {
+                mutable: *mutable,
+                elem: inner(elem),
+            },
+            TypeKind::Slice(t) => TypeKind::Slice(inner(t)),
+            TypeKind::Array(t, n) => TypeKind::Array(inner(t), n.clone()),
+            TypeKind::Fn(ins, out) => {
+                TypeKind::Fn(ins.iter().map(|t| *inner(t)).collect(), inner(out))
+            }
+            TypeKind::Paren(t) => TypeKind::Paren(inner(t)),
+            TypeKind::Tuple(ts) => TypeKind::Tuple(ts.iter().map(|t| t.qualified(names)).collect()),
+            TypeKind::Path { qself: false, path } => {
+                let segments: Vec<PathSegment> = path
+                    .segments
+                    .iter()
+                    .map(|s| PathSegment {
+                        ident: s.ident.clone(),
+                        arguments: match &s.arguments {
+                            PathArguments::AngleBracketed(args) => PathArguments::AngleBracketed(
+                                args.iter()
+                                    .map(|a| match a {
+                                        GenericArgument::Type(t) => {
+                                            GenericArgument::Type(t.qualified(names))
+                                        }
+                                        other => other.clone(),
+                                    })
+                                    .collect(),
+                            ),
+                            other => other.clone(),
+                        },
+                    })
+                    .collect();
+                let resolved = match segments.split_last() {
+                    Some((last, prefix))
+                        if !prefix.is_empty()
+                            && prefix.iter().all(|s| s.arguments == PathArguments::None) =>
+                    {
+                        let full = segments
+                            .iter()
+                            .map(|s| s.ident.as_str())
+                            .collect::<Vec<_>>()
+                            .join("::");
+                        // A path mapped to itself (a registered crate's,
+                        // SB-78) keeps its segments.
+                        names
+                            .get(&full)
+                            .filter(|name| **name != full)
+                            .map(|name| PathSegment {
+                                ident: name.clone(),
+                                arguments: last.arguments.clone(),
+                            })
+                    }
+                    _ => None,
+                };
+                TypeKind::Path {
+                    qself: false,
+                    path: Path {
+                        segments: match resolved {
+                            Some(one) => vec![one],
+                            None => segments,
+                        },
+                        text: path.text.clone(),
+                    },
+                }
+            }
+            other => other.clone(),
+        };
+        if kind == self.kind {
+            return self.clone();
+        }
+        let text = written(&kind);
+        RustType { text, kind }
+    }
 }
 
 /// Whether a path's first segment names a module of this crate: `crate`,

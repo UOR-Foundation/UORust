@@ -3456,40 +3456,35 @@ fn behavior(
     // module is a module), whether or not the lift reads both. A file reads
     // such a name only by its own module scope's declaration or `use`
     // (`overlays`), and a path written to one (`crate::inner::P`,
-    // `super::P`) not at all: the lift reads a type path by its last segment
-    // in the reader's scope, which names the type the path names only where
-    // that scope happens to bind the name to it (`written_through_paths`).
-    // With `own`, only the crate's own modules count, not a dependency's
-    // model (`Foreign::foreignModel`) read beside them.
-    let shared_of = |own: bool| -> Vec<BTreeSet<String>> {
-        ws.packages
-            .iter()
-            .map(|package| {
-                let mut at: BTreeMap<&str, BTreeSet<(usize, String)>> = BTreeMap::new();
-                for file in &package.files {
-                    if !matches!(
-                        package.targets[file.target].kind,
-                        TargetKind::Lib | TargetKind::Bin
-                    ) || (own && crate::ingest::is_model(&file.rel))
-                    {
-                        continue;
-                    }
-                    let enums = file.enums.iter().map(|e| (&e.name, e.scope));
-                    let structs = file.structs.iter().map(|st| (&st.name, st.scope));
-                    for (name, scope) in enums.chain(structs) {
-                        let module = (file.target, file.item_module(scope));
-                        at.entry(name.as_str()).or_default().insert(module);
-                    }
+    // `super::P`) only where the scope maps the path (`qualified_paths`,
+    // SB-79): the lift reads any other type path by its last segment in the
+    // reader's scope, which names the type the path names only where that
+    // scope happens to bind the name to it (`written_through_paths`).
+    let shared: Vec<BTreeSet<String>> = ws
+        .packages
+        .iter()
+        .map(|package| {
+            let mut at: BTreeMap<&str, BTreeSet<(usize, String)>> = BTreeMap::new();
+            for file in &package.files {
+                if !matches!(
+                    package.targets[file.target].kind,
+                    TargetKind::Lib | TargetKind::Bin
+                ) {
+                    continue;
                 }
-                at.into_iter()
-                    .filter(|(_, modules)| modules.len() > 1)
-                    .map(|(name, _)| name.to_string())
-                    .collect()
-            })
-            .collect()
-    };
-    let shared = shared_of(false);
-    let own_shared = shared_of(true);
+                let enums = file.enums.iter().map(|e| (&e.name, e.scope));
+                let structs = file.structs.iter().map(|st| (&st.name, st.scope));
+                for (name, scope) in enums.chain(structs) {
+                    let module = (file.target, file.item_module(scope));
+                    at.entry(name.as_str()).or_default().insert(module);
+                }
+            }
+            at.into_iter()
+                .filter(|(_, modules)| modules.len() > 1)
+                .map(|(name, _)| name.to_string())
+                .collect()
+        })
+        .collect();
     // Each crate's type aliases, which its types and signatures are read
     // through. An alias spelled like a type the crate declares names one
     // thing in its module and another elsewhere: it is not read; nor is one
@@ -3550,14 +3545,11 @@ fn behavior(
         structs: BTreeMap<Key, (FileScope, Vec<(String, crate::ast::RustType)>)>,
         datas: BTreeMap<Key, (FileScope, lift::RawVariants)>,
         spans: BTreeMap<Key, Span>,
-        /// The shared names a type's fields write through a path, which
-        /// its fields read as no type.
-        blind: BTreeMap<Key, BTreeSet<String>>,
         /// The names of the keys declared twice, which name no one type.
         twice: BTreeSet<String>,
     }
     let mut declared: Vec<Declared> = Vec::new();
-    for (pkg, package) in ws.packages.iter().enumerate() {
+    for package in &ws.packages {
         let mut d = Declared::default();
         let mut clashing: BTreeSet<Key> = BTreeSet::new();
         let product = |file: &crate::facts::SourceFile| {
@@ -3590,21 +3582,10 @@ fn behavior(
                     let variants = payload
                         .iter()
                         .map(|(v, fs)| {
-                            let fs = fs
-                                .iter()
-                                .map(|(n, t)| {
-                                    (n.clone(), expanded(pkg, &t.localized(&file.imports)))
-                                })
-                                .collect();
+                            let fs = fs.iter().map(|(n, t)| (n.clone(), t.clone())).collect();
                             (v.clone(), fs)
                         })
                         .collect();
-                    let blind: BTreeSet<String> = payload
-                        .iter()
-                        .flat_map(|(_, fs)| fs.iter())
-                        .flat_map(|(_, t)| written_through_paths(&t.text, &shared[pkg]))
-                        .collect();
-                    d.blind.insert(key.clone(), blind);
                     d.datas.insert(key, ((fi, e.scope), variants));
                 } else {
                     d.enums
@@ -3626,15 +3607,7 @@ fn behavior(
                     });
                     continue;
                 }
-                let blind: BTreeSet<String> = fields
-                    .iter()
-                    .flat_map(|(_, t)| written_through_paths(&t.text, &shared[pkg]))
-                    .collect();
-                d.blind.insert(key.clone(), blind);
-                let fields = fields
-                    .iter()
-                    .map(|(n, t)| (n.clone(), expanded(pkg, &t.localized(&file.imports))))
-                    .collect();
+                let fields = fields.iter().map(|(n, t)| (n.clone(), t.clone())).collect();
                 d.structs.insert(key, ((fi, st.scope), fields));
             }
         }
@@ -3792,13 +3765,11 @@ fn behavior(
                 // from the scope (`local::Pubkey` beside `mod local`): Rust
                 // reads the path's first segment as the scope's child
                 // module, which a crate outside the workspace, a dependency's
-                // model among them, does not shadow (UE-28). A name two of
-                // the crate's own modules declare stays no type when written
-                // through a path, as above.
+                // model among them, does not shadow (UE-28). The path leads
+                // to that module's type even where two of the crate's own
+                // modules declare the name: it is read before its last
+                // segment alone is (`RustType::qualified`, SB-79).
                 for ((target, m, name), lex) in &lexes[pkg] {
-                    if own_shared[pkg].contains(name) {
-                        continue;
-                    }
                     let inner = match reader.as_str() {
                         "" => Some(m.as_str()),
                         outer => m
@@ -3807,6 +3778,21 @@ fn behavior(
                     };
                     if let Some(inner) = inner.filter(|i| !i.is_empty() && *target == file.target) {
                         names.insert(format!("{inner}::{name}"), lex.clone());
+                    }
+                }
+                // A type of the scope's crate written by its qualified path
+                // from the crate root or the scope (`crate::a::T`,
+                // `self::T`, `super::T`): Rust reads the path as the
+                // declaration it leads to, whatever the scope binds to the
+                // bare name, a name two of the crate's modules declare
+                // among them (SB-79; ported from UE-31 of PR #11,
+                // Alexander Flom, 58f8f08f).
+                for ((target, m, name), lex) in &lexes[pkg] {
+                    if *target != file.target {
+                        continue;
+                    }
+                    for path in qualified_paths(&reader, m, name) {
+                        names.insert(path, lex.clone());
                     }
                 }
                 // A bare name every module of the file binds to a
@@ -3855,13 +3841,33 @@ fn behavior(
                 );
                 aliases.insert(rust.to_string(), crate::order::ORDERING.to_string());
             }
-            // A field's type is read in the module scope that declares it.
+            // A field's type is read in the module scope that declares it:
+            // a qualified path to one of the crate's types as the type it
+            // leads to, and a shared name written through any other path as
+            // no type (SB-79).
+            let field_blind = |fi: usize, scope: usize, ts: &[&crate::ast::RustType]| {
+                let overlay = &overlays[&(pkg, fi, scope)];
+                ts.iter()
+                    .flat_map(|t| unresolved_through_paths(&t.text, &shared[pkg], overlay))
+                    .collect::<BTreeSet<String>>()
+            };
+            let read =
+                |fi: usize, scope: usize, blind: &BTreeSet<String>, t: &crate::ast::RustType| {
+                    let overlay = &overlays[&(pkg, fi, scope)];
+                    let imports = &package.files[fi].imports;
+                    let t = expanded(pkg, &t.qualified(overlay).localized(imports));
+                    t.renamed(&blinded(overlay, Some(blind)))
+                };
             let mut structs: Fields = d
                 .structs
                 .into_iter()
                 .map(|(key, ((fi, scope), fs))| {
-                    let names = &blinded(&overlays[&(pkg, fi, scope)], d.blind.get(&key));
-                    let fs = fs.into_iter().map(|(n, t)| (n, t.renamed(names))).collect();
+                    let blind =
+                        field_blind(fi, scope, &fs.iter().map(|(_, t)| t).collect::<Vec<_>>());
+                    let fs = fs
+                        .into_iter()
+                        .map(|(n, t)| (n, read(fi, scope, &blind, &t)))
+                        .collect();
                     (named[&key].clone(), fs)
                 })
                 .collect();
@@ -3869,14 +3875,19 @@ fn behavior(
                 .datas
                 .into_iter()
                 .map(|(key, ((fi, scope), vs))| {
-                    let names = &blinded(&overlays[&(pkg, fi, scope)], d.blind.get(&key));
+                    let written: Vec<&crate::ast::RustType> = vs
+                        .iter()
+                        .flat_map(|(_, fs)| fs.iter().map(|(_, t)| t))
+                        .collect();
+                    let blind = field_blind(fi, scope, &written);
                     let vs = vs
                         .into_iter()
                         .map(|(v, fs)| {
-                            (
-                                v,
-                                fs.into_iter().map(|(n, t)| (n, t.renamed(names))).collect(),
-                            )
+                            let fs = fs
+                                .into_iter()
+                                .map(|(n, t)| (n, read(fi, scope, &blind, &t)))
+                                .collect();
+                            (v, fs)
                         })
                         .collect();
                     (named[&key].clone(), vs)
@@ -4058,9 +4069,28 @@ fn behavior(
         .collect();
     // A function that writes a path to one of its crate's shared type names
     // reads that name as no type, in its signature and its body alike.
+    // A qualified path its signature writes that the function's scope maps
+    // names the type it leads to and leaves the name readable (SB-79); the
+    // body reads a path by its last segment, so a name written through a
+    // path there stays no type.
     let blind_of = |r: FnRef| -> BTreeSet<String> {
         let f = ctx.func(r);
-        let mut out = written_through_paths(&f.tokens, &shared[r.pkg]);
+        let overlay = &overlays[&(r.pkg, r.file, f.scope)];
+        let mut resolved: BTreeMap<String, usize> = BTreeMap::new();
+        for (name, path) in shared_path_uses(&f.signature, &shared[r.pkg]) {
+            if path.is_some_and(|p| overlay.contains_key(&p)) {
+                *resolved.entry(name).or_default() += 1;
+            }
+        }
+        let mut written: BTreeMap<String, usize> = BTreeMap::new();
+        for (name, _) in shared_path_uses(&f.tokens, &shared[r.pkg]) {
+            *written.entry(name).or_default() += 1;
+        }
+        let mut out: BTreeSet<String> = written
+            .into_iter()
+            .filter(|(name, n)| resolved.get(name) != Some(n))
+            .map(|(name, _)| name)
+            .collect();
         if let Some(owner) = &f.owner {
             out.extend(written_through_paths(owner, &shared[r.pkg]));
         }
@@ -4245,7 +4275,11 @@ fn behavior(
                 })
                 .chain(fn_sig.output.iter());
             for ty in written {
-                let ty = expanded(r.pkg, &ty.localized(&ctx.file(r).imports));
+                let ty = expanded(
+                    r.pkg,
+                    &ty.qualified(&overlays[&(r.pkg, r.file, ctx.func(r).scope)])
+                        .localized(&ctx.file(r).imports),
+                );
                 if let Err(reason @ Residue::Type(_)) = types.ty(&ty) {
                     let Residue::Type(named) = &reason else {
                         continue;
@@ -4363,14 +4397,25 @@ fn behavior(
                 }
             }
         };
+        // A qualified path the signature writes, read as the type it leads
+        // to (SB-79).
+        let signature_names = &overlays[&(r.pkg, r.file, ctx.func(r).scope)];
         let mut sig = fn_syntax.signature.clone();
         for input in &mut sig.inputs {
             if let crate::ast::FnArg::Typed(t) = input {
-                t.ty = expanded(r.pkg, &t.ty.localized(&ctx.file(r).imports));
+                t.ty = expanded(
+                    r.pkg,
+                    &t.ty
+                        .qualified(signature_names)
+                        .localized(&ctx.file(r).imports),
+                );
             }
         }
         if let Some(t) = &mut sig.output {
-            *t = expanded(r.pkg, &t.localized(&ctx.file(r).imports));
+            *t = expanded(
+                r.pkg,
+                &t.qualified(signature_names).localized(&ctx.file(r).imports),
+            );
         }
         let formatter = match sig.inputs.as_slice() {
             [crate::ast::FnArg::Receiver { plain: true }, crate::ast::FnArg::Typed(t)]
@@ -6679,7 +6724,10 @@ fn unlifted_type(
                 let scope = &scopes[&(pkg, at, declared)];
                 let imports = &package.files[at].imports;
                 let outside = fields.iter().find_map(|(part, t)| {
-                    match scope.ty(&expanded(pkg, &t.localized(imports))) {
+                    match scope.ty(&expanded(
+                        pkg,
+                        &t.qualified(&scope.aliases).localized(imports),
+                    )) {
                         Err(Residue::Type(inner)) => Some((part, inner)),
                         _ => None,
                     }
@@ -7274,6 +7322,120 @@ fn written_through_paths(text: &str, names: &BTreeSet<String>) -> BTreeSet<Strin
         let word = &rest[..end];
         if names.contains(word) {
             out.insert(word.to_string());
+        }
+    }
+    out
+}
+
+/// Each place `text` (Rust tokens, spaced or tidied) writes one of `names`
+/// behind a path separator, as [`written_through_paths`] finds them, with
+/// the path that ends at it where the path is a plain chain of names
+/// (`crate::a::P`, `super::P`) and nothing follows it behind another
+/// separator; `None` for any other (`a::P::new`, `::dep::P`,
+/// `f::<T>::P`).
+fn shared_path_uses(text: &str, names: &BTreeSet<String>) -> Vec<(String, Option<String>)> {
+    enum Token {
+        Name(String),
+        Separator,
+        Other,
+    }
+    let mut tokens = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_whitespace() {
+            continue;
+        }
+        if c.is_alphanumeric() || c == '_' {
+            let mut word = c.to_string();
+            while let Some(&n) = chars.peek().filter(|n| n.is_alphanumeric() || **n == '_') {
+                word.push(n);
+                chars.next();
+            }
+            tokens.push(Token::Name(word));
+        } else if c == ':' && chars.peek() == Some(&':') {
+            chars.next();
+            tokens.push(Token::Separator);
+        } else {
+            tokens.push(Token::Other);
+        }
+    }
+    let mut out = Vec::new();
+    // The plain chain of names before the current token, if any.
+    let mut chain: Option<Vec<String>> = None;
+    for (i, token) in tokens.iter().enumerate() {
+        match token {
+            Token::Name(word) => {
+                let behind = i > 0 && matches!(tokens[i - 1], Token::Separator);
+                if behind && names.contains(word) {
+                    let ends = !matches!(tokens.get(i + 1), Some(Token::Separator));
+                    let path = chain
+                        .as_ref()
+                        .filter(|_| ends)
+                        .map(|c| format!("{}::{word}", c.join("::")));
+                    out.push((word.clone(), path));
+                }
+                match (&mut chain, behind) {
+                    (Some(c), true) => c.push(word.clone()),
+                    _ => {
+                        let starts = !(i > 0 && matches!(tokens[i - 1], Token::Separator));
+                        chain = starts.then(|| vec![word.clone()]);
+                    }
+                }
+            }
+            Token::Separator => {
+                if !matches!(i.checked_sub(1).map(|p| &tokens[p]), Some(Token::Name(_))) {
+                    chain = None;
+                }
+            }
+            Token::Other => chain = None,
+        }
+    }
+    out
+}
+
+/// The names of `names` that `text` writes behind a path separator through
+/// a path `scope` does not map: the type a path `scope` maps is the one it
+/// leads to (SB-79), any other is read as no type, as
+/// [`written_through_paths`] says.
+fn unresolved_through_paths(
+    text: &str,
+    names: &BTreeSet<String>,
+    scope: &BTreeMap<String, String>,
+) -> BTreeSet<String> {
+    shared_path_uses(text, names)
+        .into_iter()
+        .filter(|(_, path)| !path.as_ref().is_some_and(|p| scope.contains_key(p)))
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// The paths a type declared in module `module` of a crate as `name` is
+/// written by from module `reader` of that crate: `crate::module::name`,
+/// and `self::`/`super::` paths from the reader to it (SB-79).
+fn qualified_paths(reader: &str, module: &str, name: &str) -> Vec<String> {
+    let segments = |m: &str| -> Vec<String> {
+        m.split("::")
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let at = segments(module);
+    let from = segments(reader);
+    let mut out = Vec::new();
+    let mut written = |head: Vec<String>, rest: &[String]| {
+        let mut parts = head;
+        parts.extend(rest.iter().cloned());
+        parts.push(name.to_string());
+        out.push(parts.join("::"));
+    };
+    written(vec!["crate".to_string()], &at);
+    if at.starts_with(&from) {
+        written(vec!["self".to_string()], &at[from.len()..]);
+    }
+    for up in 1..=from.len() {
+        let ancestor = &from[..from.len() - up];
+        if at.starts_with(ancestor) {
+            written(vec!["super".to_string(); up], &at[ancestor.len()..]);
         }
     }
     out
@@ -8309,8 +8471,18 @@ mod tests {
                 .unwrap_or_else(|| panic!("{construct} in {one:?}"))
         };
         let none = "[]".to_string();
-        assert_eq!(at("a::Node"), ("[\"src/lib.rs:25\"]".into(), none.clone()));
-        assert_eq!(at("b::Node"), ("[\"src/lib.rs:34\"]".into(), none.clone()));
+        // `fa(n: &a::Node)` and `fb(n: &b::Node)` name each inline module's
+        // own `Node` (rustc's MIR: `fn fa(_1: &a::Node)`, `fn fb(_1:
+        // &b::Node)`), so each stops at that type's `RefCell` field, sited
+        // where it is written, not at the path (SB-79).
+        assert_eq!(
+            at("KaisitesANode.c: RefCell<u8>"),
+            ("[\"src/lib.rs:25\"]".into(), none.clone())
+        );
+        assert_eq!(
+            at("KaisitesBNode.c: RefCell<u8>"),
+            ("[\"src/lib.rs:34\"]".into(), none.clone())
+        );
         assert_eq!(
             at("Q.c: RefCell<u8>"),
             ("[\"src/lib.rs:11\"]".into(), none.clone())
@@ -9336,6 +9508,62 @@ pub fn fb(n: &Node) -> u8 {
             String::from_utf8(out.get(path).cloned().unwrap_or_default()).expect("utf-8")
         };
         (text("frontier.toml"), text("src/Behavior.lex.tex"))
+    }
+
+    #[test]
+    fn qualified_fields_keep_their_scope_sb_79() {
+        // SB-79 (ported from UE-31 of PR #11, Alexander Flom, 58f8f08f): a
+        // qualified type path names the declaration at that path, not a
+        // same-named type imported or declared in the reader's scope.
+        let (frontier, behavior) = projected(
+            "pathed",
+            &[(
+                "src/lib.rs",
+                r#"//! Scoped type paths.
+/// A.
+pub mod a {
+    /// Numeric declaration.
+    pub struct Declared { pub left: u8 }
+}
+/// B.
+pub mod b {
+    /// Boolean declaration.
+    pub struct Declared { pub right: bool }
+}
+/// Holder scope.
+pub mod inner {
+    use crate::b::Declared;
+    /// Both written bindings.
+    pub struct Holder {
+        pub number: crate::a::Declared,
+        pub flag: Declared,
+    }
+    /// Numeric field.
+    pub fn number(h: &Holder) -> u8 { h.number.left }
+    /// Boolean field.
+    pub fn flag(h: &Holder) -> bool { h.flag.right }
+}
+/// Qualified signature.
+pub fn direct(x: &crate::a::Declared) -> u8 { x.left }
+/// Nested qualified type.
+pub fn nested(xs: Vec<crate::a::Declared>) -> Vec<crate::a::Declared> { xs }
+/// An unresolved qualified type must not borrow a bare name.
+pub fn unresolved(x: &crate::missing::Declared) -> u8 { let _ = x; 0 }
+"#,
+            )],
+        );
+        for function in [
+            "pathed::inner::number",
+            "pathed::inner::flag",
+            "pathed::direct",
+            "pathed::nested",
+        ] {
+            let row = row(&frontier, function);
+            assert!(row.starts_with("[[lifted]]"), "{function}: {row}");
+        }
+        assert!(!row(&frontier, "pathed::unresolved").starts_with("[[lifted]]"));
+        assert!(behavior.contains("result: Bool"), "{behavior}");
+        assert!(behavior.contains("result: Nat"), "{behavior}");
     }
 
     /// The register row of a function: its kind and its lines.
@@ -11336,11 +11564,13 @@ pub fn fb(n: &Node) -> u8 {
 
     #[test]
     fn inline_a_type_written_through_a_module_path_is_not_the_readers_own() {
-        // `P` is declared by the root and by `inner`. The lift reads a type
-        // path by its last segment, so `crate::inner::P` in the root and
-        // `super::P` in `inner` would read the reader's own `P`: neither
-        // is lifted. `mine` writes the bare name and lifts.
-        let (frontier, _) = projected(
+        // `P` is declared by the root and by `inner`. A qualified signature
+        // type names the declaration its path leads to (SB-79): rustc's MIR
+        // reads `fn theirs(_1: inner::P)` and `fn back(_1: P)`, the root's.
+        // `make` builds `crate::inner::P { .. }` in its body, which the lift
+        // reads by its last segment, so it stays unlifted. `mine` writes the
+        // bare name and lifts.
+        let (frontier, behavior) = projected(
             "paths",
             &[(
                 "src/lib.rs",
@@ -11355,10 +11585,20 @@ pub fn fb(n: &Node) -> u8 {
         );
         let kept = row(&frontier, "paths::mine");
         assert!(kept.starts_with("[[lifted]]"), "{kept}");
-        for function in ["paths::theirs", "paths::make", "paths::inner::back"] {
+        for (function, declaration, ty) in [
+            ("paths::theirs", "theirs", "PathsInnerP"),
+            ("paths::inner::back", "back", "PathsP"),
+        ] {
             let kept = row(&frontier, function);
-            assert!(!kept.starts_with("[[lifted]]"), "{kept}");
+            assert!(kept.starts_with("[[lifted]]"), "{kept}");
+            let emitted = definition(&behavior, declaration);
+            assert!(
+                emitted.contains(&format!("parameters: [p : {ty}]")),
+                "{emitted}"
+            );
         }
+        let made = row(&frontier, "paths::make");
+        assert!(!made.starts_with("[[lifted]]"), "{made}");
     }
 
     #[test]
