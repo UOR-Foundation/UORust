@@ -778,3 +778,9 @@ id = "SB-69"
 level = "build"
 suite = "engine"
 statement = "Source and native auxiliary definitions share one complete declaration dependency graph, including function values; providers precede consumers across the auxiliary/native boundary, quoted text creates no dependency, and mutual groups stay intact"
+
+[[id]]
+id = "SB-75"
+level = "build"
+suite = "engine"
+statement = "Closed inherent constants of source-owned types import through the existing source initializer and native constant ABI, retaining owner/module identities and Self bindings; generic, trait, aliased and unresolved owners supply no constant model"

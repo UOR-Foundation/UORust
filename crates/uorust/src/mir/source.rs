@@ -25,6 +25,21 @@ fn source_type(text: &str, types: &Types) -> Option<Ty> {
     types.ty(&crate::convert::ty(&ty)).ok()
 }
 
+/// A constant may use a closed nominal source schema where both translators
+/// agree exactly. Unlike a general type-model fallback this does not admit
+/// unknown nominal types, mutable borrows or unbound callable carriers.
+pub(super) fn constant_type(text: &str, types: &Types) -> Option<Ty> {
+    let syntax = syn::parse_str::<syn::Type>(&text.replace("::<", "<")).ok()?;
+    if super::views::borrows_mutably(&crate::convert::ty(&syntax)) {
+        return None;
+    }
+    let reading = source_type(text, types)?;
+    if !reading.parameters().is_empty() || matches!(reading, Ty::Fn(..)) {
+        return None;
+    }
+    value_interface(&reading, types).then_some(reading)
+}
+
 /// Reuse closed source readings only after the native ABI has declined them.
 /// Imported SDK identities are not snapshots of the allocation they identify.
 pub(super) fn type_model(text: &str, types: &Types) -> Option<Ty> {

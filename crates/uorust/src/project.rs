@@ -4671,6 +4671,28 @@ fn behavior(
     // not decide between (`names::stated` has dropped every variant it
     // compiles out): neither is the constant, so neither lifts, and a
     // reader of the name binds none.
+    let mut constant_scopes = BTreeMap::new();
+    for (pkg, package) in ws.packages.iter().enumerate() {
+        for (fi, file) in package.files.iter().enumerate() {
+            for (rust, _, _, scope, _, _) in &syntax.files[&file.rel].consts {
+                if let Some((owner, _)) = rust.rsplit_once("::") {
+                    constant_scopes
+                        .entry((pkg, fi, *scope, owner.to_string()))
+                        .or_insert_with(|| {
+                            crate::mir::lower::constant_scope(
+                                &file_scopes[&(pkg, fi, *scope)],
+                                owner,
+                            )
+                        });
+                }
+            }
+        }
+    }
+    let constant_types = |pkg, fi, scope, rust: &str| {
+        rust.rsplit_once("::")
+            .and_then(|(owner, _)| constant_scopes.get(&(pkg, fi, scope, owner.to_string())))
+            .unwrap_or(&file_scopes[&(pkg, fi, scope)])
+    };
     let mut declared: BTreeMap<FnSite, usize> = BTreeMap::new();
     // Record only constant candidates actually admitted to the source lift.
     // A skipped constant must not reuse an unrelated zero-arity function.
@@ -4701,16 +4723,19 @@ fn behavior(
                     continue;
                 }
                 let blind = written_through_paths(tokens, &shared[pkg]);
-                let aliases = blinded(&overlays[&(pkg, fi, *scope)], Some(&blind));
+                let base = constant_types(pkg, fi, *scope, rust);
+                let mut aliases = blinded(&overlays[&(pkg, fi, *scope)], Some(&blind));
+                let owner = rust.rsplit_once("::").map(|(owner, _)| owner);
+                if owner.is_some() {
+                    aliases.insert("Self".into(), base.resolve("Self"));
+                }
                 let mut blinded_types = None;
                 if !blind.is_empty() {
-                    let mut scope = file_scopes[&(pkg, fi, *scope)].clone();
+                    let mut scope = base.clone();
                     scope.aliases.extend(aliases.clone());
                     blinded_types = Some(scope);
                 }
-                let types = blinded_types
-                    .as_ref()
-                    .unwrap_or(&file_scopes[&(pkg, fi, *scope)]);
+                let types = blinded_types.as_ref().unwrap_or(base);
                 let Ok(result) = types.ty(ty) else {
                     continue;
                 };
@@ -4737,6 +4762,10 @@ fn behavior(
                 {
                     continue;
                 }
+                let mut imports = file.imports.clone();
+                if let Some(owner) = owner {
+                    imports.insert("Self".into(), owner.into());
+                }
                 constant_candidates.push((site, fi, *scope, key.clone(), ty.text.clone()));
                 candidates.push(Candidate {
                     generic: None,
@@ -4746,7 +4775,7 @@ fn behavior(
                     result,
                     block,
                     threads: None,
-                    imports: file.imports.clone(),
+                    imports,
                     aliases,
                     homonyms: {
                         let at = (pkg, file.target, file.item_module(*scope));
@@ -5042,7 +5071,7 @@ fn behavior(
         let binding = model_sigs[pkg].get(&key).filter(|sig| {
             sig.params.is_empty() && sig.generic.is_none()
                 && crate::mir::lower::constant_interface(
-                    &written, &sig.result, &file_scopes[&(pkg, fi, scope)],
+                    &written, &sig.result, constant_types(pkg, fi, scope, &rust),
                 )
         }).map(|sig| crate::mir::lower::Constant {
             name: sig.name.clone(),
@@ -8296,6 +8325,12 @@ fn with_literal_consts(
             };
             let krate = target.name.replace('-', "_");
             for (name, ty, block, scope, _, _) in &read.consts {
+                // Associated constants use the exact owner-bound source
+                // initializer or a captured compiler body, not a synthetic
+                // free constant body with its owner erased.
+                if name.contains("::") {
+                    continue;
+                }
                 let module = file.item_module(*scope);
                 let path = if module.is_empty() {
                     name.clone()

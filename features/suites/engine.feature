@@ -695,3 +695,10 @@ Feature: engine
     When source and native declarations are emitted and their declaration dependencies resolved
     Then function values and direct calls share one provider-before-consumer order
     And quoted content and indivisible mutual groups retain their existing behavior
+
+  @SB-75 @build
+  Scenario: Source-owned constant namespaces retain their declaring type
+    Given closed inherent constants on two types with the same item name
+    When native MIR refers to their source-owned values and an aggregate typed Self
+    Then the existing source initializer kernels supply each owner's exact value
+    But generic, trait and unresolved owner interfaces supply no model

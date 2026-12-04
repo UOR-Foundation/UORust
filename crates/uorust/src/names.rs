@@ -735,7 +735,17 @@ impl FileNames {
                         generics: generics.clone(),
                     });
                     let outer = under(&imp.attrs);
+                    let constant_owner = crate::ingest::inherent_constant_owner(imp, list);
                     for member in &imp.items {
+                        if let (Some(owner), syn::ImplItem::Const(c)) = (&constant_owner, member) {
+                            self.consts.insert(
+                                (c.ident.span().start().line, format!("{owner}::{}", c.ident)),
+                                Site {
+                                    module: module.to_string(),
+                                    cfg: outer.iter().cloned().chain(Cfg::of(&c.attrs)).collect(),
+                                },
+                            );
+                        }
                         if let syn::ImplItem::Fn(f) = member {
                             let cfg = outer.iter().cloned().chain(Cfg::of(&f.attrs)).collect();
                             self.function(
