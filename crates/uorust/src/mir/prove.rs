@@ -239,39 +239,46 @@ pub fn proof_batches(
             "proof batch: the function budget must be positive".to_string(),
         ));
     }
-    for (node, dependencies) in graph {
-        for dependency in dependencies {
-            if !graph.contains_key(dependency) {
-                return Err(UorustError::Tool(format!(
-                    "proof batch: {node} names absent dependency {dependency}"
-                )));
-            }
-        }
+    let dangling = graph.iter().find_map(|(node, dependencies)| {
+        dependencies
+            .iter()
+            .find(|dependency| !graph.contains_key(*dependency))
+            .map(|dependency| (node.clone(), dependency.clone()))
+    });
+    if let Some((node, dependency)) = dangling {
+        return Err(UorustError::Tool(format!(
+            "proof batch: {node} names absent dependency {dependency}"
+        )));
     }
-    // What each translation depends on, directly or through others: each
-    // round follows paths twice as long, so enough rounds reach every one.
     let mut reach: BTreeMap<String, BTreeSet<String>> = graph.clone();
-    let mut span = 1;
+    // What each translation depends on, directly or through others: each
+    // round follows paths twice as long, and a round that adds nothing
+    // settles it. Every loop is a plain walk with no loop of its own
+    // reading another's state, so the lift takes the planner (UE-18).
+    let mut settled = false;
     for _ in graph {
-        if span < graph.len() {
-            span *= 2;
+        if !settled {
             let mut wider: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
             for (node, seen) in &reach {
                 let mut all = seen.clone();
                 for dependency in seen {
                     if let Some(more) = reach.get(dependency) {
-                        all.extend(more.iter().cloned());
+                        for item in more {
+                            all.insert(item.clone());
+                        }
                     }
                 }
                 wider.insert(node.clone(), all);
             }
+            settled = wider == reach;
             reach = wider;
         }
     }
-    // Each recursive component with the size of what it closes over: what a
-    // component depends on closes over strictly less, so that order puts
-    // every component after its dependencies.
-    let mut ordered: BTreeSet<(usize, BTreeSet<String>)> = BTreeSet::new();
+    // Each recursive component with the size of what it closes over, in
+    // the order of its translations: what a component depends on closes
+    // over strictly less, so that size orders every component after its
+    // dependencies.
+    let mut components: Vec<(usize, BTreeSet<String>)> = Vec::new();
     for (node, seen) in &reach {
         let mut component = BTreeSet::new();
         component.insert(node.clone());
@@ -280,25 +287,40 @@ pub fn proof_batches(
                 component.insert(other.clone());
             }
         }
-        if component.len() > maximum {
-            return Err(UorustError::Tool(format!(
-                "proof batch: recursive component of {} functions exceeds budget {maximum}: {}",
-                component.len(),
-                component.iter().cloned().collect::<Vec<_>>().join(", ")
-            )));
-        }
         let mut closed = seen.clone();
-        closed.extend(component.iter().cloned());
-        ordered.insert((closed.len(), component));
+        for member in &component {
+            closed.insert(member.clone());
+        }
+        components.push((closed.len(), component));
     }
+    let oversized = components
+        .iter()
+        .find(|(_, component)| component.len() > maximum);
+    if let Some((_, component)) = oversized {
+        return Err(UorustError::Tool(format!(
+            "proof batch: recursive component of {} functions exceeds budget {maximum}: {}",
+            component.len(),
+            component.iter().cloned().collect::<Vec<_>>().join(", ")
+        )));
+    }
+    let mut ordered: BTreeSet<(usize, BTreeSet<String>)> = BTreeSet::new();
+    for entry in components {
+        ordered.insert(entry);
+    }
+    // Components disjoint, the merged batch's size is the two sizes' sum.
     let mut batches = Vec::new();
     let mut batch: BTreeSet<String> = BTreeSet::new();
     for (_, component) in ordered {
-        if batch.len() + component.len() > maximum {
-            batches.push(batch);
-            batch = BTreeSet::new();
+        let mut merged = batch.clone();
+        for member in &component {
+            merged.insert(member.clone());
         }
-        batch.extend(component);
+        if merged.len() > maximum {
+            batches.push(batch);
+            batch = component;
+        } else {
+            batch = merged;
+        }
     }
     if !batch.is_empty() {
         batches.push(batch);
@@ -553,6 +575,122 @@ fn write_scratch(scratch: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The planner as fd45a3e5 wrote it: the oracle for the rewrite.
+    fn reference_batches(
+        graph: &BTreeMap<String, BTreeSet<String>>,
+        maximum: usize,
+    ) -> Result<Vec<BTreeSet<String>>, UorustError> {
+        if maximum == 0 {
+            return Err(UorustError::Tool(
+                "proof batch: the function budget must be positive".to_string(),
+            ));
+        }
+        for (node, dependencies) in graph {
+            for dependency in dependencies {
+                if !graph.contains_key(dependency) {
+                    return Err(UorustError::Tool(format!(
+                        "proof batch: {node} names absent dependency {dependency}"
+                    )));
+                }
+            }
+        }
+        // What each translation depends on, directly or through others: each
+        // round follows paths twice as long, so enough rounds reach every one.
+        let mut reach: BTreeMap<String, BTreeSet<String>> = graph.clone();
+        let mut span = 1;
+        for _ in graph {
+            if span < graph.len() {
+                span *= 2;
+                let mut wider: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+                for (node, seen) in &reach {
+                    let mut all = seen.clone();
+                    for dependency in seen {
+                        if let Some(more) = reach.get(dependency) {
+                            all.extend(more.iter().cloned());
+                        }
+                    }
+                    wider.insert(node.clone(), all);
+                }
+                reach = wider;
+            }
+        }
+        // Each recursive component with the size of what it closes over: what a
+        // component depends on closes over strictly less, so that order puts
+        // every component after its dependencies.
+        let mut ordered: BTreeSet<(usize, BTreeSet<String>)> = BTreeSet::new();
+        for (node, seen) in &reach {
+            let mut component = BTreeSet::new();
+            component.insert(node.clone());
+            for other in seen {
+                if reach.get(other).is_some_and(|back| back.contains(node)) {
+                    component.insert(other.clone());
+                }
+            }
+            if component.len() > maximum {
+                return Err(UorustError::Tool(format!(
+                    "proof batch: recursive component of {} functions exceeds budget {maximum}: {}",
+                    component.len(),
+                    component.iter().cloned().collect::<Vec<_>>().join(", ")
+                )));
+            }
+            let mut closed = seen.clone();
+            closed.extend(component.iter().cloned());
+            ordered.insert((closed.len(), component));
+        }
+        let mut batches = Vec::new();
+        let mut batch: BTreeSet<String> = BTreeSet::new();
+        for (_, component) in ordered {
+            if batch.len() + component.len() > maximum {
+                batches.push(batch);
+                batch = BTreeSet::new();
+            }
+            batch.extend(component);
+        }
+        if !batch.is_empty() {
+            batches.push(batch);
+        }
+        Ok(batches)
+    }
+
+    /// The rewrite plans exactly as fd45a3e5's planner, plans and refusals
+    /// alike, over pseudo-random graphs with chains, cycles, self loops and
+    /// dangling names, for every budget up to past each graph's size.
+    #[test]
+    fn proof_batches_agree_with_the_reference_planner_sb_09() {
+        let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = |bound: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % bound
+        };
+        let mut cases = 0;
+        for _ in 0..400 {
+            let size = next(12);
+            let names: Vec<String> = (0..size).map(|i| format!("t{i}")).collect();
+            let mut graph: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+            for name in &names {
+                let mut dependencies = BTreeSet::new();
+                for _ in 0..next(4) {
+                    if size > 0 {
+                        dependencies.insert(names[next(size) as usize].clone());
+                    }
+                }
+                if next(40) == 0 {
+                    dependencies.insert("absent".to_string());
+                }
+                graph.insert(name.clone(), dependencies);
+            }
+            for maximum in 0..=size as usize + 1 {
+                let expected = reference_batches(&graph, maximum).map_err(|e| e.to_string());
+                let actual = proof_batches(&graph, maximum).map_err(|e| e.to_string());
+                assert_eq!(actual, expected, "{graph:?} at budget {maximum}");
+                cases += 1;
+            }
+        }
+        assert!(cases > 2000, "{cases}");
+    }
 
     #[test]
     fn diagnostics_name_their_declarations() {
