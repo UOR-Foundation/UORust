@@ -742,3 +742,10 @@ Feature: engine
     When the suite exercises SB-76
     Then its call passes the current memory and binds the result and returned memory once
     But mismatched effect interfaces and unsupported returned-borrow memory combinations cannot be read as pure calls
+
+  @SB-52 @build
+  Scenario: Exact historical native decisions survive alternating contexts
+    Given intact verifier records for one question under distinct dependency contexts
+    When the suite exercises SB-52
+    Then matching prior decisions retain their original status and observed axiom policy without rewriting history
+    But incompatible, ambiguous or unverified contexts cannot admit a historical decision

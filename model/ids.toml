@@ -820,3 +820,9 @@ id = "SB-76"
 level = "build"
 suite = "engine"
 statement = "Native callable memory-state propagation binds a compiler closure's exact input and returned state interface; a direct closure call threads memory and mutable values through a single evaluation, while unsupported or mismatched effect interfaces cannot masquerade as pure callable values"
+
+[[id]]
+id = "SB-52"
+level = "build"
+suite = "engine"
+statement = "Native verification retains intact prior decisions when dependency contexts alternate, admitting a stored decision only at its exact original current-scheme digest or rooted model binding and retaining its original status and observed axiom policy; changed dependencies, ambiguous historical decisions and unverified contexts require actual SDK decisions"

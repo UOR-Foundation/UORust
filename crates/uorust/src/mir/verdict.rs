@@ -400,6 +400,39 @@ mod tests {
     }
 
     #[test]
+    fn prior_contexts_replay_intact_and_ambiguity_fails_closed_sb_52() {
+        let a = format!("{DIGEST_SCHEME}:{}", "a".repeat(64));
+        let b = format!("{DIGEST_SCHEME}:{}", "b".repeat(64));
+        let c = "c".repeat(64);
+        let d = "d".repeat(64);
+        let mut first = row(&a, Decision::Proved);
+        first.model_context_sha256 = Some(c.clone());
+        first.axioms.insert("root".into(), vec!["propext".into()]);
+        let mut second = row(&b, Decision::Refused("original refusal".into()));
+        second.model_context_sha256 = Some(d.clone());
+        let mut register = Verdicts::default();
+        register.record("key".into(), first.clone());
+        register.record("key".into(), second.clone());
+        let bytes = register.to_text();
+        let mut register = Verdicts::parse(Path::new("v.toml"), &bytes).unwrap();
+        for _ in 0..4 {
+            assert_eq!(register.matching("key", "c::f", &a, Some(&c)), Some(&first));
+            assert_eq!(register.matching("key", "c::f", &b, Some(&d)), Some(&second));
+        }
+        assert_eq!(register.to_text(), bytes);
+        assert!(register.matching("key", "other::f", &a, Some(&c)).is_none());
+        assert!(register.matching("key", "c::f", &a, None).is_none());
+        assert!(register.matching("key", "c::f", &a, Some(&"e".repeat(64))).is_none());
+        let mut conflict = first.clone();
+        conflict.status = Decision::Refused("conflict".into());
+        register.history.push(("key".into(), conflict));
+        assert!(register.matching("key", "c::f", &a, Some(&c)).is_none());
+        assert_eq!(register.matching("key", "c::f", &b, Some(&d)), Some(&second));
+        register.history.push(("key".into(), row(&"a".repeat(64), Decision::Proved)));
+        assert!(register.matching("key", "c::f", &a, Some(&"e".repeat(64))).is_none());
+    }
+
+    #[test]
     fn verdicts_round_trip() {
         let mut v = Verdicts::default();
         v.rows.insert(
