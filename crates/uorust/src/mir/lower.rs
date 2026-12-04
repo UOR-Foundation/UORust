@@ -138,8 +138,14 @@ impl<'a> Cx<'a> {
     /// name supplies no provider), any other path by the path MIR prints,
     /// with the crate prefixed or as printed.
     fn callee(&self, path: &str) -> Option<&Callee> {
-        if super::identity::qualified(path) {
-            return self.compiler_bindings.get(self.compiler_scope)?.get(path);
+        // A path the question's bindings name (a qualified trait call, or a
+        // free function of a literal path module, SC-04) binds that.
+        let bound = self
+            .compiler_bindings
+            .get(self.compiler_scope)
+            .and_then(|frame| frame.get(path));
+        if bound.is_some() || super::identity::qualified(path) {
+            return bound;
         }
         self.callees
             .get(&format!("{}::{path}", self.krate))
@@ -6731,6 +6737,14 @@ impl Fun<'_, '_> {
         cx.krate.clone_from(&definition.krate);
         cx.compiler_scope = &callee.name;
         let lowered = lower(&cx, definition.body, &callee.name)?;
+        // A free function's body is its whole interface: one that threads
+        // a `&mut` parameter back is not a closed native dependency (SC-04).
+        if callee.method.is_none() && callee.threads.is_some() {
+            return Err(kind(
+                k,
+                "compiler free function differs from its closed native ABI",
+            ));
+        }
         let expected_result = callee
             .threads
             .as_ref()

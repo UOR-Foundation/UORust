@@ -591,3 +591,9 @@ id = "SB-68"
 level = "build"
 suite = "engine"
 statement = "Compiler aggregate constructor forms resolve through admitted source algebraic declarations and preserve declared field identity and order; record-shaped enum variants and capitalized module struct paths cannot be confused, and each operand fills exactly one declared field (duplicate, missing, unknown and mixed named/positional fields are refused)"
+
+[[id]]
+id = "SC-04"
+level = "build"
+suite = "engine"
+statement = "Native callers may import closed free functions from source-bound workspace path modules through their exact compiler bodies and dependency frames: a literal `#[path]` module reachable from one target root, inside the workspace, contributes its unconditional, non-generic, safe free functions bound to its source digest and to their own dump files, a call binds the function of the module the caller's target names, registered functions keep their own provider, and a changed module refuses the catalogue of other source bytes"

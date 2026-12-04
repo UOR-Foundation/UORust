@@ -478,3 +478,9 @@ Feature: engine
     Given a record-shaped enum variant built with its fields out of order, a tuple struct of a capitalized module, and aggregates with duplicate, missing, unknown or mixed fields
     When the suite exercises SB-68
     Then the variant is built with its fields in declared order, the module's struct is a struct, and each malformed aggregate is refused
+
+  @SC-04 @build
+  Scenario: Callers import closed free functions of literal path modules
+    Given two literal path modules outside the source directories, each with a free function of one name, and a module declared under complementary cfgs
+    When the suite exercises SC-04
+    Then each caller imports its own module's function through its compiler body, generic, conditional and outside modules contribute none, and a changed module is refused
