@@ -41,15 +41,25 @@ use crate::lift::{self, Lift, Residue, Ty, Types};
 #[derive(Clone, Debug)]
 pub(crate) struct Callee {
     pub(crate) name: String,
-    /// Whether the definition is a method of a registered trait impl: only
-    /// such a method satisfies a trait call's fallback to its owner's path.
-    pub(crate) trait_method: bool,
+    /// For a method of a registered trait impl: its owner, trait and name
+    /// as Rust type identities. Only such a method can be bound by a
+    /// compiler-qualified trait call (SB-56, SB-57).
+    pub(crate) method: Option<super::identity::Method>,
     pub(crate) params: Vec<Ty>,
     /// The forward result: the type of the body's `_0`.
     pub(crate) result: Ty,
     /// Where the definition threads `&mut` parameters: its result type and
     /// the positions of the parameters it gives back (see [`threaded`]).
     pub(crate) threads: Option<(Ty, Vec<usize>)>,
+}
+
+/// An actual compiler body a call may import (SB-63): the body and its own
+/// crate's type environment and constants.
+pub(crate) struct CompilerDefinition<'a> {
+    pub(crate) body: &'a IrBody,
+    pub(crate) types: &'a Types,
+    pub(crate) consts: &'a BTreeMap<String, IrBody>,
+    pub(crate) krate: String,
 }
 
 /// What every function of a crate is translated against.
@@ -59,6 +69,16 @@ pub(crate) struct Cx<'a> {
     pub(crate) widths: &'a [(u32, Vec<String>)],
     /// Functions by the path MIR prints for them, with the crate prefixed.
     pub(crate) callees: &'a BTreeMap<String, Callee>,
+    /// The frame of the source question being translated: the key of its
+    /// compiler-qualified calls' bindings.
+    pub(crate) compiler_scope: &'a str,
+    /// Each source question's compiler-qualified calls, bound by identity.
+    pub(crate) compiler_bindings: &'a super::identity::Bindings,
+    /// The frame each closure's body belongs to, by the closure's type.
+    pub(crate) closure_scopes: &'a BTreeMap<String, String>,
+    /// The content-bound compiler bodies a bound callee imports, by the
+    /// callee's name (SB-63).
+    pub(crate) compiler_definitions: &'a BTreeMap<String, CompilerDefinition<'a>>,
     /// The crate's identifier, which MIR leaves off its own paths.
     pub(crate) krate: String,
     /// Names a parameter or helper may not take.
@@ -96,6 +116,10 @@ impl<'a> Cx<'a> {
             types: self.types,
             widths: self.widths,
             callees: self.callees,
+            compiler_scope: self.compiler_scope,
+            compiler_bindings: self.compiler_bindings,
+            closure_scopes: self.closure_scopes,
+            compiler_definitions: self.compiler_definitions,
             krate: self.krate.clone(),
             taken: self.taken,
             explicit: self.explicit,
@@ -107,6 +131,19 @@ impl<'a> Cx<'a> {
             layouts: self.layouts,
             backward: false,
         }
+    }
+
+    /// The definition a call of `path` binds: a compiler-qualified trait
+    /// path only through its question's identity bindings (a shared method
+    /// name supplies no provider), any other path by the path MIR prints,
+    /// with the crate prefixed or as printed.
+    fn callee(&self, path: &str) -> Option<&Callee> {
+        if super::identity::qualified(path) {
+            return self.compiler_bindings.get(self.compiler_scope)?.get(path);
+        }
+        self.callees
+            .get(&format!("{}::{path}", self.krate))
+            .or_else(|| self.callees.get(path))
     }
 }
 
@@ -4166,7 +4203,10 @@ impl Fun<'_, '_> {
                     operand_types.push(ty);
                 }
                 self.check_aggregate_fields(agg, &t, ops, &operand_types)?;
-                let v = self.aggregate(agg, &t, ops, vals)?;
+                // The admitted declaration, not the printed path's casing,
+                // decides a constructor's kind (SB-68).
+                let resolved = self.resolved_aggregate(agg, &t);
+                let v = self.aggregate(&resolved, &t, ops, vals)?;
                 self.mention(&t);
                 Ok(Val::V(v, t))
             }
@@ -5058,6 +5098,37 @@ impl Fun<'_, '_> {
         Ok(())
     }
 
+    /// The constructor a printed aggregate is, read against the admitted
+    /// nominal declaration of its type (SB-68): a record-shaped enum
+    /// variant printed as a struct path, and a struct of a capitalized
+    /// module printed as a variant path, are what their declarations are.
+    fn resolved_aggregate(&self, aggregate: &IrAggregate, target: &Ty) -> IrAggregate {
+        let Ty::Named(name) = target else {
+            return aggregate.clone();
+        };
+        match aggregate {
+            IrAggregate::Adt(path, None) if self.cx.types.datas.contains_key(name) => {
+                let parts = split_path(path);
+                if let [owner @ .., variant] = parts.as_slice() {
+                    let owner = owner.join("::");
+                    if ty(&owner, self.cx.types).ok().as_ref() == Some(target)
+                        && self.cx.types.datas[name].iter().any(|(v, _)| v == variant)
+                    {
+                        return IrAggregate::Adt(owner, Some((*variant).into()));
+                    }
+                }
+            }
+            IrAggregate::Adt(path, Some(variant)) if self.cx.types.structs.contains_key(name) => {
+                let full = format!("{path}::{variant}");
+                if ty(&full, self.cx.types).ok().as_ref() == Some(target) {
+                    return IrAggregate::Adt(full, None);
+                }
+            }
+            _ => {}
+        }
+        aggregate.clone()
+    }
+
     fn aggregate(
         &mut self,
         agg: &IrAggregate,
@@ -5124,12 +5195,22 @@ impl Fun<'_, '_> {
                 if types.enums.get(n).is_some_and(|vs| vs.contains(variant)) && vals.is_empty() {
                     return Ok(format!("(ctor {n}.{variant})"));
                 }
-                if types.datas.get(n).is_some_and(|vs| {
-                    vs.iter()
-                        .any(|(v, fs)| v == variant && fs.len() == vals.len())
-                }) {
+                if let Some(fields) = types
+                    .datas
+                    .get(n)
+                    .and_then(|vs| vs.iter().find(|(v, _)| v == variant))
+                    .map(|(_, fields)| fields)
+                {
+                    // A record-shaped variant's fields in the order the
+                    // variant declares them.
+                    let names: Vec<_> = fields.iter().map(|(n, _)| n.as_deref()).collect();
+                    let positions = aggregate_positions(&names, ops)?;
+                    let mut ordered = vec![String::new(); vals.len()];
+                    for (i, value) in positions.into_iter().zip(vals) {
+                        ordered[i] = value;
+                    }
                     let mut parts = vec![format!("ctor {n}.{variant}")];
-                    parts.extend(vals);
+                    parts.extend(ordered);
                     return Ok(format!("({})", parts.join(" ")));
                 }
                 Err(kind(k, &format!("the variant {n}::{variant}")))
@@ -5141,26 +5222,15 @@ impl Fun<'_, '_> {
                     .structs
                     .get(n)
                     .ok_or_else(|| kind(k, &format!("{n}, which is not a struct")))?;
-                // Named fields in the order the struct declares them.
-                let mut by: BTreeMap<String, String> = BTreeMap::new();
-                for (i, ((f, _), v)) in ops.iter().zip(vals).enumerate() {
-                    // A tuple struct's fields by position.
-                    let f = match f {
-                        Some(f) => lift::local_name(f),
-                        None => fields
-                            .get(i)
-                            .map(|(f, _)| f.clone())
-                            .ok_or_else(|| kind(k, "a tuple struct's field past its own"))?,
-                    };
-                    by.insert(f, v);
+                // Named fields in the order the struct declares them, a
+                // tuple struct's by position; each field exactly once.
+                let names: Vec<_> = fields.iter().map(|(n, _)| Some(n.as_str())).collect();
+                let positions = aggregate_positions(&names, ops)?;
+                let mut ordered = vec![String::new(); vals.len()];
+                for (i, value) in positions.into_iter().zip(vals) {
+                    ordered[i] = value;
                 }
-                let mut parts = Vec::new();
-                for (f, _) in fields {
-                    let v = by.get(f).ok_or_else(|| {
-                        kind(k, &format!("a struct literal without the field {f}"))
-                    })?;
-                    parts.push((f, v.clone()));
-                }
+                let parts: Vec<_> = fields.iter().map(|(n, _)| n).zip(ordered).collect();
                 Ok(lift::struct_value(n, &parts, self.cx.types))
             }
             (IrAggregate::Coroutine(_), _) => {
@@ -5200,7 +5270,13 @@ impl Fun<'_, '_> {
         if !self.aux.contains_key(&name) {
             let mut active = self.cx.active.to_vec();
             active.push(name.clone());
-            let cx = self.cx.within(&active);
+            let mut cx = self.cx.within(&active);
+            // A closure's calls are bound in its own function's frame.
+            cx.compiler_scope = self
+                .cx
+                .closure_scopes
+                .get(closure)
+                .map_or("", String::as_str);
             let lowered = lower(&cx, body, &name)
                 .map_err(|r| kind(k, &format!("{}: {}", body.path, r.detail())))?;
             for d in lowered.decls {
@@ -5356,6 +5432,11 @@ impl Fun<'_, '_> {
                     let mut active = self.cx.active.to_vec();
                     active.push(back.clone());
                     let mut cx = self.cx.within(&active);
+                    cx.compiler_scope = self
+                        .cx
+                        .closure_scopes
+                        .get(&closure)
+                        .map_or("", String::as_str);
                     cx.backward = true;
                     if let Ok(lowered) = lower(&cx, &cb, &back) {
                         for d in lowered.decls {
@@ -5394,24 +5475,9 @@ impl Fun<'_, '_> {
                 backward: None,
             });
         }
-        let key = format!("{}::{callee}", self.cx.krate);
-        // A trait method of one of the crate's types is its impl's method.
-        let own = callee
-            .strip_prefix('<')
-            .and_then(|r| r.split_once(" as "))
-            .and_then(|(t, rest)| Some((t, rest.rsplit_once(">::")?.1)))
-            .map(|(t, m)| format!("{}::{}::{m}", self.cx.krate, erase(t)));
-        if let Some(c) = self
-            .cx
-            .callees
-            .get(&key)
-            .or_else(|| self.cx.callees.get(callee))
-            .or_else(|| {
-                own.as_ref()
-                    .and_then(|o| self.cx.callees.get(o))
-                    .filter(|c| c.trait_method)
-            })
-        {
+        // A trait method of one of the crate's types is the impl method its
+        // owner and trait identities name in this question's scope.
+        if let Some(c) = self.cx.callee(callee) {
             if c.name == self.name {
                 return Err(kind(
                     k,
@@ -5430,6 +5496,7 @@ impl Fun<'_, '_> {
                     &format!("{callee}, at other types than the lift gives it"),
                 ));
             }
+            self.import_compiler_definition(c)?;
             self.calls.insert(c.name.clone());
             let term = if args.is_empty() {
                 c.name.clone()
@@ -6638,6 +6705,59 @@ impl Fun<'_, '_> {
         }
     }
 
+    /// Import the content-bound compiler body `callee` names, if any,
+    /// through the ordinary lowering in its own crate's frame (SB-63): its
+    /// lowered definition must have exactly the callee's interface, and a
+    /// compiler dependency cycle is refused.
+    fn import_compiler_definition(&mut self, callee: &Callee) -> Lift<()> {
+        let Some(definition) = self.cx.compiler_definitions.get(&callee.name) else {
+            return Ok(());
+        };
+        let k = spec::MirTerminatorKind::Call.path();
+        if self.cx.active.contains(&callee.name) || self.name == callee.name {
+            return Err(kind(
+                k,
+                "a compiler dependency cycle whose measure is not derived",
+            ));
+        }
+        if self.aux.contains_key(&callee.name) {
+            return Ok(());
+        }
+        let mut active = self.cx.active.to_vec();
+        active.push(callee.name.clone());
+        let mut cx = self.cx.within(&active);
+        cx.types = definition.types;
+        cx.consts = definition.consts;
+        cx.krate.clone_from(&definition.krate);
+        cx.compiler_scope = &callee.name;
+        let lowered = lower(&cx, definition.body, &callee.name)?;
+        let expected_result = callee
+            .threads
+            .as_ref()
+            .map_or(&callee.result, |(t, _)| t)
+            .render();
+        let expected_parameters: Vec<_> = callee.params.iter().map(Ty::render).collect();
+        if !lowered.decls.iter().any(|d| {
+            matches!(d, Decl::Definition { name, parameters, result, .. }
+            if name == &callee.name && result == &expected_result
+                && parameters.iter().map(|(_, t)| t).eq(expected_parameters.iter()))
+        }) {
+            return Err(kind(
+                k,
+                "compiler dependency ABI differs from its lowered body",
+            ));
+        }
+        self.calls.extend(lowered.calls);
+        self.types.extend(lowered.types);
+        for declaration in lowered.decls {
+            self.aux.insert(declaration.name().to_string(), declaration);
+        }
+        for (name, declaration) in lowered.aux {
+            self.aux.entry(name).or_insert(declaration);
+        }
+        Ok(())
+    }
+
     /// The definition an instance of a library body is lowered to, shared
     /// by its callers and named by its path and the types it binds, applied
     /// to the call's arguments; a definition of no parameters whose value
@@ -7236,6 +7356,39 @@ fn implication(hyps: &[String], goal: &str) -> String {
 /// constructor binder even when it writes the same local or address.
 fn variant_key(value: &str, ty: &Ty) -> String {
     format!("{ty:?}:{value}")
+}
+
+/// Each aggregate operand's slot among a declaration's fields `names`
+/// (SB-68): all by name or all by position, each field exactly once, so a
+/// duplicate cannot replace a field and none is missing or unknown.
+fn aggregate_positions(
+    names: &[Option<&str>],
+    operands: &[(Option<String>, IrOperand)],
+) -> Lift<Vec<usize>> {
+    let bad = |text| kind(spec::MirRvalue::Aggregate.path(), text);
+    if names.len() != operands.len() {
+        return Err(bad("aggregate field representation arity mismatch"));
+    }
+    let positional = operands.iter().all(|(n, _)| n.is_none());
+    let mut seen = BTreeSet::new();
+    let mut positions = Vec::new();
+    for (i, (name, _)) in operands.iter().enumerate() {
+        let at = match name {
+            None if positional => i,
+            Some(name) => names
+                .iter()
+                .position(|field| {
+                    field.is_some_and(|f| lift::local_name(f) == lift::local_name(name))
+                })
+                .ok_or_else(|| bad("an unknown aggregate field"))?,
+            None => return Err(bad("mixed named and positional aggregate fields")),
+        };
+        if !seen.insert(at) {
+            return Err(bad("a duplicate aggregate field"));
+        }
+        positions.push(at);
+    }
+    Ok(positions)
 }
 
 /// The constructors of a type a discriminant switches over, in the order of
@@ -9417,6 +9570,10 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             types: &types,
             widths: &widths,
             callees: &callees,
+            compiler_scope: "",
+            compiler_bindings: &BTreeMap::new(),
+            closure_scopes: &BTreeMap::new(),
+            compiler_definitions: &BTreeMap::new(),
             krate: krate.to_string(),
             taken: &none,
             explicit: &none,
@@ -9513,6 +9670,10 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             types: &types,
             widths: &widths,
             callees: &callees,
+            compiler_scope: "",
+            compiler_bindings: &BTreeMap::new(),
+            closure_scopes: &BTreeMap::new(),
+            compiler_definitions: &BTreeMap::new(),
             krate: "test".into(),
             taken: &none,
             explicit: &none,
@@ -9591,6 +9752,10 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             types: &types,
             widths: &wide,
             callees: &callees,
+            compiler_scope: "",
+            compiler_bindings: &BTreeMap::new(),
+            closure_scopes: &BTreeMap::new(),
+            compiler_definitions: &BTreeMap::new(),
             krate: "core".into(),
             taken: &none,
             explicit: &none,
@@ -9645,35 +9810,41 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         assert!(lower(&varying, &body("Add", "bool"), "incompatible").is_err());
     }
 
-    /// SB-56 (source UE-78 of PR #11, Alexander Flom, 1c23cffc): a
-    /// qualified trait call falls back to its owner's method path only when
-    /// that path's definition is a registered trait impl's method; an
-    /// inherent method sharing the name is never the trait's provider.
+    /// SB-56 (source UE-78 of PR #11, Alexander Flom, 1c23cffc) and SB-57
+    /// (source UE-79, 5121f0ca): a qualified trait call binds a registered
+    /// trait impl's method, which its question's identity bindings name; an
+    /// inherent method sharing the owner's path and the name is never the
+    /// trait's provider.
     #[test]
-    fn trait_fallback_requires_a_registered_trait_method_sb_56() {
-        let text = "fn caller(_1: u8) -> u8 {\n    let mut _0: u8;\n\n    bb0: {\n        _0 = <Mark as std::convert::From<u8>>::from(copy _1) -> [return: bb1, unwind continue];\n    }\n\n    bb1: {\n        return;\n    }\n}\n";
-        let body = super::super::parse::bodies(text).remove(0);
+    fn qualified_trait_calls_bind_only_registered_trait_methods_sb_56() {
+        let callee = "<Mark as std::convert::From<u8>>::from";
+        let text = format!("fn caller(_1: u8) -> u8 {{\n    let mut _0: u8;\n\n    bb0: {{\n        _0 = {callee}(copy _1) -> [return: bb1, unwind continue];\n    }}\n\n    bb1: {{\n        return;\n    }}\n}}\n");
+        let body = super::super::parse::bodies(&text).remove(0);
         let types = Types::default();
         let widths = vec![(64, vec!["x86_64-unknown-linux-gnu".to_string()])];
         let none = BTreeSet::new();
         let consts = BTreeMap::new();
         let closures = BTreeMap::new();
         let active = ["pinsCaller".to_string()];
-        let lower_with = |trait_method: bool| {
-            let callees = BTreeMap::from([(
-                "pins::Mark::from".to_string(),
-                Callee {
-                    name: "pinsMarkFrom".into(),
-                    trait_method,
-                    params: vec![Ty::Nat(Some(8))],
-                    result: Ty::Nat(Some(8)),
-                    threads: None,
-                },
-            )]);
+        let definition = |name: &str| Callee {
+            name: name.into(),
+            method: None,
+            params: vec![Ty::Nat(Some(8))],
+            result: Ty::Nat(Some(8)),
+            threads: None,
+        };
+        // The inherent method at the owner's erased path.
+        let callees =
+            BTreeMap::from([("pins::Mark::from".to_string(), definition("pinsMarkFrom"))]);
+        let lower_with = |bindings: &super::super::identity::Bindings| {
             let cx = Cx {
                 types: &types,
                 widths: &widths,
                 callees: &callees,
+                compiler_scope: "scope",
+                compiler_bindings: bindings,
+                closure_scopes: &BTreeMap::new(),
+                compiler_definitions: &BTreeMap::new(),
                 krate: "pins".into(),
                 taken: &none,
                 explicit: &none,
@@ -9692,11 +9863,130 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                     .collect::<String>()
             })
         };
-        let bound = lower_with(true).expect("the trait impl's method binds");
-        assert!(bound.contains("(pinsMarkFrom "), "{bound}");
-        if let Ok(text) = lower_with(false) {
-            assert!(!text.contains("pinsMarkFrom"), "{text}");
+        let bound = BTreeMap::from([(
+            "scope".to_string(),
+            BTreeMap::from([(callee.to_string(), definition("pinsMarkFromU8"))]),
+        )]);
+        let text = lower_with(&bound).expect("the bound trait impl's method lowers");
+        assert!(text.contains("(pinsMarkFromU8 "), "{text}");
+        assert!(!text.contains("(pinsMarkFrom "), "{text}");
+        // In another question's scope, or with nothing bound, the inherent
+        // method is not chosen for the trait call.
+        let elsewhere = BTreeMap::from([("other".to_string(), bound["scope"].clone())]);
+        for bindings in [BTreeMap::new(), elsewhere] {
+            if let Ok(text) = lower_with(&bindings) {
+                assert!(!text.contains("pinsMarkFrom"), "{text}");
+            }
         }
+    }
+
+    /// SB-68 (source UE-90 of PR #11, Alexander Flom, 4ad7bf1f): each
+    /// aggregate operand maps to one declared slot: duplicates, missing and
+    /// unknown fields and mixed named/positional operands are refused.
+    #[test]
+    fn aggregate_field_identity_rejects_duplicates_missing_and_unknown_slots_sb_68() {
+        let op = IrOperand::Constant(IrConstant::Bool(false));
+        let operands = |names: &[Option<&str>]| {
+            names
+                .iter()
+                .map(|n| (n.map(str::to_string), op.clone()))
+                .collect::<Vec<_>>()
+        };
+        let fields = [Some("flag"), Some("number")];
+        assert_eq!(
+            aggregate_positions(&fields, &operands(&[Some("number"), Some("flag")])).unwrap(),
+            vec![1, 0]
+        );
+        for names in [
+            vec![Some("flag"), Some("flag")],
+            vec![Some("flag")],
+            vec![Some("flag"), Some("other")],
+            vec![None, Some("number")],
+        ] {
+            assert!(aggregate_positions(&fields, &operands(&names)).is_err());
+        }
+        assert_eq!(
+            aggregate_positions(&[None, None], &operands(&[None, None])).unwrap(),
+            vec![0, 1]
+        );
+    }
+
+    /// SB-68: a record-shaped enum variant printed as a struct path is the
+    /// variant, its fields in declared order; a struct of a capitalized
+    /// module printed as a variant path is the struct.
+    #[test]
+    fn compiler_aggregate_forms_follow_admitted_shapes_sb_68() {
+        let mut types = Types::default();
+        types.datas.insert(
+            "Record".into(),
+            vec![
+                (
+                    "Named".into(),
+                    vec![
+                        (Some("flag".into()), Ty::Bool),
+                        (Some("number".into()), Ty::Nat(Some(8))),
+                    ],
+                ),
+                ("Empty".into(), Vec::new()),
+            ],
+        );
+        types.structs.insert(
+            "CapitalPair".into(),
+            vec![("0".into(), Ty::Nat(Some(8))), ("1".into(), Ty::Bool)],
+        );
+        types.aliases.insert("Record".into(), "Record".into());
+        types
+            .aliases
+            .insert("Capital::Pair".into(), "CapitalPair".into());
+        let widths = vec![(64, vec!["x86_64-unknown-linux-gnu".to_string()])];
+        let none = BTreeSet::new();
+        let consts = BTreeMap::new();
+        let closures = BTreeMap::new();
+        let callees = BTreeMap::new();
+        let run = |text: &str| {
+            let body = super::super::parse::bodies(text).remove(0);
+            let active = ["pinsMake".to_string()];
+            let cx = Cx {
+                types: &types,
+                widths: &widths,
+                callees: &callees,
+                compiler_scope: "",
+                compiler_bindings: &BTreeMap::new(),
+                closure_scopes: &BTreeMap::new(),
+                compiler_definitions: &BTreeMap::new(),
+                krate: "pins".into(),
+                taken: &none,
+                explicit: &none,
+                limit: crate::project::MAX_FILE_BYTES,
+                consts: &consts,
+                closures: &closures,
+                active: &active,
+                core: None,
+                layouts: &[],
+                backward: false,
+            };
+            lower(&cx, &body, "pinsMake").map(|l| {
+                l.decls
+                    .iter()
+                    .map(crate::lex::render_decl)
+                    .collect::<String>()
+            })
+        };
+        let record = run("fn make(_1: bool, _2: u8) -> Record {\n    let mut _0: Record;\n\n    bb0: {\n        _0 = Record::Named { number: copy _2, flag: copy _1 };\n        return;\n    }\n}\n");
+        assert!(
+            record
+                .as_deref()
+                .is_ok_and(|t| t.contains("(ctor Record.Named local1 local2)")),
+            "{record:?}"
+        );
+        let pair = run("fn pair(_1: u8, _2: bool) -> Capital::Pair {\n    let mut _0: Capital::Pair;\n\n    bb0: {\n        _0 = Capital::Pair(copy _1, copy _2);\n        return;\n    }\n}\n");
+        assert!(
+            pair.as_deref()
+                .is_ok_and(|t| t.contains("(record CapitalPair {0 := local1, 1 := local2})")),
+            "{pair:?}"
+        );
+        // A duplicate field is refused, not taken as the last write.
+        assert!(run("fn make(_1: bool, _2: u8) -> Record {\n    let mut _0: Record;\n\n    bb0: {\n        _0 = Record::Named { flag: copy _1, flag: copy _1 };\n        return;\n    }\n}\n").is_err());
     }
 
     /// `text` lowered as the workspace path lowers it: no core in scope.

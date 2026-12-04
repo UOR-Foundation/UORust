@@ -460,3 +460,21 @@ Feature: engine
     Given MIR `Transmute` casts from a word to its byte array, to a char, from a byte slice to a str, from a raw pointer to a NonNull view and from a wider word to a byte array, on one target and on targets whose byte orders differ
     When the suite exercises SB-88
     Then the word and its bytes relate, the char and the str carry their validity obligations, and the pointer view, the size change and the mixed byte orders stay refused
+
+  @SB-57 @build
+  Scenario: Compiler trait calls bind through scoped Rust type identities
+    Given trait impls of one generic trait at two arguments (one through an alias), an inherent method and a same-named unrelated trait sharing an owner and method name
+    When the suite exercises SB-57
+    Then each qualified call binds the one definition its owner and trait identities name, the inherent method and the unrelated trait are never chosen, and a shared identity is refused
+
+  @SB-63 @build
+  Scenario: Compiler-generated dependencies import their actual closed bodies
+    Given derived Clone and PartialEq impls, one in a nested module, called from source functions, and a promoted constant whose graph label names its parent
+    When the suite exercises SB-63
+    Then each derived method is catalogued by its qualified identity and imported into its callers, the constant is not a method, and a changed body, source, configuration or escaping path refuses the catalogue
+
+  @SB-68 @build
+  Scenario: Compiler aggregate forms follow the admitted declarations
+    Given a record-shaped enum variant built with its fields out of order, a tuple struct of a capitalized module, and aggregates with duplicate, missing, unknown or mixed fields
+    When the suite exercises SB-68
+    Then the variant is built with its fields in declared order, the module's struct is a struct, and each malformed aggregate is refused

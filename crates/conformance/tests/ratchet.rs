@@ -105,7 +105,14 @@ fn excepted(
     base: &Side,
     committed: Option<&Path>,
 ) -> Result<(Register, Register), String> {
-    let dir = std::env::temp_dir().join(format!("uorust-ue18-x-{label}-{}", std::process::id()));
+    // Tests run in parallel and share labels ("committed"): each call
+    // takes a scratch directory of its own.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "uorust-ue18-x-{label}-{}-{call}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
     let mut args: Vec<String> = vec![

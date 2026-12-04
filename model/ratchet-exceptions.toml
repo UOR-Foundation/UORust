@@ -13,7 +13,7 @@
 # [[exception]] entry naming one function, with
 #   ratchet    UE-18 or VR-01
 #   function   the exact crate path (no glob, pattern, range or count)
-#   kappa      optional: its register κ, where stable (then held to it)
+#   kappa      optional: its register kappa, where stable (then held to it)
 #   source     file:line of its declaration
 #   row        the plan row (SB-NN/SC-NN/D45-N) that introduced it
 #   decision   the [[decision]] id authorizing it
@@ -36,7 +36,7 @@ id = "UE-18-A"
 ratchet = "UE-18"
 owner = "owner"
 date = "2026-12-04"
-source = "PR #11 port, owner decision UE-18 option A"
+source = "D-1204-8 (docs/plans/accel-1-qualification-ledger.md section 7), PR #11 port: UE-18 option A"
 rows = ["SB-57", "SB-63", "SB-68"]
 limit = 17
 statement = "Option A, narrowly bounded to the 17 additional uncertified translator functions SB-57, SB-63 and SB-68 introduced; SC-04 measured on its own and not covered; certification reattempted at the final SDK qualification, each function that certifies removed; the ratchet is not redefined as a count"
@@ -46,7 +46,7 @@ id = "VR-01-SB-02"
 ratchet = "VR-01"
 owner = "owner"
 date = "2026-12-04"
-source = "PR #11 port, owner decision VR-01"
+source = "D-1204-1 (docs/plans/accel-1-qualification-ledger.md section 7), PR #11 port: VR-01"
 rows = ["SB-02"]
 limit = 4
 statement = "The four SB-02 rows, as narrowly bounded exceptions, only after their irreducibility is demonstrated"
@@ -56,7 +56,7 @@ id = "VR-01-D45-3"
 ratchet = "VR-01"
 owner = "owner"
 date = "2026-12-04"
-source = "PR #11 port, owner decision VR-01"
+source = "D-1204-2 (docs/plans/accel-1-qualification-ledger.md section 7), PR #11 port: D45-3 option A"
 rows = ["D45-3"]
 limit = 3
 status = "effect"
@@ -141,3 +141,197 @@ purpose = "Runs embed_with's and embed_each's linking and embedding on a thread 
 blocker = "effect: calls uorust::embed::bodies_under, which performs a Fs effect: std::fs::read_dir; it also spawns the sized thread (std::thread::Builder::spawn_scoped)"
 necessity = "a deep call chain overflowed the caller's thread (lift_a_deep_call_chain_embeds_on_a_stack_sized_for_it aborts on the base); only a thread of its own size bounds the stack by the input, and project_workspace's thread spawn is not reusable without changing it"
 expiry = "remove when lifted"
+
+# UE-18-A (D-1204-8): the 17 uncertified translator functions SB-57, SB-63 and
+# SB-68 introduced, measured with `uorust project` (host, lift-verdicts.toml)
+# on staging 7dd8a0a5 (503 uncertified translator functions) and on 7dd8a0a5
+# merged with 4124a4c1, 7a5daec5 and 12ed0487 (520): exactly these 17 are new,
+# none certified before is lost. Their kappas are not pinned here: they are not
+# stable until the final SDK generate. Each is removed once it certifies.
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::identity::Method::new"
+source = "crates/uorust/src/mir/identity.rs:29"
+row = "SB-57"
+decision = "UE-18-A"
+purpose = "The identity of a trait method: its owner and trait read as closed Rust type identities, with the method name; none where either is not closed"
+blocker = "lifted, not yet certified: its certificate is owed to the certified export (`just certified`, SDK) at the final qualification"
+necessity = "SB-57 requires a compiler-qualified trait call (<T as Trait>::item) to bind the one registered definition its owner and trait identities name, never an inherent method or same-named trait; without it the SB-57 controls fail (compiler_trait_calls_bind_by_owner_and_trait_identity_sb_57, qualified_trait_calls_bind_only_registered_trait_methods_sb_56). No existing certified or lifted translator function parses a qualified path into owner, trait and item or indexes registered trait methods by identity: lower's existing lookup is by the erased printed path, the defect SB-57 removes"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::identity::qualified"
+source = "crates/uorust/src/mir/identity.rs:48"
+row = "SB-57"
+decision = "UE-18-A"
+purpose = "Whether a path is a compiler-qualified trait path <T as Trait>::item"
+blocker = "lifted, not yet certified: its certificate is owed to the certified export (`just certified`, SDK) at the final qualification"
+necessity = "SB-57 requires a compiler-qualified trait call (<T as Trait>::item) to bind the one registered definition its owner and trait identities name, never an inherent method or same-named trait; without it the SB-57 controls fail (compiler_trait_calls_bind_by_owner_and_trait_identity_sb_57, qualified_trait_calls_bind_only_registered_trait_methods_sb_56). No existing certified or lifted translator function parses a qualified path into owner, trait and item or indexes registered trait methods by identity: lower's existing lookup is by the erased printed path, the defect SB-57 removes"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::identity::parts"
+source = "crates/uorust/src/mir/identity.rs:54"
+row = "SB-57"
+decision = "UE-18-A"
+purpose = "Splits a qualified path into its item name, self type and trait path as token text"
+blocker = "residue (mir): mir::Ty: syn::ExprPath (it parses the path with syn)"
+necessity = "SB-57 requires a compiler-qualified trait call (<T as Trait>::item) to bind the one registered definition its owner and trait identities name, never an inherent method or same-named trait; without it the SB-57 controls fail (compiler_trait_calls_bind_by_owner_and_trait_identity_sb_57, qualified_trait_calls_bind_only_registered_trait_methods_sb_56). No existing certified or lifted translator function parses a qualified path into owner, trait and item or indexes registered trait methods by identity: lower's existing lookup is by the erased printed path, the defect SB-57 removes"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::identity::Index<'a>::new"
+source = "crates/uorust/src/mir/identity.rs:84"
+row = "SB-57"
+decision = "UE-18-A"
+purpose = "Indexes the registered trait methods among the callees by method name"
+blocker = "residue (type): Callee is one of several types of this name in its crate, which the file does not tell apart"
+necessity = "SB-57 requires a compiler-qualified trait call (<T as Trait>::item) to bind the one registered definition its owner and trait identities name, never an inherent method or same-named trait; without it the SB-57 controls fail (compiler_trait_calls_bind_by_owner_and_trait_identity_sb_57, qualified_trait_calls_bind_only_registered_trait_methods_sb_56). No existing certified or lifted translator function parses a qualified path into owner, trait and item or indexes registered trait methods by identity: lower's existing lookup is by the erased printed path, the defect SB-57 removes"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::identity::Index<'a>::resolve"
+source = "crates/uorust/src/mir/identity.rs:97"
+row = "SB-57"
+decision = "UE-18-A"
+purpose = "The one definition a qualified call names by owner and trait identity; none where none or several match"
+blocker = "residue (type): Callee is one of several types of this name in its crate, which the file does not tell apart"
+necessity = "SB-57 requires a compiler-qualified trait call (<T as Trait>::item) to bind the one registered definition its owner and trait identities name, never an inherent method or same-named trait; without it the SB-57 controls fail (compiler_trait_calls_bind_by_owner_and_trait_identity_sb_57, qualified_trait_calls_bind_only_registered_trait_methods_sb_56). No existing certified or lifted translator function parses a qualified path into owner, trait and item or indexes registered trait methods by identity: lower's existing lookup is by the erased printed path, the defect SB-57 removes"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::identity::references"
+source = "crates/uorust/src/mir/identity.rs:118"
+row = "SB-57"
+decision = "UE-18-A"
+purpose = "The function paths a compiler body reaches: its callees and the function items it carries as values"
+blocker = "residue (mir): mir::TerminatorKind::Goto: a loop nested in a loop, whose helpers would call each other"
+necessity = "SB-57 requires a compiler-qualified trait call (<T as Trait>::item) to bind the one registered definition its owner and trait identities name, never an inherent method or same-named trait; without it the SB-57 controls fail (compiler_trait_calls_bind_by_owner_and_trait_identity_sb_57, qualified_trait_calls_bind_only_registered_trait_methods_sb_56). No existing certified or lifted translator function parses a qualified path into owner, trait and item or indexes registered trait methods by identity: lower's existing lookup is by the erased printed path, the defect SB-57 removes"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::lower::Cx<'a>::callee"
+source = "crates/uorust/src/mir/lower.rs:140"
+row = "SB-57"
+decision = "UE-18-A"
+purpose = "The definition a call binds: a qualified trait path only through its question's identity bindings, any other path as printed"
+blocker = "residue (form): ? outside a let"
+necessity = "SB-57 requires a compiler-qualified trait call (<T as Trait>::item) to bind the one registered definition its owner and trait identities name, never an inherent method or same-named trait; without it the SB-57 controls fail (compiler_trait_calls_bind_by_owner_and_trait_identity_sb_57, qualified_trait_calls_bind_only_registered_trait_methods_sb_56). No existing certified or lifted translator function parses a qualified path into owner, trait and item or indexes registered trait methods by identity: lower's existing lookup is by the erased printed path, the defect SB-57 removes"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::definitions::bad"
+source = "crates/uorust/src/mir/definitions.rs:48"
+row = "SB-63"
+decision = "UE-18-A"
+purpose = "The catalogue's refusal error with its message"
+blocker = "lifted, not yet certified: its certificate is owed to the certified export (`just certified`, SDK) at the final qualification"
+necessity = "SB-63 requires compiler-generated dependencies (derived impls without a source definition) to be imported through their compiler-qualified identity bound to the exact dump bytes, sources, configuration and compiler; without it generated_compiler_definitions_survive_source_header_lookup_sb_63 and the definitions.rs SB-63 controls fail. No existing translator function reads the graph dumps' qualified labels or keeps a content-bound catalogue: the MIR path knew compiler bodies only by span"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::definitions::graph_identity"
+source = "crates/uorust/src/mir/definitions.rs:54"
+row = "SB-63"
+decision = "UE-18-A"
+purpose = "The compiler-qualified identity a graph dump labels its body with, and whether it is parametric"
+blocker = "residue (mir): mir::Ty: std::str::Lines<'_>"
+necessity = "SB-63 requires compiler-generated dependencies (derived impls without a source definition) to be imported through their compiler-qualified identity bound to the exact dump bytes, sources, configuration and compiler; without it generated_compiler_definitions_survive_source_header_lookup_sb_63 and the definitions.rs SB-63 controls fail. No existing translator function reads the graph dumps' qualified labels or keeps a content-bound catalogue: the MIR path knew compiler bodies only by span"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::definitions::target_crate"
+source = "crates/uorust/src/mir/definitions.rs:89"
+row = "SB-63"
+decision = "UE-18-A"
+purpose = "The crate a dump target directory (lib-name, bin-name) is of"
+blocker = "residue (mir): mir::TerminatorKind::Call: std::option::Option::or_else"
+necessity = "SB-63 requires compiler-generated dependencies (derived impls without a source definition) to be imported through their compiler-qualified identity bound to the exact dump bytes, sources, configuration and compiler; without it generated_compiler_definitions_survive_source_header_lookup_sb_63 and the definitions.rs SB-63 controls fail. No existing translator function reads the graph dumps' qualified labels or keeps a content-bound catalogue: the MIR path knew compiler bodies only by span"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::definitions::definition_key"
+source = "crates/uorust/src/mir/definitions.rs:101"
+row = "SB-63"
+decision = "UE-18-A"
+purpose = "The key of the one impl body a qualified identity names, refusing a label that names a constant's parent"
+blocker = "residue (mir): mir::Ty: std::iter::FilterMap over the dump's bodies with a closure"
+necessity = "SB-63 requires compiler-generated dependencies (derived impls without a source definition) to be imported through their compiler-qualified identity bound to the exact dump bytes, sources, configuration and compiler; without it generated_compiler_definitions_survive_source_header_lookup_sb_63 and the definitions.rs SB-63 controls fail. No existing translator function reads the graph dumps' qualified labels or keeps a content-bound catalogue: the MIR path knew compiler bodies only by span"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::definitions::collect"
+source = "crates/uorust/src/mir/definitions.rs:113"
+row = "SB-63"
+decision = "UE-18-A"
+purpose = "Collects the qualified identities the graph dumps of one target give its impl bodies"
+blocker = "effect: Fs effect: std::fs::read_dir (it reads the dump directory)"
+necessity = "SB-63 requires compiler-generated dependencies (derived impls without a source definition) to be imported through their compiler-qualified identity bound to the exact dump bytes, sources, configuration and compiler; without it generated_compiler_definitions_survive_source_header_lookup_sb_63 and the definitions.rs SB-63 controls fail. No existing translator function reads the graph dumps' qualified labels or keeps a content-bound catalogue: the MIR path knew compiler bodies only by span"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::definitions::write"
+source = "crates/uorust/src/mir/definitions.rs:165"
+row = "SB-63"
+decision = "UE-18-A"
+purpose = "Writes the catalogue bound to the workspace's sources, the dump configuration and the pinned compiler"
+blocker = "effect: Fs effect: std::fs::read (it reads and writes the catalogue and sources)"
+necessity = "SB-63 requires compiler-generated dependencies (derived impls without a source definition) to be imported through their compiler-qualified identity bound to the exact dump bytes, sources, configuration and compiler; without it generated_compiler_definitions_survive_source_header_lookup_sb_63 and the definitions.rs SB-63 controls fail. No existing translator function reads the graph dumps' qualified labels or keeps a content-bound catalogue: the MIR path knew compiler bodies only by span"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::definitions::load"
+source = "crates/uorust/src/mir/definitions.rs:188"
+row = "SB-63"
+decision = "UE-18-A"
+purpose = "Reads the catalogue, refusing one whose bindings or body bytes no longer hold and dropping shared identities"
+blocker = "effect: Fs effect: Path::exists (it reads the catalogue from disk)"
+necessity = "SB-63 requires compiler-generated dependencies (derived impls without a source definition) to be imported through their compiler-qualified identity bound to the exact dump bytes, sources, configuration and compiler; without it generated_compiler_definitions_survive_source_header_lookup_sb_63 and the definitions.rs SB-63 controls fail. No existing translator function reads the graph dumps' qualified labels or keeps a content-bound catalogue: the MIR path knew compiler bodies only by span"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::lower::Fun<'_, '_>::import_compiler_definition"
+source = "crates/uorust/src/mir/lower.rs:6712"
+row = "SB-63"
+decision = "UE-18-A"
+purpose = "Imports the content-bound compiler body a callee names through the ordinary lowering, with its interface checked and cycles refused"
+blocker = "residue (signature): takes &mut self of Fun, a receiver the lift does not thread"
+necessity = "SB-63 requires compiler-generated dependencies (derived impls without a source definition) to be imported through their compiler-qualified identity bound to the exact dump bytes, sources, configuration and compiler; without it generated_compiler_definitions_survive_source_header_lookup_sb_63 and the definitions.rs SB-63 controls fail. No existing translator function reads the graph dumps' qualified labels or keeps a content-bound catalogue: the MIR path knew compiler bodies only by span"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::lower::Fun<'_, '_>::resolved_aggregate"
+source = "crates/uorust/src/mir/lower.rs:5105"
+row = "SB-68"
+decision = "UE-18-A"
+purpose = "Reads a printed aggregate against the admitted declaration of its type: a record variant printed as a struct path, a capitalized-module struct printed as a variant path"
+blocker = "residue (form): match pattern outside the lift"
+necessity = "SB-68 requires a printed aggregate to be read against its admitted declaration and each operand to fill exactly one declared field; without it compiler_aggregate_forms_follow_admitted_shapes_sb_68 and aggregate_field_identity_rejects_duplicates_missing_and_unknown_slots_sb_68 fail. The existing aggregate lowering trusted the printed path's casing and let a duplicate field replace another; no existing certified or lifted function decides either"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::lower::aggregate_positions"
+source = "crates/uorust/src/mir/lower.rs:7364"
+row = "SB-68"
+decision = "UE-18-A"
+purpose = "Maps each aggregate operand to exactly one declared field, all named or all positional"
+blocker = "residue (mir): mir::Ty: std::slice::Iter over the operands"
+necessity = "SB-68 requires a printed aggregate to be read against its admitted declaration and each operand to fill exactly one declared field; without it compiler_aggregate_forms_follow_admitted_shapes_sb_68 and aggregate_field_identity_rejects_duplicates_missing_and_unknown_slots_sb_68 fail. The existing aggregate lowering trusted the printed path's casing and let a duplicate field replace another; no existing certified or lifted function decides either"
+expiry = "remove when certified"
