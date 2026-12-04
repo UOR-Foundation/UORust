@@ -94,9 +94,20 @@ pub(crate) struct Package {
     /// by target and Rust module path, with the digest of the module's
     /// source: compiler dependencies outside the source register (SC-04).
     pub(crate) path_functions: BTreeMap<(usize, String), String>,
+    /// Unit enums the same literal modules declare, by target and Rust
+    /// path, with the digest of the module's source (SC-16).
+    pub(crate) path_enums: BTreeMap<(usize, String), PathEnum>,
     /// Whether `core` and `std` can name only the standard crates in every
     /// file of the package (UE-27).
     pub(crate) std_paths: bool,
+}
+
+/// A literal path module's enum of unconditional unit variants with
+/// implicit discriminants, in declaration order (SC-16).
+#[derive(Clone, Debug)]
+pub(crate) struct PathEnum {
+    pub(crate) source_sha256: String,
+    pub(crate) variants: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

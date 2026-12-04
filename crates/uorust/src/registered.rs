@@ -362,6 +362,7 @@ mod tests {
             files: vec![file],
             unbound_models: Vec::new(),
             path_functions: BTreeMap::new(),
+            path_enums: BTreeMap::new(),
             std_paths: true,
         }
     }

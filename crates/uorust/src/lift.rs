@@ -368,6 +368,10 @@ pub(crate) struct Types {
     /// A Rust type name -> the LexLean name it lifts to, where the crate's
     /// name qualifies it apart from another crate's type of the same name.
     pub(crate) aliases: BTreeMap<String, String>,
+    /// A literal path module's unit enum by its exact rustc-qualified path
+    /// -> its content-bound LexLean name; a bare suffix selects none
+    /// (SC-16).
+    pub(crate) path_enum_types: BTreeMap<String, String>,
     /// Enums whose variants carry data -> each variant and its fields:
     /// the Rust field name of a struct variant, and the type.
     pub(crate) datas: BTreeMap<String, Vec<(String, Vec<DataField>)>>,
