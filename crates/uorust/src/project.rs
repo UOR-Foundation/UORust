@@ -5726,6 +5726,65 @@ fn planned_proof_contexts(
     }).collect()
 }
 
+/// Collect exact native providers for an isolated outcome proof. Internal
+/// calls already have their declaration in the model. External calls must
+/// resolve to a unique translated provider; do not borrow a stored verdict.
+fn outcome_dependency_closure(
+    root: &crate::mir::lower::Lowered,
+    providers: &BTreeMap<String, &crate::mir::lower::Lowered>,
+) -> Option<(Vec<Decl>, BTreeSet<Ty>, usize)> {
+    use crate::mir::lower::Lowered;
+
+    fn collect(
+        model: &Lowered,
+        declarations: &mut BTreeMap<String, Decl>,
+        types: &mut BTreeSet<Ty>,
+    ) -> Option<Vec<String>> {
+        let mut local = BTreeSet::new();
+        for declaration in model.aux.values().chain(&model.decls) {
+            let name = declaration.name().to_string();
+            local.insert(name.clone());
+            if let Some(prior) = declarations.get(&name) {
+                if prior != declaration {
+                    return None;
+                }
+            } else {
+                declarations.insert(name, declaration.clone());
+            }
+        }
+        types.extend(model.types.iter().cloned());
+        Some(model.calls.difference(&local).cloned().collect())
+    }
+
+    let mut declarations = BTreeMap::new();
+    let mut types = BTreeSet::new();
+    let mut active = BTreeSet::new();
+    let mut reached = BTreeSet::new();
+    let mut pending: Vec<_> = collect(root, &mut declarations, &mut types)?
+        .into_iter().map(|name| (name, false)).collect();
+    while let Some((name, exiting)) = pending.pop() {
+        if exiting {
+            active.remove(&name);
+            reached.insert(name);
+            continue;
+        }
+        if reached.contains(&name) {
+            continue;
+        }
+        if !active.insert(name.clone()) {
+            return None;
+        }
+        let provider = providers.get(&name)?;
+        if !provider.decls.iter().any(|d| d.name() == name.as_str()) {
+            return None;
+        }
+        let dependencies = collect(provider, &mut declarations, &mut types)?;
+        pending.push((name, true));
+        pending.extend(dependencies.into_iter().map(|dependency| (dependency, false)));
+    }
+    Some((declarations.into_values().collect(), types, reached.len()))
+}
+
 /// Assemble isolated proof inputs with the normal schema and declaration
 /// emitter. No bridge declaration is added to the ordinary Behavior
 /// module, and no bridge identity is a function-register question.
@@ -5737,15 +5796,12 @@ fn outcome_candidate_listing(
     source_path: &str,
     original_digest: &str,
     limit: usize,
+    providers: &BTreeMap<String, &crate::mir::lower::Lowered>,
 ) -> Option<String> {
-    // Initial production boundary: direct models only. Native dependency
-    // outcome propagation is SB-74; do not silently read its missing ABI.
-    if !bridge.lowered.calls.is_empty() {
-        return None;
-    }
+    let (native, dependency_types, reached) =
+        outcome_dependency_closure(&bridge.lowered, providers)?;
     let mut mentioned = inputs.mentioned.clone();
-    mentioned.extend(bridge.lowered.types.iter().cloned());
-    let native = bridge.lowered.aux.values().chain(&bridge.lowered.decls).cloned().collect();
+    mentioned.extend(dependency_types);
     let module = behavior_module(behavior_declarations(
         inputs.initial.to_vec(), inputs.source.to_vec(), native, inputs.types,
         &mentioned, inputs.ordered, enums.clone(),
@@ -5756,11 +5812,23 @@ fn outcome_candidate_listing(
     if outcome.text.len() > limit || equivalence.text.len() > limit {
         return None;
     }
+    let outcome_digest = sha(outcome.text.as_bytes());
+    let equivalence_digest = sha(equivalence.text.as_bytes());
+    // Keep the direct bridge identity; a dependency-bearing candidate has
+    // a distinct identity tied to both exact scoped proof inputs.
+    let identity = if reached == 0 {
+        bridge.identity.clone()
+    } else {
+        sha(canonical_json(&serde_json::json!([
+            "uorust/native-outcome-dependencies/1", bridge.identity,
+            outcome_digest, equivalence_digest,
+        ])).as_bytes())
+    };
     Some(format!(
         "\n[[outcome_candidate]]\nsource_kappa = {}\nsource_function = {}\noriginal_digest = {}\nidentity = {}\noutcome_input_sha256 = {}\nequivalence_input_sha256 = {}\noutcome_input = {}\nequivalence_input = {}\n",
         toml_string(source_kappa), toml_string(source_path), toml_string(original_digest),
-        toml_string(&bridge.identity), toml_string(&sha(outcome.text.as_bytes())),
-        toml_string(&sha(equivalence.text.as_bytes())), toml_string(&outcome.text),
+        toml_string(&identity), toml_string(&outcome_digest),
+        toml_string(&equivalence_digest), toml_string(&outcome.text),
         toml_string(&equivalence.text),
     ))
 }
@@ -7025,9 +7093,16 @@ fn mir_lift(
             }).collect();
             if let [(r, name, body)] = selected.as_slice() {
                 if let Ok(bridge) = lower::lower_outcome_bridge(&context(*r), body, name, key) {
+                    // Use raw translations, not admission decisions or
+                    // learned policies: the isolated verifier must see and
+                    // prove the exact dependency declarations itself.
+                    let providers = done.iter()
+                        .filter(|(_, t)| !recoveries.contains_key(&t.r))
+                        .map(|(name, t)| (name.clone(), &t.lowered))
+                        .collect();
                     if let Some(candidate) = outcome_candidate_listing(
                         proof_inputs, &bridge, &out.enums, key, &ctx.path(*r),
-                        &done[name].digest, ctx.limits.max_file_bytes,
+                        &done[name].digest, ctx.limits.max_file_bytes, &providers,
                     ) {
                         listing.push_str(&candidate);
                     }
