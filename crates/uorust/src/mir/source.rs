@@ -48,41 +48,91 @@ fn inherent(callee: &str) -> Option<(String, String)> {
     Some((owner, method))
 }
 
+/// The structural parts of a type the value interface reads: whether it
+/// holds no signed word or Unicode scalar, and the named types it mentions.
+fn interface_parts(ty: &Ty) -> (bool, BTreeSet<String>) {
+    match ty {
+        Ty::Signed(_) | Ty::Scalar => (false, BTreeSet::new()),
+        Ty::Named(name) => (true, BTreeSet::from([name.clone()])),
+        Ty::Option(t) | Ty::List(t) | Ty::Set(t, _) => interface_parts(t),
+        Ty::Outcome(a, b) | Ty::Map(a, b, _) => {
+            let (left, mut names) = interface_parts(a);
+            let (right, more) = interface_parts(b);
+            names.extend(more);
+            (left && right, names)
+        }
+        Ty::Tuple(ts) | Ty::Pair(ts) => {
+            let mut ok = true;
+            let mut names = BTreeSet::new();
+            for t in ts {
+                let (each, more) = interface_parts(t);
+                ok = ok && each;
+                names.extend(more);
+            }
+            (ok, names)
+        }
+        Ty::Fn(ins, out) => {
+            let (mut ok, mut names) = interface_parts(out);
+            for t in ins {
+                let (each, more) = interface_parts(t);
+                ok = ok && each;
+                names.extend(more);
+            }
+            (ok, names)
+        }
+        _ => (true, BTreeSet::new()),
+    }
+}
+
 /// Nominal values retain their source schema at the MIR boundary. Inspect the
 /// dependency closure so a recursive container neither hides a mutable cell
 /// nor loses coverage merely because its immutable payload has a name.
-fn value_interface(ty: &Ty, types: &Types, seen: &mut BTreeSet<String>) -> bool {
-    match ty {
-        Ty::Signed(_) | Ty::Scalar => false,
-        Ty::Named(name) => {
-            if !seen.insert(name.clone()) {
-                return true;
+///
+/// The closure is walked in rounds, each reading the fields of the names the
+/// last one reached; a path of distinct known names is at most as long as
+/// there are known names, so that many rounds and one more reach every part
+/// (and an unknown name refuses at once).
+fn value_interface(ty: &Ty, types: &Types) -> bool {
+    let (mut ok, mut pending) = interface_parts(ty);
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let known: Vec<&String> = types
+        .structs
+        .keys()
+        .chain(types.datas.keys())
+        .chain(types.enums.keys())
+        .collect();
+    for _ in 0..known.len() + 1 {
+        let mut next: BTreeSet<String> = BTreeSet::new();
+        for name in &pending {
+            if !seen.contains(name) {
+                seen.insert(name.clone());
+                if let Some(fields) = types.structs.get(name) {
+                    for (_, t) in fields {
+                        let (each, more) = interface_parts(t);
+                        ok = ok && each;
+                        next.extend(more);
+                    }
+                } else if let Some(variants) = types.datas.get(name) {
+                    for (_, fields) in variants {
+                        for (_, t) in fields {
+                            let (each, more) = interface_parts(t);
+                            ok = ok && each;
+                            next.extend(more);
+                        }
+                    }
+                } else if !types.enums.contains_key(name) {
+                    ok = false;
+                }
             }
-            if let Some(fields) = types.structs.get(name) {
-                fields.iter().all(|(_, t)| value_interface(t, types, seen))
-            } else if let Some(variants) = types.datas.get(name) {
-                variants
-                    .iter()
-                    .all(|(_, fields)| fields.iter().all(|(_, t)| value_interface(t, types, seen)))
-            } else {
-                types.enums.contains_key(name)
-            }
         }
-        Ty::Option(t) | Ty::List(t) | Ty::Set(t, _) => value_interface(t, types, seen),
-        Ty::Outcome(a, b) | Ty::Map(a, b, _) => {
-            value_interface(a, types, seen) && value_interface(b, types, seen)
-        }
-        Ty::Tuple(ts) | Ty::Pair(ts) => ts.iter().all(|t| value_interface(t, types, seen)),
-        Ty::Fn(ins, out) => {
-            ins.iter().all(|t| value_interface(t, types, seen)) && value_interface(out, types, seen)
-        }
-        _ => true,
+        pending = next;
     }
+    ok
 }
 
 /// Captured values must have an immutable schema in this shared interface.
 pub(super) fn callable_environment(ty: &Ty, types: &Types) -> bool {
-    value_interface(ty, types, &mut BTreeSet::new())
+    value_interface(ty, types)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -110,7 +160,7 @@ pub(super) fn apply(
         .iter()
         .map(|(_, t)| t)
         .chain(std::iter::once(result))
-        .any(|t| !value_interface(t, types, &mut BTreeSet::new()))
+        .any(|t| !value_interface(t, types))
     {
         return None;
     }
@@ -186,6 +236,160 @@ pub(super) fn apply(
 mod tests {
     use super::*;
 
+    /// 38956ddd's recursive check, the oracle for the rewrite (SB-42).
+    /// Nominal values retain their source schema at the MIR boundary. Inspect the
+    /// dependency closure so a recursive container neither hides a mutable cell
+    /// nor loses coverage merely because its immutable payload has a name.
+    fn reference_value_interface(ty: &Ty, types: &Types, seen: &mut BTreeSet<String>) -> bool {
+        match ty {
+            Ty::Signed(_) | Ty::Scalar => false,
+            Ty::Named(name) => {
+                if !seen.insert(name.clone()) {
+                    return true;
+                }
+                if let Some(fields) = types.structs.get(name) {
+                    fields
+                        .iter()
+                        .all(|(_, t)| reference_value_interface(t, types, seen))
+                } else if let Some(variants) = types.datas.get(name) {
+                    variants.iter().all(|(_, fields)| {
+                        fields
+                            .iter()
+                            .all(|(_, t)| reference_value_interface(t, types, seen))
+                    })
+                } else {
+                    types.enums.contains_key(name)
+                }
+            }
+            Ty::Option(t) | Ty::List(t) | Ty::Set(t, _) => {
+                reference_value_interface(t, types, seen)
+            }
+            Ty::Outcome(a, b) | Ty::Map(a, b, _) => {
+                reference_value_interface(a, types, seen)
+                    && reference_value_interface(b, types, seen)
+            }
+            Ty::Tuple(ts) | Ty::Pair(ts) => {
+                ts.iter().all(|t| reference_value_interface(t, types, seen))
+            }
+            Ty::Fn(ins, out) => {
+                ins.iter()
+                    .all(|t| reference_value_interface(t, types, seen))
+                    && reference_value_interface(out, types, seen)
+            }
+            _ => true,
+        }
+    }
+
+    /// The round-based check decides as 38956ddd's recursive one on
+    /// pseudo-random schemas with recursion, signed words, scalars, unknown
+    /// names, data variants and enums.
+    #[test]
+    fn value_interface_agrees_with_the_recursive_reference_sb_42() {
+        let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut next = |bound: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % bound
+        };
+        let names = ["A", "B", "C", "D", "E", "Missing"];
+        fn random(next: &mut dyn FnMut(u64) -> u64, names: &[&str], depth: u32) -> Ty {
+            let leaf = depth == 0;
+            match next(if leaf { 5 } else { 13 }) {
+                0 => Ty::Bool,
+                1 => Ty::Named(names[next(names.len() as u64) as usize].to_string()),
+                2 => {
+                    if next(6) == 0 {
+                        Ty::Signed(Some(8))
+                    } else {
+                        Ty::Unit
+                    }
+                }
+                3 => {
+                    if next(8) == 0 {
+                        Ty::Scalar
+                    } else {
+                        Ty::Str
+                    }
+                }
+                4 => Ty::Named(names[next(5) as usize].to_string()),
+                5 => Ty::Option(Box::new(random(next, names, depth - 1))),
+                6 => Ty::List(Box::new(random(next, names, depth - 1))),
+                7 => Ty::Set(Box::new(random(next, names, depth - 1)), false),
+                8 => Ty::Outcome(
+                    Box::new(random(next, names, depth - 1)),
+                    Box::new(random(next, names, depth - 1)),
+                ),
+                9 => Ty::Map(
+                    Box::new(random(next, names, depth - 1)),
+                    Box::new(random(next, names, depth - 1)),
+                    true,
+                ),
+                10 => Ty::Tuple(
+                    (0..next(3))
+                        .map(|_| random(next, names, depth - 1))
+                        .collect(),
+                ),
+                11 => Ty::Pair(
+                    (0..next(3))
+                        .map(|_| random(next, names, depth - 1))
+                        .collect(),
+                ),
+                _ => Ty::Fn(
+                    (0..next(3))
+                        .map(|_| random(next, names, depth - 1))
+                        .collect(),
+                    Box::new(random(next, names, depth - 1)),
+                ),
+            }
+        }
+        let (mut accepted, mut refused) = (0, 0);
+        for _ in 0..3000 {
+            let mut types = Types::default();
+            for name in &names[..5] {
+                match next(4) {
+                    0 => {
+                        let fields = (0..next(3))
+                            .map(|i| (format!("f{i}"), random(&mut next, &names, 2)))
+                            .collect();
+                        types.structs.insert(name.to_string(), fields);
+                    }
+                    1 => {
+                        let variants = (0..next(3))
+                            .map(|i| {
+                                let fields = (0..next(3))
+                                    .map(|_| (None, random(&mut next, &names, 2)))
+                                    .collect();
+                                (format!("V{i}"), fields)
+                            })
+                            .collect();
+                        types.datas.insert(name.to_string(), variants);
+                    }
+                    2 => {
+                        types.enums.insert(name.to_string(), vec!["X".to_string()]);
+                    }
+                    _ => {}
+                }
+            }
+            let ty = random(&mut next, &names, 3);
+            let expected = reference_value_interface(&ty, &types, &mut BTreeSet::new());
+            assert_eq!(
+                value_interface(&ty, &types),
+                expected,
+                "{ty:?} in {types:?}"
+            );
+            if expected {
+                accepted += 1;
+            } else {
+                refused += 1;
+            }
+        }
+        assert!(
+            accepted > 300 && refused > 300,
+            "{accepted} accepted, {refused} refused"
+        );
+    }
+
     #[test]
     fn source_model_import_checks_recursive_schema_closure_sb_42() {
         let mut types = Types::default();
@@ -199,11 +403,7 @@ mod tests {
                 ("flag".into(), Ty::Bool),
             ],
         );
-        assert!(value_interface(
-            &Ty::Named("Payload".into()),
-            &types,
-            &mut BTreeSet::new()
-        ));
+        assert!(value_interface(&Ty::Named("Payload".into()), &types));
         let optional = Ty::Option(Box::new(Ty::Named("Payload".into())));
         let call = |types: &Types| {
             apply(
