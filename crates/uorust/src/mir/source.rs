@@ -446,6 +446,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn represented_source_abi_refuses_mutable_and_unknown_types_sb_70() {
+        let types = Types::default();
+        assert_eq!(representation("i128", &types), Some(Ty::Integer(Some(128))));
+        for text in ["&mut i128", "Option<&mut i128>", "UnknownPayload"] {
+            assert!(representation(text, &types).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn primitive_trait_selection_is_exact_sb_71() {
+        assert_eq!(primitive_trait("<i32 as std::cmp::Ord>::max"), Some(("i32".into(), "max".into())));
+        for path in ["<i32 as workspace::Ord>::max", "<i32 as std::cmp::PartialOrd>::max",
+            "<i32 as std::cmp::Ord>::clone", "<T as std::cmp::Ord>::max",
+            "<Option<i32> as std::cmp::Ord>::max"] {
+            assert!(primitive_trait(path).is_none(), "{path}");
+        }
+    }
+
+    #[test]
+    fn registry_operator_requires_admitted_owner_and_exact_trait_sb_77() {
+        let owner = "num_bigint::BigInt".to_string();
+        let types = Types { aliases: BTreeMap::from([(owner.clone(), owner.clone())]), ..Types::default() };
+        let call = "<&num_bigint::BigInt as std::ops::Mul>::mul";
+        assert_eq!(registry_operator(call, &types), Some((owner, "*")));
+        assert!(registry_operator(call, &Types::default()).is_none());
+        for path in ["<&num_bigint::BigInt as workspace::Mul>::mul",
+            "<&mut num_bigint::BigInt as std::ops::Mul>::mul",
+            "<&num_bigint::BigInt as std::ops::Mul>::add",
+            "<&workspace::BigInt as std::ops::Mul>::mul"] {
+            assert!(registry_operator(path, &types).is_none(), "{path}");
+        }
+    }
+
+    #[test]
     fn literal_empty_results_cannot_materialize_payloads_sb_96() {
         let result = Ty::List(Box::new(Ty::Named("Payload".into())));
         let make = |body: &str| Decl::Definition {

@@ -840,3 +840,24 @@ Feature: engine
     When the suite exercises SB-66
     Then compiler downcasts reuse typed projection kernels and constructor identity proofs
     But mismatched variants, open types and ambiguous schemas are refused
+
+  @SB-70 @build
+  Scenario: Native source imports reuse exact representation codecs
+    Given an exact compiler call and admitted source interface
+    When the suite exercises SB-70
+    Then source semantics are reused through the shared typed boundary
+    But incompatible, mutable or unadmitted interfaces remain refused
+
+  @SB-71 @build
+  Scenario: Primitive standard trait imports retain exact identity
+    Given an exact compiler call and admitted source interface
+    When the suite exercises SB-71
+    Then source semantics are reused through the shared typed boundary
+    But incompatible, mutable or unadmitted interfaces remain refused
+
+  @SB-77 @build
+  Scenario: Registry operator imports reuse lock-admitted source semantics
+    Given an exact compiler call and admitted source interface
+    When the suite exercises SB-77
+    Then source semantics are reused through the shared typed boundary
+    But incompatible, mutable or unadmitted interfaces remain refused
