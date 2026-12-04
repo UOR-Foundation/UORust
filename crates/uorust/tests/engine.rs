@@ -2021,6 +2021,7 @@ fn blocked_partial_callers_keep_their_records_sb_37() {
         "{complete:?}"
     );
     let planted = |function: &str, digest: &str| uorust::mir::verdict::Verdict {
+        model_context_sha256: None,
         function: function.to_string(),
         digest: digest.to_string(),
         status: uorust::mir::verdict::Decision::Refused(
@@ -7000,6 +7001,7 @@ fn native_digests_are_versioned_and_legacy_decisions_never_admit_sb_30() {
     current.rows.insert(
         kappa,
         uorust::mir::verdict::Verdict {
+            model_context_sha256: None,
             function,
             digest,
             status: Decision::Proved,

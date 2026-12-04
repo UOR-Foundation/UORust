@@ -466,10 +466,10 @@ pub fn prove(
         .into_owned();
         let Some(diagnostics) = verify(scratch)? else {
             for c in &on_trial {
-                register.retire(&BTreeMap::from([(c.kappa.as_str(), c.digest.as_str())]));
-                register.rows.insert(
+                register.record(
                     c.kappa.clone(),
                     Verdict {
+                        model_context_sha256: None,
                         function: c.function.clone(),
                         digest: c.digest.clone(),
                         status: Decision::Proved,
@@ -507,11 +507,11 @@ pub fn prove(
                             progress = true;
                         }
                     } else if register.rows.get(&c.kappa).is_none_or(|v| !v.binds(&c.digest)) {
-                        register.retire(&BTreeMap::from([(c.kappa.as_str(), c.digest.as_str())]));
                         let first = d.message.lines().next().unwrap_or_default();
-                        register.rows.insert(
+                        register.record(
                             c.kappa.clone(),
                             Verdict {
+                                model_context_sha256: None,
                                 function: c.function.clone(),
                                 digest: c.digest.clone(),
                                 status: Decision::Refused(format!("{}: {first}", d.code)),
