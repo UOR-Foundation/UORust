@@ -406,6 +406,18 @@ pub(crate) fn render_decl(decl: &Decl) -> String {
                 .iter()
                 .map(|(field, ty)| format!("{{name: {field}, type: {ty}}}"))
                 .collect();
+            let lines: Vec<String> = fields
+                .iter()
+                .zip(&items)
+                .enumerate()
+                .map(|(i, ((field, ty), item))| {
+                    if 4 + item.len() + usize::from(i + 1 < items.len()) <= WIDTH {
+                        item.clone()
+                    } else {
+                        format!("{{\n      name: {field},\n      type: {ty}\n    }}")
+                    }
+                })
+                .collect();
             let head = [
                 format!("name: {name}"),
                 "type_parameters: []".to_string(),
@@ -414,7 +426,7 @@ pub(crate) fn render_decl(decl: &Decl) -> String {
             let mut flat = head.to_vec();
             flat.push(format!("fields: [{}]", items.join(", ")));
             let mut broken: Vec<String> = head.iter().map(|m| format!("  {m}")).collect();
-            broken.push(list("fields", &items, 2, false));
+            broken.push(list("fields", &lines, 2, false));
             members("structure", &flat, &broken, true)
         }
         Decl::Inductive { name, constructors } => {
@@ -564,6 +576,20 @@ pub(crate) fn render_decl(decl: &Decl) -> String {
                 }
                 None => format!("  statement: {statement}"),
             };
+            let mut broken_proof = format!("  proof: {proof}");
+            if broken_proof.len() + usize::from(!axioms.is_empty()) > WIDTH {
+                if let Some(definitions) = proof
+                    .strip_prefix("linear_arithmetic{definitions: [")
+                    .and_then(|text| text.strip_suffix("]}"))
+                {
+                    let definitions: Vec<String> =
+                        definitions.split(", ").map(str::to_string).collect();
+                    broken_proof = format!(
+                        "  proof: linear_arithmetic{{\n{}\n  }}",
+                        list("definitions", &definitions, 4, false)
+                    );
+                }
+            }
             let mut flat = vec![
                 format!("name: {name}"),
                 format!("parameters: [{}]", ps.join(", ")),
@@ -574,7 +600,7 @@ pub(crate) fn render_decl(decl: &Decl) -> String {
                 format!("  name: {name}"),
                 list("parameters", &ps, 2, true),
                 broken_statement,
-                format!("  proof: {proof}"),
+                broken_proof,
             ];
             if !axioms.is_empty() {
                 flat.push(format!("axioms: [{}]", axioms.join(", ")));
@@ -785,6 +811,56 @@ mod tests {
         );
         let plain = format!("(({schema}Read (ctor {schema}.Bound ['Value] value)) = value)");
         assert!(render_decl(&theorem(plain.clone())).contains(&format!("  statement: {plain},")));
+    }
+
+    /// SB-13: a structure field too wide for its line, and a size-proof
+    /// record whose definitions overflow it, break as `lexlean fmt` lays
+    /// them out. Ported-from: adc11652
+    /// (`long_type_declarations_are_canonical_without_rewriting_ue_35`);
+    /// the source's `lexlean fmt --check` needs the pinned SDK and is not
+    /// run here (D-1204-21).
+    #[test]
+    fn wide_fields_and_proof_records_break_canonically_sb_13() {
+        let wide = format!("(List Behavior::Payload{})", "A".repeat(80));
+        let structure = Decl::Structure {
+            name: "Holder".into(),
+            fields: vec![
+                ("overrides".into(), wide.clone()),
+                ("small".into(), "Nat".into()),
+            ],
+        };
+        let text = render_decl(&structure);
+        assert!(
+            text.contains(&format!(
+                "    {{\n      name: overrides,\n      type: {wide}\n    }},\n    {{name: small, type: Nat}}"
+            )),
+            "{text}"
+        );
+        // Fields that fit keep their items on one line each.
+        let narrow = Decl::Structure {
+            name: "Holder".into(),
+            fields: vec![("a".into(), "Nat".into()); 12],
+        };
+        assert!(!render_decl(&narrow).contains("\n      name: a,"));
+        let definitions: Vec<String> = (0..8)
+            .map(|i| format!("sizeOfRecursiveTree{i}WithALongName"))
+            .collect();
+        let theorem = Decl::Theorem {
+            name: "decreases".into(),
+            parameters: vec![("t".into(), "Tree".into())],
+            statement: "(1 < 2)".into(),
+            proof: format!(
+                "linear_arithmetic{{definitions: [{}]}}",
+                definitions.join(", ")
+            ),
+            axioms: vec!["propext".into()],
+        };
+        let text = render_decl(&theorem);
+        assert!(
+            text.contains("  proof: linear_arithmetic{\n    definitions: ["),
+            "{text}"
+        );
+        assert!(text.lines().all(|line| line.len() <= WIDTH), "{text}");
     }
 
     // residue: `camel` and `pascal` rewritten inside the fragment the tool

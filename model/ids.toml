@@ -615,3 +615,9 @@ id = "SB-12"
 level = "build"
 suite = "engine"
 statement = "Passive Rc and Arc ownership of RefCell and Cell retains allocation identity in explicit reference carriers rather than snapshotting mutable contents; transport and cloning lift, while allocation, content reads and writes, owner counts, value equality and native export without a heap model remain refused"
+
+[[id]]
+id = "SB-13"
+level = "build"
+suite = "engine"
+statement = "Generated structure fields and recursive size-proof records retain the pinned LexLean canonical layout when qualified and nested type names exceed an inline line's width"

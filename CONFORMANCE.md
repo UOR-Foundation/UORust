@@ -114,6 +114,7 @@ model does not sanction.
 | `SB-68` | `build` | Compiler aggregate constructor forms resolve through admitted source algebraic declarations and preserve declared field identity and order; record-shaped enum variants and capitalized module struct paths cannot be confused, and each operand fills exactly one declared field (duplicate, missing, unknown and mixed named/positional fields are refused) |
 | `SB-23` | `build` | Native standard HashMap and HashSet transport reuses the source lift's unordered collection carriers without requiring a value model for the hasher parameter; hasher inspection, iteration-order observations and unsupported element types remain refused, while workspace homonyms retain their own types |
 | `SB-12` | `build` | Passive Rc and Arc ownership of RefCell and Cell retains allocation identity in explicit reference carriers rather than snapshotting mutable contents; transport and cloning lift, while allocation, content reads and writes, owner counts, value equality and native export without a heap model remain refused |
+| `SB-13` | `build` | Generated structure fields and recursive size-proof records retain the pinned LexLean canonical layout when qualified and nested type names exceed an inline line's width |
 
 ## factory
 

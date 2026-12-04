@@ -4445,3 +4445,33 @@ fn shared_cell_references_transport_without_snapshotting_contents_sb_12() {
     }
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// SB-13: wide field and recursive-proof records are laid out in the pinned
+/// canonical layout. Ported-from: adc11652
+/// (`long_type_declarations_are_canonical_without_rewriting_ue_35`); the
+/// source's `lexlean fmt --check` needs the pinned SDK and is not run here
+/// (D-1204-21): this checks the generated Behavior lays out each wide field
+/// on its own lines and keeps its declaration members within the width.
+#[test]
+fn long_type_declarations_are_canonical_without_rewriting_sb_13() {
+    let dir = scratch("wide-type-layout", &[
+        ("Cargo.toml", "[package]\nname = \"wide_types\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        ("src/lib.rs", "pub struct PayloadWithAnIntentionallyLongQualifiedNameForCanonicalLayout { pub value: u8 }\npub struct Holder { pub overridesWithAnIntentionallyWideFieldName: Vec<PayloadWithAnIntentionallyLongQualifiedNameForCanonicalLayout> }\npub enum RecursiveTreeWithAnIntentionallyLongQualifiedNameForCanonicalLayout { End, Next(Box<RecursiveTreeWithAnIntentionallyLongQualifiedNameForCanonicalLayout>) }\npub fn keep(h: Holder) -> Holder { h }\npub fn depth(t: &RecursiveTreeWithAnIntentionallyLongQualifiedNameForCanonicalLayout) -> u32 { match t { RecursiveTreeWithAnIntentionallyLongQualifiedNameForCanonicalLayout::End => 0, RecursiveTreeWithAnIntentionallyLongQualifiedNameForCanonicalLayout::Next(rest) => depth(rest).saturating_add(1) } }\n"),
+    ]);
+    let files = project(&dir, "wide_types");
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    assert!(
+        behavior
+            .contains("      name: overridesWithAnIntentionallyWideFieldName,\n      type: (List"),
+        "{behavior}"
+    );
+    // Declaration members (fields, proofs), unlike a body's arms, break to
+    // fit the formatter's width.
+    for line in behavior
+        .lines()
+        .filter(|l| l.contains("type:") || l.contains("proof:") || l.contains("definitions:"))
+    {
+        assert!(line.len() <= 100, "line over the formatter width: {line}");
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}

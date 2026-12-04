@@ -507,3 +507,10 @@ Feature: engine
     Then owner transport and cloning lift over the allocation reference carriers
     But heap allocation, content reads and writes, owner counts and value equality stay unlifted
     And native roots reaching these reference carriers are refused individually
+
+  @SB-13 @build
+  Scenario: Long type names generate canonical declarations
+    Given a structure field and recursive tree with long qualified type names
+    When the suite exercises SB-13
+    Then each wide field and long proof record breaks onto lines within the formatter's width
+    But the pinned SDK formatter run is not part of this suite
