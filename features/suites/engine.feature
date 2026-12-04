@@ -875,3 +875,10 @@ Feature: engine
     When the suite exercises SB-60
     Then actual type declarations establish dependency authority
     But terms, missing names and unrelated namespaces remain refused
+
+  @SB-61 @build
+  Scenario: Recursive call results remain in their typed evidence scope
+    Given a recursive compiler region with a threaded call result
+    When the suite exercises SB-61
+    Then one evaluated call result is bound by a shared typed constructor
+    And recursive obligations retain the corresponding lexical binder and path equality

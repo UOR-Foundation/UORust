@@ -934,3 +934,9 @@ id = "SB-60"
 level = "build"
 suite = "engine"
 statement = "Imported model type dependencies resolve through actual local algebraic declarations and content-bound qualified Prelude type declarations; terms, unknown names and unrelated namespaces do not establish type authority"
+
+[[id]]
+id = "SB-61"
+level = "build"
+suite = "engine"
+statement = "Compiler-generated administrative call results inside recursive regions are evaluated once through a shared typed constructor frame; recursive evidence includes the actual enclosing match binder and path hypothesis, and ordinary nonrecursive bindings retain their existing form"

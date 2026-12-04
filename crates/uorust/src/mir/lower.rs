@@ -10521,6 +10521,68 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recursive_call_frames_preserve_one_evaluation_and_typed_binder_sb_61() {
+        let binding = CallBinding {
+            name: "called".into(), ty: Ty::Bool, value: "(step input)".into(),
+            frame: Some("MirBoundValue".into()),
+        };
+        assert_eq!(binding.constructor(), Some((
+            "(ctor MirBoundValue.Bound [Bool] (step input))".into(),
+            "(ctor MirBoundValue.Bound [Bool] called)".into(),
+        )));
+        let rest = Expr::Flat("(recur called called)".into());
+        assert_eq!(binding.wrap(rest.clone()), Expr::Match {
+            scrutinee: "(ctor MirBoundValue.Bound [Bool] (step input))".into(),
+            arms: vec![Arm { pattern: "MirBoundValue.Bound called".into(), body: rest.clone() }],
+        });
+        let outside = CallBinding {
+            name: "called".into(), ty: Ty::Bool, value: "(step input)".into(), frame: None,
+        };
+        assert_eq!(outside.wrap(rest.clone()), Expr::Let {
+            name: "called".into(), ty: "Bool".into(),
+            value: Box::new(Expr::Flat("(step input)".into())), body: Box::new(rest),
+        });
+    }
+
+    #[test]
+    fn threaded_calls_in_recursive_regions_use_constructor_evidence_sb_61() {
+        let text = r#"fn caller(_1: u8, _2: &mut u8) -> u8 {
+ let mut _0: u8;
+ let mut _3: bool;
+ let mut _4: ();
+ bb0: {
+ goto -> bb1;
+ }
+ bb1: {
+ _3 = Lt(const 0_u8, copy _1);
+ switchInt(move _3) -> [0: bb4, otherwise: bb2];
+ }
+ bb2: {
+ _4 = step(copy _2) -> [return: bb3, unwind continue];
+ }
+ bb3: {
+ _1 = Sub(copy _1, const 1_u8);
+ goto -> bb1;
+ }
+ bb4: {
+ _0 = copy (*_2);
+ return;
+ }
+}"#;
+        let byte = Ty::Nat(Some(8));
+        let full = threaded_result(&Ty::Unit, std::slice::from_ref(&byte), &Types::default());
+        let callees = BTreeMap::from([("pins::step".into(), Callee {
+            name: "stepState".into(), outcomes: false, method: None,
+            params: vec![byte], generic: None, result: Ty::Unit, threads: Some((full, vec![0])),
+        })]);
+        let lifted = lowered_test_with_callees(text, "pins", None, false, None, &callees).unwrap();
+        assert!(lifted.contains("MirBoundValue") && lifted.contains(".Bound called"), "{lifted}");
+        assert!(lifted.contains("decreases_") && lifted.contains("stepState"), "{lifted}");
+        assert!(!lifted.contains("(let called"), "{lifted}");
+    }
+
+
+    #[test]
     fn source_constant_abi_keeps_aggregate_and_mutability_guards_sb_75() {
         let mut types = Types::default();
         types
