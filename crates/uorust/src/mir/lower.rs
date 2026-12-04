@@ -3006,9 +3006,9 @@ impl Fun<'_, '_> {
     ) -> Lift<String> {
         let k = spec::MirStatementKind::Assign.path();
         let Some((step, rest)) = steps.split_first() else {
-            return if storage_carrier(new_type, t) { Ok(new.to_string()) } else {
-                Err(kind(k, &format!("a write of {new_type:?} into stored {t:?} needs an admitted representation codec")))
-            };
+            return self.representation(new, new_type, t).ok_or_else(|| {
+                kind(k, &format!("a write of {new_type:?} into stored {t:?} needs an admitted representation codec"))
+            });
         };
         // An item of a list: the list with that item replaced, which an
         // `assert` (or a slice pattern's length check) before the write
@@ -4670,17 +4670,11 @@ impl Fun<'_, '_> {
                 IrProjection::Field(i, fty) => {
                     let ft = ty(fty, self.cx.types)?;
                     let stored = self.field_ty(&t, *i)?;
-                    if !stored.same(&ft) {
-                        return Err(kind(
-                            spec::MirProjectionElem::Field.path(),
-                            &format!(
-                                "field representation {} cannot be read as {}",
-                                stored.render(),
-                                ft.render()
-                            ),
-                        ));
-                    }
-                    v = self.field(&v, &t, *i)?;
+                    let field = self.field(&v, &t, *i)?;
+                    v = self.representation(&field, &stored, &ft).ok_or_else(|| kind(
+                        spec::MirProjectionElem::Field.path(),
+                        &format!("field representation {stored:?} cannot be read as {ft:?}"),
+                    ))?;
                     t = ft;
                     text = Some(fty.clone());
                 }
@@ -5960,6 +5954,94 @@ impl Fun<'_, '_> {
         }
     }
 
+    /// A conversion is a single call to a closed, content-bound helper.
+    /// Range obligations are emitted in that helper's own scope, not with
+    /// free binders from a caller or recursive container branch.
+    fn representation(&mut self, value: &str, from: &Ty, to: &Ty) -> Option<String> {
+        if storage_carrier(from, to) { return Some(value.into()); }
+        if let Some(converted) = super::codec::scalar(
+            "codecInput", from, to, self.cx.widths, self.cx.taken,
+        ) {
+            let identity = crate::project::sha(format!("integer-carrier/1\\0{from:?}\\0{to:?}\\0{}\\0{:?}", converted.value, converted.valid).as_bytes());
+            let name = format!("mirIntegerCarrier{identity}");
+            if self.cx.taken.contains(&name) { return None; }
+            let parameters = vec![("codecInput".into(), from.render())];
+            let mut declarations = converted.declarations;
+            for (i, statement) in converted.valid.into_iter().enumerate() {
+                declarations.push(Decl::Theorem {
+                    name: format!("{name}Valid{i}"), type_parameters: vec![],
+                    parameters: parameters.clone(), statement, proof: "linear_arithmetic{}".into(),
+                    axioms: vec!["Quot.sound".into(), "propext".into()],
+                });
+            }
+            declarations.push(Decl::Definition {
+                name: name.clone(), type_parameters: vec![], parameters, result: to.render(),
+                body: Expr::Flat(converted.value), axioms: vec!["Quot.sound".into(), "propext".into()],
+                recursive: None, termination: None, mutual: None,
+            });
+            for d in &declarations {
+                if self.cx.taken.contains(d.name()) || self.aux.get(d.name()).is_some_and(|old| crate::lex::render_decl(old) != crate::lex::render_decl(d)) { return None; }
+            }
+            for d in declarations { self.aux.insert(d.name().to_string(), d); }
+            self.mention(from);
+            self.mention(to);
+            self.calls.insert(name.clone());
+            return Some(format!("({name} {value})"));
+        }
+        let (from, to) = super::codec::structural_pair(from, to)?;
+        let input = super::codec::binding("carrierValue", self.cx.taken);
+        let head = super::codec::binding("carrierHead", self.cx.taken);
+        let tail = super::codec::binding("carrierTail", self.cx.taken);
+        let name = format!("mirStructuralCarrier{}", crate::project::sha(format!("structural-carrier/1\\0{from:?}\\0{to:?}\\0{input}\\0{head}\\0{tail}").as_bytes()));
+        if self.cx.taken.contains(&name) { return None; }
+        let mut recursive = None;
+        let body = match (&from, &to) {
+            (Ty::Tuple(fs) | Ty::Pair(fs), Ty::Tuple(ts) | Ty::Pair(ts)) if fs.len() == ts.len() => {
+                let mut items = Vec::new();
+                for (i, (f,t)) in fs.iter().zip(ts).enumerate() {
+                    items.push(self.representation(&lift::tuple_item(&from, &input, i), f, t)?);
+                }
+                Expr::Flat(lift::tuple_value(&to, &items))
+            }
+            (Ty::List(f), Ty::List(t)) => {
+                let item = self.representation(&head, f, t)?;
+                recursive = Some(input.clone());
+                Expr::Match { scrutinee: input.clone(), arms: vec![
+                    Arm { pattern: "List.nil".into(), body: Expr::Flat(format!("(nil {})", t.render())) },
+                    Arm { pattern: format!("List.cons {head} {tail}"), body: Expr::Flat(format!("(cons {item} ({name} {tail}))")) },
+                ]}
+            }
+            (Ty::Option(f), Ty::Option(t)) => {
+                let item = self.representation(&head, f, t)?;
+                Expr::Match { scrutinee: input.clone(), arms: vec![
+                    Arm { pattern: "Option.none".into(), body: Expr::Flat(format!("(ctor Option.none [{}])", t.render())) },
+                    Arm { pattern: format!("Option.some {head}"), body: Expr::Flat(format!("(ctor Option.some [{}] {item})", t.render())) },
+                ]}
+            }
+            (Ty::Outcome(f,fe), Ty::Outcome(t,te)) => {
+                let ok = self.representation(&head, f, t)?;
+                let err = self.representation(&head, fe, te)?;
+                let params = format!("[{}, {}]", t.render(), te.render());
+                Expr::Match { scrutinee: input.clone(), arms: vec![
+                    Arm { pattern: format!("Result.ok {head}"), body: Expr::Flat(format!("(ctor Result.ok {params} {ok})")) },
+                    Arm { pattern: format!("Result.error {head}"), body: Expr::Flat(format!("(ctor Result.error {params} {err})")) },
+                ]}
+            }
+            _ => return None,
+        };
+        let declaration = Decl::Definition {
+            name: name.clone(), type_parameters: vec![], parameters: vec![(input, from.render())],
+            result: to.render(), body, axioms: vec!["Quot.sound".into(), "propext".into()],
+            recursive, termination: None, mutual: None,
+        };
+        if self.aux.get(&name).is_some_and(|old| crate::lex::render_decl(old) != crate::lex::render_decl(&declaration)) { return None; }
+        self.aux.insert(name.clone(), declaration);
+        self.mention(&from);
+        self.mention(&to);
+        self.calls.insert(name.clone());
+        Some(format!("({name} {value})"))
+    }
+
     /// Source fields and native locals may use distinct representations of
     /// the same Rust integer. Construction cannot silently convert them.
     ///
@@ -6686,6 +6768,21 @@ impl Fun<'_, '_> {
                     self.aux.insert(name, declaration);
                 }
                 self.calls.extend(calls);
+                return Ok(Called::value(term));
+            }
+            if c.params.len() == args.len() && c.threads.is_none() && !c.outcomes
+                && !texts.iter().flatten().any(|t| t.contains("&mut ")) && !dest.contains("&mut ")
+                && (c.result != *dt || c.params.iter().zip(&args).any(|(p, (_, a))| p != a))
+            {
+                let c = c.clone();
+                let mut terms = Vec::new();
+                for (expected, (value, actual)) in c.params.iter().zip(&args) {
+                    terms.push(self.representation(value, actual, expected).ok_or_else(|| kind(k, "incompatible native argument carrier"))?);
+                }
+                self.import_compiler_definition(&c)?;
+                self.calls.insert(c.name.clone());
+                let term = if terms.is_empty() { format!("({})", c.name) } else { format!("({} {})", c.name, terms.join(" ")) };
+                let term = self.representation(&term, &c.result, dt).ok_or_else(|| kind(k, "incompatible native return carrier"))?;
                 return Ok(Called::value(term));
             }
             if c.params.len() != args.len()
