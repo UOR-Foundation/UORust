@@ -452,3 +452,10 @@ Feature: engine
     Given MIR `Transmute` casts from a word to its byte array, to a char, from a byte slice to a str, from a raw pointer to a NonNull view and from a wider word to a byte array, on one target and on targets whose byte orders differ
     When the suite exercises SB-88
     Then the word and its bytes relate, the char and the str carry their validity obligations, and the pointer view, the size change and the mixed byte orders stay refused
+
+  @SB-23 @build
+  Scenario: Native hash collections reuse unordered carriers
+    Given standard maps and sets with default and explicit hasher types
+    When the suite exercises SB-23
+    Then compiler-derived countdown loops that transport them are candidates over the unordered collection models and a workspace homonym retains its own type
+    But hasher inspection, iteration order and unsupported element types stay unlifted

@@ -567,3 +567,9 @@ id = "SB-88"
 level = "build"
 suite = "engine"
 statement = "A MIR `Transmute` cast and core's `transmute` intrinsic share one typed native representation kernel: a fixed-width word and its byte array relate in the declared targets' one byte order, a `char` destination states its scalar validity and a `str` destination its UTF-8 validity as obligations, and a pointer view made from a raw pointer, targets whose byte orders differ and layouts of different sizes remain refused"
+
+[[id]]
+id = "SB-23"
+level = "build"
+suite = "engine"
+statement = "Native standard HashMap and HashSet transport reuses the source lift's unordered collection carriers without requiring a value model for the hasher parameter; hasher inspection, iteration-order observations and unsupported element types remain refused, while workspace homonyms retain their own types"

@@ -106,6 +106,7 @@ model does not sanction.
 | `SB-18` | `build` | Renamed imports (use .. as) of workspace types retain their declared type in fields and signatures of their scope, and a function's own type parameters and its impl block's shadow such a module import rather than being rebound to it |
 | `SC-03` | `build` | Native MIR captures an enum's discriminant when it is read: a saved tag is the variant the enum held at the read, whether it is returned, switched on or stored into a field after the enum is replaced, and its integer at the destination's type, including a payload enum and a signed destination, comes from the same constructor and integer kernel as core's `discriminant_value` intrinsic; a tag stored at a non-integer type stays refused |
 | `SB-88` | `build` | A MIR `Transmute` cast and core's `transmute` intrinsic share one typed native representation kernel: a fixed-width word and its byte array relate in the declared targets' one byte order, a `char` destination states its scalar validity and a `str` destination its UTF-8 validity as obligations, and a pointer view made from a raw pointer, targets whose byte orders differ and layouts of different sizes remain refused |
+| `SB-23` | `build` | Native standard HashMap and HashSet transport reuses the source lift's unordered collection carriers without requiring a value model for the hasher parameter; hasher inspection, iteration-order observations and unsupported element types remain refused, while workspace homonyms retain their own types |
 
 ## factory
 
