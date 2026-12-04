@@ -384,3 +384,23 @@ prioritize dependency-unlocking rows, use lower-cost models for direct ports,
 avoid repeated measurements and suites, and move SDK-dependent acceptance and
 re-proof to the qualification backlog. The VR-01 workspace gap is not waived
 and is reconciled at qualification.
+
+### Batch 4 integration (D-1204-22/23/27)
+- 830b69e4, 5cd8117c: SB-38/39/42/55/59. Commit c35ee878 adds the UE-18-SRC
+  inventory (10 entries).
+- a0b9c116: SC-04/05/06/09/10/11/15/16 with the resid-lift rewrites.
+  Commit 838c4f57 adds the UE-18-RESID inventory (6 entries).
+- UE-17 fixture consequence of A2 (qualification item Q-A2):
+  - `walk::above` now translates through `walkAboveSourceModel`.
+  - Its committed fixture verdict is keyed to the old digest, so the test
+    asserts it residue: "verifier has not decided yet".
+  - At SDK regeneration the verdict must be re-proved and the test's
+    must-lift entry for `walk::above` restored. This is not a waiver.
+- VR-01 open item: SC-04 adds the effect row `ingest::path_module_items`.
+  No entry was made; no owner decision names it. It is reconciled with the
+  VR-01 gap at qualification.
+- Held: SB-25 + SB-80. The combined measurement shows lifted
+  `mir::int::helper` going to residue (verdict pending); SB-80 edits
+  `mir/int.rs`. D-1204-31 applies.
+- Not established: whether `the_prover_keeps_a_decided_register_ue_17`
+  fails before the merge (lexlean is not installed here).
