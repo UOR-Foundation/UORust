@@ -231,6 +231,27 @@ on any Windows machine is equivalent evidence.
     the final SDK qualification and certified functions removed from the
     inventory; the ratchet is not redefined as 516 and unrestricted growth
     is not authorized.
+- Owner decisions, second batch (2026-12-04):
+  - D-1204-9 SC-03 and SB-88: integrate after confirming the combined UE-18
+    measurement remains within the applicable ratchet and no previously
+    lifted function regresses.
+  - D-1204-10 Conditional: if the ratchet has formally tightened to 495, a
+    separate bounded exception of at most three net additional uncertified
+    functions, with exact function identities and independently verified
+    removals; D-1204-8 is not expanded. (Orchestrator note: the UE-18 base
+    is the base revision's committed frontier.toml; main f4332bf0's
+    committed register counts 491, see section 8.)
+  - D-1204-11 SB-73: a stored SDK refusal must not authorize a change to the
+    original function's semantic contract. An alternate internal translation
+    name or representation is permitted only with explicit identity
+    binding, verified conversion to the original signature, behavioral
+    equivalence and no proof reuse across incompatible identities.
+  - D-1204-12 Priority: SB-46 and SB-64 (they unblock SB-73, SB-74, SB-76,
+    SB-98); LOWER-B's capacity is reallocated to independent prerequisites
+    or C47 integration.
+  - D-1204-13 Continue incremental integration toward the consolidated
+    staging candidate; all mandatory qualification and GitHub Pages
+    acceptance requirements are preserved.
 
 ## 8. Owner decisions open
 
@@ -245,3 +266,24 @@ on any Windows machine is equivalent evidence.
 - Field erasure of Cell/RefCell (lane S proposal): +2 lifts; deferral
   recommended; would need a new ID.
 - Q5: a VR-01 exception, only if the final residual is irreducible.
+- SB-19 (lane LOWER, merged daf58844 in 13b1938e): adds translator
+  function `mir::lower::Fun::check_aggregate_fields`, which is residue on the
+  host register ("vec! of a repeated value") and calls the residue helpers
+  `wrapper` and `split_path`; UE-18 491 -> 492 against 97f220cb. Not covered
+  by D-1204-8 (SB-57/63/68 only). Needs one of: a lifting rewrite (blocked
+  while its callees are residue), a bounded exception, or reverting SB-19 to
+  a held branch before freeze. Flattening it into its caller is excluded.
+- SB-22 (lane LOWER): porting rewrites existing native loop translations,
+  changing the registered UE-17 `measure:` expectation in
+  `the_mir_path_translates_and_admits_on_verdicts_ue_17` and moving committed
+  verdict digests (fixture and host) until an SDK re-proof. Accept under
+  D-1204-4-style independent evidence, or defer.
+- SB-47 (lane LOWER): changes the `tests/cli.rs` UE-17 assertion; also
+  blocked on SOURCE 4391afe6.
+- SB-12 (lane REG): RcCellRef replacing an accepted expectation.
+- SC-03 and SB-88 (lane LOWER-B, held on lane/lowerb-held aff9e045,
+  96496c4a): green, but add residue translator functions, UE-18 +1 (SC-03,
+  net of two removed residue rows) and +2 (SB-88); register a3b6b0d6 495 ->
+  held tip 498. Not covered by D-1204-8. Held pending a lifting rewrite or a
+  bounded exception decision.
+- SB-73: decided (D-1204-11).
