@@ -112,13 +112,11 @@ def branch(repository, repo, fix):
 
 
 def frame_pin(patch, release):
-    """Pin the frame to the upstream commit that ships the fix, drop the patch
-    row, and push both (scripts/ci/push.sh dispatches the gate and the page)."""
+    """Prepare frame and patch-row changes only; no ref or PR writes."""
     run("node", "bootstrap/frame-sync.mjs", "--pin", release["commit"])
     text = (ROOT / "upstream.toml").read_text()
     (ROOT / "upstream.toml").write_text(ROWS.without_patch(text, patch["id"]))
-    run("scripts/ci/push.sh", f"Re-pin the frame to {patch['repository']}@{release['commit'][:12]}",
-        "frame.lock bootstrap site lighthouserc.json upstream.toml", "bootstrap.yml", "pages.yml")
+    print(f"frame proposal prepared: {patch['id']} at {release['commit']}")
 
 
 def pull(repository, number):
@@ -184,13 +182,19 @@ def gaps(act, rows):
 
 def main():
     act = "--act" in sys.argv[1:]
+    frame = "--frame-proposal" in sys.argv[1:]
+    if act and frame:
+        raise ValueError("frame producer cannot act")
     doc = tomllib.loads((ROOT / "upstream.toml").read_text())
-    gaps(act, doc.get("gap", []))
+    if not frame:
+        gaps(act, doc.get("gap", []))
     patches = doc.get("patch", [])
+    if frame:
+        patches = [p for p in patches if p.get("repin") == "frame"]
     for patch in patches:
         repository = patch["repository"]
         fix = patch.get("fix")
-        pr = pull(repository, patch["pull"]) if act or not fix else None
+        pr = pull(repository, patch["pull"]) if act or frame or not fix else None
         if not fix:
             if pr and pr["merged_at"]:
                 fix = pr["merge_commit_sha"]
@@ -219,10 +223,14 @@ def main():
             print(f"{patch['id']}: no {kind} release carries {fix[:12]} yet")
             continue
         print(f"{patch['id']}: {release['name']} carries {fix[:12]} (built from {release['commit'][:12]})")
+        if frame:
+            frame_pin(patch, release)
+            return
         if not act:
             continue
         if patch["repin"] == "frame":
-            frame_pin(patch, release)
+            issue(f"Re-pin {patch['id']} to {release['name']}",
+                  "Frame producer prepares a separate base-bound protected proposal; no direct write.")
             continue
         body = (f"{release['name']} ships {repository}@{fix} "
                 f"({repository}#{patch['pull']}).\n\n{patch['what']}\n\n"

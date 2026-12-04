@@ -1,12 +1,5 @@
-# Watches the upstream fixes upstream.toml records. Each hour it asks whether
-# a release ships one; when it does, it opens an issue naming that release and
-# dispatches the re-pin where the re-pin is mechanical (template-update.yml for
-# the SDK; for the template, a frame re-pin pushed to main). An upstream pull
-# request closed without merging gets an issue too.
-# Nobody has to remember to check: the patch is replaced by its release the
-# hour the release exists. scripts/ci/repin.py then lands template-update's
-# re-pin pull request: it drops the rows the re-pin resolves, runs bootstrap
-# on the branch, and merges on green (each hour moves it one step).
+# Observe upstream fixes; prepare frame changes separately from issue reporting.
+# Template updates retain the protected proposal workflow. No automatic merge.
 name: upstream
 
 on:
@@ -23,14 +16,15 @@ concurrency:
 
 jobs:
   watch:
+    if: github.ref == 'refs/heads/main'
     name: find the releases that ship our upstream fixes
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: write
+      contents: read
       issues: write
       actions: write
-      pull-requests: write
+      pull-requests: read
     steps:
       - name: Check out the exact event revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -43,7 +37,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: python3 -I scripts/ci/upstream.py --act | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Land the re-pin pull request on a green bootstrap
+      - name: Report exact-head template re-pin qualification
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -52,3 +46,71 @@ jobs:
           git config http.https://github.com/.extraheader \
             "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           python3 -I scripts/ci/repin.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+  frame:
+    name: Prepare upstream frame proposal
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      digest: ${{ steps.package.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare frame update without write authority
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -I scripts/ci/upstream.py --frame-proposal
+      - name: Package and check the exact frame candidate
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I scripts/ci/proposal_producer.py . "$GITHUB_SHA" "$GITHUB_SHA" "$RUNNER_TEMP/frame-proposal" --worktree --writer upstream
+          digest=$(sha256sum "$RUNNER_TEMP/frame-proposal/manifest.json")
+          digest=${digest%% *}
+          python3 -I scripts/ci/proposal_qualify.py . "$GITHUB_SHA" "$RUNNER_TEMP/frame-proposal" "$digest" upstream
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: upstream-proposal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/frame-proposal
+          if-no-files-found: error
+          retention-days: 7
+
+  attest_proposal:
+    name: Sign verified upstream frame proposal
+    needs: frame
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: upstream-proposal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/frame-proposal
+      - name: Bind verified manifest
+        shell: bash
+        env:
+          MANIFEST_DIGEST: ${{ needs.frame.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$MANIFEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$MANIFEST_DIGEST" "$RUNNER_TEMP/frame-proposal/manifest.json" | sha256sum --check -
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: ${{ runner.temp }}/frame-proposal/manifest.json

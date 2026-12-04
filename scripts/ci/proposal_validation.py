@@ -18,6 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from proposal_policy import allows, change_allowed, max_rows
 from proposal_release import verify_release, observation_shape
+from proposal_upstream import verify_frame
 
 # Ordinary regeneration only. Brand authority, release versions, SDK and
 # translator export have separate authorization; never accept directory globs.
@@ -218,6 +219,14 @@ def validate(repo, current_main, manifest_bytes, archive, expected_digest, write
                     'translator pin must bind the exact built base')
             require(prior.splitlines()[1] != pin.splitlines()[1],
                     'translator pin unchanged fingerprint')
+    extra = {}
+    if writer == 'upstream' and candidate != base:
+        def read_frame(revision, path):
+            ref = revision + ':' + path
+            size = int(git('cat-file', '-s', ref))
+            require(0 < size <= LIMIT, 'frame input size')
+            return git('cat-file', 'blob', ref)
+        extra['upstreamFrame'] = verify_frame(read_frame, base, candidate)
     if writer == 'release-bump':
         obs = observation_shape(m['releaseObservation'])
         require(git('merge-base', base, obs['head']).decode().strip() == obs['head'],
@@ -232,4 +241,4 @@ def validate(repo, current_main, manifest_bytes, archive, expected_digest, write
         verify_release(read, base, candidate, obs)
     return {'base': base, 'candidate': candidate, 'manifestDigest': expected_digest,
             'archiveDigest': m['archiveDigest'], 'outcome': 'NO_CHANGE' if not rows else 'VALIDATED_PROPOSAL',
-            'acceptance': False}
+            'acceptance': False, **extra}

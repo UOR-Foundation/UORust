@@ -8,6 +8,7 @@ The producer and consumer each enforce the complete Git diff independently.
 """
 import re
 from proposal_release import PATHS as RELEASE_PATHS
+from proposal_upstream import PATHS as UPSTREAM_PATHS
 
 REPOSITORY = 'UOR-Foundation/UORust'
 REPOSITORY_ID = 1454313193
@@ -19,6 +20,7 @@ WORKFLOWS = {
     'certified': (417301183, '.github/workflows/certified.yml'),
     'release-bump': (417310848, '.github/workflows/release-bump.yml'),
     'translator-pin': (416821346, '.github/workflows/translator-pin.yml'),
+    'upstream': (416277725, '.github/workflows/upstream.yml'),
 }
 
 
@@ -58,6 +60,8 @@ def allows(writer, path, ordinary_paths):
         return path in RELEASE_PATHS
     if writer == 'translator-pin':
         return path == 'TRANSLATOR_REV'
+    if writer == 'upstream':
+        return path in UPSTREAM_PATHS
     return False
 
 
@@ -79,6 +83,8 @@ def max_rows(writer, ordinary_paths):
         return len(RELEASE_PATHS)
     if writer == 'translator-pin':
         return 1
+    if writer == 'upstream':
+        return len(UPSTREAM_PATHS)
     if writer in ('core', 'std', 'crates', 'certified'):
         return 256
     raise ValueError('unknown writer scope')

@@ -115,7 +115,7 @@ class Callers(unittest.TestCase):
             upstream.frame_pin(patch, {"commit": "0" * 40})
         written = (self.root / "upstream.toml").read_text(encoding="utf-8")
         self.assertEqual(written, rows.without_patch(FIXTURE, LAST))
-        self.assertEqual([c.args[0] for c in run.call_args_list], ["node", "scripts/ci/push.sh"])
+        self.assertEqual([c.args[0] for c in run.call_args_list], ["node"])
 
 
 if __name__ == "__main__":

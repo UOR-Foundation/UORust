@@ -25,6 +25,7 @@ from proposal_custody import bind, LIMIT, require
 from proposal_validation import validate
 from proposal_policy import WORKFLOWS, policy as writer_policy
 from proposal_release import check_green, observation_shape
+from proposal_upstream import verify_upstream
 
 REPO = 'UOR-Foundation/UORust'
 POLICY = dict(repository=REPO, repository_id=1454313193,
@@ -38,7 +39,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-CREDENTIALS = ('C47_READ_TOKEN', 'C47_APP_TOKEN', 'C47_RELEASE_PR_TOKEN', 'C47_PIN_PR_TOKEN',
+CREDENTIALS = ('C47_READ_TOKEN', 'C47_APP_TOKEN', 'C47_RELEASE_PR_TOKEN', 'C47_PIN_PR_TOKEN', 'C47_UPSTREAM_PR_TOKEN',
                'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN',
                'GITHUB_ENTERPRISE_TOKEN')
 
@@ -60,13 +61,14 @@ def isolated_environment():
 
 
 class Provider:
-    def __init__(self, read_token, app_token, release_authority=False, pin_authority=False):
+    def __init__(self, read_token, app_token, release_authority=False, pin_authority=False, upstream_authority=False):
         require(bool(read_token) and bool(app_token) and read_token != app_token,
                 'separate protected credentials required')
         self.read_token, self.app_token = read_token, app_token
-        require(not (release_authority and pin_authority), 'mixed PR authority')
+        require(sum((release_authority, pin_authority, upstream_authority)) <= 1, 'mixed PR authority')
         self.release_authority = release_authority
         self.pin_authority = pin_authority
+        self.upstream_authority = upstream_authority
         self.opener = urllib.request.build_opener(NoRedirect())
 
     def request(self, path, body=None, limit=2 * 1024 * 1024):
@@ -165,6 +167,27 @@ class Provider:
         check_green(observation, self.get(f'/actions/runs/{run}'),
                     self.get(f'/actions/runs/{run}/attempts/{attempt}'))
 
+    def verify_upstream_frame(self, evidence):
+        require(self.upstream_authority, 'separate upstream PR authority required')
+        def get(path):
+            request = urllib.request.Request('https://api.github.com/repos/UOR-Foundation/template' + path,
+                        headers={'Authorization': 'Bearer ' + self.read_token,
+                                 'Accept': 'application/vnd.github+json',
+                                 'X-GitHub-Api-Version': '2022-11-28'})
+            with self.opener.open(request, timeout=30) as response:
+                body = response.read(2 * 1024 * 1024 + 1)
+            require(len(body) <= 2 * 1024 * 1024, 'upstream metadata byte ceiling')
+            return json.loads(body)
+        def read_lock(commit):
+            row = get('/contents/frame.lock?ref=' + commit)
+            require(row.get('type') == 'file' and row.get('path') == 'frame.lock'
+                    and row.get('encoding') == 'base64' and type(row.get('size')) is int
+                    and 0 < row['size'] <= 65536, 'upstream frame lock refused')
+            data = base64.b64decode(row['content'].replace('\n', ''), validate=True)
+            require(len(data) == row['size'], 'upstream frame lock size mismatch')
+            return data
+        verify_upstream(evidence, get, read_lock)
+
     def publish(self, repo, base, candidate, branch, identity=None):
         require(re.fullmatch(r'generated/c47-[0-9a-f]{40}', branch)
                 and branch == 'generated/c47-' + candidate, 'invalid proposal branch')
@@ -175,6 +198,8 @@ class Provider:
                 'wrong PR authority for writer')
         require((writer == 'translator-pin') == getattr(self, 'pin_authority', False),
                 'wrong translator pin PR authority')
+        require((writer == 'upstream') == getattr(self, 'upstream_authority', False),
+                'wrong upstream PR authority')
         require(writer in WORKFLOWS and conclusion in ('success', 'failure')
                 and (writer == 'crates' or conclusion == 'success'), 'invalid publication identity')
         require(self.main() == base, 'main moved before branch write')
@@ -280,6 +305,8 @@ def deliver(provider, replay, repo, run_id, attempt, artifact_id, writer='ordina
         return dict(proposal, delivery='NO_CHANGE')
     if writer == 'release-bump':
         provider.verify_release_observation(files['manifest.json'])
+    if writer == 'upstream':
+        provider.verify_upstream_frame(proposal['upstreamFrame'])
     replay.reserve(identity, proposal)
     number = provider.publish(repo, base, proposal['candidate'],
                               'generated/c47-' + proposal['candidate'], identity=identity)
@@ -297,14 +324,15 @@ def main():
     args = p.parse_args()
     release = args.writer == 'release-bump'
     pin = args.writer == 'translator-pin'
+    upstream = args.writer == 'upstream'
     key = {'release-bump': 'C47_RELEASE_PR_TOKEN',
-           'translator-pin': 'C47_PIN_PR_TOKEN'}.get(args.writer, 'C47_APP_TOKEN')
+           'translator-pin': 'C47_PIN_PR_TOKEN', 'upstream': 'C47_UPSTREAM_PR_TOKEN'}.get(args.writer, 'C47_APP_TOKEN')
     token = os.environ[key]
     require(all(token != os.environ.get(other) for other in
-                ('C47_APP_TOKEN', 'C47_RELEASE_PR_TOKEN', 'C47_PIN_PR_TOKEN')
+                ('C47_APP_TOKEN', 'C47_RELEASE_PR_TOKEN', 'C47_PIN_PR_TOKEN', 'C47_UPSTREAM_PR_TOKEN')
                 if other != key), 'PR authority credentials must differ')
     provider = Provider(os.environ['C47_READ_TOKEN'], token,
-                        release_authority=release, pin_authority=pin)
+                        release_authority=release, pin_authority=pin, upstream_authority=upstream)
     print(json.dumps(deliver(provider, Replay(args.state_db), args.repo,
                              args.run_id, args.attempt, args.artifact_id, writer=args.writer), sort_keys=True))
 

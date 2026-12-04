@@ -139,3 +139,17 @@ credential, separate from ordinary and release-bump authority. No direct
 main push or moving-main rebase. Provider setup, full SDK run and live PR
 qualification remain NOT_RUN. Corrected release-bump attestation subject to
 manifest.json rather than the containing directory.
+
+## Upstream authority
+
+The scheduled watcher retains issue reporting and the protected template-update
+proposal dispatch but has no contents-write or PR-write permission. Its repin
+monitor reports green exact-head evidence and candidate patch rows without
+editing, auto-merging, closing issues or dispatching post-merge actions. A
+separate read-only frame job prepares at most one exact upstream patch removal,
+validates unchanged frame inventory and byte hashes, and signs the manifest.
+The protected upstream PR adapter independently checks merged fix ancestry,
+canonical template default-branch ancestry and exact upstream lock bytes.
+Frame additions/deletions or changed inventory require separate review; the
+current frame inventory is explicit. SDK/brand/workflow changes are not granted
+by this route. Dedicated upstream PR credential and live acceptance pending.
