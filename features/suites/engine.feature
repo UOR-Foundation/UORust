@@ -596,3 +596,10 @@ Feature: engine
     When the suite exercises SB-44
     Then native callers pass values through those definitions after native control flow and each is a candidate with its type arguments and dictionary bound by the source binder
     But an incompatible ABI, an unavailable implementation, a shared-cell schema and a mutable reference remain unadmitted
+
+  @SB-45 @build
+  Scenario: Parametric compiler bodies preserve generic product state
+    Given declared Rust type parameters and compiler bodies with natural loops and product returns
+    When the suite exercises SB-45
+    Then compiler bodies reuse declared type-parameter readings and generic definitions and their dependencies bind explicitly across multiple instantiations and nested control-flow regions
+    But generic drop effects and unresolved trait dictionary bodies remain typed residue
