@@ -5149,3 +5149,112 @@ fn module_enum_providers_retain_nominal_results_sc_16() {
     assert_eq!(names.len(), 2, "{names:?}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// SB-44: native callers import whole generic source dependencies through
+/// the source lift's generic-call binder (type arguments and trait
+/// dictionaries). Ported from 1b99ba4e; its SDK campaign (prove_bounded,
+/// lexlean vectors) is not run here, so this checks candidates and
+/// structural refusals under a trial.
+#[test]
+fn compiler_dependencies_reuse_generic_source_bindings_sb_44() {
+    let dir = scratch("generic-compiler-dependencies", &[
+        ("Cargo.toml", "[package]\nname=\"generic_dependencies\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),
+        ("src/lib.rs", r#"
+pub fn transport<T>(x:T)->T {x}
+pub fn wrapped<T>(x:Option<T>)->Option<T> {x}
+pub trait Observe {fn observe(&self)->bool;}
+pub struct Flag {pub enabled:bool}
+impl Observe for Flag {fn observe(&self)->bool {self.enabled}}
+pub fn observe<T:Observe>(x:&T)->bool {x.observe()}
+pub fn word(mut n:u8,x:u8)->u8 {while n>0 {n-=1;} transport(x)}
+pub fn signed(mut n:u8,x:i8)->i8 {while n>0 {n-=1;} transport(x)}
+pub fn option(mut n:u8,x:Option<u8>)->Option<u8> {while n>0 {n-=1;} wrapped(x)}
+pub fn dictionary(mut n:u8,x:&Flag)->bool {while n>0 {n-=1;} observe(x)}
+pub fn apply<F:Fn(bool)->bool>(f:F,x:bool)->bool {f(x)}
+pub fn callback(mut n:u8,x:bool,capture:bool)->bool {while n>0 {n-=1;} apply(|b| b!=capture,x)}
+pub struct Unavailable {pub enabled:bool}
+impl Observe for Unavailable {fn observe(&self)->bool {std::process::id()>0}}
+pub fn unavailable(mut n:u8,x:&Unavailable)->bool {while n>0 {n-=1;} observe(x)}
+pub trait SignedRead {fn read(&self)->i8;}
+pub struct SignedFlag {pub value:i8}
+impl SignedRead for SignedFlag {fn read(&self)->i8 {self.value}}
+pub fn signed_read<T:SignedRead>(x:&T)->i8 {x.read()}
+pub fn incompatible(mut n:u8,x:&SignedFlag)->i8 {while n>0 {n-=1;} signed_read(x)}
+pub fn partial<T>(_:T,v:Option<bool>)->bool {v.unwrap()}
+pub fn partial_native(mut n:u8,x:u8,v:Option<bool>)->bool {while n>0 {n-=1;} partial(x,v)}
+pub fn mutable(mut n:u8,x:&mut u8)->&mut u8 {while n>0 {n-=1;} transport(x)}
+"#),
+    ]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock source");
+    assert!(lock.status.success());
+    let dumps = dumped(&dir, "generic-compiler-dependencies");
+    let mut opts = options("generic_dependencies");
+    opts.mir = Some(mir_options(
+        dumps,
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    let listing = text(&files, uorust::mir::CANDIDATES);
+    for f in ["word", "signed", "option", "dictionary", "callback"] {
+        let path = format!("generic_dependencies::{f}");
+        assert!(
+            listing.contains(&format!("{path}\"")),
+            "{path}: {:?}",
+            residue_detail(&files, &path)
+        );
+    }
+    for f in ["unavailable", "incompatible", "partial_native", "mutable"] {
+        let path = format!("generic_dependencies::{f}");
+        assert!(
+            !listing.contains(&format!("{path}\"")),
+            "{path} is a candidate"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    // A trait one of whose impls is for a type holding shared mutable
+    // state: the source lift reads no dictionary over it (a call through
+    // the bound could select that impl), so neither caller imports one.
+    // The source row keeps this impl in the crate above, where its
+    // translator reads Cell fields (#11 ed44e4e2, not on this staging).
+    let dir = scratch("generic-shared-dependencies", &[
+        ("Cargo.toml", "[package]\nname=\"generic_shared\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),
+        ("src/lib.rs", r#"
+pub trait Observe {fn observe(&self)->bool;}
+pub struct Flag {pub enabled:bool}
+impl Observe for Flag {fn observe(&self)->bool {self.enabled}}
+pub fn observe<T:Observe>(x:&T)->bool {x.observe()}
+pub fn dictionary(mut n:u8,x:&Flag)->bool {while n>0 {n-=1;} observe(x)}
+pub struct SharedFlag {pub enabled:std::cell::Cell<bool>}
+impl Observe for SharedFlag {fn observe(&self)->bool {self.enabled.get()}}
+pub fn shared(mut n:u8,x:&SharedFlag)->bool {while n>0 {n-=1;} observe(x)}
+"#),
+    ]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock source");
+    assert!(lock.status.success());
+    let dumps = dumped(&dir, "generic-shared-dependencies");
+    let mut opts = options("generic_shared");
+    opts.mir = Some(mir_options(
+        dumps,
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    let listing = text(&files, uorust::mir::CANDIDATES);
+    for f in ["dictionary", "shared"] {
+        let path = format!("generic_shared::{f}");
+        assert!(
+            !listing.contains(&format!("{path}\"")),
+            "{path} is a candidate"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

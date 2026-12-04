@@ -46,6 +46,9 @@ pub(crate) struct Callee {
     /// compiler-qualified trait call (SB-56, SB-57).
     pub(crate) method: Option<super::identity::Method>,
     pub(crate) params: Vec<Ty>,
+    /// Its type parameters and dictionary, where the source lift read it as
+    /// a generic definition (SB-44).
+    pub(crate) generic: Option<lift::Generic>,
     /// The forward result: the type of the body's `_0`.
     pub(crate) result: Ty,
     /// Where the definition threads `&mut` parameters: its result type and
@@ -67,6 +70,8 @@ pub(crate) struct CompilerDefinition<'a> {
 /// What every function of a crate is translated against.
 pub(crate) struct Cx<'a> {
     pub(crate) types: &'a Types,
+    /// Admitted source signatures in this crate's coherent impl scope.
+    pub(crate) source_sigs: &'a BTreeMap<String, lift::Sig>,
     /// `usize`'s widths on the declared targets, narrowest first.
     pub(crate) widths: &'a [(u32, Vec<String>)],
     /// Functions by the path MIR prints for them, with the crate prefixed.
@@ -119,6 +124,7 @@ impl<'a> Cx<'a> {
     {
         Cx {
             types: self.types,
+            source_sigs: self.source_sigs,
             widths: self.widths,
             callees: self.callees,
             compiler_scope: self.compiler_scope,
@@ -3784,7 +3790,11 @@ impl Fun<'_, '_> {
             .or_else(|| self.cx.callees.get(path))
             .cloned()
         {
-            if c.threads.is_some() || c.name == self.name || c.params.is_empty() {
+            if c.generic.is_some()
+                || c.threads.is_some()
+                || c.name == self.name
+                || c.params.is_empty()
+            {
                 return None;
             }
             self.calls.insert(c.name.clone());
@@ -5917,13 +5927,75 @@ impl Fun<'_, '_> {
             });
         }
         // A trait method of one of the crate's types is the impl method its
-        // owner and trait identities name in this question's scope.
-        if let Some(c) = self.cx.callee(callee) {
+        // owner and trait identities name in this question's scope; a
+        // generic source definition is found at its erased path (SB-44).
+        let generic_key = format!("{}::{erased}", self.cx.krate);
+        if let Some(c) = self
+            .cx
+            .callee(callee)
+            .or_else(|| {
+                self.cx
+                    .callees
+                    .get(&generic_key)
+                    .filter(|c| c.generic.is_some())
+            })
+            .or_else(|| self.cx.callees.get(&erased).filter(|c| c.generic.is_some()))
+        {
             if c.name == self.name {
                 return Err(kind(
                     k,
                     "a call of the function itself, whose measure is not derived",
                 ));
+            }
+            // A generic source definition: the source lift's own binder
+            // fixes its type arguments and dictionary from the values
+            // passed (SB-44).
+            if c.generic.is_some() {
+                let bad_types = || {
+                    kind(
+                        k,
+                        &format!("{callee}, at other types than the lift gives it"),
+                    )
+                };
+                if c.params.len() != args.len()
+                    || c.threads.is_some()
+                    || texts.iter().flatten().any(|t| t.contains("&mut "))
+                    || dest.contains("&mut ")
+                {
+                    return Err(bad_types());
+                }
+                let (modeled, _) = self.model_callables(&args, texts);
+                if modeled
+                    .iter()
+                    .map(|(_, t)| t)
+                    .chain(std::iter::once(dt))
+                    .any(|t| !super::source::generic_environment(t, self.cx.types))
+                {
+                    return Err(kind(
+                        k,
+                        "a generic dependency whose schema exposes mutable or unregistered state",
+                    ));
+                }
+                let sig = lift::Sig {
+                    name: c.name.clone(),
+                    params: c.params.clone(),
+                    result: c.result.clone(),
+                    generic: c.generic.clone(),
+                };
+                let (term, result, calls) = lift::bind_model_call(
+                    &sig,
+                    &modeled,
+                    self.cx.types,
+                    self.cx.source_sigs,
+                    self.cx.widths,
+                    self.cx.taken,
+                )
+                .map_err(|r| kind(k, &format!("{callee}: {}", r.detail())))?;
+                if !result.same(dt) {
+                    return Err(bad_types());
+                }
+                self.calls.extend(calls);
+                return Ok(Called::value(term));
             }
             if c.params.len() != args.len()
                 || c.params
@@ -10153,6 +10225,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         let active = [name.clone()];
         let cx = Cx {
             types: &types,
+            source_sigs: &BTreeMap::new(),
             widths: &widths,
             callees: &callees,
             compiler_scope: "",
@@ -10254,6 +10327,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         let widths = [(64, vec!["x86_64-test".to_string()])];
         let cx = Cx {
             types: &types,
+            source_sigs: &BTreeMap::new(),
             widths: &widths,
             callees: &callees,
             compiler_scope: "",
@@ -10337,6 +10411,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         let wide = [(64, vec!["test".to_string()])];
         let cx = Cx {
             types: &types,
+            source_sigs: &BTreeMap::new(),
             widths: &wide,
             callees: &callees,
             compiler_scope: "",
@@ -10417,6 +10492,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         let definition = |name: &str| Callee {
             name: name.into(),
             method: None,
+            generic: None,
             params: vec![Ty::Nat(Some(8))],
             result: Ty::Nat(Some(8)),
             threads: None,
@@ -10427,6 +10503,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         let lower_with = |bindings: &super::super::identity::Bindings| {
             let cx = Cx {
                 types: &types,
+                source_sigs: &BTreeMap::new(),
                 widths: &widths,
                 callees: &callees,
                 compiler_scope: "scope",
@@ -10537,6 +10614,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             let active = ["pinsMake".to_string()];
             let cx = Cx {
                 types: &types,
+                source_sigs: &BTreeMap::new(),
                 widths: &widths,
                 callees: &callees,
                 compiler_scope: "",
@@ -11159,6 +11237,7 @@ fn unit() -> () {
         let closures = BTreeMap::new();
         let cx = Cx {
             types,
+            source_sigs: &BTreeMap::new(),
             widths: &widths,
             callees: &callees,
             compiler_scope: "",

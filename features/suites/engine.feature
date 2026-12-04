@@ -589,3 +589,10 @@ Feature: engine
     When native callers match on each module's result
     Then each enum is declared under its own content-bound name in its declared order and both callers lift
     But conditional variants, data variants and explicit discriminants supply no enum
+
+  @SB-44 @build
+  Scenario: Compiler dependencies reuse generic source definitions and dictionaries
+    Given source-lifted generic definitions and coherent trait implementation signatures
+    When the suite exercises SB-44
+    Then native callers pass values through those definitions after native control flow and each is a candidate with its type arguments and dictionary bound by the source binder
+    But an incompatible ABI, an unavailable implementation, a shared-cell schema and a mutable reference remain unadmitted

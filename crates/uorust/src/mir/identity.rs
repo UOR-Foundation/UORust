@@ -240,6 +240,7 @@ mod tests {
                         name,
                         method,
                         params: Vec::new(),
+                        generic: None,
                         result: crate::lift::Ty::Bool,
                         threads: None,
                     },

@@ -4949,6 +4949,104 @@ fn generic_call(
     )
 }
 
+/// Bind compiler values with the same generic argument and coherent
+/// dictionary mechanism source calls use (SB-44). This imports an existing
+/// definition; it neither supplies a missing body nor assumes a trait
+/// method's behavior.
+pub(crate) fn bind_model_call(
+    sig: &Sig,
+    args: &[(String, Ty)],
+    types: &Types,
+    fns: &BTreeMap<String, Sig>,
+    widths: &[(u32, Vec<String>)],
+    names: &BTreeSet<String>,
+) -> Lift<(String, Ty, BTreeSet<String>)> {
+    let generic = sig
+        .generic
+        .as_ref()
+        .ok_or_else(|| Residue::Form("a compiler generic call with no generic signature".into()))?;
+    if sig.params.len() != args.len() {
+        return Err(Residue::Form(
+            "a compiler generic call of another interface".into(),
+        ));
+    }
+    let locals: BTreeMap<String, (String, Ty)> = args
+        .iter()
+        .enumerate()
+        .map(|(i, arg)| (format!("modelArg{i}"), arg.clone()))
+        .collect();
+    let call: syn::ExprCall = syn::parse_str(&format!(
+        "compilerDependency({})",
+        (0..args.len())
+            .map(|i| format!("modelArg{i}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    ))
+    .map_err(|_| Residue::Form("a compiler generic call whose arguments cannot be bound".into()))?;
+    let converted = crate::convert::expr(&syn::Expr::Call(call));
+    let rs::RustExpr::Call(call) = &converted else {
+        return Err(Residue::Form(
+            "a compiler generic call of no call expression".into(),
+        ));
+    };
+    let env = Env {
+        total: true,
+        types: types.clone(),
+        fns: fns.clone(),
+        widths: widths.to_vec(),
+        names: names.clone(),
+    };
+    let ctx = Ctx {
+        current: String::new(),
+        params: Vec::new(),
+        result: sig.result.clone(),
+        own: "compilerDependency".into(),
+        locals,
+        tails: BTreeMap::new(),
+        top: false,
+        looping: None,
+        hidden: Vec::new(),
+        imports: BTreeMap::new(),
+        closures: BTreeMap::new(),
+        defined: Vec::new(),
+        elements: None,
+        rebuilt: BTreeMap::new(),
+        bounds: BTreeMap::new(),
+        capped: BTreeMap::new(),
+        exits: None,
+        formatter: None,
+        dictionary: Vec::new(),
+    };
+    let ((term, result), acc) = generic_call(
+        call,
+        "compilerDependency",
+        sig,
+        generic,
+        &env,
+        &ctx,
+        Acc::default(),
+    )?;
+    if !acc.helpers.is_empty() || !acc.axioms.is_empty() {
+        return Err(Residue::Form(
+            "a compiler generic binding needing additional declarations".into(),
+        ));
+    }
+    let calls = acc
+        .calls
+        .iter()
+        .map(|key| {
+            if key == "compilerDependency" {
+                Ok(sig.name.clone())
+            } else {
+                fns.get(key)
+                    .map(|s| s.name.clone())
+                    .ok_or_else(|| Residue::Call(key.clone()))
+            }
+        })
+        .collect::<Lift<BTreeSet<_>>>()?;
+    Ok((flat_text(term)?, result, calls))
+}
+
 /// The module of the byte-level text prelude every projection carries.
 pub(crate) const PRELUDE: &str = "Prelude";
 
@@ -13141,6 +13239,72 @@ pub(crate) fn entry_ty(types: &Types, sig: &rs::Signature, param: &Ty) -> Lift<T
 mod tests {
     use super::*;
 
+    #[test]
+    fn compiler_generic_bindings_keep_type_identity_and_dictionary_evidence_sb_44() {
+        let t = Ty::Param("T".into());
+        let mut sig = Sig {
+            name: "transport".into(),
+            params: vec![t.clone(), t.clone()],
+            result: t.clone(),
+            generic: Some(Generic {
+                types: vec!["T".into()],
+                reads: BTreeMap::from([("T".into(), t.clone())]),
+                dictionary: Vec::new(),
+            }),
+        };
+        let call =
+            |sig: &Sig, args: &[(String, Ty)], types: &Types, fns: &BTreeMap<String, Sig>| {
+                bind_model_call(sig, args, types, fns, &[], &BTreeSet::new())
+            };
+        let args = [
+            ("a".into(), Ty::Nat(Some(8))),
+            ("b".into(), Ty::Nat(Some(8))),
+        ];
+        let (term, result, calls) = call(&sig, &args, &Types::default(), &BTreeMap::new()).unwrap();
+        assert_eq!(term, "(transport [Nat] a b)");
+        assert_eq!(result, Ty::Nat(Some(8)));
+        assert_eq!(calls, BTreeSet::from(["transport".into()]));
+        let mixed = [args[0].clone(), ("b".into(), Ty::Nat(Some(64)))];
+        assert!(call(&sig, &mixed, &Types::default(), &BTreeMap::new()).is_err());
+        sig.generic.as_mut().unwrap().dictionary.push(Entry {
+            param: "T".into(),
+            declarer: "Observe".into(),
+            method: "observe".into(),
+            name: "observe".into(),
+            ty: Ty::Fn(vec![t], Box::new(Ty::Bool)),
+        });
+        let args = [
+            ("a".into(), Ty::Named("Flag".into())),
+            ("b".into(), Ty::Named("Flag".into())),
+        ];
+        assert!(call(&sig, &args, &Types::default(), &BTreeMap::new()).is_err());
+        let mut types = Types::default();
+        types.impls.insert(
+            ("Observe".into(), "Flag".into(), "observe".into()),
+            "FlagObserve".into(),
+        );
+        let mut method = Sig {
+            name: "flagObserve".into(),
+            params: vec![Ty::Named("Flag".into())],
+            result: Ty::Bool,
+            generic: None,
+        };
+        let fns = BTreeMap::from([("FlagObserve".into(), method.clone())]);
+        let (_, _, calls) = call(&sig, &args, &types, &fns).unwrap();
+        assert!(calls.contains("flagObserve"));
+        method.result = Ty::Nat(Some(8));
+        assert!(call(
+            &sig,
+            &args,
+            &types,
+            &BTreeMap::from([("FlagObserve".into(), method)])
+        )
+        .is_err());
+    }
+
+    /// SB-04 (source UE-24 of PR #11, Alexander Flom, 10c8ef5d): a
+    /// recursive call descends only on a parameter the caller has; two
+    /// absent lookups are no evidence of descent.
     #[test]
     fn recursive_descent_must_name_a_callers_parameter_sb_04() {
         let mut env = Env {

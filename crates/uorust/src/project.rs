@@ -4813,6 +4813,9 @@ fn behavior(
     let mut ordered: BTreeSet<Ty> = BTreeSet::new();
     // Per crate: the lifted functions' signatures and their axioms.
     let mut results: Vec<(Sigs, Axioms)> = Vec::new();
+    // Per crate: the signatures of its lifted functions that diverge
+    // nowhere, the generic ones among them the MIR path binds (SB-44).
+    let mut model_sigs: Vec<Sigs> = Vec::new();
     // Every lifted function by its crate path, for the MIR path's calls.
     let mut callees: BTreeMap<String, crate::mir::lower::Callee> = BTreeMap::new();
     let every_name: BTreeSet<String> = scoped
@@ -4919,9 +4922,19 @@ fn behavior(
                 )
             })
             .collect();
-        // The MIR path calls no generic definition: it passes no type
-        // argument or dictionary.
-        for c in candidates.iter().filter(|c| c.generic.is_none()) {
+        // Compiler calls reuse the source binder for type arguments and
+        // coherent dictionaries rather than duplicating generic semantics
+        // (SB-44): a generic definition is a callee where it diverges
+        // nowhere.
+        let exact: Sigs = sigs
+            .iter()
+            .filter(|(key, _)| out.divergences.get(*key).is_none_or(Vec::is_empty))
+            .map(|(key, sig)| (key.clone(), sig.clone()))
+            .collect();
+        for c in candidates
+            .iter()
+            .filter(|c| c.generic.is_none() || exact.contains_key(&c.rust))
+        {
             if let (true, Some(&r)) = (
                 out.decls.iter().any(|d| d.name() == c.name),
                 names.get(&c.rust),
@@ -4932,6 +4945,7 @@ fn behavior(
                         name: c.name.clone(),
                         method: compiler_method(ctx, resolver, r),
                         params: c.params.iter().map(|(_, _, t)| t.clone()).collect(),
+                        generic: c.generic.clone(),
                         result: c.result.clone(),
                         threads: None,
                     },
@@ -4939,6 +4953,7 @@ fn behavior(
             }
         }
         lifted.extend(out.decls);
+        model_sigs.push(exact);
         results.push((sigs, out.axioms));
     }
     // The MIR path, for every function the surface lift left as residue.
@@ -4946,6 +4961,11 @@ fn behavior(
     let mut translated = Vec::new();
     let mut path_enum_schemas = BTreeMap::new();
     if let Some((dumps, options)) = mir {
+        // The selected dictionary member appears in the translated term and
+        // its dependency identity (SB-44).
+        for ((pkg, _), scope) in &mut mir_scopes {
+            scope.impls = impl_index[*pkg].clone();
+        }
         let mut taken = every_name.clone();
         taken.extend(lifted.iter().map(|d| d.name().to_string()));
         taken.extend(types.enums.keys().cloned());
@@ -4958,6 +4978,7 @@ fn behavior(
             dumps,
             options,
             &mir_scopes,
+            &model_sigs,
             &callees,
             &taken,
             &homonyms,
@@ -5227,6 +5248,7 @@ fn mir_lift(
     dumps: &crate::mir::Dumps,
     options: &crate::mir::MirOptions,
     scopes: &BTreeMap<(usize, usize), Types>,
+    source_sigs: &[Sigs],
     lifted: &BTreeMap<String, crate::mir::lower::Callee>,
     taken: &BTreeSet<String>,
     homonyms: &BTreeMap<FnSite, (String, String)>,
@@ -5539,6 +5561,7 @@ fn mir_lift(
                             name: name.clone(),
                             method: compiler_method(ctx, resolver, r),
                             params,
+                            generic: None,
                             result,
                             threads: (!positions.is_empty()).then_some((full, positions)),
                         },
@@ -5691,6 +5714,7 @@ fn mir_lift(
                 name: name.clone(),
                 method,
                 params,
+                generic: None,
                 result,
                 threads: (!positions.is_empty()).then_some((full, positions)),
             };
@@ -5798,6 +5822,7 @@ fn mir_lift(
             let isolate = isolated.contains(&ctx.path(r));
             lower::Cx {
                 types: scope(r),
+                source_sigs: &source_sigs[r.pkg],
                 widths: &widths,
                 callees: if isolate { &base_callees } else { &callees },
                 compiler_scope: &questions[&r],
