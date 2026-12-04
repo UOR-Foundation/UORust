@@ -321,6 +321,12 @@ Feature: engine
     When the suite exercises SB-20
     Then each function is a native candidate over its source carrier, JSON equality is not admitted, and a wrong BigInt checksum removes its candidate
 
+  @SB-27 @build
+  Scenario: Native numeric observations follow the locked stored values
+    Given BigInt and BigRational observations, identities and ratio accessors called through num-traits in looping functions under their registered archive checksums
+    When the suite exercises SB-27
+    Then each observation is a native candidate, an unsupported method is not, and a wrong BigInt checksum removes the candidates
+
   @SB-78 @build
   Scenario: A locked registered number alias keeps its admitted type reading
     Given num-bigint 0.4.8 and num-rational 0.4.2 locked to their registered archive checksums
