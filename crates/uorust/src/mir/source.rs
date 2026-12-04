@@ -32,9 +32,13 @@ pub(super) fn type_model(text: &str, types: &Types) -> Option<Ty> {
         match ty {
             // These carriers differ from native words/scalars, or require
             // the separately signature-bound callable interface.
-            Ty::Int(_) | Ty::Integer(_) | Ty::Char | Ty::Signed(_) | Ty::Scalar | Ty::Fn(..) => {
-                false
-            }
+            Ty::Int(_)
+            | Ty::Integer(_)
+            | Ty::Char
+            | Ty::Signed(_)
+            | Ty::Scalar
+            | Ty::Fn(..)
+            | Ty::Param(_) => false,
             Ty::Named(name) => name.starts_with("Prelude::"),
             Ty::Option(t) | Ty::List(t) | Ty::Set(t, _) => compatible(t),
             Ty::Map(a, b, _) | Ty::Outcome(a, b) => compatible(a) && compatible(b),
