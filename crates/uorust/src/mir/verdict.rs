@@ -130,6 +130,29 @@ pub struct Verdicts {
 }
 
 impl Verdicts {
+    /// Reuse an earlier decision only at its original exact current digest
+    /// (SB-52). Conflicting evidence is not a decision. Rooted observations
+    /// remain in custody until the rooted producer is qualified.
+    pub fn matching_exact(&self, kappa: &str, digest: &str) -> Option<&Verdict> {
+        if !current_digest(digest) {
+            return None;
+        }
+        let mut matching = self.rows.get(kappa).into_iter()
+            .chain(self.history.iter().filter(|(key, _)| key == kappa).map(|(_, row)| row))
+            .filter(|row| row.binds(digest));
+        let first = matching.next()?;
+        if first.model_context_sha256.is_some() {
+            return None;
+        }
+        if matching.any(|row| row.function != first.function
+            || row.status != first.status || row.axioms != first.axioms
+            || row.model_context_sha256 != first.model_context_sha256)
+        {
+            return None;
+        }
+        Some(first)
+    }
+
     /// Read the register at `path`; an absent file is an empty register.
     pub fn read(path: &Path) -> Result<Verdicts, UorustError> {
         if !path.is_file() {
@@ -340,6 +363,32 @@ mod tests {
         let text = register.to_text();
         assert_eq!(Verdicts::parse(Path::new("v.toml"), &text).unwrap(), register);
         assert!(Verdicts::parse(Path::new("v.toml"), &text.replace(&rooted, "invalid")).is_err());
+    }
+
+    #[test]
+    fn exact_history_reuses_only_consistent_original_decisions_sb_52() {
+        let a = format!("{DIGEST_SCHEME}:{}", "a".repeat(64));
+        let b = format!("{DIGEST_SCHEME}:{}", "b".repeat(64));
+        let c = format!("{DIGEST_SCHEME}:{}", "c".repeat(64));
+        let mut register = Verdicts::default();
+        let original = row(&a, Decision::Proved);
+        register.rows.insert("k".into(), original.clone());
+        register.retire(&BTreeMap::from([("k", b.as_str())]));
+        register.rows.insert("k".into(), row(&b, Decision::Refused("original refusal".into())));
+        assert_eq!(register.matching_exact("k", &a), Some(&original));
+        assert_eq!(register.matching_exact("k", &b), register.rows.get("k"));
+        assert!(register.matching_exact("k", &c).is_none());
+        assert!(register.matching_exact("other", &a).is_none());
+        let bytes = register.to_text();
+        assert_eq!(Verdicts::parse(Path::new("history"), &bytes).unwrap().matching_exact("k", &a), Some(&original));
+        assert_eq!(register.to_text(), bytes);
+        register.history.push(("k".into(), row(&a, Decision::Refused("conflict".into()))));
+        assert!(register.matching_exact("k", &a).is_none());
+        register.history.pop();
+        let mut observed = original.clone();
+        assert!(observed.observe_rooted(&a, &"d".repeat(64)));
+        register.history.push(("k".into(), observed));
+        assert!(register.matching_exact("k", &a).is_none());
     }
 
     #[test]
