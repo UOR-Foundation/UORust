@@ -13,6 +13,7 @@ use crate::lift::{self, Candidate, Residue, Ty, Types};
 use crate::register::{queue_row, ranked, Register};
 use crate::UorustError;
 
+mod alphanumeric;
 mod library;
 
 /// What a projection is parameterised by beyond the workspace.
@@ -4909,6 +4910,8 @@ fn behavior(
     }
     // The enums, structs and tuples the lifted definitions name, each after
     // the types its fields name.
+    // The surface definitions' texts, first, for their order as well.
+    let surface = lifted.len();
     let mut rendered: Vec<String> = lifted.iter().map(crate::lex::render_decl).collect();
     rendered.extend(translated.iter().map(crate::lex::render_decl));
     let compared: BTreeSet<String> = types
@@ -4947,7 +4950,7 @@ fn behavior(
         decls.push(crate::order::reverse());
         decls.extend(crate::order::decls(&ordered, &types));
     }
-    decls.extend(surface_dependency_order(lifted));
+    decls.extend(surface_dependency_order(lifted, &rendered[..surface]));
     decls.extend(translated);
     // Closed assertions of tests over lifted functions are theorems.
     let mut theorems = BTreeSet::new();
@@ -5874,34 +5877,49 @@ fn mir_lift(
 /// The application heads of an expression's text: the name after each
 /// opening parenthesis, outside string literals and their escaped quotes
 /// (SB-05; source UE-25 of PR #11, Alexander Flom, 10c8ef5d).
+///
+/// One pass over the characters, so no loop nests in another (VR-01): a
+/// string literal, an escape in it and the head after a parenthesis are
+/// each a state of the pass. A name continues over every character that is
+/// alphanumeric (`char::is_alphanumeric`, Unicode included), `_` or `:`,
+/// read for each character beforehand by [`alphanumeric::name_chars`].
 fn expression_calls(text: &str) -> BTreeSet<String> {
-    let mut chars = text.chars().peekable();
+    let named = alphanumeric::name_chars(text);
     let mut calls = BTreeSet::new();
-    while let Some(c) = chars.next() {
-        if c == '"' {
-            while let Some(c) = chars.next() {
-                if c == '\\' {
-                    chars.next();
-                } else if c == '"' {
-                    break;
-                }
-            }
-        } else if c == '(' {
-            while chars.peek().is_some_and(|c| c.is_whitespace()) {
-                chars.next();
-            }
-            let mut name = String::new();
-            while let Some(&c) = chars.peek() {
-                if !(c.is_alphanumeric() || c == '_' || c == ':') {
-                    break;
-                }
-                name.push(c);
-                chars.next();
-            }
+    let mut name = String::new();
+    let (mut quoted, mut escaped, mut head) = (false, false, false);
+    for (i, c) in text.chars().enumerate() {
+        let continues = named[i];
+        // A head ends at the first character that neither continues its
+        // name nor is whitespace before it; that character is then read
+        // outside the head.
+        if head && !continues && !(name.is_empty() && c.is_whitespace()) {
             if !name.is_empty() {
                 calls.insert(name);
+                name = String::new();
             }
+            head = false;
         }
+        if head {
+            if continues {
+                name.push(c);
+            }
+        } else if escaped {
+            escaped = false;
+        } else if quoted {
+            if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                quoted = false;
+            }
+        } else if c == '"' {
+            quoted = true;
+        } else if c == '(' {
+            head = true;
+        }
+    }
+    if !name.is_empty() {
+        calls.insert(name);
     }
     calls
 }
@@ -5912,57 +5930,212 @@ fn expression_calls(text: &str) -> BTreeSet<String> {
 /// call, keeping a mutual group together. A cycle between groups keeps the
 /// rest in their order, so the SDK still refuses it as it would (SB-05;
 /// source UE-25 of PR #11, Alexander Flom, 10c8ef5d).
-fn surface_dependency_order(decls: Vec<Decl>) -> Vec<Decl> {
-    let mut groups: BTreeMap<String, Vec<Decl>> = BTreeMap::new();
-    let mut names = BTreeMap::new();
-    let mut pending = Vec::new();
-    for decl in decls {
-        let key = match &decl {
-            Decl::Definition {
-                mutual: Some(group),
-                ..
-            } => format!("mutual:{group}"),
-            _ => format!("definition:{}", decl.name()),
-        };
-        names.insert(decl.name().to_string(), key.clone());
-        if !groups.contains_key(&key) {
-            pending.push(key.clone());
-        }
-        groups.entry(key).or_default().push(decl);
+///
+/// `texts` are the definitions' rendered texts, in their order (the
+/// projection renders them once, [`behavior`]); the order is decided on
+/// names and texts by helpers each of one loop (VR-01).
+fn surface_dependency_order(decls: Vec<Decl>, texts: &[String]) -> Vec<Decl> {
+    let mut keys = Vec::new();
+    let mut names = Vec::new();
+    // Enumerated: the lift reads an enumerated slice of declarations, not
+    // a bare one (`mir::Ty: std::slice::Iter<'_, lex::Decl>`).
+    #[allow(clippy::unused_enumerate_index)]
+    for (_, decl) in decls.iter().enumerate() {
+        keys.push(surface_group(decl));
+        names.push(decl.name().to_string());
     }
-    let dependencies: BTreeMap<String, BTreeSet<String>> = groups
-        .iter()
-        .map(|(key, decls)| {
-            let calls = decls
-                .iter()
-                .flat_map(|d| expression_calls(&crate::lex::render_decl(d)))
-                .filter_map(|name| names.get(&name).filter(|group| *group != key).cloned())
-                .collect();
-            (key.clone(), calls)
-        })
-        .collect();
-    let mut placed = BTreeSet::new();
     let mut out = Vec::new();
-    while !pending.is_empty() {
-        let before = placed.len();
-        let mut rest = Vec::new();
-        for key in pending {
-            if dependencies[&key].is_subset(&placed) {
-                placed.insert(key.clone());
-                out.extend(groups.remove(&key).unwrap_or_default());
-            } else {
-                rest.push(key);
-            }
-        }
-        if before == placed.len() {
-            for key in rest {
-                out.extend(groups.remove(&key).unwrap_or_default());
-            }
-            break;
-        }
-        pending = rest;
+    for i in surface_order(&keys, &names, texts) {
+        out.push(decls[i].clone());
     }
     out
+}
+
+/// The group a surface definition is placed with: `mutual:` and its mutual
+/// group's label, or `definition:` and its own name.
+fn surface_group(decl: &Decl) -> String {
+    let (kind, name) = match decl {
+        Decl::Definition {
+            mutual: Some(group),
+            ..
+        } => ("mutual:", group.as_str()),
+        _ => ("definition:", decl.name()),
+    };
+    let mut key = String::from(kind);
+    key.push_str(name);
+    key
+}
+
+/// The indices of the definitions of groups `keys`, names `names` and
+/// texts `texts`, in surface dependency order: the groups in placing
+/// order, each group's definitions in their own.
+fn surface_order(keys: &[String], names: &[String], texts: &[String]) -> Vec<usize> {
+    let groups = named_groups(keys, names);
+    let dependencies = group_dependencies(keys, texts, &groups);
+    let mut order = Vec::new();
+    for group in group_order(first_groups(keys), &dependencies) {
+        order = appended_indices(order, group_members(keys, &group));
+    }
+    order
+}
+
+/// The groups in the order their first definitions come.
+fn first_groups(keys: &[String]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut groups = Vec::new();
+    for key in keys {
+        if !seen.contains(key) {
+            seen.insert(key.clone());
+            groups.push(key.clone());
+        }
+    }
+    groups
+}
+
+/// Each definition name's group; of two definitions of one name, the later.
+fn named_groups(keys: &[String], names: &[String]) -> BTreeMap<String, String> {
+    let mut groups = BTreeMap::new();
+    for (i, name) in names.iter().enumerate() {
+        groups.insert(name.clone(), keys[i].clone());
+    }
+    groups
+}
+
+/// Each group's dependencies: the other groups its definitions' texts call.
+fn group_dependencies(
+    keys: &[String],
+    texts: &[String],
+    groups: &BTreeMap<String, String>,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut dependencies: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (i, key) in keys.iter().enumerate() {
+        let calls = called_groups(&texts[i], groups, key);
+        let had = match dependencies.get(key) {
+            Some(had) => had.clone(),
+            None => BTreeSet::new(),
+        };
+        dependencies.insert(key.clone(), union_into(had, calls));
+    }
+    dependencies
+}
+
+/// The groups other than `own` whose definitions `text` calls.
+fn called_groups(text: &str, groups: &BTreeMap<String, String>, own: &str) -> BTreeSet<String> {
+    let mut called = BTreeSet::new();
+    for name in expression_calls(text) {
+        if let Some(group) = groups.get(&name) {
+            if group.as_str() != own {
+                called.insert(group.clone());
+            }
+        }
+    }
+    called
+}
+
+/// `into` with every member of `from`.
+fn union_into(mut into: BTreeSet<String>, from: BTreeSet<String>) -> BTreeSet<String> {
+    for key in from {
+        into.insert(key);
+    }
+    into
+}
+
+/// The groups in placing order: each round places the pending groups it
+/// can, in order; a round that places none keeps the rest in their order.
+/// Each round but the last places one group at least, so there are no more
+/// rounds than groups.
+fn group_order(
+    first: Vec<String>,
+    dependencies: &BTreeMap<String, BTreeSet<String>>,
+) -> Vec<String> {
+    let rounds = first.len();
+    let mut pending = first;
+    let mut placed = BTreeSet::new();
+    let mut out = Vec::new();
+    for _ in 0..rounds {
+        if pending.is_empty() {
+            break;
+        }
+        let (now, rest, next) = place_round(pending, dependencies, placed);
+        placed = next;
+        if now.is_empty() {
+            out = appended_groups(out, rest);
+            pending = Vec::new();
+        } else {
+            out = appended_groups(out, now);
+            pending = rest;
+        }
+    }
+    out
+}
+
+/// One round of placing: each pending group, in order, whose dependencies
+/// are placed (by an earlier round or earlier in this one) is placed; the
+/// placed ones, the rest in order, and every group placed so far.
+fn place_round(
+    pending: Vec<String>,
+    dependencies: &BTreeMap<String, BTreeSet<String>>,
+    mut placed: BTreeSet<String>,
+) -> (Vec<String>, Vec<String>, BTreeSet<String>) {
+    let mut now = Vec::new();
+    let mut rest = Vec::new();
+    for key in pending {
+        if ready(&key, dependencies, &placed) {
+            placed.insert(key.clone());
+            now.push(key);
+        } else {
+            rest.push(key);
+        }
+    }
+    (now, rest, placed)
+}
+
+/// Whether every dependency of the group `key` is placed.
+fn ready(
+    key: &String,
+    dependencies: &BTreeMap<String, BTreeSet<String>>,
+    placed: &BTreeSet<String>,
+) -> bool {
+    match dependencies.get(key) {
+        Some(needed) => all_placed(needed, placed),
+        None => true,
+    }
+}
+
+/// Whether every member of `needed` is in `placed`.
+fn all_placed(needed: &BTreeSet<String>, placed: &BTreeSet<String>) -> bool {
+    let mut all = true;
+    for key in needed {
+        all = all && placed.contains(key);
+    }
+    all
+}
+
+/// The indices of the definitions of the group `group`, in order.
+fn group_members(keys: &[String], group: &String) -> Vec<usize> {
+    let mut at = Vec::new();
+    for (i, key) in keys.iter().enumerate() {
+        if key == group {
+            at.push(i);
+        }
+    }
+    at
+}
+
+/// `into` followed by `from`.
+fn appended_indices(mut into: Vec<usize>, from: Vec<usize>) -> Vec<usize> {
+    for i in from {
+        into.push(i);
+    }
+    into
+}
+
+/// `into` followed by `from`.
+fn appended_groups(mut into: Vec<String>, from: Vec<String>) -> Vec<String> {
+    for key in from {
+        into.push(key);
+    }
+    into
 }
 
 /// Auxiliary declarations, each after every other one its text names (a
@@ -8369,7 +8542,8 @@ mod tests {
             def("later", "(base)", None),
             def("base", r#""value""#, None),
         ];
-        let ordered = super::surface_dependency_order(input);
+        let texts: Vec<String> = input.iter().map(crate::lex::render_decl).collect();
+        let ordered = super::surface_dependency_order(input, &texts);
         let names: Vec<_> = ordered.iter().map(crate::lex::Decl::name).collect();
         let position = |name| names.iter().position(|n| *n == name).expect("placed");
         assert_eq!(names.len(), 7, "nothing dropped: {names:?}");
@@ -8386,6 +8560,294 @@ mod tests {
             super::expression_calls(r#""(fake) \" (alsoFake)" ((real)) (second arg)"#),
             std::collections::BTreeSet::from(["real".into(), "second".into()])
         );
+    }
+
+    // SB-05 equivalence: the helpers as lane E11 committed them (1c44cf04),
+    // kept here verbatim as the reference the rewrite is held to.
+    /// The application heads of an expression's text: the name after each
+    /// opening parenthesis, outside string literals and their escaped quotes
+    /// (SB-05; source UE-25 of PR #11, Alexander Flom, 10c8ef5d).
+    #[allow(clippy::while_let_on_iterator)]
+    fn reference_expression_calls(text: &str) -> BTreeSet<String> {
+        let mut chars = text.chars().peekable();
+        let mut calls = BTreeSet::new();
+        while let Some(c) = chars.next() {
+            if c == '"' {
+                while let Some(c) = chars.next() {
+                    if c == '\\' {
+                        chars.next();
+                    } else if c == '"' {
+                        break;
+                    }
+                }
+            } else if c == '(' {
+                while chars.peek().is_some_and(|c| c.is_whitespace()) {
+                    chars.next();
+                }
+                let mut name = String::new();
+                while let Some(&c) = chars.peek() {
+                    if !(c.is_alphanumeric() || c == '_' || c == ':') {
+                        break;
+                    }
+                    name.push(c);
+                    chars.next();
+                }
+                if !name.is_empty() {
+                    calls.insert(name);
+                }
+            }
+        }
+        calls
+    }
+
+    /// The surface lift orders its definitions within one source file; they
+    /// also call constants and functions of other files. Each group (a mutual
+    /// group, or one definition) is placed after the groups its expressions
+    /// call, keeping a mutual group together. A cycle between groups keeps the
+    /// rest in their order, so the SDK still refuses it as it would (SB-05;
+    /// source UE-25 of PR #11, Alexander Flom, 10c8ef5d).
+    fn reference_surface_dependency_order(decls: Vec<Decl>) -> Vec<Decl> {
+        let mut groups: BTreeMap<String, Vec<Decl>> = BTreeMap::new();
+        let mut names = BTreeMap::new();
+        let mut pending = Vec::new();
+        for decl in decls {
+            let key = match &decl {
+                Decl::Definition {
+                    mutual: Some(group),
+                    ..
+                } => format!("mutual:{group}"),
+                _ => format!("definition:{}", decl.name()),
+            };
+            names.insert(decl.name().to_string(), key.clone());
+            if !groups.contains_key(&key) {
+                pending.push(key.clone());
+            }
+            groups.entry(key).or_default().push(decl);
+        }
+        let dependencies: BTreeMap<String, BTreeSet<String>> = groups
+            .iter()
+            .map(|(key, decls)| {
+                let calls = decls
+                    .iter()
+                    .flat_map(|d| reference_expression_calls(&crate::lex::render_decl(d)))
+                    .filter_map(|name| names.get(&name).filter(|group| *group != key).cloned())
+                    .collect();
+                (key.clone(), calls)
+            })
+            .collect();
+        let mut placed = BTreeSet::new();
+        let mut out = Vec::new();
+        while !pending.is_empty() {
+            let before = placed.len();
+            let mut rest = Vec::new();
+            for key in pending {
+                if dependencies[&key].is_subset(&placed) {
+                    placed.insert(key.clone());
+                    out.extend(groups.remove(&key).unwrap_or_default());
+                } else {
+                    rest.push(key);
+                }
+            }
+            if before == placed.len() {
+                for key in rest {
+                    out.extend(groups.remove(&key).unwrap_or_default());
+                }
+                break;
+            }
+            pending = rest;
+        }
+        out
+    }
+
+    /// A deterministic generator of test inputs (xorshift64).
+    fn next(seed: &mut u64) -> u64 {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        *seed
+    }
+
+    /// A text of `len` characters drawn from `alphabet`.
+    fn text_of(seed: &mut u64, alphabet: &[char], len: usize) -> String {
+        (0..len)
+            .map(|_| alphabet[(next(seed) % alphabet.len() as u64) as usize])
+            .collect()
+    }
+
+    /// SB-05 under VR-01: the one-pass `expression_calls` returns what the
+    /// committed implementation returns, Unicode included: on 40000
+    /// generated texts over an alphabet of ASCII, non-ASCII letters and
+    /// digits of every UTF-8 width (Latin, Greek, Cyrillic, CJK, Devanagari
+    /// and Arabic-Indic digits, fullwidth, a mathematical letter of four
+    /// bytes, superscripts and Roman numerals), non-alphanumeric non-ASCII
+    /// characters (Unicode whitespace, arrows, combining marks, emoji),
+    /// strings, escapes and nested and unclosed parentheses; and on texts
+    /// of random scalar values.
+    #[test]
+    fn expression_calls_agrees_with_the_committed_scan_sb_05() {
+        let alphabet = [
+            '(',
+            '(',
+            ')',
+            '"',
+            '\\',
+            ' ',
+            '\t',
+            '\n',
+            '\u{a0}',
+            '\u{2003}',
+            '\u{3000}',
+            'a',
+            'b',
+            'Z',
+            '_',
+            ':',
+            '1',
+            '9',
+            ',',
+            '-',
+            '=',
+            '|',
+            '>',
+            '.',
+            '\u{e9}',
+            '\u{df}',
+            '\u{3bb}',
+            '\u{416}',
+            '\u{4e2d}',
+            '\u{967}',
+            '\u{663}',
+            '\u{ff21}',
+            '\u{1d400}',
+            '\u{b2}',
+            '\u{2167}',
+            '\u{2192}',
+            '\u{301}',
+            '\u{1f600}',
+            '\u{ab}',
+            '\u{2028}',
+        ];
+        let mut seed = 0x5b05_0000_0000_0001;
+        let mut unicode = 0;
+        for round in 0..40000 {
+            let text = text_of(&mut seed, &alphabet, (round % 40) + 1);
+            unicode += usize::from(text.chars().any(|c| !c.is_ascii() && c.is_alphanumeric()));
+            assert_eq!(
+                super::expression_calls(&text),
+                reference_expression_calls(&text),
+                "{text:?}"
+            );
+        }
+        assert!(unicode > 10000, "the texts hold non-ASCII alphanumerics");
+        // Random scalar values, each text a head followed by them.
+        for _ in 0..5000 {
+            let mut text = String::from("(");
+            for _ in 0..(next(&mut seed) % 12) {
+                let code = (next(&mut seed) % 0x11_0000) as u32;
+                text.push(char::from_u32(code).unwrap_or('('));
+            }
+            assert_eq!(
+                super::expression_calls(&text),
+                reference_expression_calls(&text),
+                "{text:?}"
+            );
+        }
+        // Fixed cases, the committed test's among them.
+        for text in [
+            r#""(fake) \" (alsoFake)" ((real)) (second arg)"#,
+            "(",
+            "( ",
+            "(\u{a0}\u{2003}name)",
+            "\"unclosed (x",
+            "\"esc\\",
+            "(a::b c)(d)",
+            "((((",
+            "(x\"(y)\" (z",
+            "",
+            "(f\u{e9}e)",
+            "(\u{4e2d}\u{6587} x)",
+            "(a\u{301}b)",
+            "(x\u{1d400}y)",
+            "(\u{2167}\u{b2})",
+        ] {
+            assert_eq!(
+                super::expression_calls(text),
+                reference_expression_calls(text),
+                "{text:?}"
+            );
+        }
+        assert_eq!(
+            super::expression_calls("(f\u{e9}e)"),
+            BTreeSet::from(["f\u{e9}e".to_string()])
+        );
+    }
+
+    /// SB-05 under VR-01: `surface_dependency_order` places definitions as
+    /// the committed implementation does, on 3000 generated sets of
+    /// definitions (shared and repeated names, mutual groups, cycles,
+    /// calls in and out of strings, unknown callees), each given the texts
+    /// the projection renders.
+    #[test]
+    fn surface_dependency_order_agrees_with_the_committed_order_sb_05() {
+        let pool = [
+            "alpha",
+            "beta",
+            "gamma",
+            "delta",
+            "eps",
+            "zeta",
+            "eta",
+            "\u{3bb}",
+            "\u{3bb}\u{3bc}",
+            "caf\u{e9}",
+        ];
+        let labels = [None, None, None, Some("p"), Some("q")];
+        let mut seed = 0x5b05_0000_0000_0002;
+        for round in 0..3000 {
+            let n = 1 + (round % 9);
+            let mut decls = Vec::new();
+            for _ in 0..n {
+                let name = pool[(next(&mut seed) % pool.len() as u64) as usize];
+                let mut body = String::new();
+                for _ in 0..(next(&mut seed) % 4) {
+                    let callee = pool[(next(&mut seed) % pool.len() as u64) as usize];
+                    match next(&mut seed) % 4 {
+                        0 => body.push_str(&format!("\"({callee})\" ")),
+                        1 => body.push_str(&format!("(f ({callee} x)) ")),
+                        2 => body.push_str(&format!("( {callee}) ")),
+                        _ => body.push_str("(unknown) "),
+                    }
+                }
+                let decl = match next(&mut seed) % 5 {
+                    0 => Decl::Inductive {
+                        name: name.into(),
+                        constructors: vec![format!("({body})")],
+                    },
+                    _ => Decl::Definition {
+                        name: name.into(),
+                        parameters: Vec::new(),
+                        result: "Nat".into(),
+                        body: crate::lex::Expr::Flat(format!("({body})")),
+                        axioms: Vec::new(),
+                        recursive: None,
+                        termination: None,
+                        mutual: labels[(next(&mut seed) % labels.len() as u64) as usize]
+                            .map(String::from),
+                    },
+                };
+                decls.push(decl);
+            }
+            let texts: Vec<String> = decls.iter().map(crate::lex::render_decl).collect();
+            let got: Vec<String> = super::surface_dependency_order(decls.clone(), &texts)
+                .iter()
+                .map(crate::lex::render_decl)
+                .collect();
+            let want: Vec<String> = reference_surface_dependency_order(decls)
+                .iter()
+                .map(crate::lex::render_decl)
+                .collect();
+            assert_eq!(got, want, "round {round}");
+        }
     }
 
     use super::sha;

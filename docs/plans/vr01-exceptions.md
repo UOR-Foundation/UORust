@@ -46,56 +46,38 @@ is edited.
   functions lift. Expected workspace delta if integrated: -2 residue, +14
   lifted.
 
-## 2. SB-05: held for an owner question (not on this lane)
+## 2. SB-05: Unicode-preserving lifting rewrite (D-1204-14), integrated
 
-`project::expression_calls` and `project::surface_dependency_order`
-(residue at base: `mir::TerminatorKind::Goto: a loop nested in a loop,
-whose helpers would call each other`) are rewritten on
-`lane/hold-b-sb05-held` (`b4096507`), not on `lane/hold-b`, because the
-rewrite that lifts cannot preserve behaviour exactly on one input class:
+The ASCII-only rewrite (former section 2, held branch
+`lane/hold-b-sb05-held`) was rejected by D-1204-14 and is not integrated.
+The integrated rewrite is `b8c98ff4` (lane/hold-b-sb05-v2). It keeps the
+committed Unicode semantics exactly.
 
-- **What blocks an exact lift.** The committed `expression_calls` continues
-  a head's name over every character `char::is_alphanumeric` accepts. That
-  is the Unicode Alphabetic/Numeric property; the lift has no model of it
-  (`crates/uorust/src/lift.rs:6046`, `unicode_property`: "no Unicode table
-  is bound in LexLean or the SDK"). A host probe confirms it: one-loop
-  scans using `is_alphanumeric`, `is_alphabetic` or `is_numeric` stay
-  residue, the same scans with `is_ascii_alphanumeric` lift
-  (`is_whitespace` is modelled and lifts). A residue callee keeps its
-  caller residue ("whose translation is not admitted"), so
-  `surface_dependency_order`, which applies `expression_calls`, cannot lift
-  while `expression_calls` does not. No exact reformulation lifts.
-- **The held rewrite.** `expression_calls` is one pass (string, escape and
-  head are states of it) and continues a name over ASCII letters, digits,
-  `_` and `:`, which is every character `lex::pascal` keeps in a name the
-  projection writes. `surface_dependency_order` receives the texts
-  `behavior` already renders (`rendered[..lifted.len()]`, the same
-  `render_decl` strings it computed itself before) and decides the order
-  on names and texts in fourteen helpers of one loop each; nothing moves
-  into the caller but the slice of an existing value. All sixteen lift in
-  the host probe; the held branch's measured rows are in section 1.
-- **Equivalence evidence** (tests on the held branch, each run twice):
-  `surface_dependencies_cross_files_without_splitting_mutual_groups_sb_05`
-  unchanged in its assertions;
-  `expression_calls_agrees_with_the_committed_scan_sb_05` (20000 generated
-  texts with parentheses, quotes, escapes, ASCII and Unicode whitespace,
-  non-ASCII punctuation, unclosed forms; plus fixed cases) and
-  `surface_dependency_order_agrees_with_the_committed_order_sb_05` (3000
-  generated definition sets: repeated names, mutual groups, cycles, calls
-  inside and outside strings, unknown callees) compare against the
-  committed implementation kept verbatim in the test module. Two planted
-  mutations (dropping the cycle remainder; breaking the escape state) each
-  fail one of them.
-- **The divergence.** On a text where a non-ASCII letter or digit follows
-  a head's ASCII name outside a string (`(f\u{e9}e)`), the committed scan
-  reads `f\u{e9}e` and the rewrite reads `f`.
-
-**OWNER question (D-1204-1, SB-05):** accept the ASCII name characters in
-`expression_calls` (the only behaviour change: non-ASCII alphanumerics
-outside string literals, which no projection-written name contains), so
-that `lane/hold-b-sb05-held` integrates and both rows lift (VR-01 -2
-residue); or keep both functions unlifted, which D-1204-1 does not
-currently authorize as an exception.
+- **Approach.** The language contract does not require ASCII-only names
+  (no evidence found, so not claimed), and the lift binds no Unicode table
+  (`lift.rs` `unicode_property`). The new `crates/uorust/src/project/alphanumeric.rs`
+  therefore carries the property as code: a constant table of the 841
+  non-ASCII ranges that `char::is_alphanumeric` accepts (rustc 1.97.1),
+  with `name_chars` (UTF-8 decoding) and `name_code` (ASCII comparisons
+  below 128, the table above). `expression_calls` is one pass.
+  `surface_dependency_order` is split into fourteen one-loop helpers, and
+  only an existing slice moves into its caller.
+- **Equivalence evidence** (each test run twice):
+  - `the_ranges_are_char_is_alphanumeric_sb_05` checks every code point
+    0..=0x10FFFF.
+  - `expression_calls_agrees_with_the_committed_scan_sb_05` uses 40,000
+    generated texts (more than 10,000 with non-ASCII alphanumerics) plus
+    5,000 random code points and fixed cases, including `(f\u{e9}e)`.
+  - `surface_dependency_order_agrees_with_the_committed_order_sb_05` uses
+    3,000 generated definition sets with non-ASCII names.
+  - The existing SB-05 test is unchanged. Two planted mutations each fail.
+- **Measured** (base c9e6f202 against tip b8c98ff4, both under the lock):
+  - Residue: 963 -> 961.
+  - Lifted: 478 -> 497 (`expression_calls` and `surface_dependency_order`
+    residue -> lifted, plus 17 new lifted helpers).
+  - Translator scope unchanged: 679 rows, 498 uncertified, 476 non-lifted.
+  - No lifted function lost.
+- **No exception is requested.**
 
 ## 3. SB-02: irreducibility per row
 
