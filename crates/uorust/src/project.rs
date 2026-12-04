@@ -5583,6 +5583,7 @@ fn mir_lift(
         // function that did not. Its paired runtime body is taken where the
         // native calls of the providers then close, the primary body kept
         // wherever it closes on its own (SC-06).
+        let mut provider_listing = String::new();
         if !dumps.residual_bodies.is_empty() {
             let native: BTreeSet<&str> = translations.keys().map(String::as_str).collect();
             let mut graph: BTreeMap<&str, Vec<Vec<&str>>> = done
@@ -5626,12 +5627,37 @@ fn mir_lift(
                     .expect("a translated function")
                     .push(other.calls.iter().map(String::as_str).collect());
             }
-            let selected: BTreeSet<String> =
-                crate::mir::residual::closed_providers(&native, &graph)
-                    .into_iter()
-                    .filter(|(_, provider)| *provider == 1)
-                    .map(|(name, _)| name.to_owned())
-                    .collect();
+            let choices = crate::mir::residual::closed_providers(&native, &graph);
+            if options.trial == crate::mir::Trial::All {
+                // A full trial lists the provider relation over native calls
+                // with the selected witness, for an independent check of the
+                // choice; the SDK verdict of each body stays separate (SC-15).
+                for (name, providers) in &graph {
+                    let needs: Vec<Vec<&str>> = providers
+                        .iter()
+                        .map(|provider| {
+                            provider
+                                .iter()
+                                .copied()
+                                .filter(|need| native.contains(need))
+                                .collect()
+                        })
+                        .collect();
+                    provider_listing.push_str(&format!(
+                        "\n[[provider]]\nname = {}\nneeds = {}\n",
+                        toml_string(name),
+                        serde_json::to_string(&needs).expect("a list of names serializes")
+                    ));
+                    if let Some(choice) = choices.get(name) {
+                        provider_listing.push_str(&format!("selected = {choice}\n"));
+                    }
+                }
+            }
+            let selected: BTreeSet<String> = choices
+                .into_iter()
+                .filter(|(_, provider)| *provider == 1)
+                .map(|(name, _)| name.to_owned())
+                .collect();
             for (name, (r, other, (_, primary, runtime), missing)) in alternatives {
                 if !selected.contains(&name) {
                     continue;
@@ -5749,6 +5775,7 @@ fn mir_lift(
         let mut aux: BTreeMap<String, Decl> = BTreeMap::new();
         let mut body_decls = Vec::new();
         let mut listing = String::from("spec = \"uorust/mir-candidates/1\"\n");
+        listing.push_str(&provider_listing);
         for n in &order {
             let t = &done[n];
             let learned = options

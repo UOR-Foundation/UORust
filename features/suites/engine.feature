@@ -347,3 +347,10 @@ Feature: engine
     When its paired runtime body calls only provided functions
     Then the runtime body is selected and records the blocked call as its primary residue
     But a provider that still reaches an unavailable function is pruned and the primary body is kept wherever it closes
+
+  @SC-15 @build
+  Scenario: The native provider domain keeps its greatest closed set
+    Given native functions with ordered alternative providers, some reaching an unavailable function
+    When the provider domain is solved
+    Then every function of the greatest dependency-closed set takes its earliest viable provider and each incidence is visited at most twice
+    And a full trial lists the provider relation with the selected witness

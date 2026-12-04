@@ -3413,3 +3413,46 @@ fn dependency_residue_routes_a_closed_runtime_provider_sc_06() {
     assert!(!lifted(&uorust::project_workspace(&dir, &opts).unwrap()));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A full trial lists each native function's providers by their native
+/// calls with the selected witness: the caller's primary body needs the
+/// unavailable callee and its selected runtime body needs nothing (SC-15;
+/// source UE-134 of PR #11, Alexander Flom, 3a47d42d). The source's Prism
+/// model of the domain is checked by the pinned SDK and is not ported.
+#[test]
+fn provider_listing_records_the_native_relation_sc_15() {
+    let dir = scratch("provider-domain-listing", &[
+        ("Cargo.toml", "[package]\nname=\"pass_domain\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n[profile.dev]\nopt-level=3\n"),
+        ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"pass_domain\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs", "extern \"C\" { fn external_value(x:u32)->u32; }\n#[inline(never)] pub fn conditional(x:u32)->u32 { if x==3 {unsafe {external_value(x)}} else {x} }\npub fn caller(x:u32)->u32 {if x!=x {conditional(x)} else {x}}\n"),
+    ]);
+    let mut opts = options("pass_domain");
+    opts.mir = Some(mir_options(
+        dumped(&dir, "provider-domain"),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    let listing = text(&files, uorust::mir::CANDIDATES)
+        .parse::<toml::Table>()
+        .unwrap();
+    let providers = listing["provider"].as_array().expect("provider rows");
+    let caller = providers
+        .iter()
+        .find(|r| {
+            r["name"]
+                .as_str()
+                .is_some_and(|n| n.to_lowercase().contains("caller"))
+        })
+        .unwrap_or_else(|| panic!("no provider row of the caller: {providers:?}"));
+    let needs = caller["needs"].as_array().unwrap();
+    assert_eq!(needs.len(), 2, "{caller:?}");
+    assert_eq!(needs[0].as_array().unwrap().len(), 1, "{caller:?}");
+    assert!(needs[1].as_array().unwrap().is_empty(), "{caller:?}");
+    assert_eq!(caller["selected"].as_integer(), Some(1));
+    let mut closed = opts.clone();
+    closed.mir.as_mut().unwrap().trial = uorust::mir::Trial::Off;
+    let off = uorust::project_workspace(&dir, &closed).unwrap();
+    assert!(!text(&off, uorust::mir::CANDIDATES).contains("[[provider]]"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
