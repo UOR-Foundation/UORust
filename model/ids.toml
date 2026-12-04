@@ -621,3 +621,9 @@ id = "SB-13"
 level = "build"
 suite = "engine"
 statement = "Generated structure fields and recursive size-proof records retain the pinned LexLean canonical layout when qualified and nested type names exceed an inline line's width"
+
+[[id]]
+id = "SB-17"
+level = "build"
+suite = "engine"
+statement = "Workspace type aliases retain the scope of their defining module when expanded inside fields and signatures, including nested tuple arguments, generic parameter shadowing and homonymous types at the use site; unresolved alias targets remain refused"

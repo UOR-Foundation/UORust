@@ -514,3 +514,10 @@ Feature: engine
     When the suite exercises SB-13
     Then each wide field and long proof record breaks onto lines within the formatter's width
     But the pinned SDK formatter run is not part of this suite
+
+  @SB-17 @build
+  Scenario: An alias expands in its defining scope
+    Given an alias of nested tuples whose element type has homonyms in other modules
+    When the suite exercises SB-17
+    Then its fields retain the original element type and alias type parameters retain their own binding
+    But an alias of an unread interior-mutable type stays unlifted

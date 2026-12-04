@@ -4475,3 +4475,54 @@ fn long_type_declarations_are_canonical_without_rewriting_sb_13() {
     }
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// SB-17: expanding an alias must not rebind its element names at the use
+/// site. Ported-from: f6dd5c58
+/// (`aliases_keep_their_declaring_scope_through_nested_types_ue_39`); the
+/// source's `lexlean verify` of the projection needs the pinned SDK and is
+/// not run here (D-1204-21).
+#[test]
+fn aliases_keep_their_declaring_scope_through_nested_types_sb_17() {
+    let dir=scratch("scoped-aliases", &[
+        ("Cargo.toml","[package]\nname = \"scoped_aliases\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        ("src/lib.rs","pub mod left; pub mod right; pub mod holder;\n"),
+        ("src/left.rs","use std::collections::BTreeMap;\npub struct Node { pub value: u8 }\npub type Pool = BTreeMap<String, Vec<(String, Vec<Node>)>>;\npub type Items<Node> = Vec<Node>;\npub type Nested = Pool;\npub struct Local { pub pool: Pool }\npub fn keep(x: Local) -> Local { x }\n"),
+        ("src/right.rs","pub struct Node { pub flag: bool }\npub type Pool = Vec<Node>;\n"),
+        ("src/holder.rs","use crate::left::{Nested as Pool, Items};\nuse crate::right::Node;\npub struct Held { pub pool: Pool, pub flags: Items<Node>, pub others: crate::right::Pool }\npub fn keep(x: Held) -> Held { x }\npub fn retained(x: Held) -> crate::left::Nested { x.pool }\npub fn unread(x: std::cell::UnsafeCell<u8>) -> std::cell::UnsafeCell<u8> { x }\n"),
+    ]);
+    let rust = std::process::Command::new("cargo")
+        .args(["check", "--offline"])
+        .env("CARGO_TARGET_DIR", dir.join("rust-check"))
+        .current_dir(&dir)
+        .output()
+        .expect("check source fixture");
+    assert!(
+        rust.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rust.stderr)
+    );
+    let files = project(&dir, "scoped_aliases");
+    let lifted: Vec<String> = frontier_rows(&files, "lifted")
+        .iter()
+        .filter_map(|r| r["function"].as_str().map(str::to_string))
+        .collect();
+    for name in [
+        "scoped_aliases::left::keep",
+        "scoped_aliases::holder::keep",
+        "scoped_aliases::holder::retained",
+    ] {
+        assert!(
+            lifted.contains(&name.to_string()),
+            "alias scope did not lift: {name}"
+        );
+    }
+    assert!(!lifted.contains(&"scoped_aliases::holder::unread".to_string()));
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    assert!(behavior.contains("LeftNode"), "{behavior}");
+    assert!(behavior.contains("RightNode"), "{behavior}");
+    assert!(
+        behavior.contains("{name: flags, type: (List ScopedAliasesRightNode)}"),
+        "generic alias parameter was rebound: {behavior}"
+    );
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
