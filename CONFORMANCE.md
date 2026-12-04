@@ -108,6 +108,7 @@ model does not sanction.
 | `SB-88` | `build` | A MIR `Transmute` cast and core's `transmute` intrinsic share one typed native representation kernel: a fixed-width word and its byte array relate in the declared targets' one byte order, a `char` destination states its scalar validity and a `str` destination its UTF-8 validity as obligations, and a pointer view made from a raw pointer, targets whose byte orders differ and layouts of different sizes remain refused |
 | `SB-23` | `build` | Native standard HashMap and HashSet transport reuses the source lift's unordered collection carriers without requiring a value model for the hasher parameter; hasher inspection, iteration-order observations and unsupported element types remain refused, while workspace homonyms retain their own types |
 | `SB-38` | `build` | Native HashMap get, contains_key, len and is_empty read the existing unordered logical carrier through shared standard-library models, using primitive or already-admitted derived equality without inventing iteration order; custom key equality, hasher observations and unordered iteration remain typed refusals |
+| `SB-39` | `build` | Native first-class calls reuse admitted immutable workspace signatures and exact standard Rc/Arc AsRef, Borrow and Deref content adapters; mutable signatures, custom owners and mismatched targets remain typed residue |
 
 ## factory
 

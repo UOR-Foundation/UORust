@@ -466,3 +466,10 @@ Feature: engine
     When the suite exercises SB-38
     Then native code that searches entries or queries their size is a candidate over the shared lookup models
     But custom key equality, hasher observations and unordered iteration remain unadmitted
+
+  @SB-39 @build
+  Scenario: Function items reuse their admitted value semantics
+    Given admitted immutable workspace functions and standard Rc or Arc content borrows
+    When the suite exercises SB-39
+    Then native Option mapping that passes those functions as values is a candidate over their admitted signatures
+    But mutable signatures, custom owners and incompatible targets remain unadmitted

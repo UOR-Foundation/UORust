@@ -3919,6 +3919,66 @@ pub fn iteration(mut n:u8,map:&HashMap<u32,u8>)->Option<&u32> {while n>0 {n-=1;}
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// SB-39: function values reuse admitted signatures and standard content borrows.
+/// Ported-from: 9db161fd (`native_function_items_reuse_admitted_readings_ue_61`);
+/// the source's SDK campaign and `lexlean verify` of its vectors need the
+/// pinned SDK and are not run here.
+#[test]
+fn native_function_items_reuse_admitted_readings_sb_39() {
+    let dir=scratch("function-items",&[("Cargo.toml","[package]\nname=\"function_items\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),("src/lib.rs",r#"
+use std::sync::Arc;
+use std::rc::Rc;
+use std::borrow::Borrow;
+use std::ops::Deref;
+pub fn flip(x:bool)->bool {!x}
+pub fn flip_option(mut n:u8,x:Option<bool>)->Option<bool> {while n>0 {n-=1;} x.map(flip)}
+pub fn arc_ref(mut n:u8,x:Option<&Arc<u32>>)->Option<&u32> {while n>0 {n-=1;} x.map(Arc::as_ref)}
+pub fn rc_ref(mut n:u8,x:Option<&Rc<u32>>)->Option<&u32> {while n>0 {n-=1;} x.map(Rc::as_ref)}
+pub fn arc_borrow(mut n:u8,x:Option<&Arc<u32>>)->Option<&u32> {while n>0 {n-=1;} x.map(<Arc<u32> as Borrow<u32>>::borrow)}
+pub fn rc_deref(mut n:u8,x:Option<&Rc<u32>>)->Option<&u32> {while n>0 {n-=1;} x.map(<Rc<u32> as Deref>::deref)}
+pub struct Custom(u32);
+impl AsRef<u32> for Custom {fn as_ref(&self)->&u32 {&self.0}}
+pub fn custom(mut n:u8,x:Option<&Custom>)->Option<&u32> {while n>0 {n-=1;} x.map(Custom::as_ref)}
+pub fn change(x:&mut u32)->u32 {*x=2;*x}
+pub fn mutable(mut n:u8,x:Option<&mut u32>)->Option<u32> {while n>0 {n-=1;} x.map(change)}
+#[test] fn reference(){let arc=Arc::new(7);let rc=Rc::new(7);assert_eq!(arc_ref(2,Some(&arc)),Some(&7));assert_eq!(rc_ref(2,Some(&rc)),Some(&7));assert_eq!(arc_borrow(2,Some(&arc)),Some(&7));assert_eq!(rc_deref(2,Some(&rc)),Some(&7));assert_eq!(flip_option(2,Some(true)),Some(false));assert_eq!(arc_ref(2,None),None);assert_eq!(flip_option(2,None),None);}
+"#)]);
+    let rust = std::process::Command::new("cargo")
+        .args(["test", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        rust.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rust.stderr)
+    );
+    let dumps = dumped(&dir, "function-items");
+    let mut opts = options("function_items");
+    opts.mir = Some(mir_options(
+        dumps.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let proposed = uorust::project_workspace(&dir, &opts).unwrap();
+    let functions = ["flip_option", "arc_ref", "rc_ref", "arc_borrow", "rc_deref"];
+    for f in functions {
+        let path = format!("function_items::{f}");
+        assert!(
+            text(&proposed, uorust::mir::CANDIDATES).contains(&format!("{path}\"")),
+            "{path}: {:?}",
+            residue_detail(&proposed, &path)
+        );
+    }
+    for f in ["custom", "mutable"] {
+        assert!(
+            residue_detail(&proposed, &format!("function_items::{f}")).is_some(),
+            "{f}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn native_numeric_observations_follow_locked_values_sb_27() {
     let dir = scratch("native-numeric-observations", &[
