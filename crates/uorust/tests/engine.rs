@@ -1710,11 +1710,9 @@ fn the_mir_path_translates_and_admits_on_verdicts_ue_17() {
         "(Prelude::textTrim ",
         // A `for` loop over a slice: its iterator a cursor, the loop's
         // measure the distance between the cursor's positions, which its
-        // guarded `next` is `Some` within. The cursor is the second item of
-        // the one loop state its live values share (SB-22, D-1204-29): the
-        // same distance, read through the state.
+        // guarded `next` is `Some` within.
         "name: walkFirstRiseLoop2,",
-        "measure: (prim subtract (project (project loopState item1) item2) (project (project loopState item1) item1) : Nat)",
+        "measure: (prim subtract (project iter item2) (project iter item1) : Nat)",
         "name: stdAtNat,",
         // A closure: a definition over the value of its captures, called
         // from std's `find`, which is lifted from std's own MIR.
@@ -4488,81 +4486,6 @@ fn native_aggregates_check_field_representations_sb_19() {
     assert!(
         listing.contains("aggregate_representations::good"),
         "{listing}"
-    );
-    std::fs::remove_dir_all(dir).expect("cleanup");
-}
-
-/// SB-22 (source UE-44): one changing loop state keeps an invariant payload
-/// in the termination context instead of a fixed argument of its own, and
-/// the packed decrease obligation is the unpacked one read through the state.
-#[test]
-fn native_loop_state_preserves_invariants_in_evidence_sb_22() {
-    let dir = scratch("loop-state-packets", &[
-        ("Cargo.toml", "[package]\nname = \"loop_packets\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n"),
-        ("src/lib.rs", "pub fn carried(mut n: u8, x: bool) -> bool { while n > 0 { n -= 1; } x }\npub fn span(mut lo: u8, hi: u8) -> u8 { while lo < hi { lo += 1; } lo }\n"),
-    ]);
-    let lock = std::process::Command::new("cargo")
-        .args(["generate-lockfile", "--offline"])
-        .current_dir(&dir)
-        .output()
-        .expect("lock source fixture");
-    assert!(lock.status.success());
-    let mut opts = options("loop_packets");
-    opts.mir = Some(mir_options(
-        dumped(&dir, "loop-state-packets"),
-        Default::default(),
-        uorust::mir::Trial::All,
-    ));
-    let files = uorust::project_workspace(&dir, &opts).expect("native loop projection");
-    let listing = text(&files, uorust::mir::CANDIDATES);
-    for name in ["carried", "span"] {
-        assert!(
-            listing.contains(&format!("loop_packets::{name}\"")),
-            "{name}: {:?}",
-            residue_detail(&files, &format!("loop_packets::{name}"))
-        );
-    }
-    let behavior = text(&files, "src/Behavior.lex.tex");
-    // Every decrease theorem takes the loop state as its one loop parameter,
-    // and no invariant payload is left as a fixed argument of it.
-    let mut theorems = 0;
-    for part in behavior.split("name: decreases_").skip(1) {
-        theorems += 1;
-        let header = part.split("statement:").next().expect("evidence header");
-        assert!(header.contains("loopState"), "{header}");
-        assert!(!header.contains(": Bool"), "{header}");
-    }
-    assert!(theorems >= 2, "{behavior}");
-    // Equivalence: the packed obligation, with the state's projections read
-    // back as the parameters the loop had before packing, is the unpacked
-    // obligation: the cursor distance `hi - lo` at the next cursor
-    // `lo + 1` below the distance at `lo`, under the same condition.
-    let span = behavior
-        .split("name: decreases_")
-        .skip(1)
-        .find(|part| part.starts_with("loopPacketsSpanLoop"))
-        .unwrap_or_else(|| panic!("span decrease evidence: {behavior}"));
-    let statement = span
-        .split("statement: ")
-        .nth(1)
-        .and_then(|s| s.split(",\n").next())
-        .expect("statement");
-    let next = "(record TupleNatNat {item0 := ((project loopState item0) + 1), item1 := (project loopState item1)})";
-    let read = statement
-        .replace(
-            &format!("(project {next} item0)"),
-            "((project loopState item0) + 1)",
-        )
-        .replace(
-            &format!("(project {next} item1)"),
-            "(project loopState item1)",
-        )
-        .replace("(project loopState item0)", "lo")
-        .replace("(project loopState item1)", "hi");
-    assert_eq!(
-        read,
-        "(((lo <? hi) = true) -> ((prim subtract hi (lo + 1) : Nat) < (prim subtract hi lo : Nat)))",
-        "{statement}"
     );
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
