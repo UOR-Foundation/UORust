@@ -292,6 +292,41 @@ Feature: engine
     When the suite exercises SB-05
     Then every callee precedes its callers, the mutual pair stays adjacent, nothing is dropped and the string creates no dependency
 
+  @SB-11 @build
+  Scenario: Locked JSON data can pass through a formal function without losing its representation
+    Given serde_json 1.0.114 pinned to its registered archive checksum
+    When the suite exercises SB-11
+    Then identity, tuple and enclosing-field functions lift over Prelude's JSON carriers with the six source variants and numeric storage alternatives
+    And comparisons without a faithful equality model remain unlifted
+    And recursive JSON native exports are refused individually under the pinned library profile
+    And replacing the archive checksum refuses the carrier reading
+
+  @SB-14 @build
+  Scenario: An owned slice pointer keeps its ordered elements
+    Given functions over Box, Rc and Arc slices, an Rc slice field, its owner count and an Rc slice of cells
+    When the suite exercises SB-14
+    Then transport, length and cloning lift over the ordered element list, while the owner count and the cell elements remain refused
+
+  @SB-15 @build
+  Scenario: A locked default bit vector keeps its logical bits
+    Given bitvec 1.0.1 pinned to its registered archive checksum
+    When the suite exercises SB-15
+    Then transport and logical length lift over the Boolean sequence, by the prelude path and the vec path
+    And capacity, raw backing storage and a non-default storage parameter remain refused
+    And replacing the archive checksum refuses the reading
+
+  @SB-20 @build
+  Scenario: Native lowering reuses the lock-admitted registry carriers
+    Given BigInt, BigRational, JSON and default BitVec values passed through looping functions under their registered archive checksums
+    When the suite exercises SB-20
+    Then each function is a native candidate over its source carrier, JSON equality is not admitted, and a wrong BigInt checksum removes its candidate
+
+  @SB-78 @build
+  Scenario: A locked registered number alias keeps its admitted type reading
+    Given num-bigint 0.4.8 and num-rational 0.4.2 locked to their registered archive checksums
+    When the suite exercises SB-78
+    Then BigRational and BigInt transport lifts by a use and by its path, no stored ratio pair is compared, and a wrong checksum or a replacing Cargo configuration keeps the reading unlifted
+
   @SB-10 @build
   Scenario: The MIR dump flags encode every pre-LLVM body into metadata
     Given a library with a loop, an unused private function, a generic, a closure and an impl method, compiled linked, with the dump flags, and with the dump flags less the forced encoding

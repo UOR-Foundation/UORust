@@ -257,6 +257,18 @@ pub(super) fn admit(behavior: &Module, candidates: &[String]) -> Admission {
         };
         let unbounded = reaches("Int");
         let unit = reaches("Unit");
+        // Nor for the prelude's recursive JSON carrier (SB-11), whose
+        // memory profile is not the library's either.
+        let json = own
+            .iter()
+            .filter_map(|d| definitions.text(d))
+            .filter_map(|text| text.split_once("body: ").map(|(head, _)| head))
+            .any(|text| text.contains("Prelude::JsonValue"))
+            || reached.iter().any(|t| {
+                types
+                    .get(t)
+                    .is_some_and(|(decl, _)| fields(decl).contains("Prelude::JsonValue"))
+            });
         let cause = match (mutual, recursive) {
             (Some((ty, group)), _) => Some(format!(
                 "it reaches the type {ty} of the mutual inductive block {group}, for which \
@@ -267,6 +279,11 @@ pub(super) fn admit(behavior: &Module, candidates: &[String]) -> Admission {
                  pinned code generator renders a recursive type only under another memory \
                  profile than the library's"
             )),
+            (None, None) if json => Some(
+                "it reaches the recursive carrier Prelude::JsonValue, which requires another \
+                 memory profile than the pinned native library's"
+                    .to_string(),
+            ),
             (None, None) if unbounded => Some(
                 "it reaches the type Int, which has no fixed-width Rust type the pinned \
                  code generator renders"
@@ -1177,6 +1194,24 @@ mod tests {
 
     fn library_names(names: &[&str]) -> Vec<String> {
         names.iter().map(|n| (*n).to_string()).collect()
+    }
+
+    /// SB-11: a root reaching the recursive JSON carrier is refused alone.
+    /// Ported-from: 3970cdc3 (`library_json_carriers_are_refused_individually_ue_33`).
+    #[test]
+    fn library_json_carriers_are_refused_individually_sb_11() {
+        let mut json = library_def("json", "v");
+        if let Decl::Definition {
+            parameters, result, ..
+        } = &mut json
+        {
+            *parameters = vec![("v".into(), "Prelude::JsonValue".into())];
+            *result = "Prelude::JsonValue".into();
+        }
+        let behavior = library_module(vec![json, library_def("plain", "(n + 1)")]);
+        let admission = admit(&behavior, &library_names(&["json", "plain"]));
+        assert_eq!(admission.roots, ["plain".to_string()].into_iter().collect());
+        assert!(admission.refused["json"].contains("recursive carrier Prelude::JsonValue"));
     }
 
     #[test]

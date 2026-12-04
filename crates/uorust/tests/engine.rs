@@ -3500,3 +3500,308 @@ fn a_translated_mut_forwarder_agrees_with_the_by_value_impl_ue_17() {
     }
     let _ = std::fs::remove_dir_all(&work);
 }
+
+/// SB-78: a registered number type keeps the reading its locked archive
+/// admits, and a lock that names another archive leaves it unlifted.
+/// Ported-from: 5522629b (`registered_number_alias_keeps_its_admitted_model_ue_30`).
+#[test]
+fn registered_number_alias_keeps_its_admitted_model_sb_78() {
+    let dir = scratch("registered-number-alias", &[
+        ("Cargo.toml", "[package]\nname = \"number_alias\"\nversion = \"0.1.0\"\nedition = \"2021\"\nrust-version = \"1.97\"\n[dependencies]\nnum-bigint = \"=0.4.8\"\nnum-rational = \"=0.4.2\"\n"),
+        ("src/lib.rs", "use num_rational::BigRational;\nuse num_bigint::BigInt;\npub fn keep(r: BigRational) -> BigRational { r }\npub fn whole(n: BigInt) -> BigInt { n }\npub fn path(n: &::num_bigint::BigInt) -> num_bigint::BigInt { n.clone() }\npub fn both(r: BigRational, n: BigInt) -> (BigRational, BigInt) { (r, n) }\npub fn equal(a: BigRational, b: BigRational) -> bool { a == b }\n"),
+    ]);
+    let locked = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("Cargo lock");
+    assert!(
+        locked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&locked.stderr)
+    );
+    let lifted = |files: &BTreeMap<String, Vec<u8>>| -> Vec<String> {
+        frontier_rows(files, "lifted")
+            .iter()
+            .filter_map(|row| row["function"].as_str().map(str::to_string))
+            .collect()
+    };
+    let files = project(&dir, "number_alias");
+    let read = lifted(&files);
+    for name in ["keep", "whole", "path", "both"] {
+        assert!(
+            read.contains(&format!("number_alias::{name}")),
+            "the registered type lost its model: {name}: {read:?}"
+        );
+    }
+    // The stored pair of a ratio is not its value: no equality is read.
+    assert!(
+        !read.contains(&"number_alias::equal".to_string()),
+        "a ratio's stored pairs were compared as its values"
+    );
+    let lock = dir.join("Cargo.lock");
+    let original = std::fs::read_to_string(&lock).expect("lock");
+    let checksum = "f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824";
+    assert!(
+        original.contains(checksum),
+        "the fixture did not lock the registered archive"
+    );
+    std::fs::write(
+        &lock,
+        original.replace(checksum, &"0".repeat(checksum.len())),
+    )
+    .expect("planted wrong checksum");
+    let read = lifted(&project(&dir, "number_alias"));
+    assert!(
+        !read.contains(&"number_alias::keep".to_string()),
+        "a different archive acquired the registered model"
+    );
+    // The integer's own archive is still the one read.
+    assert!(read.contains(&"number_alias::whole".to_string()));
+    std::fs::write(&lock, &original).expect("restored lock");
+    // A configuration that replaces the source: no reading holds, and the
+    // projection says why.
+    std::fs::create_dir_all(dir.join(".cargo")).expect("config dir");
+    std::fs::write(
+        dir.join(".cargo/config.toml"),
+        "[source.crates-io]\nreplace-with = \"vendored\"\n[source.vendored]\ndirectory = \"vendor\"\n",
+    )
+    .expect("replacing configuration");
+    let files = project(&dir, "number_alias");
+    assert!(lifted(&files).iter().all(|f| f != "number_alias::whole"));
+    let frontier = text(&files, "frontier.toml");
+    assert!(
+        frontier.contains("reason = \"source-replaced\""),
+        "{frontier}"
+    );
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// SB-11: locked JSON values pass through formal functions in Prelude's
+/// recursive carriers, and no comparison is read without a faithful
+/// equality model. Ported-from: 3970cdc3
+/// (`locked_json_carriers_preserve_data_and_refuse_unmodeled_equality_ue_33`);
+/// the source's `lexlean verify` of the projection needs the pinned SDK and
+/// is not run here.
+#[test]
+fn locked_json_carriers_preserve_data_and_refuse_unmodeled_equality_sb_11() {
+    let dir = scratch("registered-json-carrier", &[
+        ("Cargo.toml", "[package]\nname = \"json_carrier\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nserde_json = \"=1.0.114\"\n"),
+        ("src/lib.rs", "use serde_json::{Value, Number};\n#[derive(PartialEq)] pub struct Held { pub payload: Value, pub id: u8 }\npub fn keep(v: Value) -> Value { v }\npub fn number(n: Number) -> Number { n }\npub fn pair(v: Value, n: u8) -> (Value, u8) { (v, n) }\npub fn id(h: &Held) -> u8 { h.id }\npub fn compared(a: Value, b: Value) -> bool { a == b }\npub fn numbers_equal(a: Number, b: Number) -> bool { a == b }\npub fn held_equal(a: Held, b: Held) -> bool { a == b }\n"),
+    ]);
+    let locked = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock");
+    assert!(
+        locked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&locked.stderr)
+    );
+    let files = project(&dir, "json_carrier");
+    let functions = |files: &BTreeMap<String, Vec<u8>>| -> Vec<String> {
+        frontier_rows(files, "lifted")
+            .iter()
+            .filter_map(|row| row["function"].as_str().map(str::to_string))
+            .collect()
+    };
+    let lifted = functions(&files);
+    for function in [
+        "json_carrier::keep",
+        "json_carrier::number",
+        "json_carrier::pair",
+        "json_carrier::id",
+    ] {
+        assert!(
+            lifted.iter().any(|name| name == function),
+            "carrier function did not lift: {function}: {lifted:?}"
+        );
+    }
+    for function in [
+        "json_carrier::compared",
+        "json_carrier::numbers_equal",
+        "json_carrier::held_equal",
+    ] {
+        assert!(
+            !lifted.iter().any(|name| name == function),
+            "Unmodeled JSON equality lifted: {function}"
+        );
+    }
+    // The carriers are the prelude's, with the six variants and the four
+    // numeric storage alternatives, and the functions name them.
+    let prelude = text(&files, "src/Prelude.lex.tex");
+    for constructor in [
+        "{name: Null, fields: []}",
+        "{name: Object, fields: [(List (String * JsonValue))]}",
+        "{name: PosInt, fields: [UInt64]}",
+        "{name: NegInt, fields: [Int64]}",
+        "{name: FloatBits, fields: [UInt64]}",
+        "{name: PrecisionText, fields: [String]}",
+    ] {
+        assert!(prelude.contains(constructor), "{constructor}");
+    }
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    assert!(behavior.contains("Prelude::JsonValue"), "{behavior}");
+    assert!(behavior.contains("Prelude::JsonNumber"), "{behavior}");
+    let lock = dir.join("Cargo.lock");
+    let original = std::fs::read_to_string(&lock).expect("lock");
+    let checksum = "c5f09b1bd632ef549eaa9f60a1f8de742bdbc698e6cee2095fc84dde5f549ae0";
+    assert!(original.contains(checksum));
+    std::fs::write(&lock, original.replace(checksum, &"0".repeat(64))).expect("wrong checksum");
+    assert!(
+        functions(&project(&dir, "json_carrier")).is_empty(),
+        "An unregistered archive acquired the JSON model"
+    );
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// SB-14: an immutable slice owner retains the whole ordered sequence.
+/// Ported-from: f6dd5c58
+/// (`owned_slices_retain_sequences_without_snapshotting_cells_ue_36`); the
+/// source's `lexlean verify` of the projection needs the pinned SDK and is
+/// not run here.
+#[test]
+fn owned_slices_retain_sequences_without_snapshotting_cells_sb_14() {
+    let dir = scratch("owned-slices", &[
+        ("Cargo.toml", "[package]\nname = \"owned_slices\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        ("src/lib.rs", "use std::{cell::Cell, rc::Rc, sync::Arc};\npub struct Held { pub order: Rc<[u8]> }\npub fn keep(x: Box<[u8]>) -> Box<[u8]> { x }\npub fn arc_keep(x: Arc<[u8]>) -> Arc<[u8]> { x }\npub fn len(x: &Held) -> usize { x.order.len() }\npub fn cloned(x: &Held) -> Rc<[u8]> { x.order.clone() }\npub fn counts(x: &Held) -> usize { Rc::strong_count(&x.order) }\npub fn cells(x: Rc<[Cell<u8>]>) -> Rc<[Cell<u8>]> { x }\n"),
+    ]);
+    let files = project(&dir, "owned_slices");
+    let lifted: Vec<String> = frontier_rows(&files, "lifted")
+        .iter()
+        .filter_map(|r| r["function"].as_str().map(str::to_string))
+        .collect();
+    for name in ["keep", "arc_keep", "len", "cloned"] {
+        assert!(
+            lifted.contains(&format!("owned_slices::{name}")),
+            "owned slice did not lift: {name}: {lifted:?}"
+        );
+    }
+    for name in ["counts", "cells"] {
+        assert!(
+            !lifted.contains(&format!("owned_slices::{name}")),
+            "unmodeled owner operation lifted: {name}"
+        );
+    }
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    assert!(
+        behavior.contains("parameters: [x : (List Nat)], result: (List Nat)"),
+        "{behavior}"
+    );
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// SB-15: default BitVec's logical sequence excludes capacity and dead bits.
+/// Ported-from: f6dd5c58
+/// (`locked_bit_vectors_retain_logical_bits_without_raw_storage_ue_37`); the
+/// source's `lexlean verify` of the projection needs the pinned SDK and is
+/// not run here.
+#[test]
+fn locked_bit_vectors_retain_logical_bits_without_raw_storage_sb_15() {
+    let dir = scratch("locked-bit-vector", &[
+        ("Cargo.toml", "[package]\nname = \"logical_bits\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nbitvec = \"=1.0.1\"\n"),
+        ("src/lib.rs", "use bitvec::prelude::BitVec;\npub fn keep(x: BitVec) -> BitVec { x }\npub fn len(x: &BitVec) -> usize { x.len() }\npub fn full(x: bitvec::vec::BitVec) -> bitvec::vec::BitVec { x }\npub fn capacity(x: &BitVec) -> usize { x.capacity() }\npub fn raw(x: &BitVec) -> &[usize] { x.as_raw_slice() }\npub fn bytes(x: BitVec<u8>) -> BitVec<u8> { x }\n"),
+    ]);
+    let locked = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock bitvec");
+    assert!(
+        locked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&locked.stderr)
+    );
+    let files = project(&dir, "logical_bits");
+    let functions = |files: &BTreeMap<String, Vec<u8>>| -> Vec<String> {
+        frontier_rows(files, "lifted")
+            .iter()
+            .filter_map(|r| r["function"].as_str().map(str::to_string))
+            .collect()
+    };
+    let lifted = functions(&files);
+    for name in ["keep", "len", "full"] {
+        assert!(
+            lifted.contains(&format!("logical_bits::{name}")),
+            "bit vector did not lift: {name}: {lifted:?}"
+        );
+    }
+    // Storage, capacity and a non-default storage parameter are no part of
+    // the logical sequence.
+    for name in ["capacity", "raw", "bytes"] {
+        assert!(
+            !lifted.contains(&format!("logical_bits::{name}")),
+            "unmodeled storage operation lifted: {name}"
+        );
+    }
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    assert!(
+        behavior.contains("parameters: [x : (List Bool)], result: (List Bool)"),
+        "{behavior}"
+    );
+    let lock = dir.join("Cargo.lock");
+    let source = std::fs::read_to_string(&lock).expect("lock text");
+    let checksum = "1bc2832c24239b0141d5674bb9174f9d68a8b5b3f2753311927c172ca46f7e9c";
+    assert!(source.contains(checksum));
+    std::fs::write(&lock, source.replace(checksum, &"0".repeat(64))).expect("wrong checksum");
+    assert!(
+        functions(&project(&dir, "logical_bits")).is_empty(),
+        "another archive acquired the bit-vector model"
+    );
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// SB-20: native lowering reuses the lock-admitted carrier readings.
+/// Ported-from: 3a18116f (`native_registry_carriers_require_locked_readings_ue_42`);
+/// the source's `lexlean check` and `prove_bounded` steps need the pinned
+/// SDK and are not run here.
+#[test]
+fn native_registry_carriers_require_locked_readings_sb_20() {
+    let dir = scratch("native-registry-carriers", &[
+        ("Cargo.toml", "[package]\nname = \"native_carriers\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n[dependencies]\nnum-bigint = \"=0.4.8\"\nnum-rational = \"=0.4.2\"\nserde_json = \"=1.0.114\"\nbitvec = \"=1.0.1\"\n"),
+        ("src/lib.rs", "use num_bigint::BigInt;\nuse num_rational::BigRational;\nuse serde_json::{Value, Number};\nuse bitvec::vec::BitVec;\npub fn big(x: BigInt) -> BigInt { let mut n = 1u8; while n > 0 { n -= 1; } x }\npub fn ratio(x: BigRational) -> BigRational { let mut n = 1u8; while n > 0 { n -= 1; } x }\npub fn json(x: Value) -> Value { let mut n = 1u8; while n > 0 { n -= 1; } x }\npub fn number(x: Number) -> Number { let mut n = 1u8; while n > 0 { n -= 1; } x }\npub fn bits(x: BitVec) -> BitVec { let mut n = 1u8; while n > 0 { n -= 1; } x }\npub fn equal(a: Value, b: Value) -> bool { let mut n = 1u8; while n > 0 { n -= 1; } a == b }\n"),
+    ]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock native carriers");
+    assert!(
+        lock.status.success(),
+        "{}",
+        String::from_utf8_lossy(&lock.stderr)
+    );
+    let dumps = dumped(&dir, "native-registry-carriers");
+    let mut opts = options("native_carriers");
+    opts.mir = Some(mir_options(
+        dumps.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).expect("native carriers");
+    let listing = text(&files, uorust::mir::CANDIDATES);
+    for name in ["big", "ratio", "json", "number", "bits"] {
+        assert!(
+            listing.contains(&format!("native_carriers::{name}\"")),
+            "missing native carrier {name}: {listing}\n{}",
+            text(&files, "frontier.toml")
+        );
+    }
+    assert!(
+        !listing.contains("native_carriers::equal\""),
+        "unmodeled JSON equality was admitted"
+    );
+    let lock_path = dir.join("Cargo.lock");
+    let original = std::fs::read_to_string(&lock_path).expect("actual lock");
+    let checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367";
+    assert!(original.contains(checksum));
+    std::fs::write(&lock_path, original.replace(checksum, &"0".repeat(64)))
+        .expect("wrong checksum");
+    let wrong = uorust::project_workspace(&dir, &opts).expect("refused carrier projection");
+    assert!(
+        !text(&wrong, uorust::mir::CANDIDATES).contains("native_carriers::big\""),
+        "wrong checksum admitted native BigInt"
+    );
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}

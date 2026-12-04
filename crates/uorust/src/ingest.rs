@@ -443,9 +443,42 @@ pub(crate) fn workspace(
             advisories,
             packages,
             targets,
+            replaced: replaced_sources(&root),
         },
         syntax,
     ))
+}
+
+/// The Cargo configuration files that apply to a build in `root` (Cargo's
+/// documentation, "Configuration": `.cargo/config.toml` or `.cargo/config`
+/// in the directory and each of its ancestors, then in `$CARGO_HOME`) and
+/// replace a source (`[source]`) or override a package's path (`paths`).
+/// A file that does not parse is listed too: what it says is not known.
+fn replaced_sources(root: &Path) -> Vec<String> {
+    let home = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")));
+    let dirs = root.ancestors().map(|d| d.join(".cargo")).chain(home);
+    let mut out = Vec::new();
+    for dir in dirs {
+        for name in ["config.toml", "config"] {
+            let file = dir.join(name);
+            let Ok(text) = std::fs::read_to_string(&file) else {
+                continue;
+            };
+            let replaces = text.parse::<toml::Table>().map_or(true, |v| {
+                v.get("source").is_some() || v.get("paths").is_some()
+            });
+            if replaces {
+                let shown = file.strip_prefix(root).unwrap_or(&file);
+                let shown = shown.to_string_lossy().replace('\\', "/");
+                if !out.contains(&shown) {
+                    out.push(shown);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Whether an item's generics are lifetimes alone, which say how long a
@@ -1794,7 +1827,10 @@ fn scope_uses(tree: &syn::UseTree, prefix: &[String], rooted: bool, out: &mut Sc
             out.uses
                 .push((r.rename.to_string(), printed(with(&r.ident))));
         }
-        syn::UseTree::Glob(_) => out.glob = true,
+        syn::UseTree::Glob(_) => {
+            out.glob = true;
+            out.globs.push(printed(prefix.to_vec()));
+        }
         syn::UseTree::Group(g) => {
             for item in &g.items {
                 scope_uses(item, prefix, rooted, out);
@@ -1927,6 +1963,15 @@ fn items(
             }
             syn::Item::Trait(t) => {
                 let public = matches!(t.vis, syn::Visibility::Public(_));
+                if !in_test {
+                    file.item_macros
+                        .extend(t.items.iter().filter_map(|m| match m {
+                            syn::TraitItem::Macro(m) => {
+                                m.mac.path.segments.last().map(|s| s.ident.to_string())
+                            }
+                            _ => None,
+                        }));
+                }
                 for member in &t.items {
                     if let syn::TraitItem::Fn(f) = member {
                         let (mut fact, fn_syntax) = function(
@@ -2086,6 +2131,14 @@ fn items(
                     }
                 }
             }
+            // `macro_rules! name { .. }` defines a macro; any other macro in
+            // item position is an invocation.
+            syn::Item::Macro(m) if !in_test => match &m.ident {
+                Some(defined) => file.macro_defs.push(defined.to_string()),
+                None => file
+                    .item_macros
+                    .extend(m.mac.path.segments.last().map(|s| s.ident.to_string())),
+            },
             _ => {}
         }
         if product && !in_test && !matches!(item, syn::Item::Mod(_)) {
@@ -2724,5 +2777,32 @@ mod canonical_path_tests {
         let root = Path::new(OsStr::from_bytes(b"/tmp/\xff"));
         let distinct = Path::new(OsStr::from_bytes(b"/tmp/\xfe/dep"));
         assert!(!dependency_inside!(root, distinct, false));
+    }
+
+    /// SB-78: a configuration that replaces a source is found, so that no
+    /// registered crate's reading is taken from a lock it overrides.
+    #[test]
+    fn a_configuration_that_replaces_a_source_is_found_sb_78() {
+        let dir = std::env::temp_dir().join(format!("uorust-sb-78-config-{}", std::process::id()));
+        let at = |sub: &str| dir.join(sub);
+        std::fs::create_dir_all(at("vendored/.cargo")).unwrap();
+        std::fs::create_dir_all(at("plain/.cargo")).unwrap();
+        std::fs::write(
+            at("vendored/.cargo/config.toml"),
+            "[source.crates-io]\nreplace-with = \"vendor\"\n[source.vendor]\ndirectory = \"vendor\"\n",
+        )
+        .unwrap();
+        std::fs::write(at("plain/.cargo/config.toml"), "[build]\njobs = 1\n").unwrap();
+        let vendored = super::replaced_sources(&at("vendored"));
+        let plain = super::replaced_sources(&at("plain"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            vendored.iter().any(|f| f == ".cargo/config.toml"),
+            "{vendored:?}"
+        );
+        assert!(
+            !plain.iter().any(|f| f == ".cargo/config.toml"),
+            "{plain:?}"
+        );
     }
 }

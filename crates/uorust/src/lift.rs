@@ -121,6 +121,17 @@ pub(crate) enum Ty {
     /// `Nat`: the width says what an operation may return, and is no part
     /// of how a value is held.
     Integer(Option<u32>),
+    /// An integer of a registered crate whose values are exactly the
+    /// mathematical integers (`num_bigint::BigInt`, see
+    /// [`crate::registered::readings`]): LexLean's `Int`, with no width
+    /// an operation could overflow (SB-78).
+    Unbounded,
+    /// A ratio of two integers of no width as a registered crate stores it
+    /// (`num_rational::BigRational`, see [`crate::registered::readings`]):
+    /// the pair of its numerator and denominator, Lean's `(Int * Int)`. The
+    /// pair is the stored one, not a reduced one, so the lift reads no
+    /// equality or order of it: the crate's own compares values (SB-78).
+    Ratio,
     /// The MIR path's signed integer of this many bits (`None` for
     /// `isize`), held as its two's-complement bit pattern in `Nat`: LexLean
     /// converts no `Nat` to a signed family, so a cast between the two
@@ -167,7 +178,8 @@ impl Ty {
             Self::Bool => "Bool".into(),
             Self::Nat(_) | Self::Float(_) | Self::Signed(_) | Self::Scalar => "Nat".into(),
             Self::Int(_) => "Int64".into(),
-            Self::Integer(_) => "Int".into(),
+            Self::Integer(_) | Self::Unbounded => "Int".into(),
+            Self::Ratio => "(Int * Int)".into(),
             Self::Str | Self::Char => "String".into(),
             Self::ParseError => format!("{PRELUDE}::ParseIntError"),
             Self::Path => format!("{PRELUDE}::FilePath"),
@@ -212,10 +224,21 @@ impl Ty {
             Self::Int(_) => "Int".into(),
             // `Int` is the tag of `Int64`; a name of the prefix no
             // workspace type lifts under tells the two apart.
-            Self::Integer(_) => INTEGER_TAG.into(),
+            Self::Integer(_) | Self::Unbounded => INTEGER_TAG.into(),
+            Self::Ratio => format!("Pair{INTEGER_TAG}{INTEGER_TAG}"),
             Self::Str | Self::Char => "String".into(),
             Self::ParseError => "ParseIntError".into(),
             Self::Path => "FilePath".into(),
+            // A qualified name (a prelude carrier, `Prelude::JsonValue`) is
+            // no identifier: its bytes in hex, under a prefix no workspace
+            // type lifts under (SB-11).
+            Self::Named(n) if n.contains("::") => format!(
+                "__Qualified{}",
+                n.as_bytes()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>()
+            ),
             Self::Named(n) => n.clone(),
             Self::Option(t) => format!("Option{}", t.tag()),
             Self::Outcome(t, e) => format!("Result{}{}", t.tag(), e.tag()),
@@ -388,6 +411,11 @@ pub(crate) struct Types {
     /// (`Mid.leaf: Leaf.x: f64`), so that a residue row states its cause
     /// and not only the nearest type the cause is inside.
     pub(crate) outside: BTreeMap<String, String>,
+    /// Whether a registered crate's type by its path (`num_bigint::BigInt`)
+    /// is not read in this scope: a macro the package invokes in item
+    /// position may declare a module of the crate's name that a relative
+    /// path here names first (SB-78).
+    pub(crate) paths_open: bool,
 }
 
 /// The tag of the mathematical `Int` in a generated name.
@@ -1214,6 +1242,11 @@ impl Types {
             // An array is the list of its items: its length is the
             // literal's, which the value fixes.
             rs::TypeKind::Array(t, _) => Ok(Ty::List(Box::new(self.ty(t)?))),
+            // Slice storage is its ordered sequence, including under an
+            // owning pointer (`Box<[T]>`, `Rc<[T]>`, `Arc<[T]>`). Mutable
+            // cell elements still fail their own type reading instead of
+            // becoming frozen snapshots (SB-14).
+            rs::TypeKind::Slice(t) => Ok(Ty::List(Box::new(self.ty(t)?))),
             rs::TypeKind::Tuple(elems) if elems.is_empty() => Ok(Ty::Unit),
             rs::TypeKind::Tuple(elems) if elems.len() >= 2 => {
                 let mut ts = Vec::new();
@@ -1234,6 +1267,22 @@ impl Types {
             rs::TypeKind::Path { qself: false, path } if path.segments.len() == 1 => {
                 self.named(t, &path.segments[0], false)
             }
+            // A registered crate's type by its path (`num_bigint::BigInt`),
+            // where the package's lock admits its reading (SB-78).
+            rs::TypeKind::Path { qself: false, path }
+                if path.segments.len() >= 2
+                    && path
+                        .segments
+                        .iter()
+                        .all(|s| s.arguments == rs::PathArguments::None)
+                    && crate::registered::reading(&written_path(path)).is_some() =>
+            {
+                let rooted = path.text.trim_start().starts_with("::");
+                if self.paths_open && !rooted {
+                    return bad();
+                }
+                self.registered(&written_path(path)).map_or_else(bad, Ok)
+            }
             // A type of a workspace crate written by its full path
             // (`iface::error::TokenError`), which the scope names (UE-24).
             rs::TypeKind::Path { qself: false, path }
@@ -1252,6 +1301,17 @@ impl Types {
             }
             _ => bad(),
         }
+    }
+
+    /// The type a registered crate's path reads as, where the scope admits
+    /// the reading: the package's lock pins a version it was read from
+    /// (see [`crate::registered::of_package`]), which puts the path among
+    /// the scope's names, naming itself (SB-78).
+    pub(crate) fn registered(&self, path: &str) -> Option<Ty> {
+        self.aliases
+            .get(path)
+            .filter(|named| *named == path)
+            .and_then(|_| crate::registered::reading(path))
     }
 
     /// The type one path segment names, with its arguments: a type of the
@@ -1327,6 +1387,11 @@ impl Types {
             ("Range", 1) if imported => {
                 let bound = *arg(0)?;
                 self.tuple(vec![bound.clone(), bound])
+            }
+            // A registered crate's type, where the package's lock admits
+            // the reading: the scope names its path (SB-78).
+            (n, 0) if !library && self.registered(&self.resolve(n)).is_some() => {
+                self.registered(&self.resolve(n)).unwrap_or(Ty::Unit)
             }
             (n, 0)
                 if !library
@@ -6011,7 +6076,9 @@ fn default_in(ty: &Ty, types: &Types, depth: usize) -> Option<String> {
         Ty::Bool => "false".into(),
         Ty::Nat(_) | Ty::Float(_) | Ty::Signed(_) | Ty::Scalar => "0".into(),
         Ty::Int(_) => "(0 : Int64)".into(),
-        Ty::Integer(_) => "(0 : Int)".into(),
+        Ty::Integer(_) | Ty::Unbounded => "(0 : Int)".into(),
+        // `Default` of a ratio stores `0 / 1` (num-rational's `Zero`).
+        Ty::Ratio => "((0 : Int), (1 : Int))".into(),
         Ty::Str | Ty::Char => "\"\"".into(),
         Ty::ParseError => format!("(ctor {PRELUDE}::ParseIntError.InvalidDigit)"),
         Ty::Option(t) => format!("(ctor Option.none [{}])", t.render()),
@@ -13479,6 +13546,55 @@ mod tests {
     }
 
     // Types outside the lift.
+
+    /// SB-78: a registered crate's type reads as its admitted model only
+    /// where the scope names its path, and a relative path stays unread
+    /// where a macro of the package may declare a module of the crate's
+    /// name. Ported-from: 5522629b.
+    #[test]
+    fn a_registered_number_is_read_only_where_the_lock_admits_it_sb_78() {
+        let read = |types: &Types, src: &str| {
+            types.ty(&crate::convert::ty(
+                &syn::parse_str::<syn::Type>(src).expect("parses"),
+            ))
+        };
+        let mut types = Types::default();
+        for path in ["num_bigint::BigInt", "num_rational::BigRational"] {
+            types.aliases.insert(path.into(), path.into());
+        }
+        types
+            .aliases
+            .insert("BigInt".into(), "num_bigint::BigInt".into());
+        assert_eq!(read(&types, "BigInt"), Ok(Ty::Unbounded));
+        assert_eq!(read(&types, "num_bigint::BigInt"), Ok(Ty::Unbounded));
+        assert_eq!(read(&types, "&::num_bigint::BigInt"), Ok(Ty::Unbounded));
+        assert_eq!(read(&types, "num_rational::BigRational"), Ok(Ty::Ratio));
+        assert_eq!(
+            read(&types, "Vec<BigInt>").map(|t| t.render()),
+            Ok("(List Int)".to_string())
+        );
+        assert_eq!(
+            read(&types, "num_rational::BigRational").map(|t| t.render()),
+            Ok("(Int * Int)".to_string())
+        );
+        // Not admitted by the lock: the name is the leaf, as written.
+        assert_eq!(
+            read(&Types::default(), "BigInt"),
+            Err(Residue::Type("BigInt".to_string()))
+        );
+        assert_eq!(
+            read(&Types::default(), "num_bigint::BigInt"),
+            Err(Residue::Type("num_bigint::BigInt".to_string()))
+        );
+        assert_eq!(
+            read(&types, "num_bigint::BigUint"),
+            Err(Residue::Type("num_bigint::BigUint".to_string()))
+        );
+        // A macro may declare a module of the crate's name.
+        types.paths_open = true;
+        assert!(read(&types, "num_bigint::BigInt").is_err());
+        assert_eq!(read(&types, "BigInt"), Ok(Ty::Unbounded));
+    }
 
     /// The types of one library source, registered as the projection
     /// registers them: every enum and struct of the file, by its own name.

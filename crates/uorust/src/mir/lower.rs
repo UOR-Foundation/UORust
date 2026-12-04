@@ -7201,6 +7201,11 @@ fn std_printed(segs: &[&str], name: &str, args: &[Ty]) -> Option<Ty> {
 pub(crate) fn ty(text: &str, types: &Types) -> Lift<Ty> {
     let t = text.trim();
     let bad = || Err(Residue::Type(t.to_string()));
+    // A registered crate's type, where the package's lock admits its
+    // reading: the source lift's carrier (SB-20).
+    if let Some(reading) = types.registered(t) {
+        return Ok(reading);
+    }
     // `!`, the type of no value: a place of it is never written, so its
     // stand-in is the unit, never observed (a call that returns it does not
     // return, and the path to it is proved unreachable).
@@ -7362,6 +7367,18 @@ pub(crate) fn ty(text: &str, types: &Types) -> Lift<Ty> {
         .into_iter()
         .filter(|a| !a.is_empty() && !a.starts_with('\'') && !is_const_argument(a))
         .collect();
+    // rustc prints the expanded alias rather than `BigRational`. Both
+    // dependencies must have their exact lock-admitted registry readings
+    // (SB-20).
+    if segs.as_slice() == ["num_rational", last]
+        && name == "Ratio"
+        && raw.as_slice() == ["num_bigint::BigInt"]
+        && types.registered("num_bigint::BigInt") == Some(Ty::Unbounded)
+    {
+        if let Some(reading) = types.registered("num_rational::BigRational") {
+            return Ok(reading);
+        }
+    }
     // A variant whose field is uninhabited never holds a value, so an enum
     // of std is the type of its one inhabited variant: `Result<T, E>` is `T`
     // where `E` is uninhabited and `E` where `T` is, and `Option<T>` holds

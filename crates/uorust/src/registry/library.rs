@@ -59,7 +59,7 @@ const PROTOCOL: &str = "uorust/library-mir/2";
 /// it reaches would have to follow every call to stay true; the whole
 /// source cannot miss one. A file of the crate this list does not name
 /// fails `stdlink_the_code_digest_names_every_source_file_of_the_tool`.
-const CODE: [(&str, &str); 56] = [
+const CODE: [(&str, &str); 57] = [
     ("src/admit.rs", include_str!("../admit.rs")),
     ("src/assets.rs", include_str!("../assets.rs")),
     ("src/ast.rs", include_str!("../ast.rs")),
@@ -122,6 +122,7 @@ const CODE: [(&str, &str); 56] = [
     ),
     ("src/queue.rs", include_str!("../queue.rs")),
     ("src/register.rs", include_str!("../register.rs")),
+    ("src/registered.rs", include_str!("../registered.rs")),
     ("src/registry.rs", include_str!("../registry.rs")),
     (
         "src/registry/library.rs",
