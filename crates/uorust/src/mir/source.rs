@@ -490,6 +490,18 @@ pub(super) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pointer_source_boundary_requires_matching_compiler_width_sb_72() {
+        let pointer = Ty::Option(Box::new(Ty::Integer(None)));
+        assert!(pointer_sized(&pointer, &Types::default()));
+        assert!(!pointer_sized(&Ty::Integer(Some(128)), &Types::default()));
+        assert!(source_widths(Some(64), &[(64, vec![])]).is_some());
+        assert!(source_widths(None, &[(64, vec![])]).is_none());
+        assert!(source_widths(Some(64), &[(32, vec![]), (64, vec![])]).is_none());
+        assert!(source_widths(Some(32), &[(64, vec![])]).is_none());
+        assert!(source_widths(Some(64), &[]).is_none());
+    }
+
 
     #[test]
     fn represented_source_abi_refuses_mutable_and_unknown_types_sb_70() {

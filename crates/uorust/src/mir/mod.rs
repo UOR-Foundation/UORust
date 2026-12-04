@@ -741,6 +741,19 @@ pub(super) fn impl_header(root: &Path, span: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn captured_pointer_width_is_unique_and_bound_sb_72() {
+        let layout = layout::DataLayout::parse("captured", "e-p:64:64").unwrap();
+        let other = layout::DataLayout::parse("other", "e-p:32:32").unwrap();
+        let mut dumps = Dumps { target: Some("captured".into()), layouts: vec![layout.clone(), other], ..Dumps::default() };
+        assert_eq!(dumps.source_width(), Some(64));
+        dumps.target = Some("missing".into());
+        assert_eq!(dumps.source_width(), None);
+        dumps.target = Some("captured".into());
+        dumps.layouts.push(layout);
+        assert_eq!(dumps.source_width(), None);
+    }
+
 
     /// SB-63 (source UE-85 of PR #11, Alexander Flom, 6239ba7b): a
     /// compiler-generated impl body (a derive's, whose span names no impl

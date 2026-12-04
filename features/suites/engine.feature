@@ -861,3 +861,10 @@ Feature: engine
     When the suite exercises SB-77
     Then source semantics are reused through the shared typed boundary
     But incompatible, mutable or unadmitted interfaces remain refused
+
+  @SB-72 @build
+  Scenario: Source imports bind the captured compiler pointer width
+    Given a captured compilation target and recorded compiler data layouts
+    When the suite exercises SB-72
+    Then pointer-sized source imports require a unique matching compiler layout
+    But missing, ambiguous or incompatible native width contracts are refused
