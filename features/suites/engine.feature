@@ -327,6 +327,13 @@ Feature: engine
     When the suite exercises SB-27
     Then each observation is a native candidate, an unsupported method is not, and a wrong BigInt checksum removes the candidates
 
+  @SB-35 @build
+  Scenario: Native readonly shared owners use the existing content representation
+    Given immutable records owned by standard Rc and Arc pointers
+    When the suite exercises SB-35
+    Then native functions that construct, clone and read those records are candidates over their contents
+    But reference counts, pointer identity, shared mutable cells and unrelated owners retain typed refusals
+
   @SB-78 @build
   Scenario: A locked registered number alias keeps its admitted type reading
     Given num-bigint 0.4.8 and num-rational 0.4.2 locked to their registered archive checksums
