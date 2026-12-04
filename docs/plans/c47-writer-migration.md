@@ -127,3 +127,15 @@ semantic validation precede the separate digest-bound signing job. No direct
 release-bump push or dispatch. Adapter isolation includes the separate release
 credential and preserves the staging correction. Canonical workflow regeneration,
 formal verification and actual SDK/provider qualification remain NOT_RUN.
+
+## Translator pin proposal
+
+The pin job checks out the exact main event, runs the existing locked-SDK app
+verification, and packages only TRANSLATOR_REV. A changed pin must name the
+built base exactly and carry a new well-formed BLAKE3 fingerprint. Identical
+fingerprints retain the original pin and yield NO_CHANGE. A separate job
+signs the digest-bound manifest. Consumer delivery requires its own pin PR
+credential, separate from ordinary and release-bump authority. No direct
+main push or moving-main rebase. Provider setup, full SDK run and live PR
+qualification remain NOT_RUN. Corrected release-bump attestation subject to
+manifest.json rather than the containing directory.

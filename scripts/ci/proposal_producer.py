@@ -147,7 +147,7 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--worktree', action='store_true',
                         help='capture the entire working tree at base; candidate must equal base')
-    parser.add_argument('--writer', choices=('ordinary', 'core', 'std', 'crates', 'certified', 'release-bump'), default='ordinary')
+    parser.add_argument('--writer', choices=('ordinary', 'core', 'std', 'crates', 'certified', 'release-bump', 'translator-pin'), default='ordinary')
     parser.add_argument('--observation', type=Path, help='release-bump only: exact green run identity')
     args = parser.parse_args()
     require((args.writer == 'release-bump') == (args.observation is not None), 'release observation required only for release-bump')

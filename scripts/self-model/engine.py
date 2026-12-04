@@ -905,7 +905,7 @@ jobs:
       - name: Attest the verified release proposal
         uses: {USES['actions/attest']}
         with:
-          subject-path: ${{{{ runner.temp }}}}/release-proposal
+          subject-path: ${{{{ runner.temp }}}}/release-proposal/manifest.json
 """
 
 

@@ -18,6 +18,7 @@ WORKFLOWS = {
     'crates': (416814441, '.github/workflows/crates.yml'),
     'certified': (417301183, '.github/workflows/certified.yml'),
     'release-bump': (417310848, '.github/workflows/release-bump.yml'),
+    'translator-pin': (416821346, '.github/workflows/translator-pin.yml'),
 }
 
 
@@ -55,6 +56,8 @@ def allows(writer, path, ordinary_paths):
                 is not None)
     if writer == 'release-bump':
         return path in RELEASE_PATHS
+    if writer == 'translator-pin':
+        return path == 'TRANSLATOR_REV'
     return False
 
 
@@ -74,6 +77,8 @@ def max_rows(writer, ordinary_paths):
         return len(ordinary_paths)
     if writer == 'release-bump':
         return len(RELEASE_PATHS)
+    if writer == 'translator-pin':
+        return 1
     if writer in ('core', 'std', 'crates', 'certified'):
         return 256
     raise ValueError('unknown writer scope')

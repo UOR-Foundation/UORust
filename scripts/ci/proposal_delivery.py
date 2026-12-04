@@ -38,7 +38,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-CREDENTIALS = ('C47_READ_TOKEN', 'C47_APP_TOKEN', 'C47_RELEASE_PR_TOKEN',
+CREDENTIALS = ('C47_READ_TOKEN', 'C47_APP_TOKEN', 'C47_RELEASE_PR_TOKEN', 'C47_PIN_PR_TOKEN',
                'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN',
                'GITHUB_ENTERPRISE_TOKEN')
 
@@ -60,11 +60,13 @@ def isolated_environment():
 
 
 class Provider:
-    def __init__(self, read_token, app_token, release_authority=False):
+    def __init__(self, read_token, app_token, release_authority=False, pin_authority=False):
         require(bool(read_token) and bool(app_token) and read_token != app_token,
                 'separate protected credentials required')
         self.read_token, self.app_token = read_token, app_token
+        require(not (release_authority and pin_authority), 'mixed PR authority')
         self.release_authority = release_authority
+        self.pin_authority = pin_authority
         self.opener = urllib.request.build_opener(NoRedirect())
 
     def request(self, path, body=None, limit=2 * 1024 * 1024):
@@ -171,6 +173,8 @@ class Provider:
         conclusion = identity['producer_conclusion']
         require((writer == 'release-bump') == getattr(self, 'release_authority', False),
                 'wrong PR authority for writer')
+        require((writer == 'translator-pin') == getattr(self, 'pin_authority', False),
+                'wrong translator pin PR authority')
         require(writer in WORKFLOWS and conclusion in ('success', 'failure')
                 and (writer == 'crates' or conclusion == 'success'), 'invalid publication identity')
         require(self.main() == base, 'main moved before branch write')
@@ -292,10 +296,15 @@ def main():
     p.add_argument('--writer', choices=tuple(WORKFLOWS), default='ordinary')
     args = p.parse_args()
     release = args.writer == 'release-bump'
-    token = os.environ['C47_RELEASE_PR_TOKEN' if release else 'C47_APP_TOKEN']
-    if release:
-        require(token != os.environ.get('C47_APP_TOKEN'), 'release and ordinary PR credentials must differ')
-    provider = Provider(os.environ['C47_READ_TOKEN'], token, release_authority=release)
+    pin = args.writer == 'translator-pin'
+    key = {'release-bump': 'C47_RELEASE_PR_TOKEN',
+           'translator-pin': 'C47_PIN_PR_TOKEN'}.get(args.writer, 'C47_APP_TOKEN')
+    token = os.environ[key]
+    require(all(token != os.environ.get(other) for other in
+                ('C47_APP_TOKEN', 'C47_RELEASE_PR_TOKEN', 'C47_PIN_PR_TOKEN')
+                if other != key), 'PR authority credentials must differ')
+    provider = Provider(os.environ['C47_READ_TOKEN'], token,
+                        release_authority=release, pin_authority=pin)
     print(json.dumps(deliver(provider, Replay(args.state_db), args.repo,
                              args.run_id, args.attempt, args.artifact_id, writer=args.writer), sort_keys=True))
 

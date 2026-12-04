@@ -208,6 +208,16 @@ def validate(repo, current_main, manifest_bytes, archive, expected_digest, write
                     and info.file_size == len(expected), 'archive entry type or size mismatch')
             with z.open(info) as source:
                 require(source.read(len(expected) + 1) == expected, 'archive bytes differ from Git')
+    if writer == 'translator-pin':
+        prior = git('cat-file', 'blob', base + ':TRANSLATOR_REV')
+        require(re.fullmatch(rb'[0-9a-f]{40}\nblake3:[0-9a-f]{64}\n', prior),
+                'invalid previous translator pin')
+        if candidate != base:
+            pin = payload.get('TRANSLATOR_REV', b'')
+            require(re.fullmatch(base.encode() + rb'\nblake3:[0-9a-f]{64}\n', pin),
+                    'translator pin must bind the exact built base')
+            require(prior.splitlines()[1] != pin.splitlines()[1],
+                    'translator pin unchanged fingerprint')
     if writer == 'release-bump':
         obs = observation_shape(m['releaseObservation'])
         require(git('merge-base', base, obs['head']).decode().strip() == obs['head'],

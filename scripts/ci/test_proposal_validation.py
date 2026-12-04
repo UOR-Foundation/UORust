@@ -331,6 +331,38 @@ class ProposalValidation(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.producer().package_worktree(self.repo, base, 'certified')
 
+    def test_translator_pin_transport_exact_base(self):
+        self.git('reset', '--hard', self.base)
+        pin = self.repo / 'TRANSLATOR_REV'
+        pin.write_text('a'*40 + '\nblake3:' + 'b'*64 + '\n')
+        base = self.commit()
+        pin.write_text(base + '\nblake3:' + 'c'*64 + '\n')
+        raw, archive = self.producer().package_worktree(self.repo, base, 'translator-pin')
+        consumer = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        subprocess.check_call(['git', 'init', '-q', '-b', 'main', str(consumer)])
+        subprocess.check_call(['git', '-C', str(consumer), 'fetch', '-q', str(self.repo), base])
+        result = v.validate(consumer, base, raw, archive, v.digest(raw), writer='translator-pin')
+        self.assertEqual(result['candidate'], json.loads(raw)['candidate'])
+        self.assertFalse(result['acceptance'])
+        with self.assertRaises(ValueError):
+            v.validate(consumer, base, raw, archive, v.digest(raw))
+
+    def test_translator_pin_refuses_stale_malformed_and_same_fingerprint(self):
+        self.git('reset', '--hard', self.base)
+        pin = self.repo / 'TRANSLATOR_REV'
+        pin.write_text('a'*40 + '\nblake3:' + 'b'*64 + '\n')
+        base = self.commit()
+        for text in ('a'*40 + '\nblake3:' + 'c'*64 + '\n',
+                     base + '\nblake3:' + 'b'*64 + '\n',
+                     base + '\nblake3:short\n'):
+            pin.write_text(text)
+            raw, archive = self.producer().package_worktree(self.repo, base, 'translator-pin')
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                v.validate(self.repo, base, raw, archive, v.digest(raw), writer='translator-pin')
+        self.git('reset', '--hard', base)
+        raw, archive = self.producer().package_worktree(self.repo, base, 'translator-pin')
+        self.assertEqual(v.validate(self.repo, base, raw, archive, v.digest(raw), writer='translator-pin')['outcome'], 'NO_CHANGE')
+
     def test_producer_no_change(self):
         raw, archive = self.producer().package(self.repo, self.base, self.base)
         self.assertEqual(v.validate(self.repo, self.base, raw, archive, v.digest(raw))['outcome'],
