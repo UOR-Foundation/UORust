@@ -205,49 +205,67 @@ pub(crate) fn rooted_proof_closure(
     text: &str,
     roots: &[String],
 ) -> Result<ProofClosure, crate::UorustError> {
-    use std::collections::BTreeSet;
-    let bad = |reason: &str| crate::UorustError::Tool(format!("proof closure: {reason}"));
-    let ModuleSyntax { start, finish, tokens, blocks, names, groups } = module_syntax(text)?;
-    let mut pending = Vec::new();
-    for root in roots {
-        pending.push(
-            *names
-                .get(root.as_str())
-                .ok_or_else(|| bad(&format!("missing proof obligation {root}")))?,
-        );
+    ProofModule::parse(text)?.closure(roots)
+}
+
+/// Parse a proof module once, then select independent rooted closures from
+/// the same immutable declaration index (SB-46).
+pub(crate) struct ProofModule<'a> {
+    text: &'a str,
+    syntax: ModuleSyntax<'a>,
+}
+
+impl<'a> ProofModule<'a> {
+    pub(crate) fn parse(text: &'a str) -> Result<Self, crate::UorustError> {
+        Ok(Self { text, syntax: module_syntax(text)? })
     }
-    if pending.is_empty() {
-        return Err(bad("empty proof obligations"));
-    }
-    let mut kept = BTreeSet::new();
-    while let Some(index) = pending.pop() {
-        if !kept.insert(index) {
-            continue;
+
+    pub(crate) fn closure(&self, roots: &[String]) -> Result<ProofClosure, crate::UorustError> {
+        use std::collections::BTreeSet;
+        let bad = |reason: &str| crate::UorustError::Tool(format!("proof closure: {reason}"));
+        let ModuleSyntax { start, finish, tokens, blocks, names, groups } = &self.syntax;
+        let text = self.text;
+        let mut pending = Vec::new();
+        for root in roots {
+            pending.push(
+                *names
+                    .get(root.as_str())
+                    .ok_or_else(|| bad(&format!("missing proof obligation {root}")))?,
+            );
         }
-        let (first, last, group) = blocks[index];
-        for (_, _, token) in &tokens[first..last] {
-            if let Some(dependency) = names.get(token) {
-                pending.push(*dependency);
+        if pending.is_empty() {
+            return Err(bad("empty proof obligations"));
+        }
+        let mut kept = BTreeSet::new();
+        while let Some(index) = pending.pop() {
+            if !kept.insert(index) {
+                continue;
+            }
+            let (first, last, group) = blocks[index];
+            for (_, _, token) in &tokens[first..last] {
+                if let Some(dependency) = names.get(token) {
+                    pending.push(*dependency);
+                }
+            }
+            if let Some(group) = group {
+                pending.extend(&groups[group]);
             }
         }
-        if let Some(group) = group {
-            pending.extend(&groups[group]);
+        let retained = names
+            .iter()
+            .filter(|(_, index)| kept.contains(*index))
+            .map(|(name, _)| name.to_string())
+            .collect();
+        let mut out = text[..*start].to_string();
+        for index in kept {
+            out.push('\n');
+            let (first, last, _) = blocks[index];
+            out.push_str(&text[tokens[first].0..tokens[last - 1].1]);
+            out.push('\n');
         }
+        out.push_str(&text[*finish..]);
+        Ok(ProofClosure { text: out, names: retained })
     }
-    let retained = names
-        .into_iter()
-        .filter(|(_, index)| kept.contains(index))
-        .map(|(name, _)| name.to_string())
-        .collect();
-    let mut out = text[..start].to_string();
-    for index in kept {
-        out.push('\n');
-        let (first, last, _) = blocks[index];
-        out.push_str(&text[tokens[first].0..tokens[last - 1].1]);
-        out.push('\n');
-    }
-    out.push_str(&text[finish..]);
-    Ok(ProofClosure { text: out, names: retained })
 }
 
 /// An expression: a flat term, or a form whose `match` may break its arms
@@ -1320,7 +1338,11 @@ definition{name: root, result: Nat, body: (let note := "name: unrelated,"; αβ)
 definition{name: unrelated, result: Nat, body: 2}
 \end{semanticmodule}"#;
         let roots = ["root".into()];
-        let closure = rooted_proof_closure(text, &roots).unwrap();
+        let indexed = ProofModule::parse(text).unwrap();
+        let closure = indexed.closure(&roots).unwrap();
+        let independent = indexed.closure(&["unrelated".into()]).unwrap();
+        assert_eq!(independent.names, std::collections::BTreeSet::from(["unrelated".into()]));
+        assert_eq!(closure.text, indexed.closure(&roots).unwrap().text);
         assert_eq!(
             closure.names,
             std::collections::BTreeSet::from(["root".into(), "αβ".into(), "sibling".into()])

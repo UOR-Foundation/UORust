@@ -5553,6 +5553,9 @@ fn planned_proof_contexts(
         inputs.ordered,
         path_enum_schemas.clone(),
     )).render();
+    let Ok(indexed) = crate::lex::ProofModule::parse(&module) else {
+        return BTreeMap::new();
+    };
     let static_context = serde_json::json!({
         "spec": "uorust/rooted-native-model/1",
         "proof_strategy": "reachable-declarations/1",
@@ -5583,7 +5586,7 @@ fn planned_proof_contexts(
         let roots: Vec<String> = t.lowered.aux.keys().cloned()
             .chain(t.lowered.decls.iter().map(|d| d.name().to_string()))
             .collect();
-        let closure = crate::lex::rooted_proof_closure(&module, &roots).ok()?;
+        let closure = indexed.closure(&roots).ok()?;
         if conflicts.iter().any(|n| closure.names.contains(n)) {
             return None;
         }
