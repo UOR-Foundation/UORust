@@ -724,3 +724,9 @@ id = "SB-45"
 level = "build"
 suite = "engine"
 statement = "Compiler bodies reuse declared source type-parameter readings and preserve them through SDK-owned products and generated control-flow declarations with explicit generic dependency bindings; generic drop effects, unresolved dictionary dispatch and unsupported state remain typed residue rather than receiving invented meanings"
+
+[[id]]
+id = "SB-47"
+level = "build"
+suite = "engine"
+statement = "Compiler struct views preserve every declared field through SDK products, retaining unavailable field meanings as parametric values while compiling known field access and update; incomplete shapes, recursive unfolding, opaque operations, unresolved dispatch and unmodeled drop effects remain typed residue"

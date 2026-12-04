@@ -40,6 +40,7 @@ pub(crate) mod ir;
 mod prove;
 pub(crate) mod residual;
 mod source;
+pub(crate) mod views;
 // Generated: its layout is the generator's, which the std test compares.
 #[cfg(test)]
 #[rustfmt::skip]

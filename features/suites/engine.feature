@@ -632,3 +632,10 @@ Feature: engine
     When the suite exercises SB-43
     Then native lowering imports their closed readings after its primitive ABI rules
     But contents, synchronization, owner counts and pointer comparisons require their own admitted semantics
+
+  @SB-47 @build
+  Scenario: Compiler products preserve opaque fields without inventing their operations
+    Given complete declared structs containing known fields and unavailable service values
+    When native lowering composes their dependency views through SDK products
+    Then known field access and update agree with executable Rust while retaining opaque payloads
+    But opaque methods, incomplete shapes and unmodeled drop effects remain typed refusals

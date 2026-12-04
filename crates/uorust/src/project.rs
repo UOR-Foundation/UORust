@@ -4162,6 +4162,17 @@ fn behavior(
                     scope.aliases.insert(printed, lex.clone());
                 }
             }
+            // Only complete, target-local declared shapes are eligible.
+            // Use the already scope-resolved field readings, not raw suffixes.
+            let local: BTreeSet<_> = lexes[pkg].iter()
+                .filter(|((t, _, _), _)| *t == target)
+                .map(|(_, name)| name.clone())
+                .collect();
+            let shapes: Fields = parts[pkg].structs.iter()
+                .filter(|(name, _)| local.contains(*name))
+                .map(|(name, fields)| (name.clone(), fields.clone()))
+                .collect();
+            crate::mir::views::bind(&mut scope, &shapes);
             mir_scopes.insert((pkg, target), scope);
         }
     }
@@ -5618,13 +5629,24 @@ fn mir_lift(
             })();
             match sig {
                 Ok((params, result, positions, full)) => {
+                    let mut generic = generics.get(&r).cloned().unwrap_or(lift::Generic {
+                        types: Vec::new(),
+                        reads: BTreeMap::new(),
+                        dictionary: Vec::new(),
+                    });
+                    for parameter in params.iter().chain([&result, &full]).flat_map(Ty::parameters) {
+                        if !generic.types.contains(&parameter) {
+                            generic.types.push(parameter);
+                        }
+                    }
                     callees.insert(
                         path.clone(),
                         lower::Callee {
                             name: name.clone(),
                             method: compiler_method(ctx, resolver, r),
                             params,
-                            generic: generics.get(&r).cloned(),
+                            generic: (!generic.types.is_empty() || !generic.dictionary.is_empty())
+                                .then_some(generic),
                             result,
                             threads: (!positions.is_empty()).then_some((full, positions)),
                         },
@@ -5910,7 +5932,7 @@ fn mir_lift(
             }
         };
         let translation = |r: FnRef, name: &str, mut lowered: lower::Lowered| {
-            if let Some(generic) = generics.get(&r) {
+            if let Some(generic) = callees.get(&ctx.path(r)).and_then(|c| c.generic.as_ref()) {
                 crate::lex::bind_parameters(
                     &mut lowered.decls,
                     &mut lowered.aux,

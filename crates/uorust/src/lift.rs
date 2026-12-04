@@ -462,6 +462,8 @@ pub(crate) struct Types {
     /// type its one `Fn` bound names). A type parameter's name shadows a
     /// type of the same name, as Rust's own scoping has it.
     pub(crate) generic: BTreeMap<String, Ty>,
+    /// Native-only complete field views; opaque slots grant no operations.
+    pub(crate) native_views: BTreeMap<String, Ty>,
     /// The method each type's impl of a trait of the crate gives: (the
     /// trait, as a dictionary entry names it; the type, by LexLean name;
     /// the method) -> the key the impl's method lifts under.
@@ -617,7 +619,7 @@ enum Stop {
 const PENDING: char = '\u{1}';
 
 /// The strongly connected components of a graph, each one set.
-fn strong_components(graph: &BTreeMap<String, BTreeSet<String>>) -> Vec<BTreeSet<String>> {
+pub(crate) fn strong_components(graph: &BTreeMap<String, BTreeSet<String>>) -> Vec<BTreeSet<String>> {
     let reach = |start: &String| {
         let mut seen = BTreeSet::new();
         let mut stack: Vec<&String> = graph.get(start).into_iter().flatten().collect();
