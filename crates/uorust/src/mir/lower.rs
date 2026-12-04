@@ -1445,9 +1445,21 @@ impl Fun<'_, '_> {
                 }
             }
             match &block.terminator {
-                IrTerminator::Switch(o, ..) | IrTerminator::Assert { condition: o, .. } => {
+                IrTerminator::Switch(o, ..) => {
                     for l in operand_reads(o) {
                         read(l, &d);
+                    }
+                }
+                IrTerminator::Assert { condition, .. } => {
+                    for l in operand_reads(condition) {
+                        read(l, &d);
+                    }
+                    if self.outcomes {
+                        // A failed assertion exits with the state at this
+                        // point, even if the success path overwrites it.
+                        for &l in &threads {
+                            read(l, &d);
+                        }
                     }
                 }
                 IrTerminator::Call {
@@ -2418,6 +2430,15 @@ impl Fun<'_, '_> {
                     ));
                 }
                 if self.outcomes {
+                    // Only ordinary bounds/arithmetic panic classes have
+                    // this internal value-state interface. Pointer validity,
+                    // coroutine and unknown assertion classes stay open.
+                    use spec::MirAssertKind as A;
+                    if !matches!(k, A::BoundsCheck | A::Overflow | A::OverflowNeg
+                        | A::DivisionByZero | A::RemainderByZero)
+                    {
+                        return Err(kind(k.path(), "assertion outcome has no admitted panic interface"));
+                    }
                     let mut success = st.clone();
                     success.path.push(MirStep::If(c.clone(), *expected));
                     let mut panic = st;
@@ -10739,6 +10760,12 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         assert!(!normal.contains("Result.error"));
         assert!(outcome.contains("Result.ok") && outcome.contains("Result.error"), "{outcome}");
         assert!(outcome.contains("7") && outcome.contains("9"), "{outcome}");
+        let negated = text.replace("assert(copy _1,", "assert(!copy _1,");
+        let reversed = lowered_test_mode(&negated, "pins", None, true).unwrap();
+        assert_ne!(outcome, reversed, "assertion polarity matters");
+        let unknown = text.replace("attempt to add with overflow", "unknown compiler assertion");
+        assert!(lowered_test_mode(&unknown, "pins", None, true).unwrap_err().detail()
+            .contains("no admitted panic interface"));
         let cleanup = text.replace("\n}\n", "\n bb2 (cleanup): {\n resume;\n }\n}\n");
         assert!(lowered_test_mode(&cleanup, "pins", None, true).unwrap_err().detail().contains("cleanup"));
         let no_assert = text.replace("assert(copy _1, \"attempt to add with overflow\") -> [success: bb1, unwind continue];", "goto -> bb1;");
