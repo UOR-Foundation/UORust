@@ -6014,7 +6014,7 @@ impl Fun<'_, '_> {
             let Some(text) = text.as_deref() else { return Ok(None) };
             if ty(text, self.cx.types).ok().as_ref() != Some(native) { return Ok(None); }
             let Some(source) = super::source::representation(text, self.cx.types) else { return Ok(None) };
-            represented.push((super::codec::binding(&format!("sourceArgument{i}"), self.cx.taken), source));
+            represented.push((self.fresh(Some(&format!("sourceArgument{i}")), usize::MAX), source));
         }
         if source_result == *result && args.iter().zip(&represented).all(|(a,b)| a.1 == b.1) { return Ok(None); }
         let Some(imported) = super::source::apply(callee, &represented, texts, &source_result,

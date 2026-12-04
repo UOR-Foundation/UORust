@@ -493,8 +493,12 @@ mod tests {
 
     #[test]
     fn represented_source_abi_refuses_mutable_and_unknown_types_sb_70() {
-        let types = Types::default();
+        let types = Types { std_paths: true, ..Types::default() };
         assert_eq!(representation("i128", &types), Some(Ty::Integer(Some(128))));
+        let args = [("a".into(), Ty::Integer(Some(128))), ("b".into(), Ty::Integer(Some(128)))];
+        let texts = [Some("i128".into()), Some("i128".into())];
+        let result = Ty::Option(Box::new(Ty::Integer(Some(128))));
+        assert!(apply("core::num::<impl i128>::checked_add", &args, &texts, &result, &types, &[(64, vec![])], &BTreeSet::new(), "checkedModel").is_some());
         for text in ["&mut i128", "Option<&mut i128>", "UnknownPayload"] {
             assert!(representation(text, &types).is_none(), "{text}");
         }
@@ -750,7 +754,7 @@ mod tests {
             ],
             &[Some("Option<i8>".into()), None],
             &Ty::Option(Box::new(Ty::Bool)),
-            &Types::default(),
+            &Types { std_paths: true, ..Types::default() },
             &[(64, vec!["test".into()])],
             &BTreeSet::new(),
             "transportedModel",
@@ -770,7 +774,7 @@ mod tests {
             &[("input".into(), option.clone())],
             &[Some("Option<i8>".into())],
             &word,
-            &Types::default(),
+            &Types { std_paths: true, ..Types::default() },
             &[],
             &BTreeSet::new(),
             "unknownDefault"
@@ -781,7 +785,7 @@ mod tests {
             &[("input".into(), option.clone())],
             &[Some("&mut Option<i8>".into())],
             &option,
-            &Types::default(),
+            &Types { std_paths: true, ..Types::default() },
             &[],
             &BTreeSet::new(),
             "lostMutation"
@@ -791,7 +795,7 @@ mod tests {
 
     #[test]
     fn source_semantic_calls_include_associated_forms_sb_59() {
-        let types = Types::default();
+        let types = Types { std_paths: true, ..Types::default() };
         let list = Ty::List(Box::new(Ty::Nat(Some(8))));
         let map = Ty::Map(Box::new(Ty::Nat(Some(8))), Box::new(Ty::Nat(Some(8))), true);
         for (path, result) in [
@@ -829,7 +833,7 @@ mod tests {
 
     #[test]
     fn source_model_import_checks_recursive_schema_closure_sb_42() {
-        let mut types = Types::default();
+        let mut types = Types { std_paths: true, ..Types::default() };
         types.structs.insert(
             "Payload".into(),
             vec![
@@ -874,7 +878,7 @@ mod tests {
 
     #[test]
     fn source_model_import_requires_exact_compiler_bindings_sb_42() {
-        let types = Types::default();
+        let types = Types { std_paths: true, ..Types::default() };
         let widths = [(64, Vec::new())];
         let taken = BTreeSet::new();
         let optional = Ty::Option(Box::new(Ty::Nat(Some(8))));
