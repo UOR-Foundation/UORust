@@ -1545,6 +1545,41 @@ impl Types {
         Ok(ty)
     }
 
+    /// Admit a fallible state-returning free function separately from the
+    /// ordinary source ABI. Each mutable input is read as its borrowed
+    /// value and is appended to the result in original parameter order.
+    pub(crate) fn fallible_signature(
+        &self, sig: &rs::Signature,
+    ) -> Option<Lift<(Vec<Param>, Ty)>> {
+        let states = fallible_params(sig);
+        if states.is_empty() {
+            return None;
+        }
+        let mut read = sig.clone();
+        for input in &mut read.inputs {
+            if let rs::FnArg::Typed(p) = input {
+                if let rs::TypeKind::Reference { mutable: true, elem } = &p.ty.kind {
+                    p.ty = rs::RustType {
+                        text: format!("&{}", elem.text),
+                        kind: rs::TypeKind::Reference { mutable: false, elem: elem.clone() },
+                    };
+                }
+            }
+        }
+        Some(self.signature(&read, None).and_then(|(params, result)| {
+            if !matches!(result, Ty::Option(_) | Ty::Outcome(_, _)) {
+                return Err(Residue::Form("non-fallible mutable result".into()));
+            }
+            let mut items = vec![result];
+            for state in &states {
+                let (_, _, ty) = params.iter().find(|(rust, _, _)| rust == state)
+                    .ok_or_else(|| Residue::Form("missing mutable parameter".into()))?;
+                items.push(ty.clone());
+            }
+            Ok((params, self.tuple(items)))
+        }))
+    }
+
     /// The LexLean signature of a candidate, or why it is not one. `owner`
     /// says what its `self` and `Self` name, where it is a method.
     pub(crate) fn signature(
@@ -1715,6 +1750,64 @@ pub(crate) fn threaded_param(sig: &rs::Signature) -> Option<String> {
         [Some(name)] => Some(name.clone()),
         _ => None,
     }
+}
+
+/// The direct fallible ABI has only named mutable free-function parameters.
+pub(crate) fn fallible_params(sig: &rs::Signature) -> Vec<String> {
+    let Some(output) = &sig.output else { return Vec::new() };
+    let rs::TypeKind::Path { qself: false, path } = &output.kind else { return Vec::new() };
+    if !path.segments.last().is_some_and(|p| matches!(p.ident.as_str(), "Option" | "Result")) {
+        return Vec::new();
+    }
+    let mut states = Vec::new();
+    for input in &sig.inputs {
+        match input {
+            rs::FnArg::Receiver { .. } => return Vec::new(),
+            rs::FnArg::Typed(p) if matches!(p.ty.kind, rs::TypeKind::Reference { mutable: true, .. }) => {
+                match &*p.pat {
+                    rs::Pat::Ident(i) if !i.by_ref && i.subpat.is_none() => states.push(i.ident.clone()),
+                    _ => return Vec::new(),
+                }
+            }
+            _ => {}
+        }
+    }
+    states
+}
+
+/// Limit this source candidate to explicit top-level propagation and direct
+/// state writes. Nested exits, forwarding and aliasing require separate ABI
+/// qualification; no ordinary call interface is published for these models.
+fn fallible_body(stmts: &[rs::Stmt], states: &[String]) -> Lift<Vec<rs::Stmt>> {
+    for name in states {
+        lent_alone(stmts, name)?;
+    }
+    let Some((tail, prefix)) = stmts.split_last() else {
+        return Err(Residue::Statements);
+    };
+    for stmt in prefix {
+        let admitted = match stmt {
+            rs::Stmt::Local(l) => matches!(&l.pat, rs::Pat::Ident(i) if !i.by_ref && i.subpat.is_none())
+                && l.init.as_ref().is_some_and(|init| init.diverge.is_none() && match &*init.expr {
+                    rs::RustExpr::Try(inner) => !leaves_in(inner),
+                    value => !leaves_in(value),
+                }),
+            rs::Stmt::Expr(e, true) => written(e).is_some() && !leaves_in(e),
+            _ => false,
+        };
+        if !admitted {
+            return Err(Residue::Form("fallible state body outside direct exit scope".into()));
+        }
+    }
+    let rs::Stmt::Expr(value, false) = tail else { return Err(Residue::Statements) };
+    if leaves_in(value) {
+        return Err(Residue::Form("nested fallible state exit".into()));
+    }
+    let mut items = vec![value.clone()];
+    items.extend(states.iter().map(|name| rs::RustExpr::Path(rs::Path::ident(name))));
+    let mut body = prefix.to_vec();
+    body.push(rs::Stmt::Expr(rs::RustExpr::Tuple(items), false));
+    Ok(body)
 }
 
 /// The methods that read a threaded `&mut` parameter or a place of it.
@@ -2146,6 +2239,8 @@ struct Ctx {
     params: Vec<String>,
     /// Its result type.
     result: Ty,
+    /// Mutable states returned after a direct fallible result.
+    return_states: Vec<String>,
     /// The LexLean name of the function being lifted, which its helpers extend.
     own: String,
     /// Rust local -> (LexLean name, type).
@@ -5295,6 +5390,7 @@ pub(crate) fn bind_model_call(
         current: String::new(),
         params: Vec::new(),
         result: sig.result.clone(),
+        return_states: Vec::new(),
         own: "compilerDependency".into(),
         locals,
         tails: BTreeMap::new(),
@@ -12230,7 +12326,15 @@ fn question(
     want: Option<&Ty>,
 ) -> Lift<((Expr, Ty), Acc)> {
     let ((s, st), mut acc) = flat_of(e, env, &ctx.below(), acc, None)?;
-    let (inner, early) = match (&st, &ctx.result) {
+    let result = if ctx.return_states.is_empty() {
+        &ctx.result
+    } else {
+        match &ctx.result {
+            Ty::Tuple(items) | Ty::Pair(items) if items.len() == ctx.return_states.len() + 1 => &items[0],
+            _ => return Err(Residue::Form("incomplete fallible state result".into())),
+        }
+    };
+    let (inner, early) = match (&st, result) {
         (Ty::Option(inner), Ty::Option(r)) => (
             (**inner).clone(),
             (
@@ -12256,7 +12360,7 @@ fn question(
         // `?` of another error type: Rust returns `Err(From::from(e))`, the
         // lifted `from` of `impl From<E1> for E2` (UE-25).
         (Ty::Outcome(inner, err), Ty::Outcome(ok, rerr))
-            if conversion(env, err, rerr).is_some() =>
+            if ctx.return_states.is_empty() && conversion(env, err, rerr).is_some() =>
         {
             let Some((key, from)) = conversion(env, err, rerr) else {
                 return Err(Residue::Form("? of another type".to_string()));
@@ -12287,7 +12391,18 @@ fn question(
     } else {
         format!("Result.ok {name}")
     };
-    let (failed, _) = ctx.returning((Expr::Flat(early.1), ctx.result.clone()));
+    let failure = if ctx.return_states.is_empty() {
+        early.1
+    } else {
+        let mut items = vec![early.1];
+        for state in &ctx.return_states {
+            let (value, _) = ctx.locals.get(state)
+                .ok_or_else(|| Residue::Form(format!("missing current state {state}")))?;
+            items.push(value.clone());
+        }
+        tuple_value(&ctx.result, &items)
+    };
+    let (failed, _) = ctx.returning((Expr::Flat(failure), ctx.result.clone()));
     let arms = if matches!(st, Ty::Option(_)) {
         vec![
             Arm {
@@ -12328,6 +12443,8 @@ pub(crate) struct Candidate<'a> {
     /// `&mut` parameter (UE-40) and returns nothing: its body ends in the
     /// value it threads.
     pub(crate) threads: Option<String>,
+    /// Direct fallible state exits, in parameter order. Not a callable ABI.
+    pub(crate) fallible_states: Vec<String>,
     /// The `use` imports of its file: name -> the path it names.
     pub(crate) imports: BTreeMap<String, String>,
     /// How its file reads the names two of its crate's types share: each
@@ -12442,7 +12559,7 @@ fn lift_candidates(
     loop {
         let fns: BTreeMap<String, Sig> = candidates
             .iter()
-            .filter(|c| !failed.contains_key(&c.rust))
+            .filter(|c| !failed.contains_key(&c.rust) && c.fallible_states.is_empty())
             .map(|c| {
                 (
                     c.rust.clone(),
@@ -12479,6 +12596,7 @@ fn lift_candidates(
                 current: c.called.clone(),
                 params: names.clone(),
                 result: c.result.clone(),
+                return_states: c.fallible_states.clone(),
                 locals: c
                     .params
                     .iter()
@@ -12537,8 +12655,16 @@ fn lift_candidates(
                 Some(binder) if binder != "self" => lent_alone(&c.block.stmts, binder),
                 _ => Ok(()),
             };
-            let lifted =
-                alone.and_then(|()| block(stmts, &env, &ctx, Acc::default(), Some(&c.result)));
+            let lifted = alone.and_then(|()| {
+                if c.fallible_states.is_empty() {
+                    block(stmts, &env, &ctx, Acc::default(), Some(&c.result))
+                } else if c.generic.is_some() || c.threads.is_some() {
+                    Err(Residue::Form("unsupported generic or mixed fallible state ABI".into()))
+                } else {
+                    let body = fallible_body(stmts, &c.fallible_states)?;
+                    block(&body, &env, &ctx, Acc::default(), Some(&c.result))
+                }
+            });
             let outcome = match lifted {
                 Ok(((body, ty), acc)) if ty.same(&c.result) => {
                     let descends = acc.descends.clone();
@@ -13708,6 +13834,7 @@ mod tests {
             own: "again".into(),
             params: vec!["first".into(), "second".into()],
             result: Ty::Bool,
+            return_states: Vec::new(),
             locals: BTreeMap::new(),
             tails: BTreeMap::new(),
             top: true,
@@ -13752,7 +13879,7 @@ mod tests {
         let f: syn::ItemFn = syn::parse_str(src).expect("parses");
         let sig = crate::convert::signature_of(&f.sig, Some(&f.block));
         let block = crate::convert::block(&f.block);
-        let (params, result) = types.signature(&sig, None)?;
+        let (params, result) = types.fallible_signature(&sig).unwrap_or_else(|| types.signature(&sig, None))?;
         let c = Candidate {
             generic: None,
             rust: sig.ident.clone(),
@@ -13761,6 +13888,7 @@ mod tests {
             result,
             block: &block,
             threads: threaded_param(&sig),
+            fallible_states: fallible_params(&sig),
             imports: BTreeMap::from([("Sha256".to_string(), "sha2::Sha256".to_string())]),
             aliases: BTreeMap::new(),
             homonyms: BTreeMap::new(),
@@ -13863,6 +13991,7 @@ mod tests {
                 result,
                 block,
                 threads: None,
+                fallible_states: Vec::new(),
                 imports: BTreeMap::new(),
                 aliases: BTreeMap::new(),
                 homonyms,
@@ -15528,6 +15657,7 @@ mod tests {
                     homonyms: homonyms.clone(),
                     called: called.clone(),
                     threads: None,
+                    fallible_states: Vec::new(),
                     formatter: None,
                 }),
                 Err(r) => {
@@ -15576,6 +15706,7 @@ mod tests {
             homonyms: BTreeMap::new(),
             called: format!("{owner}::fmt"),
             threads: None,
+            fallible_states: Vec::new(),
             formatter: Some("f".to_string()),
         };
         let out = lift_all(&[c], types, &pointer_widths(&[]), &BTreeSet::new());

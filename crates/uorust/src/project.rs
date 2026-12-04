@@ -4917,6 +4917,8 @@ fn behavior(
             (None, _) if display => Err(Residue::Signature(
                 "a Display impl whose formatter is not a plain parameter".to_string(),
             )),
+            _ if generic.is_none() && owner.is_none() => types.fallible_signature(sig)
+                .unwrap_or_else(|| types.signature(sig, owner.as_ref())),
             _ => types.signature(sig, owner.as_ref()),
         };
         match signature {
@@ -4959,6 +4961,9 @@ fn behavior(
                             .insert((declarer, o.clone(), f.name.clone()), rust.clone());
                     }
                 }
+                let fallible_states = if generic.is_none() && owner.is_none() {
+                    lift::fallible_params(sig)
+                } else { Vec::new() };
                 candidates.push(Candidate {
                     generic,
                     rust,
@@ -4976,6 +4981,7 @@ fn behavior(
                     } else {
                         lift::threaded_param(sig)
                     },
+                    fallible_states,
                     imports: ctx.file(r).imports.clone(),
                     aliases: fn_aliases(r),
                     homonyms: reads.call_reading(r),
@@ -5095,6 +5101,7 @@ fn behavior(
                     result,
                     block,
                     threads: None,
+                    fallible_states: Vec::new(),
                     imports,
                     aliases,
                     homonyms: {
@@ -5274,7 +5281,7 @@ fn behavior(
         let sigs: BTreeMap<String, lift::Sig> = candidates
             .iter()
             .filter(|c| out.decls.iter().any(|d| d.name() == c.name))
-            .filter(|c| !out.opaque.contains(&c.rust))
+            .filter(|c| !out.opaque.contains(&c.rust) && c.fallible_states.is_empty())
             .map(|c| {
                 (
                     c.rust.clone(),
@@ -5298,7 +5305,7 @@ fn behavior(
             .collect();
         for c in candidates
             .iter()
-            .filter(|c| c.generic.is_none() || exact.contains_key(&c.rust))
+            .filter(|c| c.fallible_states.is_empty() && (c.generic.is_none() || exact.contains_key(&c.rust)))
         {
             if let (true, Some(&r)) = (
                 out.decls.iter().any(|d| d.name() == c.name),

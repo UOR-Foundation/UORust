@@ -476,6 +476,7 @@ pub(super) fn apply(
             result: modeled_result.clone(),
             block: &block,
             threads: None,
+            fallible_states: Vec::new(),
             imports: BTreeMap::from([(owner_name.clone(), owner.to_string())]),
             aliases: BTreeMap::new(),
             homonyms: BTreeMap::new(),
