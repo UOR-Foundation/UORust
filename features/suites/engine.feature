@@ -421,3 +421,9 @@ Feature: engine
     Given plain and unchecked fixed-width integer operations in a body lowered in core's scope and in a workspace body, a usize whose width differs between targets, and a boolean operand
     When the suite exercises SB-87
     Then core's plain operations lower through the wrapping kernels with no range theorem, the unchecked operation and the workspace operation keep their range theorems, and the varying width and the boolean stay refused
+
+  @SC-03 @build
+  Scenario: Enum tags keep the variant present at the compiler read
+    Given native bodies that read an Option's discriminant before replacing the Option and then return the saved tag, switch on it or store it into a tuple field, and one that stores the tag into a boolean field
+    When the suite exercises SC-03
+    Then each lowers exactly as the body that reads the original Option directly, a read after the replacement observes the replacement, and the boolean store stays refused
