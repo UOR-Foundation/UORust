@@ -428,6 +428,18 @@ Feature: engine
     Then its live values share one loop-state parameter and the decrease evidence has no Boolean fixed argument
     And the packed measure is the unpacked measure read through that state
 
+  @SB-30 @build
+  Scenario: Native proof digests bind their semantic context under a versioned scheme
+    Given native translations whose callees and shared source change, and a register of legacy digests
+    When the suite exercises SB-30
+    Then each translation digest carries the current scheme, changes with its callee and with the shared context, and a legacy decision admits nothing and is kept as history
+
+  @SB-31 @build
+  Scenario: Native trials verify reachable obligations and never fabricate a function verdict
+    Given declarations with transitive types, mutual groups and unrelated assertions, and a trial that fails without attribution
+    When the suite exercises SB-31
+    Then the trial keeps the reachable closure and the unattributed failure is an inconclusive error with no function verdict
+
   @SB-33 @build
   Scenario: Native enum matches keep their evidence across reference copies
     Given native functions matching a tuple of enum references, a gate with an optional reference, and an enum rebuilt between two matches

@@ -111,6 +111,45 @@ struct Diagnostic {
     line: usize,
 }
 
+/// Whether a diagnostic belongs to the shared proof context and to no
+/// function: a failure of a module the trial shares (the prelude, a library)
+/// that names no declaration, or of the project file apart from a verifier
+/// report on the Behavior module. Such a failure says nothing of any one
+/// translation (SB-30).
+fn shared_context_error(d: &Diagnostic) -> bool {
+    let source = Path::new(&d.path);
+    // A module-wide Behavior failure may have no declaration location; it
+    // still belongs to the bounded trial and is reduced by the splitter, not
+    // attributed to the shared prelude.
+    (d.path.ends_with(".lex.tex")
+        && !d.path.ends_with("Behavior.lex.tex")
+        && named(d, "").is_empty())
+        || (source.file_name().is_some_and(|n| n == "lexlean.toml")
+            && !d.code.starts_with("LLV")
+            && !d.message.contains(".Behavior"))
+}
+
+/// The error of a trial that failed without a diagnostic any one translation
+/// owns. It is no function's verdict: nothing is recorded, so no
+/// counterexample or refusal is fabricated for a function the verifier did
+/// not name (SB-31).
+fn inconclusive(diagnostics: &[Diagnostic], receipt: &Path) -> UorustError {
+    let first = diagnostics
+        .first()
+        .map(|d| {
+            format!(
+                "{}: {}",
+                d.code,
+                d.message.lines().next().unwrap_or_default()
+            )
+        })
+        .unwrap_or_else(|| "the verifier failed without a diagnostic".to_string());
+    UorustError::Tool(format!(
+        "inconclusive native proof: {first}; no function verdict recorded; SDK receipt {}",
+        receipt.display()
+    ))
+}
+
 /// Run `lexlean check`, then `lexlean verify` when it succeeds, on the
 /// trial's Behavior module and its dependency closure in `dir` (SB-21):
 /// success, or the diagnostics of the phase that failed. Each phase's
@@ -162,6 +201,12 @@ fn verify(dir: &Path) -> Result<Option<Vec<Diagnostic>>, UorustError> {
                 .and_then(|l| usize::try_from(l).ok())
                 .unwrap_or(0),
         });
+    }
+    if let Some(diagnostic) = out.iter().find(|d| shared_context_error(d)) {
+        return Err(UorustError::Tool(format!(
+            "shared proof context {}:{}: {}: {}",
+            diagnostic.path, diagnostic.line, diagnostic.code, diagnostic.message
+        )));
     }
     Ok(Some(out))
 }
@@ -418,15 +463,23 @@ pub fn prove(
             .filter(|c| c.trial)
             .map(|c| (c.kappa.as_str(), c.digest.as_str()))
             .collect();
-        register.rows.retain(|k, v| {
-            live.get(k.as_str())
-                .is_none_or(|digest| *digest == v.digest.as_str())
-        });
+        // The decision of another digest, under any scheme, moves to the
+        // history: it is kept, never reinterpreted and never reused (SB-30).
+        register.retire(&live);
         let on_trial: Vec<&Trialled> = all.iter().filter(|c| c.trial).collect();
         if on_trial.is_empty() {
             continue;
         }
         files.remove(CANDIDATES);
+        // The trial verifies the reachable declaration closure of its own
+        // obligations, not the unrelated source acceptance roots the full
+        // projection carries (SB-31). Full-project acceptance stays a
+        // separate gate on the unreduced projection.
+        let roots: Vec<String> = on_trial.iter().flat_map(|c| c.decls.clone()).collect();
+        let module = files
+            .get_mut("src/Behavior.lex.tex")
+            .ok_or_else(|| UorustError::Tool("proof closure: missing Behavior module".into()))?;
+        *module = crate::lex::proof_closure(&String::from_utf8_lossy(module), &roots)?.into_bytes();
         write_scratch(scratch, &files)?;
         summary.runs += 1;
         // Locations are read against the root Behavior module the verifier
@@ -518,29 +571,12 @@ pub fn prove(
             }
             continue;
         }
-        let first = diagnostics
-            .first()
-            .map(|d| {
-                format!(
-                    "{}: {}",
-                    d.code,
-                    d.message.lines().next().unwrap_or_default()
-                )
-            })
-            .unwrap_or_else(|| "the verifier failed without a diagnostic".to_string());
-        for c in &on_trial {
-            register.rows.insert(
-                c.kappa.clone(),
-                Verdict {
-                    function: c.function.clone(),
-                    digest: c.digest.clone(),
-                    status: Decision::Refused(first.clone()),
-                    axioms: BTreeMap::new(),
-                },
-            );
-            summary.refused += 1;
-        }
-        std::fs::write(verdicts, register.to_text()).map_err(|e| io(verdicts, e))?;
+        // Nothing is attributed and the trial cannot be reduced: no function
+        // verdict is recorded (SB-31). The decisions made so far stay written.
+        return Err(inconclusive(
+            &diagnostics,
+            &scratch.join("uorust-proof-result.json"),
+        ));
     }
     std::fs::write(verdicts, register.to_text()).map_err(|e| io(verdicts, e))?;
     Ok(summary)
@@ -690,6 +726,99 @@ mod tests {
             }
         }
         assert!(cases > 2000, "{cases}");
+    }
+
+    /// Needs the SDK (`lexlean`): not run where it is absent.
+    #[test]
+    fn a_shared_model_failure_is_not_a_function_verdict_sb_30() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let opts = Options {
+            name: "shared_failure".into(),
+            last_modified: "2026-11-11T00:00:00Z".into(),
+            advisories: None,
+            mir: None,
+            limits: None,
+            embedding: None,
+        };
+        let mut files = crate::project_workspace(&root.join("tests/fixtures/thermostat"), &opts)
+            .expect("valid generated project");
+        let bad = crate::lex::Decl::Definition {
+            name: "brokenSharedType".into(),
+            parameters: Vec::new(),
+            result: "Nat".into(),
+            body: crate::lex::Expr::Flat("false".into()),
+            axioms: Vec::new(),
+            recursive: None,
+            termination: None,
+            mutual: None,
+        };
+        let prelude = String::from_utf8(files["src/Prelude.lex.tex"].clone()).expect("UTF-8");
+        files.insert(
+            "src/Prelude.lex.tex".into(),
+            prelude
+                .replace(
+                    "\\end{semanticmodule}",
+                    &format!("{}\\end{{semanticmodule}}", crate::lex::render_decl(&bad)),
+                )
+                .into_bytes(),
+        );
+        let dir =
+            std::env::temp_dir().join(format!("uorust-shared-failure-{}", std::process::id()));
+        write_scratch(&dir, &files).expect("planted owned-model defect");
+        assert!(
+            matches!(verify(&dir),Err(UorustError::Tool(message)) if message.contains("shared proof context") && message.contains("Prelude.lex.tex"))
+        );
+        let actual: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(dir.join("uorust-proof-result.json")).expect("raw SDK result"),
+        )
+        .expect("SDK JSON");
+        assert_eq!(actual["success"], false);
+        std::fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[test]
+    fn module_behavior_failures_remain_batch_feedback_sb_30() {
+        let module = Diagnostic {
+            code: "LLV7002".into(),
+            message: "Lean rejected `Example.Behavior`: ".into(),
+            path: "lexlean.toml".into(),
+            line: 1,
+        };
+        assert!(!shared_context_error(&module));
+        let prelude = Diagnostic {
+            code: "LLT4001".into(),
+            message: "expected Nat, got Bool".into(),
+            path: "src/Prelude.lex.tex".into(),
+            line: 7,
+        };
+        assert!(shared_context_error(&prelude));
+        // A failure at a line of the Behavior module is its declaration's.
+        let behavior = Diagnostic {
+            path: "src/Behavior.lex.tex".into(),
+            ..prelude
+        };
+        assert!(!shared_context_error(&behavior));
+    }
+
+    #[test]
+    fn an_unattributed_failure_records_no_function_verdict_sb_31() {
+        let receipt = Path::new("trial/uorust-proof-result.json");
+        let named = Diagnostic {
+            code: "LLV7001".into(),
+            message: "omega failed".into(),
+            path: "src/Behavior.lex.tex".into(),
+            line: 3,
+        };
+        let UorustError::Tool(message) = inconclusive(&[named], receipt) else {
+            panic!("an unattributed failure is a tool error, not a verdict");
+        };
+        assert!(message.starts_with("inconclusive native proof: LLV7001: omega failed;"));
+        assert!(message.contains("no function verdict recorded"));
+        assert!(message.contains("uorust-proof-result.json"));
+        let UorustError::Tool(message) = inconclusive(&[], receipt) else {
+            panic!("no diagnostic is a tool error, not a verdict");
+        };
+        assert!(message.contains("the verifier failed without a diagnostic"));
     }
 
     #[test]

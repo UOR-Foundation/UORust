@@ -839,6 +839,205 @@ pub(crate) fn sha(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// A document in canonical form: objects with their keys in byte order, no
+/// insignificant space, strings escaped as JSON escapes them. The same value
+/// is the same bytes whatever `serde_json`'s features and the order a
+/// document was built in (SB-30).
+fn canonical_json(value: &serde_json::Value) -> String {
+    use serde_json::Value;
+    match value {
+        Value::Array(items) => format!(
+            "[{}]",
+            items
+                .iter()
+                .map(canonical_json)
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        Value::Object(map) => {
+            let sorted: BTreeMap<&String, &Value> = map.iter().collect();
+            format!(
+                "{{{}}}",
+                sorted
+                    .iter()
+                    .map(|(k, v)| format!("{}:{}", Value::String((*k).clone()), canonical_json(v)))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )
+        }
+        scalar => scalar.to_string(),
+    }
+}
+
+/// A type as a canonical string that tells every type from every other: the
+/// variant, its widths and formats, and its parts. The match is exhaustive, so
+/// a new kind of type cannot be left out of a proof digest unnoticed.
+fn canonical_ty(ty: &Ty) -> String {
+    let width = |w: &Option<u32>| w.map_or("size".to_string(), |bits| bits.to_string());
+    let list = |ts: &[Ty]| ts.iter().map(canonical_ty).collect::<Vec<_>>().join(",");
+    match ty {
+        Ty::Unit => "unit".into(),
+        Ty::Bool => "bool".into(),
+        Ty::Nat(bits) => format!("nat({})", width(bits)),
+        Ty::Int(bits) => format!("int({bits})"),
+        Ty::Float(format) => format!("float({},{})", format.exp, format.frac),
+        Ty::Integer(bits) => format!("integer({})", width(bits)),
+        Ty::Unbounded => "unbounded".into(),
+        Ty::Ratio => "ratio".into(),
+        Ty::Signed(bits) => format!("signed({})", width(bits)),
+        Ty::Str => "str".into(),
+        Ty::Char => "char".into(),
+        Ty::Scalar => "scalar".into(),
+        Ty::ParseError => "parse-error".into(),
+        Ty::Path => "path".into(),
+        Ty::Named(name) => format!("named({})", serde_json::Value::String(name.clone())),
+        Ty::Option(t) => format!("option({})", canonical_ty(t)),
+        Ty::Outcome(t, e) => format!("outcome({},{})", canonical_ty(t), canonical_ty(e)),
+        Ty::List(t) => format!("list({})", canonical_ty(t)),
+        Ty::Tuple(ts) => format!("tuple({})", list(ts)),
+        Ty::Pair(ts) => format!("pair({})", list(ts)),
+        Ty::Map(k, v, ordered) => {
+            format!("map({},{},{ordered})", canonical_ty(k), canonical_ty(v))
+        }
+        Ty::Set(t, ordered) => format!("set({},{ordered})", canonical_ty(t)),
+        Ty::Fn(ins, out) => format!("fn(({}),{})", list(ins), canonical_ty(out)),
+    }
+}
+
+/// The type scope a native translation reads, as a canonical document.
+/// Every field is destructured by name, so a field added to the scope fails
+/// to compile here until its place in the proof digest is decided.
+fn canonical_types(types: &Types) -> serde_json::Value {
+    use serde_json::json;
+    let Types {
+        enums,
+        structs,
+        aliases,
+        datas,
+        families,
+        derives,
+        closures,
+        core,
+        floats,
+        valid,
+        borrowing,
+        discriminants,
+        explicit,
+        reprs,
+        std_paths,
+        outside,
+        paths_open,
+    } = types;
+    json!({
+        "enums": enums,
+        "structs": structs
+            .iter()
+            .map(|(n, fields)| {
+                let fields: Vec<_> = fields
+                    .iter()
+                    .map(|(f, t)| json!([f, canonical_ty(t)]))
+                    .collect();
+                (n, fields)
+            })
+            .collect::<BTreeMap<_, _>>(),
+        "aliases": aliases,
+        "datas": datas
+            .iter()
+            .map(|(n, variants)| {
+                let variants: Vec<_> = variants
+                    .iter()
+                    .map(|(v, fields)| {
+                        let fields: Vec<_> = fields
+                            .iter()
+                            .map(|(f, t)| json!([f, canonical_ty(t)]))
+                            .collect();
+                        json!([v, fields])
+                    })
+                    .collect();
+                (n, variants)
+            })
+            .collect::<BTreeMap<_, _>>(),
+        "families": families,
+        "derives": derives,
+        "closures": closures,
+        "core": core,
+        "floats": floats
+            .iter()
+            .map(|(n, f)| (n, [f.exp, f.frac]))
+            .collect::<BTreeMap<_, _>>(),
+        "valid": valid,
+        "borrowing": borrowing,
+        "discriminants": discriminants,
+        "explicit": explicit,
+        "reprs": reprs,
+        "std_paths": std_paths,
+        "outside": outside,
+        "paths_open": paths_open,
+    })
+}
+
+/// The limits a projection's project files state, as a canonical document.
+fn canonical_limits(limits: &crate::limits::Limits) -> serde_json::Value {
+    use serde_json::json;
+    let crate::limits::Limits {
+        lexlean,
+        prismpm,
+        source,
+        max_file_bytes,
+    } = limits;
+    json!({
+        "lexlean": lexlean,
+        "prismpm": prismpm,
+        "source": match source {
+            crate::limits::Source::Declared(digest) => json!(["declared", digest]),
+            crate::limits::Source::Sdk => json!(["sdk"]),
+        },
+        "max_file_bytes": max_file_bytes,
+    })
+}
+
+/// What every native proof digest binds besides the translation itself: the
+/// shared source and type context, the bundled semantic assets, the pinned
+/// SDK lock, the limits and the proof strategy. A canonical document, never a
+/// `Debug` rendering, so the digest does not move with a formatter (SB-30).
+fn proof_context(
+    lifted: &[Decl],
+    scopes: &BTreeMap<(usize, usize), Types>,
+    limits: &crate::limits::Limits,
+) -> String {
+    let doc = serde_json::json!({
+        "spec": "uorust/native-proof-context/3",
+        "proof_strategy": "reachable-declarations/1",
+        "sdk": sha(include_str!("../../../prismpm.lock").as_bytes()),
+        "assets": crate::assets::FIXED
+            .iter()
+            .map(|(name, text)| serde_json::json!([name, sha(text.as_bytes())]))
+            .collect::<Vec<_>>(),
+        "source": lifted.iter().map(crate::lex::render_decl).collect::<Vec<_>>(),
+        "types": scopes
+            .iter()
+            .map(|((pkg, target), scope)| {
+                serde_json::json!([pkg, target, canonical_types(scope)])
+            })
+            .collect::<Vec<_>>(),
+        "limits": canonical_limits(limits),
+    });
+    sha(canonical_json(&doc).as_bytes())
+}
+
+/// The digest of a native translation under the current scheme: the shared
+/// proof `context` and the text digests of the translation's native
+/// dependency closure, canonically, prefixed with the scheme so that no
+/// earlier scheme's digest can be mistaken for it.
+fn native_digest(context: &str, closure: &BTreeMap<&String, &String>) -> String {
+    let doc = serde_json::json!({"context": context, "dependencies": closure});
+    format!(
+        "{}:{}",
+        crate::mir::verdict::DIGEST_SCHEME,
+        sha(canonical_json(&doc).as_bytes())
+    )
+}
+
 /// The components: each product target and each third-party dependency, with
 /// the component ID of each product target and each component's index.
 #[allow(clippy::type_complexity)]
@@ -4887,6 +5086,10 @@ fn behavior(
     let mut listing = None;
     let mut translated = Vec::new();
     if let Some((dumps, options)) = mir {
+        // A native body may call a source definition without embedding it in
+        // its own text: its digest binds these shared meanings, type schemas
+        // and assets, so a verdict is never reused across another context.
+        let proof_context = proof_context(&lifted, &mir_scopes, &ctx.limits);
         let mut taken = every_name.clone();
         taken.extend(lifted.iter().map(|d| d.name().to_string()));
         taken.extend(types.enums.keys().cloned());
@@ -4903,6 +5106,7 @@ fn behavior(
             &taken,
             &homonyms,
             syntax,
+            &proof_context,
         );
         mentioned.extend(out.types);
         translated = out.decls;
@@ -5091,6 +5295,7 @@ fn mir_lift(
     taken: &BTreeSet<String>,
     homonyms: &BTreeMap<FnSite, (String, String)>,
     syntax: &Syntax,
+    proof_context: &str,
 ) -> MirOut {
     use crate::mir::lower;
     use crate::mir::verdict::Decision;
@@ -5619,6 +5824,36 @@ fn mir_lift(
                 }
             }
         }
+        // Bind each translation's digest to the shared proof context and to
+        // its transitive native dependencies (SB-30). A lowering change can
+        // alter a callee while its stable Rust name and its caller's own
+        // text stay the same; sorted closures also cover recursive groups.
+        let digests: BTreeMap<String, String> = done
+            .keys()
+            .map(|name| {
+                let mut pending = vec![name.clone()];
+                let mut closure = BTreeSet::new();
+                while let Some(next) = pending.pop() {
+                    if let Some(body) = done.get(&next) {
+                        if closure.insert(next) {
+                            pending.extend(
+                                body.lowered
+                                    .calls
+                                    .iter()
+                                    .filter(|n| done.contains_key(*n))
+                                    .cloned(),
+                            );
+                        }
+                    }
+                }
+                let dependencies: BTreeMap<_, _> =
+                    closure.iter().map(|n| (n, &done[n].digest)).collect();
+                (name.clone(), native_digest(proof_context, &dependencies))
+            })
+            .collect();
+        for (name, digest) in digests {
+            done.get_mut(&name).expect("translation key").digest = digest;
+        }
         // Admission: a verdict of the digest, or the trial; then every
         // translation a translation calls must be admitted too.
         let mut admitted: BTreeMap<String, bool> = BTreeMap::new();
@@ -5660,7 +5895,7 @@ fn mir_lift(
                 .verdicts
                 .rows
                 .get(&t.kappa)
-                .filter(|v| v.digest == t.digest);
+                .filter(|v| v.binds(&t.digest));
             let ok = match verdict.map(|v| &v.status) {
                 Some(Decision::Proved) => true,
                 Some(Decision::Refused(cause)) => {
@@ -5749,7 +5984,7 @@ fn mir_lift(
                 .verdicts
                 .rows
                 .get(&t.kappa)
-                .filter(|v| v.digest == t.digest)
+                .filter(|v| v.binds(&t.digest))
                 .map(|v| v.axioms.clone())
                 .or_else(|| options.learned.get(&t.kappa).cloned())
                 .unwrap_or_default();
