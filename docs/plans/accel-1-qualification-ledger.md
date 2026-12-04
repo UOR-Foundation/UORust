@@ -361,3 +361,26 @@ on any Windows machine is equivalent evidence.
   (UT-01 exists). Confirm UT-02, or name a UE ID to free.
 - SB-12 now gates the SB-64 critical path: SB-43 needs UE-34/35 (SB-12 and
   SB-13); lane VIEWS builds up to that point.
+
+### Decision batch D-1204-20..31 (owner, after checkpoint 3 d618155f)
+
+| ID | Decision (owner wording condensed) |
+|---|---|
+| D-1204-20 | SB-12 accepted: shared-cell reference carriers. Allocation identity is preserved; unsupported content access, mutation, allocation and native export are refused. |
+| D-1204-21 | SB-13 implementation accepted. SDK formatting and verification are deferred to consolidated qualification. SB-17 is treated the same where implementation equivalence is established. |
+| D-1204-22 | SB-38/39/42 and the A2 source-model expectation change (UE-17) accepted. Behavioural equivalence must be established, and the std MIR fallback is preserved where no source model applies. |
+| D-1204-23 | A5 UE-18 exception inventory: exactly the ten named functions. No transferable allowance and no additional functions. Entries are removed when no longer necessary. |
+| D-1204-24 | SB-47 compiler structure views accepted. Staging's exact-equality CLI assertion is preserved. |
+| D-1204-25 | SB-30 and SB-31 accepted as one versioned proof-digest transition. Serialization is canonical, historical evidence is retained, and incompatible verdicts may not be reused. SDK re-proof is bundled with SB-08/09 at final qualification. Unattributed verifier failures must not fabricate function-level refusals. |
+| D-1204-26 | The trait-dictionary infrastructure is a required SB-44/45 prerequisite. The corrected SB-18 lifting expectation is accepted, and its no-rebinding guarantee is preserved. |
+| D-1204-27 | The six irreducible RESID functions are authorized as an exact named inventory, subject to demonstrated necessity and separately applicable ratchet enforcement. The solve_domain structural rewrite is accepted with differential equivalence; no production behaviour may exist solely to satisfy a test. |
+| D-1204-28 | #11 29de5756 (multi-parameter mutable-state threading) is a tracked SB-26 prerequisite. The 115-row denominator is unchanged, and prerequisite additions are tracked separately (P-1: trait dictionaries; P-2: 29de5756). |
+| D-1204-29 | SB-22 packed-state termination measure accepted, only with semantic equivalence and unchanged proof obligations. |
+| D-1204-30 | UT-02 confirmed for the #45 ownership reading. Lifting rewrites are preferred. Narrow exceptions are permitted for the two demonstrated foreign functions and one filesystem effect, subject to exact measurement. |
+| D-1204-31 | SB-36 stays held until the mir::int::helper proof is restored or an equivalent replacement is proved. No regression waiver. |
+
+Execution constraints: capacity is limited. Integrate in consolidated batches,
+prioritize dependency-unlocking rows, use lower-cost models for direct ports,
+avoid repeated measurements and suites, and move SDK-dependent acceptance and
+re-proof to the qualification backlog. The VR-01 workspace gap is not waived
+and is reconciled at qualification.
