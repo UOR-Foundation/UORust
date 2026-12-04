@@ -351,9 +351,45 @@ impl Called {
     }
 }
 
+/// An administrative result binding retains its carrier until emission.
+struct CallBinding {
+    name: String,
+    ty: Ty,
+    value: String,
+    frame: Option<String>,
+}
+
+impl CallBinding {
+    fn constructor(&self) -> Option<(String, String)> {
+        let schema = self.frame.as_ref()?;
+        let ty = self.ty.render();
+        Some((
+            format!("(ctor {schema}.Bound [{ty}] {})", self.value),
+            format!("(ctor {schema}.Bound [{ty}] {})", self.name),
+        ))
+    }
+
+    fn wrap(self, rest: Expr) -> Expr {
+        if let Some((scrutinee, _)) = self.constructor() {
+            Expr::Match {
+                scrutinee,
+                arms: vec![Arm {
+                    pattern: format!("{}.Bound {}", self.frame.as_deref().expect("constructor frame"), self.name),
+                    body: rest,
+                }],
+            }
+        } else {
+            Expr::Let {
+                name: self.name, ty: self.ty.render(), value: Box::new(Expr::Flat(self.value)),
+                body: Box::new(rest),
+            }
+        }
+    }
+}
+
 enum CallFlow {
-    Binding(String, String, String),
-    Outcome { binding: (String, String, String), value: String, result: Ty },
+    Binding(CallBinding),
+    Outcome { binding: CallBinding, value: String, result: Ty },
 }
 
 /// A condition a branch establishes.
@@ -2607,6 +2643,55 @@ impl Fun<'_, '_> {
         });
     }
 
+    /// Share one content-bound polymorphic identity frame, rejecting collisions
+    /// rather than accepting an unrelated declaration under its name.
+    fn call_binding_schema(&mut self) -> Lift<String> {
+        let digest = crate::project::sha(b"uorust single-value recursive binding v1");
+        let name = format!("MirBoundValue{digest}");
+        let proof = format!("{name}Identity");
+        let declarations = [
+            Decl::Data {
+                name: name.clone(), type_parameters: vec!["Value".into()],
+                constructors: vec![("Bound".into(), vec!["'Value".into()])], mutual: None,
+            },
+            Decl::Theorem {
+                name: proof, type_parameters: vec!["Value".into()],
+                parameters: vec![("value".into(), "'Value".into())],
+                statement: format!("((match (ctor {name}.Bound ['Value] value) | {name}.Bound unbound => unbound) = value)"),
+                proof: "reflexivity{}".into(), axioms: vec![],
+            },
+        ];
+        for declaration in &declarations {
+            let key = declaration.name();
+            if self.cx.taken.contains(key)
+                || self.aux.get(key).is_some_and(|old| crate::lex::render_decl(old) != crate::lex::render_decl(declaration))
+                || (self.used.contains(key) && !self.aux.contains_key(key))
+            {
+                return Err(kind(spec::MirTerminatorKind::Call.path(), "recursive call frame identity collision"));
+            }
+        }
+        for declaration in declarations {
+            self.used.insert(declaration.name().to_string());
+            self.aux.entry(declaration.name().to_string()).or_insert(declaration);
+        }
+        Ok(name)
+    }
+
+    /// Install the binder and the real enclosing match hypothesis before
+    /// any state update can produce evidence that refers to the binding.
+    fn bind_call_result(&mut self, name: String, ty: Ty, value: String, st: &mut State) -> Lift<CallBinding> {
+        let frame = if st.inside.is_some() { Some(self.call_binding_schema()?) } else { None };
+        let binding = CallBinding { name, ty, value, frame };
+        st.binders.push((binding.name.clone(), binding.ty.clone()));
+        self.mention(&binding.ty);
+        if let Some((scrutinee, constructor)) = binding.constructor() {
+            st.path.push(MirStep::Match(scrutinee, constructor));
+        } else {
+            st.facts.insert(format!("({} = {})", binding.name, binding.value));
+        }
+        Ok(binding)
+    }
+
     fn block(&mut self, b: IrBlockId, mut st: State) -> Lift<Expr> {
         let block = self
             .body
@@ -2773,7 +2858,7 @@ impl Fun<'_, '_> {
                     return self.unreachable(&st, callee);
                 };
                 match self.call_into(destination, callee, args, *target, &mut st)? {
-                    Some(CallFlow::Outcome { binding: (name, ty, term), value, result }) => {
+                    Some(CallFlow::Outcome { binding, value, result }) => {
                         let returned = self.fresh(Some("returned"), destination.local);
                         let reason = self.fresh(Some("panicReason"), destination.local);
                         let mut success = st.clone();
@@ -2784,21 +2869,15 @@ impl Fun<'_, '_> {
                         let success = self.goto(*target, success)?;
                         st.binders.push((reason.clone(), Ty::Str));
                         let failure = self.outcome_exit(&st, &reason)?;
-                        Ok(Expr::Let {
-                            name, ty, value: Box::new(Expr::Flat(term)),
-                            body: Box::new(Expr::Match {
-                                scrutinee: value,
-                                arms: vec![
-                                    Arm { pattern: format!("Result.ok {returned}"), body: success },
-                                    Arm { pattern: format!("Result.error {reason}"), body: failure },
-                                ],
-                            }),
-                        })
+                        Ok(binding.wrap(Expr::Match {
+                            scrutinee: value,
+                            arms: vec![
+                                Arm { pattern: format!("Result.ok {returned}"), body: success },
+                                Arm { pattern: format!("Result.error {reason}"), body: failure },
+                            ],
+                        }))
                     }
-                    Some(CallFlow::Binding(name, ty, value)) => Ok(Expr::Let {
-                        name, ty, value: Box::new(Expr::Flat(value)),
-                        body: Box::new(self.goto(*target, st)?),
-                    }),
+                    Some(CallFlow::Binding(binding)) => Ok(binding.wrap(self.goto(*target, st)?)),
                     None => self.goto(*target, st),
                 }
             }
@@ -3285,16 +3364,14 @@ impl Fun<'_, '_> {
         let term = match threads {
             Some((rt, positions)) => {
                 let name = self.fresh(Some("called"), destination.local);
-                st.facts.insert(format!("({name} = {term})"));
-                st.binders.push((name.clone(), rt.clone()));
-                self.mention(&rt);
+                let bound = self.bind_call_result(name.clone(), rt.clone(), term, st)?;
                 for (k, p) in positions.iter().enumerate() {
                     updates.insert(*p, lift::tuple_item(&rt, &name, k + 1));
                 }
                 if memory {
                     st.memory = Some(lift::tuple_item(&rt, &name, positions.len() + 1));
                 }
-                binding = Some((name.clone(), rt.render(), term));
+                binding = Some(bound);
                 lift::tuple_item(&rt, &name, 0)
             }
             None => term,
@@ -3354,10 +3431,7 @@ impl Fun<'_, '_> {
                 None => {
                     let name = self.fresh(Some("calledOutcome"), destination.local);
                     let ty = Ty::Outcome(Box::new(dt.clone()), Box::new(Ty::Str));
-                    self.mention(&ty);
-                    st.facts.insert(format!("({name} = {term})"));
-                    st.binders.push((name.clone(), ty.clone()));
-                    ((name.clone(), ty.render(), term), name)
+                    (self.bind_call_result(name.clone(), ty, term, st)?, name)
                 }
             };
             return Ok(Some(CallFlow::Outcome { binding, value, result: dt }));
@@ -3439,7 +3513,7 @@ impl Fun<'_, '_> {
         } else {
             self.write(destination, value, st)?;
         }
-        Ok(binding.map(|(name, ty, value)| CallFlow::Binding(name, ty, value)))
+        Ok(binding.map(CallFlow::Binding))
     }
 
     /// In core's scope, the function a call of the intrinsic
