@@ -111,6 +111,25 @@ struct Diagnostic {
     line: usize,
 }
 
+/// An unsplittable trial without an attributable verifier decision is a
+/// campaign error, not evidence against any member of the trial (SB-31).
+fn inconclusive(diagnostics: &[Diagnostic], receipt: &Path) -> UorustError {
+    let first = diagnostics
+        .first()
+        .map(|d| {
+            format!(
+                "{}: {}",
+                d.code,
+                d.message.lines().next().unwrap_or_default()
+            )
+        })
+        .unwrap_or_else(|| "the verifier failed without a diagnostic".to_string());
+    UorustError::Tool(format!(
+        "inconclusive native proof: {first}; no function verdict recorded for this trial; SDK receipt {}",
+        receipt.display()
+    ))
+}
+
 /// Run `lexlean check`, then `lexlean verify` when it succeeds, on the
 /// trial's Behavior module and its dependency closure in `dir` (SB-21):
 /// success, or the diagnostics of the phase that failed. Each phase's
@@ -179,6 +198,9 @@ fn named(d: &Diagnostic, behavior: &str) -> Vec<String> {
         .collect();
     if out.is_empty() && d.path.ends_with("Behavior.lex.tex") && d.line > 0 {
         let lines: Vec<&str> = behavior.lines().collect();
+        if d.line > lines.len() {
+            return out;
+        }
         let mut current = None;
         for (i, line) in lines.iter().enumerate() {
             if let Some(n) = line.strip_prefix("  name: ") {
@@ -189,16 +211,25 @@ fn named(d: &Diagnostic, behavior: &str) -> Vec<String> {
                     current = Some(n.trim_end_matches(',').to_string());
                 }
             }
-            if i + 1 >= d.line {
+            if i + 1 == d.line {
                 // A line that opens a declaration belongs to the declaration
                 // it opens, named on the next line, not to the one before
                 // (SB-09).
                 if !line.starts_with(' ') && line.ends_with('{') {
-                    if let Some(n) = lines.get(i + 1).and_then(|l| l.strip_prefix("  name: ")) {
-                        current = Some(n.trim_end_matches(',').to_string());
-                    }
+                    current = lines
+                        .get(i + 1)
+                        .and_then(|l| l.strip_prefix("  name: "))
+                        .map(|n| n.trim_end_matches(',').to_string());
+                } else if line.trim().is_empty() {
+                    // A blank separator is not a proof obligation.
+                    current = None;
                 }
                 break;
+            }
+            // A top-level closing brace ends ownership. A later module
+            // footer or separator must not inherit the last declaration.
+            if *line == "}" {
+                current = None;
             }
         }
         out.extend(current);
@@ -504,7 +535,8 @@ pub fn prove(
         // its size that keeps each recursive component whole, its parts in
         // dependency order. Splitting a component would leave a member's
         // undecided callee out of its trial and lose that work, so a trial
-        // that is one component is refused whole (SB-09).
+        // that is one component without an attributable diagnostic remains
+        // inconclusive (SB-31), never refused as a whole.
         let graph = trial_graph(&all);
         let mut parts = None;
         for budget in graph.len().div_ceil(2)..graph.len() {
@@ -518,29 +550,13 @@ pub fn prove(
             }
             continue;
         }
-        let first = diagnostics
-            .first()
-            .map(|d| {
-                format!(
-                    "{}: {}",
-                    d.code,
-                    d.message.lines().next().unwrap_or_default()
-                )
-            })
-            .unwrap_or_else(|| "the verifier failed without a diagnostic".to_string());
-        for c in &on_trial {
-            register.rows.insert(
-                c.kappa.clone(),
-                Verdict {
-                    function: c.function.clone(),
-                    digest: c.digest.clone(),
-                    status: Decision::Refused(first.clone()),
-                    axioms: BTreeMap::new(),
-                },
-            );
-            summary.refused += 1;
-        }
-        std::fs::write(verdicts, register.to_text()).map_err(|e| io(verdicts, e))?;
+        // Previously this path fabricated a refusal for every translation.
+        // Prior decided batches have already been written; do not write the
+        // in-memory register (including any retired stale rows) on this path.
+        return Err(inconclusive(
+            &diagnostics,
+            &scratch.join("uorust-proof-result.json"),
+        ));
     }
     std::fs::write(verdicts, register.to_text()).map_err(|e| io(verdicts, e))?;
     Ok(summary)
@@ -690,6 +706,52 @@ mod tests {
             }
         }
         assert!(cases > 2000, "{cases}");
+    }
+
+    #[test]
+    fn unattributed_terminal_trial_reports_receipt_without_a_verdict_sb_31() {
+        let receipt = Path::new("trial/uorust-proof-result.json");
+        let diagnostic = Diagnostic {
+            code: "LLV7001".into(),
+            message: "omega failed\nadditional context".into(),
+            path: "src/Behavior.lex.tex".into(),
+            line: 99,
+        };
+        let UorustError::Tool(message) = inconclusive(&[diagnostic], receipt) else {
+            panic!("an unattributed failure must be a tool error");
+        };
+        assert!(message.starts_with("inconclusive native proof: LLV7001: omega failed;"));
+        assert!(message.contains("no function verdict recorded for this trial"));
+        assert!(message.contains("uorust-proof-result.json"));
+        assert!(!message.contains("additional context"));
+
+        let UorustError::Tool(message) = inconclusive(&[], receipt) else {
+            panic!("missing diagnostics must be a tool error");
+        };
+        assert!(message.contains("the verifier failed without a diagnostic"));
+    }
+
+    #[test]
+    fn diagnostic_locations_do_not_inherit_unrelated_declarations_sb_31() {
+        let behavior = "header\ndefinition{\n  name: first,\n  body: 1\n}\n\nfooter\n";
+        let diagnostic = Diagnostic {
+            code: "LLV7001".into(),
+            message: "unattributed module failure".into(),
+            path: "src/Behavior.lex.tex".into(),
+            line: 0,
+        };
+        for line in [0, 1, 6, 7, 8, 99] {
+            assert!(
+                named(&Diagnostic { line, ..diagnostic.clone() }, behavior).is_empty(),
+                "line {line} has no declaration"
+            );
+        }
+        for line in [2, 3, 4, 5] {
+            assert_eq!(
+                named(&Diagnostic { line, ..diagnostic.clone() }, behavior),
+                ["first"]
+            );
+        }
     }
 
     #[test]
