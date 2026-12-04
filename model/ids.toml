@@ -425,6 +425,12 @@ suite = "engine"
 statement = "Surface declarations are emitted after the declarations their expression calls name across source files, preserving mutually recursive groups and ignoring apparent calls inside string literals"
 
 [[id]]
+id = "SB-08"
+level = "build"
+suite = "engine"
+statement = "MIR translations of methods with the same owner and short name receive stable source-qualified names, independent of which compiler bodies are selected, without dropping a homonym as a collision"
+
+[[id]]
 id = "SB-10"
 level = "build"
 suite = "engine"
