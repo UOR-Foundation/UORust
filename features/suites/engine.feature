@@ -784,3 +784,10 @@ Feature: engine
     When the suite exercises SB-96
     Then an exact typed empty constructor is permitted
     But nonempty, ambiguous or input-bearing kernels cannot bypass the ordinary carrier checks
+
+  @SB-62 @build
+  Scenario: Reuse exact scoped packages for observed policy corrections
+    Given a dependency-scoped native proof package and attributed SDK policy observations
+    When the suite exercises SB-62
+    Then only the observed policy fields change and every other input stays intact
+    But mixed, conflicting or unattributed diagnostics do not authorize package reuse

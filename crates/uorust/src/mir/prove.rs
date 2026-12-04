@@ -740,6 +740,30 @@ fn write_scratch(scratch: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<()
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn policy_retry_requires_every_diagnostic_to_be_attributed_sb_62() {
+        let behavior = r#"\begin{semanticmodule}
+definition{name: root, result: Nat, body: 1}
+\end{semanticmodule}"#;
+        let policy = Diagnostic { code: "LLV7005".into(), message: "observed [propext]".into(),
+            path: "src/Behavior.lex.tex".into(), line: 2 };
+        let allowed = BTreeSet::from(["root".into()]);
+        let expected = BTreeMap::from([("root".into(), vec!["propext".into()])]);
+        assert_eq!(policy_corrections(std::slice::from_ref(&policy), behavior, &allowed), Some(expected));
+        let mut unknown = policy.clone();
+        unknown.line = 9;
+        assert!(policy_corrections(&[policy.clone(), unknown], behavior, &allowed).is_none());
+        let mut wrong = policy.clone();
+        wrong.code = "LLV7001".into();
+        assert!(policy_corrections(&[policy.clone(), wrong], behavior, &allowed).is_none());
+        let mut conflict = policy.clone();
+        conflict.message = "observed [Quot.sound]".into();
+        assert!(policy_corrections(&[policy.clone(), conflict], behavior, &allowed).is_none());
+        let mut malformed = policy.clone();
+        malformed.message = "missing policy".into();
+        assert!(policy_corrections(&[malformed], behavior, &allowed).is_none());
+    }
+
     use super::*;
 
     #[test]

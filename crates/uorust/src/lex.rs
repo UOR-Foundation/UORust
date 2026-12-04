@@ -1330,6 +1330,30 @@ theorem{name: obligation, statement: (root = root), proof: reflexivity}
     }
 
     #[test]
+    fn policy_only_edits_preserve_quoted_terms_and_proofs_sb_62() {
+        let text = r#"\begin{semanticmodule}
+definition{name: root, parameters: [], result: String, body: "axioms: [Quoted]", axioms: [Old]}
+theorem{name: valid, parameters: [], statement: (true = true), proof: reflexivity{}}
+inductive{name: Payload, constructors: [{name: Item, fields: []}]}
+\end{semanticmodule}"#;
+        let policies = std::collections::BTreeMap::from([
+            ("root".into(), vec!["Quot.sound".into(), "propext".into()]),
+            ("valid".into(), vec!["Classical.choice".into()]),
+        ]);
+        let edited = with_axiom_policies(text, &policies).unwrap();
+        assert!(edited.contains(r#"body: "axioms: [Quoted]""#));
+        assert!(edited.contains("axioms: [Quot.sound, propext]"));
+        assert!(edited.contains("proof: reflexivity{}"));
+        assert!(edited.contains("axioms: [Classical.choice]"));
+        assert!(with_axiom_policies(&edited, &policies).is_ok());
+        for name in ["unknown", "Payload"] {
+            assert!(with_axiom_policies(text, &std::collections::BTreeMap::from([(name.into(), vec![])])).is_err());
+        }
+        assert!(with_axiom_policies(text, &std::collections::BTreeMap::from([("root".into(), vec!["bad]".into()])])).is_err());
+        assert!(with_axiom_policies(&text.replace("axioms: [Old]", "axioms: [Old], axioms: [Other]"), &policies).is_err());
+    }
+
+    #[test]
     fn immutable_proof_graph_indexes_references_once_sb_89() {
         let text = r#"\begin{semanticmodule}
 definition{name: leaf, result: Nat, body: 0, mutual: pair}
