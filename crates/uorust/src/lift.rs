@@ -14069,6 +14069,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn direct_fallible_source_returns_current_states_sb_26() {
+        let types = types_of("struct State { flag: bool }");
+        let option = lift(
+            "fn f(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { a.flag = true; b.flag = true; let y = x?; a.flag = y; Some(y) }",
+            &types,
+        ).expect("direct threaded Option");
+        assert!(option.contains("item0 := (ctor Option.none [Bool]), item1 := a1, item2 := b1"), "{option}");
+        assert!(option.contains("item1 := a2, item2 := b1"), "{option}");
+        let result = lift(
+            "fn f(a: &mut State, x: Result<bool, bool>) -> Result<bool, bool> { a.flag = true; let y = x?; a.flag = y; Ok(y) }",
+            &types,
+        ).expect("direct threaded Result");
+        assert!(result.contains("Result.error") && result.contains("item1 := a1"), "{result}");
+        for src in [
+            "fn f(a: &mut State, x: Option<bool>) -> Option<bool> { let other = a; other.flag = true; let y = x?; Some(y) }",
+            "fn f(a: &mut State, x: Result<bool, bool>) -> Result<bool, u8> { a.flag = true; let y = x?; Ok(y) }",
+            "fn f(a: &mut State, x: Option<bool>) -> Option<bool> { let y = g(a)?; Some(y) }",
+        ] {
+            assert!(lift(src, &types).is_err(), "{src}");
+        }
+    }
+
     /// A function that returns nothing and writes through its one `&mut`
     /// parameter lifts as the function to that parameter's new value, its
     /// writes threaded as a local's are (UE-40): SPL Token packs its state

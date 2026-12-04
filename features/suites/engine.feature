@@ -896,3 +896,10 @@ Feature: engine
     When the suite exercises SB-25
     Then the existing IEEE kernels read the primitive formats and their bit carriers
     But root declaration shadows and unrelated trait identities remain distinct
+
+  @SB-26 @build
+  Scenario: Fallible source returns preserve current mutable state
+    Given direct writes through independent mutable parameters before an Option or Result propagation
+    When the suite exercises SB-26
+    Then failure and success return the states current on their respective paths
+    But unqualified mutable forwarding and escaping aliases remain refused

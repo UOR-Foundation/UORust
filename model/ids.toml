@@ -952,3 +952,9 @@ id = "SB-25"
 level = "build"
 suite = "engine"
 statement = "Ordinary workspace native scopes bind language-fixed binary32 and binary64 from core primitive format constants, preserving local root type declarations and using exact existing IEEE transport, literal, arithmetic, classification and bit-conversion kernels; unsupported calls remain refused"
+
+[[id]]
+id = "SB-26"
+level = "build"
+suite = "engine"
+statement = "Source Option and Result propagation preserves the current values of threaded mutable parameters on early failure and normal success; caller-side state forwarding and unsupported aliasing remain subject to exact ABI and state-flow checks"
