@@ -252,6 +252,28 @@ on any Windows machine is equivalent evidence.
   - D-1204-13 Continue incremental integration toward the consolidated
     staging candidate; all mandatory qualification and GitHub Pages
     acceptance requirements are preserved.
+- Owner decisions, third batch (2026-12-04):
+  - D-1204-14 SB-05: the ASCII-only rewrite (b4096507) is not admitted.
+    Existing Unicode semantics are preserved; a lift-compatible equivalent is
+    investigated. ASCII-only only with evidence that the authoritative
+    language contract already requires it, plus explicit boundary tests.
+  - D-1204-15 SC-13: native projection conditionally authorized, provided
+    registry dependency semantics, type identity, provenance and proof
+    obligations remain intact; equivalence shown with focused positive and
+    negative controls.
+  - D-1204-16 D-1204-10 is reconciled against the actual baseline 491, keeping
+    its original scope and limits; actual and counterfactual measurements are
+    reported separately.
+  - D-1204-17 One consolidated decision packet for SB-12, SB-47, SB-30, SB-31,
+    SB-22, SB-19 and the #45 ownership reading (owner-decision-packet-1204.md),
+    without stopping unrelated work.
+  - D-1204-18 RESID is reconciled against the integrated LINK foundation after
+    HOLD-A and the combined measurement; no automatic exception for its ten
+    new translator functions.
+  - D-1204-19 Priority SB-23 -> SB-38 -> SB-42; newly buildable rows are spread
+    across lanes. Inventory updated per integration batch. C47 credential
+    isolation and writer binding preserved; offline suites do not establish
+    live provider authority. No premature full-SDK or hosted qualification.
 
 ## 8. Owner decisions open
 
@@ -293,8 +315,8 @@ on any Windows machine is equivalent evidence.
   digits, `_` and `:` as name characters; equivalent on 20,000 generated texts
   and 3,000 declaration sets except a non-ASCII letter or digit directly after
   a name. Expected VR-01 residue -2, lifted +14 (probe; workspace measurement
-  not completed). Accept ASCII-only names and integrate, or keep both
-  functions unlifted.
+  not completed). Decided D-1204-14: not admitted; Unicode-preserving
+  investigation in lane HOLD-B.
 - #45 ownership reading (lane E45, lane/e45b aa1e352b, built, held): the
   ownership reading adds 17 functions (5 lifted, 9 residue, 2 foreign, 1
   effect), a VR-01 breach; UE-18 unchanged (503 -> 503 on the lane base).
