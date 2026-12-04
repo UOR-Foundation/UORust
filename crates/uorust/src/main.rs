@@ -947,6 +947,8 @@ fn run(cli: Cli) -> Result<(), UorustError> {
                     "new_proved": summary.proved,
                     "new_refused": summary.refused,
                     "verifier_runs": summary.runs,
+                    "projection_runs": summary.projections,
+                    "projection_reuses": summary.projection_reuses,
                 },
                 "census": census,
                 "remaining": totals.functions - totals.lifted,

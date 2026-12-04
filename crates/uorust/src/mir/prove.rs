@@ -49,6 +49,10 @@ pub struct Summary {
     pub refused: usize,
     /// Verifier runs.
     pub runs: usize,
+    /// Whole-workspace trial projections, including the catalogue.
+    pub projections: usize,
+    /// Scoped packages reused for SDK-observed policy-only retries.
+    pub projection_reuses: usize,
 }
 
 fn candidates(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<Trialled>, UorustError> {
@@ -265,7 +269,8 @@ fn observed(d: &Diagnostic) -> Option<Vec<String>> {
     if d.code != "LLV7005" {
         return None;
     }
-    let list = d.message.rsplit("observed [").next()?.split(']').next()?;
+    let (_, rest) = d.message.rsplit_once("observed [")?;
+    let (list, _) = rest.split_once(']')?;
     Some(
         list.split(',')
             .map(str::trim)
@@ -273,6 +278,49 @@ fn observed(d: &Diagnostic) -> Option<Vec<String>> {
             .map(str::to_string)
             .collect(),
     )
+}
+
+/// A retry may reuse a package only when every diagnostic is an
+/// attributable, compatible policy observation of a declaration on trial.
+fn policy_corrections(
+    diagnostics: &[Diagnostic], behavior: &str, allowed: &BTreeSet<String>,
+) -> Option<BTreeMap<String, Vec<String>>> {
+    if diagnostics.is_empty() { return None; }
+    let mut policies = BTreeMap::new();
+    for d in diagnostics {
+        if !d.path.ends_with("Behavior.lex.tex") { return None; }
+        let axioms = observed(d)?;
+        let names = named(d, behavior);
+        if names.len() != 1 { return None; }
+        let name = names.into_iter().next()?;
+        if !allowed.contains(&name) { return None; }
+        if policies.get(&name).is_some_and(|prior| prior != &axioms) { return None; }
+        policies.insert(name, axioms);
+    }
+    Some(policies)
+}
+
+/// Exact package and catalogue for a policy-only retry.
+struct PolicyRetry {
+    trial: Trial,
+    files: BTreeMap<String, Vec<u8>>,
+    candidates: Vec<Trialled>,
+}
+
+/// Scope a fresh projection once and keep its exact candidate identities.
+fn scoped_trial(mut files: BTreeMap<String, Vec<u8>>) -> Result<(BTreeMap<String, Vec<u8>>, Vec<Trialled>), UorustError> {
+    let all = candidates(&files)?;
+    let roots: Vec<String> = all.iter().filter(|c| c.trial)
+        .flat_map(|c| c.decls.clone()).collect();
+    files.remove(CANDIDATES);
+    if !roots.is_empty() {
+        let module = files.get_mut("src/Behavior.lex.tex")
+            .ok_or_else(|| UorustError::Tool("proof closure: missing Behavior module".into()))?;
+        let input = std::str::from_utf8(module)
+            .map_err(|_| UorustError::Tool("proof closure: Behavior is not UTF-8".into()))?;
+        *module = crate::lex::proof_closure(input, &roots)?.into_bytes();
+    }
+    Ok((files, all))
 }
 
 /// The default number of undecided translations one verifier trial holds.
@@ -430,6 +478,7 @@ pub fn prove(
             })
             .collect()
     };
+    summary.projections += 1;
     let catalogue = crate::project_workspace(
         root,
         &Options {
@@ -452,6 +501,8 @@ pub fn prove(
         .into_iter()
         .map(Trial::Only)
         .collect();
+    let mut retry: Option<PolicyRetry> = None;
+    let mut seen_retries = BTreeSet::new();
     while let Some(trial) = groups.pop_front() {
         let current = register.clone();
         let opts = Options {
@@ -464,8 +515,17 @@ pub fn prove(
             }),
             ..options.clone()
         };
-        let mut files = crate::project_workspace(root, &opts)?;
-        let all = candidates(&files)?;
+        let (files, all, reused) = if let Some(cached) = retry.take() {
+            if cached.trial != trial {
+                return Err(UorustError::Tool("proof policy: retry changed trial identity".into()));
+            }
+            summary.projection_reuses += 1;
+            (cached.files, cached.candidates, true)
+        } else {
+            summary.projections += 1;
+            let (files, all) = scoped_trial(crate::project_workspace(root, &opts)?)?;
+            (files, all, false)
+        };
         // Decisions outside this compiler-input selection are history the
         // register keeps (SB-24): admission still matches the digest, and
         // the frontier, not the register's row count, states eligibility.
@@ -476,18 +536,6 @@ pub fn prove(
         if on_trial.is_empty() {
             continue;
         }
-        files.remove(CANDIDATES);
-        // The trial verifies the reachable declaration closure of its own
-        // obligations, not the unrelated source acceptance roots the full
-        // projection carries (SB-31). Full-project acceptance stays a
-        // separate gate on the unreduced projection.
-        let roots: Vec<String> = on_trial.iter().flat_map(|c| c.decls.clone()).collect();
-        let module = files
-            .get_mut("src/Behavior.lex.tex")
-            .ok_or_else(|| UorustError::Tool("proof closure: missing Behavior module".into()))?;
-        let input = std::str::from_utf8(module)
-            .map_err(|_| UorustError::Tool("proof closure: Behavior is not UTF-8".into()))?;
-        *module = crate::lex::proof_closure(input, &roots)?.into_bytes();
         write_scratch(scratch, &files)?;
         summary.runs += 1;
         // Locations are read against the root Behavior module the verifier
@@ -503,11 +551,31 @@ pub fn prove(
             .filter_map(|c| Some((c.kappa.clone(), verified_trial_binding(c, &actual)?)))
             .collect();
         let Some(diagnostics) = verify(scratch)? else {
-            for c in &on_trial {
+            // A policy edit can change a rooted binding or canonical layout.
+            // Never record the old planned identity on the strength of a
+            // modified package. Reconcile against a fresh exact projection.
+            let reconciled = if reused {
+                summary.projections += 1;
+                let (fresh, listed) = scoped_trial(crate::project_workspace(root, &opts)?)?;
+                if fresh != files {
+                    groups.push_front(trial);
+                    continue;
+                }
+                Some(listed)
+            } else { None };
+            let selected: Vec<&Trialled> = if let Some(listed) = &reconciled {
+                listed.iter().filter(|c| c.trial).collect()
+            } else { on_trial.clone() };
+            if selected.len() != on_trial.len() || selected.iter().zip(&on_trial).any(|(a,b)| {
+                a.kappa != b.kappa || a.function != b.function || a.digest != b.digest || a.decls != b.decls
+            }) {
+                return Err(UorustError::Tool("proof policy: candidate identity changed during retry".into()));
+            }
+            for c in selected {
                 register.record(
                     c.kappa.clone(),
                     Verdict {
-                        model_context_sha256: bindings.get(&c.kappa).cloned(),
+                        model_context_sha256: verified_trial_binding(c, &actual),
                         function: c.function.clone(),
                         digest: c.digest.clone(),
                         status: Decision::Proved,
@@ -534,6 +602,13 @@ pub fn prove(
                 .copied()
                 .collect()
         };
+        let allowed: BTreeSet<String> = on_trial.iter().flat_map(|c| c.decls.clone()).collect();
+        let corrections = policy_corrections(&diagnostics, &behavior, &allowed);
+        // A conflicting or malformed policy-only diagnostic must not be
+        // converted to an ordinary semantic refusal.
+        if diagnostics.iter().all(|d| d.code == "LLV7005") && corrections.is_none() {
+            return Err(inconclusive(&diagnostics, &scratch.join("uorust-proof-result.json")));
+        }
         let mut progress = false;
         for d in &diagnostics {
             for decl in named(d, &behavior) {
@@ -544,7 +619,7 @@ pub fn prove(
                             entry.insert(decl.clone(), axioms);
                             progress = true;
                         }
-                    } else if register.matching(
+                    } else if d.code != "LLV7005" && register.matching(
                         &c.kappa, &c.function, &c.digest,
                         bindings.get(&c.kappa).map(String::as_str),
                     ).is_none() {
@@ -567,6 +642,16 @@ pub fn prove(
         }
         if progress {
             std::fs::write(verdicts, register.to_text()).map_err(|e| io(verdicts, e))?;
+            if let Some(policies) = corrections {
+                let edited = crate::lex::with_axiom_policies(&behavior, &policies)?;
+                let identity = crate::project::sha(edited.as_bytes());
+                if edited == behavior || !seen_retries.insert(identity) {
+                    return Err(inconclusive(&diagnostics, &scratch.join("uorust-proof-result.json")));
+                }
+                let mut cached = files;
+                cached.insert("src/Behavior.lex.tex".into(), edited.into_bytes());
+                retry = Some(PolicyRetry { trial: trial.clone(), files: cached, candidates: all });
+            }
             groups.push_front(trial);
             continue;
         }

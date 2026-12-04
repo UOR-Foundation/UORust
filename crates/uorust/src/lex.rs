@@ -182,6 +182,69 @@ pub(crate) fn declaration_at_line(text: &str, line: usize) -> Option<String> {
     found
 }
 
+/// Change only the outer policy field of exact named term declarations.
+pub(crate) fn with_axiom_policies(
+    text: &str, policies: &std::collections::BTreeMap<String, Vec<String>>,
+) -> Result<String, crate::UorustError> {
+    let bad = |why: &str| crate::UorustError::Tool(format!("proof policy: {why}"));
+    let module = module_syntax(text)?;
+    let mut edits = Vec::new();
+    for (name, axioms) in policies {
+        let index = *module.names.get(name.as_str()).ok_or_else(|| bad("missing declaration"))?;
+        let (first, last, _) = module.blocks[index];
+        if !matches!(module.tokens[first].2, "definition" | "theorem") {
+            return Err(bad("policy does not name a term declaration"));
+        }
+        if axioms.iter().any(|axiom| axiom.split('.').any(|part| {
+            let mut chars = part.chars();
+            !chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })) {
+            return Err(bad("invalid observed axiom identity"));
+        }
+        let policy = format!("[{}]", axioms.join(", "));
+        let mut depth = 0;
+        let mut found = None;
+        for pos in first + 1..last {
+            let token = module.tokens[pos].2;
+            if depth == 1 && token == "axioms"
+                && module.tokens.get(pos + 1).map(|t| t.2) == Some(":")
+            {
+                if found.is_some() { return Err(bad("duplicate policy field")); }
+                let start = pos + 2;
+                if module.tokens.get(start).map(|t| t.2) != Some("[") {
+                    return Err(bad("policy is not a list"));
+                }
+                let end = (start + 1..last).find(|i| module.tokens[*i].2 == "]")
+                    .ok_or_else(|| bad("unclosed policy list"))?;
+                if module.tokens[start + 1..end].iter().any(|t| matches!(t.2, "[" | "{" | "(")) {
+                    return Err(bad("nested policy value"));
+                }
+                found = Some((module.tokens[start].0, module.tokens[end].1));
+            }
+            match token {
+                "{" | "[" | "(" => depth += 1,
+                "}" | "]" | ")" => depth -= 1,
+                _ => {}
+            }
+        }
+        if let Some((start, end)) = found {
+            edits.push((start, end, policy));
+        } else if !axioms.is_empty() {
+            let at = module.tokens[last - 1].0;
+            let comma = if module.tokens[last - 2].2 == "," { "" } else { "," };
+            edits.push((at, at, format!("{comma} axioms: {policy}")));
+        }
+    }
+    edits.sort_by_key(|edit| edit.0);
+    let mut result = text.to_string();
+    for (start, end, replacement) in edits.into_iter().rev() {
+        result.replace_range(start..end, &replacement);
+    }
+    module_syntax(&result)?;
+    Ok(result)
+}
+
 /// Keep complete emitted declarations reachable from every proof obligation.
 /// Strings are opaque and mutual groups are indivisible. The retained bytes
 /// are unchanged; this only scopes native trials, never full-project output.
