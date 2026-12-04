@@ -1152,6 +1152,7 @@ mod tests {
         let wide = format!("(List Behavior::Payload{})", "A".repeat(80));
         let structure = Decl::Structure {
             name: "Holder".into(),
+            type_parameters: Vec::new(),
             fields: vec![
                 ("overrides".into(), wide.clone()),
                 ("small".into(), "Nat".into()),
@@ -1175,6 +1176,7 @@ mod tests {
             .collect();
         let theorem = Decl::Theorem {
             name: "decreases".into(),
+            type_parameters: Vec::new(),
             parameters: vec![("t".into(), "Tree".into())],
             statement: "(1 < 2)".into(),
             proof: format!(
