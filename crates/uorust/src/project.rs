@@ -6231,7 +6231,7 @@ fn mir_lift(
                 }
                 let dependencies: BTreeMap<_, _> =
                     closure.iter().map(|n| (n, &done[n].digest)).collect();
-                (name.clone(), native_digest(proof_context, &dependencies))
+                (name.clone(), native_digest(&proof_context, &dependencies))
             })
             .collect();
         for (name, digest) in digests {
@@ -6355,12 +6355,11 @@ fn mir_lift(
         // declaration, never evidence admitting another function: the
         // verifier checks the exact policy again.
         let mut kernel_hints: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for row in options
-            .verdicts
-            .rows
-            .values()
-            .filter(|row| row.status == Decision::Proved)
-        {
+        for row in done.values().filter_map(|t| {
+            options.verdicts.rows.get(&t.kappa).filter(|row| {
+                row.status == Decision::Proved && row.binds(&t.digest)
+            })
+        }) {
             for (name, policy) in &row.axioms {
                 kernel_hints
                     .entry(name.clone())
@@ -6379,7 +6378,12 @@ fn mir_lift(
                 .get(&t.kappa)
                 .filter(|v| v.binds(&t.digest))
                 .map(|v| v.axioms.clone())
-                .or_else(|| options.learned.get(&t.kappa).cloned())
+                .or_else(|| {
+                    on_trial
+                        .contains(&t.name)
+                        .then(|| options.learned.get(&t.kappa).cloned())
+                        .flatten()
+                })
                 .unwrap_or_default();
             for (k, d) in &t.lowered.aux {
                 match aux.get(k) {
@@ -6835,6 +6839,7 @@ fn with_axioms(decl: Decl, learned: &BTreeMap<String, Vec<String>>) -> Decl {
     match decl {
         Decl::Definition {
             name,
+            type_parameters,
             parameters,
             result,
             body,
@@ -6843,7 +6848,7 @@ fn with_axioms(decl: Decl, learned: &BTreeMap<String, Vec<String>>) -> Decl {
             mutual,
             ..
         } => Decl::Definition {
-            type_parameters: Vec::new(),
+            type_parameters,
             name,
             parameters,
             result,

@@ -222,6 +222,21 @@ fn named(d: &Diagnostic, behavior: &str) -> Vec<String> {
         }
         let mut current = None;
         for (i, line) in lines.iter().enumerate() {
+            // The canonical emitter also writes short declarations on a
+            // single line. Their identity must not leak to the next line.
+            let flat = ["definition{name: ", "theorem{name: ", "structure{name: ", "inductive{name: "]
+                .iter()
+                .find_map(|prefix| line.strip_prefix(*prefix))
+                .and_then(|rest| rest.split_once(','))
+                .map(|(name, _)| name.to_string());
+            if let Some(name) = flat {
+                current = None;
+                if i + 1 == d.line {
+                    out.push(name);
+                    break;
+                }
+                continue;
+            }
             if let Some(n) = line.strip_prefix("  name: ") {
                 if lines
                     .get(i.wrapping_sub(1))
@@ -797,6 +812,7 @@ mod tests {
             .expect("valid generated project");
         let bad = crate::lex::Decl::Definition {
             name: "brokenSharedType".into(),
+            type_parameters: Vec::new(),
             parameters: Vec::new(),
             result: "Nat".into(),
             body: crate::lex::Expr::Flat("false".into()),
@@ -851,6 +867,19 @@ mod tests {
             ..prelude
         };
         assert!(!shared_context_error(&behavior));
+    }
+
+    #[test]
+    fn flat_diagnostics_do_not_inherit_previous_declarations_sb_31() {
+        let behavior = "definition{\n  name: first,\n  body: 1\n}\ndefinition{name: second, body: 2}\nfooter\n";
+        let diagnostic = Diagnostic {
+            code: "LLV7001".into(),
+            message: "unattributed failure".into(),
+            path: "src/Behavior.lex.tex".into(),
+            line: 5,
+        };
+        assert_eq!(named(&diagnostic, behavior), ["second"]);
+        assert!(named(&Diagnostic { line: 6, ..diagnostic }, behavior).is_empty());
     }
 
     #[test]

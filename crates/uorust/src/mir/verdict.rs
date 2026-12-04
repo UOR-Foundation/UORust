@@ -138,7 +138,9 @@ impl Verdicts {
                 other => return Err(bad(format!("a verdict of status {other}"))),
             };
             let mut axioms = BTreeMap::new();
-            if let Some(table) = row.get("axioms").and_then(toml::Value::as_table) {
+            if let Some(value) = row.get("axioms") {
+                let table = value.as_table()
+                    .ok_or_else(|| bad("axioms are not a table".into()))?;
                 for (decl, list) in table {
                     let list = list
                         .as_array()
@@ -146,9 +148,9 @@ impl Verdicts {
                     axioms.insert(
                         decl.clone(),
                         list.iter()
-                            .filter_map(toml::Value::as_str)
-                            .map(str::to_string)
-                            .collect(),
+                            .map(|item| item.as_str().map(str::to_string)
+                                .ok_or_else(|| bad(format!("axiom of {decl} is not a string"))))
+                            .collect::<Result<Vec<_>, _>>()?,
                     );
                 }
             }
@@ -162,12 +164,10 @@ impl Verdicts {
                 },
             ))
         };
-        for row in doc
-            .get("verdict")
-            .and_then(toml::Value::as_array)
-            .into_iter()
-            .flatten()
-        {
+        let active = doc.get("verdict").map(|value| {
+            value.as_array().ok_or_else(|| bad("active verdicts are not an array".into()))
+        }).transpose()?;
+        for row in active.into_iter().flatten() {
             let (kappa, verdict) = read(row)?;
             if out.rows.insert(kappa.clone(), verdict).is_some() {
                 return Err(bad(format!("duplicate active verdict for {kappa}")));
@@ -286,6 +286,16 @@ mod tests {
             digest: digest.into(),
             status,
             axioms: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn malformed_active_and_axiom_evidence_are_refused_sb_30() {
+        let path = Path::new("v.toml");
+        assert!(Verdicts::parse(path, "spec = \"uorust/verdicts/1\"\nverdict = true\n").is_err());
+        let row = "spec = \"uorust/verdicts/1\"\n[[verdict]]\nkappa = \"k\"\nfunction = \"f\"\ndigest = \"d\"\nstatus = \"proved\"\n";
+        for malformed in ["axioms = true", "axioms = { f = [1] }"] {
+            assert!(Verdicts::parse(path, &format!("{row}{malformed}\n")).is_err());
         }
     }
 
