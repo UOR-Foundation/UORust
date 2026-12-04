@@ -48,7 +48,7 @@ pub(crate) struct Callee {
     pub(crate) params: Vec<Ty>,
     /// Its type parameters and dictionary, where the source lift read it as
     /// a generic definition (SB-44).
-    pub(crate) generic: Option<lift::Generic>,
+    pub(crate) generic: Option<crate::lift::Generic>,
     /// The forward result: the type of the body's `_0`.
     pub(crate) result: Ty,
     /// Where the definition threads `&mut` parameters: its result type and
@@ -71,7 +71,7 @@ pub(crate) struct CompilerDefinition<'a> {
 pub(crate) struct Cx<'a> {
     pub(crate) types: &'a Types,
     /// Admitted source signatures in this crate's coherent impl scope.
-    pub(crate) source_sigs: &'a BTreeMap<String, lift::Sig>,
+    pub(crate) source_sigs: &'a BTreeMap<String, crate::lift::Sig>,
     /// `usize`'s widths on the declared targets, narrowest first.
     pub(crate) widths: &'a [(u32, Vec<String>)],
     /// Functions by the path MIR prints for them, with the crate prefixed.
