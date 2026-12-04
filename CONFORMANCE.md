@@ -100,6 +100,7 @@ model does not sanction.
 | `SB-33` | `build` | Native enum matches bind variant fields under the typed immutable value matched rather than the compiler local that held it, so copied references and tuple-pattern aliases retain the established variant, a value changed by a later write cannot reuse a stale binding, and a field read outside a match on its variant remains refused |
 | `SC-14` | `build` | The MIR reader preserves qualified nullary constructors whose compiler-written type arguments contain compound Rust types and sends them through the existing aggregate model |
 | `SB-56` | `build` | Compiler bodies retain authoritative implementation source sites when erased owner/method paths collide, allowing registered trait and inherent methods to bind to their own unique MIR body without guessing from a shared method name; only a registered trait implementation's method satisfies a qualified trait call's fallback to its owner's path, and duplicate compiler source identities remain ambiguous |
+| `SB-87` | `build` | In core's scope (compiler-owned bodies), fixed-width plain MIR integer `Add`, `Sub` and `Mul` reuse the existing modular `wrapping_add`, `wrapping_sub` and `wrapping_mul` intrinsic kernels with no range obligation; explicit overflow assertions and the unchecked operations keep their obligations, workspace bodies keep the range obligation of a plain operation, and a pointer-sized width that differs between the declared targets or a non-integer carrier remains refused |
 
 ## factory
 

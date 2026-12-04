@@ -415,3 +415,9 @@ Feature: engine
     Given two impls whose methods erase to one owner/method path, a repeated compiler source identity, and an inherent method sharing a trait method's name
     When the suite exercises SB-56
     Then each impl span keeps its own body, the repeated identity keeps none, and only a registered trait method satisfies the trait call's fallback
+
+  @SB-87 @build
+  Scenario: Compiler-owned plain integer arithmetic shares the modular intrinsic kernels
+    Given plain and unchecked fixed-width integer operations in a body lowered in core's scope and in a workspace body, a usize whose width differs between targets, and a boolean operand
+    When the suite exercises SB-87
+    Then core's plain operations lower through the wrapping kernels with no range theorem, the unchecked operation and the workspace operation keep their range theorems, and the varying width and the boolean stay refused

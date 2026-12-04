@@ -531,3 +531,9 @@ id = "SB-56"
 level = "build"
 suite = "engine"
 statement = "Compiler bodies retain authoritative implementation source sites when erased owner/method paths collide, allowing registered trait and inherent methods to bind to their own unique MIR body without guessing from a shared method name; only a registered trait implementation's method satisfies a qualified trait call's fallback to its owner's path, and duplicate compiler source identities remain ambiguous"
+
+[[id]]
+id = "SB-87"
+level = "build"
+suite = "engine"
+statement = "In core's scope (compiler-owned bodies), fixed-width plain MIR integer `Add`, `Sub` and `Mul` reuse the existing modular `wrapping_add`, `wrapping_sub` and `wrapping_mul` intrinsic kernels with no range obligation; explicit overflow assertions and the unchecked operations keep their obligations, workspace bodies keep the range obligation of a plain operation, and a pointer-sized width that differs between the declared targets or a non-integer carrier remains refused"
