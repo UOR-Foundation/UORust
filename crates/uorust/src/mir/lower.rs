@@ -482,6 +482,8 @@ struct Fun<'a, 'c> {
     /// The definition's result: `_0`'s type, followed by the new value of
     /// each `&mut` parameter where it has any (see [`threaded`]).
     result: Ty,
+    /// Explicit computed compiler assertion exits, not a normal-only ABI.
+    outcomes: bool,
     /// Whether the body returns `!`: it never returns, so a diverging call
     /// is its meaning, and the theorem that the call is unreachable is its
     /// callers' to prove.
@@ -937,6 +939,31 @@ fn lower_paired(cx: &Cx<'_>, body: &IrBody, runtime: Option<&IrBody>, name: &str
 
 /// Translate one body to the definition `name`.
 pub(crate) fn lower(cx: &Cx<'_>, body: &IrBody, name: &str) -> Lift<Lowered> {
+    lower_mode(cx, body, name, false)
+}
+
+/// Source slice SB-73: an explicitly selected internal outcome model.
+/// It is not eligible for ordinary admission until the original contract
+/// conversion and independently checked equivalence are implemented.
+#[cfg(test)]
+fn lower_outcomes(cx: &Cx<'_>, body: &IrBody, name: &str) -> Lift<Lowered> {
+    if body.has_cleanup || body.blocks.iter().any(|b| matches!(b.terminator, IrTerminator::Drop(_))) {
+        return Err(kind("TerminatorKind::Assert", "panic cleanup needs an admitted effect interface"));
+    }
+    let returned = body.locals.first().map(String::as_str).unwrap_or("").trim();
+    if cx.backward || returned == "!" || mut_target(returned).is_some()
+        || syn::parse_str::<syn::Type>(returned).ok()
+            .is_some_and(|t| super::views::borrows_mutably(&crate::convert::ty(&t)))
+    {
+        return Err(kind("TerminatorKind::Return", "a panic outcome needs an admitted returned-borrow interface"));
+    }
+    if !body.blocks.iter().any(|b| matches!(b.terminator, IrTerminator::Assert { .. })) {
+        return Err(kind("TerminatorKind::Assert", "no compiler assertion exit"));
+    }
+    lower_mode(cx, body, name, true)
+}
+
+fn lower_mode(cx: &Cx<'_>, body: &IrBody, name: &str, outcomes: bool) -> Lift<Lowered> {
     if !cx.types.generic.is_empty()
         || body.locals.iter().any(|t| super::views::touches(t, cx.types))
         || body.locals.iter().filter_map(|t| ty(t, cx.types).ok())
@@ -964,8 +991,8 @@ pub(crate) fn lower(cx: &Cx<'_>, body: &IrBody, name: &str) -> Lift<Lowered> {
     // pointer, or where a callee does: then the memory is threaded through
     // it.
     let direct = reaches_memory(body);
-    match lower_in(cx, body, name, direct) {
-        Err(r) if !direct && is_needs_memory(&r) => lower_in(cx, body, name, true),
+    match lower_in(cx, body, name, direct, outcomes) {
+        Err(r) if !direct && is_needs_memory(&r) => lower_in(cx, body, name, true, outcomes),
         Err(r) if is_needs_memory(&r) => Err(kind(
             MEMORY_KIND,
             "a memory the body's translation cannot thread",
@@ -974,7 +1001,10 @@ pub(crate) fn lower(cx: &Cx<'_>, body: &IrBody, name: &str) -> Lift<Lowered> {
     }
 }
 
-fn lower_in(cx: &Cx<'_>, body: &IrBody, name: &str, memory: bool) -> Lift<Lowered> {
+fn lower_in(cx: &Cx<'_>, body: &IrBody, name: &str, memory: bool, outcomes: bool) -> Lift<Lowered> {
+    if outcomes && memory {
+        return Err(kind(MEMORY_KIND, "panic outcomes need an admitted heap-state interface"));
+    }
     let mut f = Fun {
         cx,
         body,
@@ -982,6 +1012,7 @@ fn lower_in(cx: &Cx<'_>, body: &IrBody, name: &str, memory: bool) -> Lift<Lowere
         params: Vec::new(),
         ret: Ty::Unit,
         result: Ty::Unit,
+        outcomes,
         diverges: body.locals.first().is_some_and(|t| t.trim() == "!"),
         loops: BTreeMap::new(),
         regions: BTreeMap::new(),
@@ -1141,7 +1172,12 @@ fn lower_in(cx: &Cx<'_>, body: &IrBody, name: &str, memory: bool) -> Lift<Lowere
         st.memory = Some(m);
         threads_ty.push(super::memory::memory_ty());
     }
-    f.result = threaded_result(&f.ret, &threads_ty, cx.types);
+    let forward = if outcomes {
+        Ty::Outcome(Box::new(f.ret.clone()), Box::new(Ty::Str))
+    } else {
+        f.ret.clone()
+    };
+    f.result = threaded_result(&forward, &threads_ty, cx.types);
     // The backward function takes the returned borrow's new value last, and
     // gives the last value of the one `&mut` parameter it threads.
     if cx.backward {
@@ -2340,12 +2376,17 @@ impl Fun<'_, '_> {
                     }
                 };
                 let threads = self.threads();
+                let returned = if self.outcomes {
+                    format!("(ctor Result.ok [{}, String] {v})", self.ret.render())
+                } else {
+                    v.clone()
+                };
                 let v = if threads.is_empty() && !self.memory {
-                    v
+                    returned
                 } else {
                     // `_0`, then the last value of each `&mut` parameter,
                     // then the memory.
-                    let mut items = vec![v];
+                    let mut items = vec![returned];
                     for l in threads {
                         let place = IrPlace {
                             local: l,
@@ -2354,7 +2395,7 @@ impl Fun<'_, '_> {
                         items.push(self.read(&place, &st)?.0);
                     }
                     if self.memory {
-                        items.push(self.returned_memory(&items[0], &st)?);
+                        items.push(self.returned_memory(&v, &st)?);
                     }
                     lift::tuple_value(&self.result, &items)
                 };
@@ -2375,6 +2416,20 @@ impl Fun<'_, '_> {
                         spec::MirTerminatorKind::Assert.path(),
                         "a condition that is not a bool",
                     ));
+                }
+                if self.outcomes {
+                    let mut success = st.clone();
+                    success.path.push(MirStep::If(c.clone(), *expected));
+                    let mut panic = st;
+                    panic.path.push(MirStep::If(c.clone(), !*expected));
+                    let success = self.goto(*target, success)?;
+                    let panic = self.panic_exit(&panic, *k)?;
+                    let (then, otherwise) = if *expected { (success, panic) } else { (panic, success) };
+                    return Ok(Expr::If {
+                        condition: Box::new(Expr::Flat(c)),
+                        then: Box::new(then),
+                        otherwise: Box::new(otherwise),
+                    });
                 }
                 let goal = format!("({c} = {expected})");
                 self.obligation(&st, &goal, k.path());
@@ -2425,6 +2480,27 @@ impl Fun<'_, '_> {
             }
             IrTerminator::Other(k, _) => Err(kind(k.path(), "")),
         }
+    }
+
+    /// Assertion failure returns the same tracked mutable state as a normal
+    /// exit, but with a compiler assertion-kind tag rather than a fake value.
+    fn panic_exit(&mut self, st: &State, assertion: spec::MirAssertKind) -> Lift<Expr> {
+        let failure = format!(
+            "(ctor Result.error [{}, String] {})",
+            self.ret.render(),
+            toml::Value::String(assertion.path().into())
+        );
+        let mut items = vec![failure];
+        for local in self.threads() {
+            items.push(self.read(&IrPlace { local, projection: Vec::new() }, st)?.0);
+        }
+        let value = if items.len() == 1 {
+            items.remove(0)
+        } else {
+            lift::tuple_value(&self.result, &items)
+        };
+        self.grow(&value)?;
+        Ok(Expr::Flat(self.returned(value)))
     }
 
     /// The place a mutable borrow of `p` borrows: through a borrow it
@@ -10598,6 +10674,15 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         krate: &str,
         core: Option<&super::super::link::CoreLink>,
     ) -> Lift<String> {
+        lowered_test_mode(text, krate, core, false)
+    }
+
+    fn lowered_test_mode(
+        text: &str,
+        krate: &str,
+        core: Option<&super::super::link::CoreLink>,
+        outcomes: bool,
+    ) -> Lift<String> {
         let mut read = super::super::parse::bodies(text);
         assert_eq!(read.len(), 1, "one body");
         let body = read.remove(0);
@@ -10632,13 +10717,32 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             layouts: &[],
             backward: false,
         };
-        lower(&cx, &body, &name).map(|l| {
+        let lowered = if outcomes {
+            lower_outcomes(&cx, &body, &name)
+        } else {
+            lower(&cx, &body, &name)
+        };
+        lowered.map(|l| {
             l.aux
                 .values()
                 .chain(&l.decls)
                 .map(crate::lex::render_decl)
                 .collect()
         })
+    }
+
+    #[test]
+    fn computed_assertion_outcomes_are_explicit_and_retain_state_sb_73() {
+        let text = "fn guard(_1: bool, _2: &mut u8) -> u8 {\n let mut _0: u8;\n bb0: {\n (*_2) = const 7_u8;\n assert(copy _1, \"attempt to add with overflow\") -> [success: bb1, unwind continue];\n }\n bb1: {\n _0 = const 9_u8;\n return;\n }\n}\n";
+        let normal = lowered(text).unwrap();
+        let outcome = lowered_test_mode(text, "pins", None, true).unwrap();
+        assert!(!normal.contains("Result.error"));
+        assert!(outcome.contains("Result.ok") && outcome.contains("Result.error"), "{outcome}");
+        assert!(outcome.contains("7") && outcome.contains("9"), "{outcome}");
+        let cleanup = text.replace("\n}\n", "\n bb2 (cleanup): {\n resume;\n }\n}\n");
+        assert!(lowered_test_mode(&cleanup, "pins", None, true).unwrap_err().detail().contains("cleanup"));
+        let no_assert = text.replace("assert(copy _1, \"attempt to add with overflow\") -> [success: bb1, unwind continue];", "goto -> bb1;");
+        assert!(lowered_test_mode(&no_assert, "pins", None, true).unwrap_err().detail().contains("no compiler assertion"));
     }
 
     /// SC-03 (source UE-122 of PR #11, Alexander Flom, 53320728): a
@@ -11661,6 +11765,7 @@ fn unit() -> () {
             params: Vec::new(),
             ret: Ty::Unit,
             result: Ty::Unit,
+            outcomes: false,
             diverges: false,
             loops: BTreeMap::new(),
             regions: BTreeMap::new(),
