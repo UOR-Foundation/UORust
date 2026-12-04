@@ -4695,6 +4695,24 @@ impl Fun<'_, '_> {
             };
             return Ok(Val::V(f.term(name, &[&x, &y]), t));
         }
+        // Core's optimized bodies expose wrapping arithmetic as plain MIR
+        // operations. They use the same modular kernels as the intrinsic
+        // form; explicit overflow asserts and unchecked operations keep
+        // their obligations.
+        if self.cx.core.is_some() && xt == yt && matches!(xt, Ty::Nat(_) | Ty::Signed(_)) {
+            let kernel = match op {
+                B::Add => Some("wrapping_add"),
+                B::Sub => Some("wrapping_sub"),
+                B::Mul => Some("wrapping_mul"),
+                _ => None,
+            };
+            if let Some(kernel) = kernel {
+                let args = [(x, xt.clone()), (y, yt)];
+                return self
+                    .int_intrinsic(op.path(), kernel, &args, st)
+                    .map(|term| Val::V(term, xt));
+            }
+        }
         let nat = matches!(xt, Ty::Nat(_)) && matches!(yt, Ty::Nat(_));
         let boolean = xt == Ty::Bool && yt == Ty::Bool;
         let v = |s: String, t: Ty| Ok(Val::V(s, t));
@@ -9352,6 +9370,85 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 .map(crate::lex::render_decl)
                 .collect()
         })
+    }
+
+    /// SB-87 (source UE-107 of PR #11, Alexander Flom, 270bfd43): in core's
+    /// scope a plain fixed-width `Add` is the modular `wrapping_add` kernel,
+    /// with no range obligation; the unchecked form keeps core's
+    /// precondition, a pointer-sized width that differs between targets is
+    /// refused, and a carrier that is not an integer stays refused.
+    #[test]
+    fn compiler_integer_forms_keep_unsafe_and_width_guards_sb_87() {
+        let types = Types::default();
+        let link = super::super::link::CoreLink::new(
+            Default::default(),
+            std::path::Path::new("/library"),
+            std::path::Path::new("/library/core"),
+            std::iter::empty::<(&str, &String)>(),
+        );
+        let (callees, none, consts, closures) = (
+            BTreeMap::new(),
+            BTreeSet::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+        );
+        let wide = [(64, vec!["test".to_string()])];
+        let cx = Cx {
+            types: &types,
+            widths: &wide,
+            callees: &callees,
+            krate: "core".into(),
+            taken: &none,
+            explicit: &none,
+            limit: 1_000_000,
+            consts: &consts,
+            closures: &closures,
+            active: &[],
+            core: Some(&link),
+            layouts: &[],
+            backward: false,
+        };
+        let body = |op: &str, ty: &str| {
+            super::super::parse::bodies(&format!(
+                "fn read(_1: {ty}, _2: {ty}) -> {ty} {{\nlet mut _0: {ty};\nbb0: {{\n_0 = {op}(copy _1, copy _2);\nreturn;\n}}\n}}\n"
+            ))
+            .remove(0)
+        };
+        let theorems = |l: &Lowered| {
+            l.decls
+                .iter()
+                .filter_map(|d| match d {
+                    Decl::Theorem { statement, .. } => Some(statement.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let plain = lower(&cx, &body("Add", "u8"), "plain").expect("plain lowers");
+        assert!(theorems(&plain).is_empty(), "{:?}", theorems(&plain));
+        let signed = lower(&cx, &body("Mul", "i16"), "signed").expect("signed lowers");
+        assert!(theorems(&signed).is_empty(), "{:?}", theorems(&signed));
+        let unchecked = lower(&cx, &body("AddUnchecked", "u8"), "unchecked").expect("lowers");
+        assert!(
+            theorems(&unchecked).iter().any(|s| s.contains("255")),
+            "{:?}",
+            theorems(&unchecked)
+        );
+        // Outside core's scope a plain operation keeps its range theorem.
+        let workspace = Cx { core: None, ..cx };
+        let own = lower(&workspace, &body("Add", "u8"), "own").expect("lowers");
+        assert!(theorems(&own).iter().any(|s| s.contains("255")));
+        let narrow = [
+            (32, vec!["narrow".to_string()]),
+            (64, vec!["wide".to_string()]),
+        ];
+        let varying = Cx {
+            widths: &narrow,
+            core: Some(&link),
+            ..workspace
+        };
+        let rejected = lower(&varying, &body("Add", "usize"), "varying").unwrap_err();
+        assert!(rejected.detail().contains("width differs"), "{rejected:?}");
+        assert!(lower(&varying, &body("Add", "bool"), "incompatible").is_err());
     }
 
     /// SB-56 (source UE-78 of PR #11, Alexander Flom, 1c23cffc): a
