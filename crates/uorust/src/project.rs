@@ -10201,6 +10201,67 @@ fn spdx(ws: &Workspace, options: &Options) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn outcome_dependency_closure_is_exact_and_fail_closed_sb_74() {
+        use crate::lex::{Decl, Expr};
+        use crate::lift::Ty;
+        use crate::mir::lower::Lowered;
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let def = |name: &str, body: &str| Decl::Definition {
+            name: name.into(),
+            type_parameters: Vec::new(),
+            parameters: Vec::new(),
+            result: "Bool".into(),
+            body: Expr::Flat(body.into()),
+            axioms: Vec::new(),
+            recursive: None,
+            termination: None,
+            mutual: None,
+        };
+        let model = |name: &str, body: &str, calls: &[&str]| Lowered {
+            decls: vec![def(name, body)],
+            calls: calls.iter().map(|s| s.to_string()).collect(),
+            types: BTreeSet::new(),
+            aux: BTreeMap::new(),
+        };
+        let root = model("root", "true", &["first", "second"]);
+        let first = model("first", "true", &["shared"]);
+        let second = model("second", "true", &["shared"]);
+        let mut shared = model("shared", "true", &[]);
+        shared.types.insert(Ty::Bool);
+        let providers = BTreeMap::from([
+            ("first".into(), &first),
+            ("second".into(), &second),
+            ("shared".into(), &shared),
+        ]);
+        let (decls, types, reached) = super::outcome_dependency_closure(&root, &providers).unwrap();
+        assert_eq!(reached, 3);
+        assert_eq!(decls.len(), 4);
+        assert!(types.contains(&Ty::Bool));
+        assert_eq!(decls.iter().filter(|d| d.name() == "shared").count(), 1);
+
+        let mut missing = providers.clone();
+        missing.remove("shared");
+        assert!(super::outcome_dependency_closure(&root, &missing).is_none());
+        let cycle = model("shared", "true", &["first"]);
+        let mut cyclic = providers.clone();
+        cyclic.insert("shared".into(), &cycle);
+        assert!(super::outcome_dependency_closure(&root, &cyclic).is_none());
+        let wrong = model("notShared", "true", &[]);
+        let mut wrong_provider = providers.clone();
+        wrong_provider.insert("shared".into(), &wrong);
+        assert!(super::outcome_dependency_closure(&root, &wrong_provider).is_none());
+        let mut conflicting = second.clone();
+        conflicting.aux.insert("shared".into(), def("shared", "false"));
+        let mut collision = providers.clone();
+        collision.insert("second".into(), &conflicting);
+        assert!(super::outcome_dependency_closure(&root, &collision).is_none());
+        let mut local = model("localRoot", "true", &["helper"]);
+        local.aux.insert("helper".into(), def("helper", "true"));
+        assert_eq!(super::outcome_dependency_closure(&local, &BTreeMap::new()).unwrap().2, 0);
+    }
+
+    #[test]
     fn declaration_dependencies_include_function_values_sb_69() {
         use crate::lex::Decl;
         let def = |name: &str, body: &str, mutual: Option<&str>| Decl::Definition {
