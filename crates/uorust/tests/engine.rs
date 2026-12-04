@@ -7162,6 +7162,13 @@ fn native_rooted_proof_reuses_only_the_reached_model_sb_46() {
         .expect("unchanged replay");
     assert_eq!(replay.runs, 0);
     assert_eq!(verdicts(&register), before);
+    // A wrong binding cannot admit even when the original full digest agrees.
+    let mut planted = before.clone();
+    planted.rows.get_mut(key).unwrap().model_context_sha256 = Some("f".repeat(64));
+    let mut projection = opts.clone();
+    projection.mir = Some(mir_options(dumps.clone(), planted, uorust::mir::Trial::Off));
+    let files = uorust::project_workspace(&dir, &projection).expect("refused planted decision");
+    assert!(!lifted_functions(&files).contains(&"rooted_reuse::caller".to_string()));
     std::fs::write(dir.join("src/lib.rs"),
         format!("{source}pub fn unrelated(x: bool) -> bool {{ !x }}\n")).unwrap();
     let dumps = dumped(&dir, "rooted-reuse-unrelated");
@@ -7169,13 +7176,6 @@ fn native_rooted_proof_reuses_only_the_reached_model_sb_46() {
         .expect("unrelated replay");
     assert_eq!(replay.runs, 0, "unrelated source is not new proof work");
     assert_eq!(verdicts(&register), before);
-    // A wrong binding cannot admit even when the original full digest agrees.
-    let mut planted = before.clone();
-    planted.rows.get_mut(key).unwrap().model_context_sha256 = Some("f".repeat(64));
-    let mut projection = opts.clone();
-    projection.mir = Some(mir_options(dumps, planted, uorust::mir::Trial::Off));
-    let files = uorust::project_workspace(&dir, &projection).expect("refused planted decision");
-    assert!(!lifted_functions(&files).contains(&"rooted_reuse::caller".to_string()));
     std::fs::write(dir.join("src/lib.rs"),
         source.replace("helper(x: bool) -> bool { x }", "helper(x: bool) -> bool { !x }")).unwrap();
     let dumps = dumped(&dir, "rooted-reuse-reached");
