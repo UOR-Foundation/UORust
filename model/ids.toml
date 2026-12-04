@@ -431,6 +431,12 @@ suite = "engine"
 statement = "MIR translations of methods with the same owner and short name receive stable source-qualified names, independent of which compiler bodies are selected, without dropping a homonym as a collision"
 
 [[id]]
+id = "SB-09"
+level = "build"
+suite = "engine"
+statement = "MIR proof trials are partitioned by their dependency graph into bounded batches that keep recursive components together, reject zero budgets, dangling dependencies and oversized recursive components, reuse actual SDK verdicts without omitting eligible translations, and attribute opening-line diagnostics to the declaration that opens there rather than its predecessor"
+
+[[id]]
 id = "SB-10"
 level = "build"
 suite = "engine"

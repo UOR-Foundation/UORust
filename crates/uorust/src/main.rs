@@ -692,6 +692,11 @@ struct ProveArgs {
     /// Full-project SDK acceptance remains a separate gate.
     #[arg(long)]
     json: bool,
+    /// The most undecided translations one verifier trial holds; a recursive
+    /// component stays in one trial, and one larger than this positive budget
+    /// is refused before verification.
+    #[arg(long, default_value_t = uorust::mir::DEFAULT_PROOF_BATCH_SIZE)]
+    proof_batch_size: usize,
 }
 
 #[derive(clap::Args)]
@@ -845,6 +850,7 @@ fn run(cli: Cli) -> Result<(), UorustError> {
                 dumps,
                 verdicts,
                 &prove.scratch,
+                prove.proof_batch_size,
             )?;
             if !prove.json {
                 println!(

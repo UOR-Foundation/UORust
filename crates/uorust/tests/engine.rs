@@ -1866,6 +1866,7 @@ fn the_prover_keeps_a_decided_register_ue_17() {
         &dumped(&root, "walk"),
         &verdicts,
         &dir.join("scratch"),
+        uorust::mir::DEFAULT_PROOF_BATCH_SIZE,
     )
     .expect("proves");
     assert_eq!((summary.proved, summary.refused, summary.runs), (0, 0, 0));
@@ -1930,6 +1931,7 @@ fn verdicts_survive_compiler_input_selections_sb_24() {
             inputs,
             &register,
             &work.join("trial"),
+            uorust::mir::DEFAULT_PROOF_BATCH_SIZE,
         )
         .expect("cached selection replay");
         assert_eq!((replay.proved, replay.refused, replay.runs), (0, 0, 0));
@@ -2041,6 +2043,7 @@ fn blocked_partial_callers_keep_their_records_sb_37() {
             dumps,
             &register,
             &work.join("trial"),
+            uorust::mir::DEFAULT_PROOF_BATCH_SIZE,
         )
         .expect("replays")
     };
@@ -2286,6 +2289,131 @@ fn mir_method_homonyms_have_stable_names_sb_08() {
     let _ = std::fs::remove_dir_all(selected);
     let _ = std::fs::remove_dir_all(dir);
     let _ = std::fs::remove_dir_all(alone_dir);
+}
+
+/// SB-09 (ported from #11 UE-29): bounded trial plans keep every
+/// translation once, after its dependencies, with recursive components
+/// whole; invalid budgets and graphs are refused before verification; the
+/// listing states each translation's dependencies by κ.
+#[test]
+fn mir_proof_batches_keep_dependencies_and_refuse_invalid_budgets_sb_09() {
+    use std::collections::BTreeSet;
+    let set =
+        |names: &[&str]| -> BTreeSet<String> { names.iter().map(|n| n.to_string()).collect() };
+    let graph = BTreeMap::from([
+        ("leaf".to_string(), set(&[])),
+        ("middle".to_string(), set(&["leaf"])),
+        ("top".to_string(), set(&["middle", "cycle-a"])),
+        ("cycle-a".to_string(), set(&["cycle-b"])),
+        ("cycle-b".to_string(), set(&["cycle-a", "leaf"])),
+    ]);
+    for maximum in [2, 3, 5, 8] {
+        let plan = uorust::mir::proof_batches(&graph, maximum).expect("bounded plan");
+        let mut done = BTreeSet::new();
+        for batch in &plan {
+            assert!(!batch.is_empty() && batch.len() <= maximum, "{plan:?}");
+            assert!(batch.is_disjoint(&done), "work was repeated: {plan:?}");
+            for node in batch {
+                assert!(
+                    graph[node]
+                        .iter()
+                        .all(|d| done.contains(d) || batch.contains(d)),
+                    "a dependency was scheduled later: {plan:?}"
+                );
+            }
+            done.extend(batch.iter().cloned());
+        }
+        assert_eq!(done, graph.keys().cloned().collect(), "{plan:?}");
+        assert!(
+            plan.iter()
+                .any(|b| b.contains("cycle-a") && b.contains("cycle-b")),
+            "{plan:?}"
+        );
+    }
+    assert_eq!(
+        uorust::mir::proof_batches(&graph, 1)
+            .expect_err("a two-function cycle exceeds budget 1")
+            .to_string(),
+        "proof batch: recursive component of 2 functions exceeds budget 1: cycle-a, cycle-b"
+    );
+    assert!(matches!(
+        uorust::mir::proof_batches(&graph, 0),
+        Err(UorustError::Tool(_))
+    ));
+    let dangling = BTreeMap::from([("caller".to_string(), set(&["absent"]))]);
+    assert!(matches!(
+        uorust::mir::proof_batches(&dangling, 2),
+        Err(UorustError::Tool(_))
+    ));
+    assert!(uorust::mir::proof_batches(&BTreeMap::new(), 2)
+        .expect("no translations")
+        .is_empty());
+    // An actual compiler chain: each candidate lists the κ of the one it
+    // calls, and budget 1 decides them callee first.
+    let dir = scratch(
+        "proof-batches-sb-09",
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"chain\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n",
+            ),
+            (
+                "src/lib.rs",
+                "pub fn leaf(xs: &[u8], needle: u8) -> usize {\n    let mut n = 0usize;\n    let mut i = 0usize;\n    while i < xs.len() {\n        if xs[i] == needle {\n            n += 1;\n        }\n        i += 1;\n    }\n    n\n}\n\npub fn middle(xs: &[u8], needle: u8) -> usize {\n    let mut i = 0usize;\n    while i < xs.len() {\n        i += 1;\n    }\n    leaf(xs, needle)\n}\n\npub fn top(xs: &[u8], needle: u8) -> usize {\n    let mut i = 0usize;\n    while i < xs.len() {\n        i += 1;\n    }\n    middle(xs, needle)\n}\n",
+            ),
+        ],
+    );
+    assert!(std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .status()
+        .expect("cargo")
+        .success());
+    let mut opts = options("chain");
+    opts.mir = Some(mir_options(
+        dumped(&dir, "proof-batches-sb-09"),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).expect("projects");
+    let doc: toml::Value = toml::from_str(&text(&files, uorust::mir::CANDIDATES)).expect("listing");
+    let rows: BTreeMap<String, (String, BTreeSet<String>)> = doc["candidate"]
+        .as_array()
+        .expect("candidates")
+        .iter()
+        .map(|r| {
+            (
+                r["function"].as_str().expect("function").to_string(),
+                (
+                    r["kappa"].as_str().expect("kappa").to_string(),
+                    r["dependencies"]
+                        .as_array()
+                        .expect("dependencies")
+                        .iter()
+                        .map(|d| d.as_str().expect("a kappa").to_string())
+                        .collect(),
+                ),
+            )
+        })
+        .collect();
+    let kappa = |f: &str| rows[f].0.clone();
+    assert_eq!(rows["chain::leaf"].1, BTreeSet::new(), "{rows:?}");
+    assert_eq!(
+        rows["chain::middle"].1,
+        BTreeSet::from([kappa("chain::leaf")])
+    );
+    assert_eq!(
+        rows["chain::top"].1,
+        BTreeSet::from([kappa("chain::middle")])
+    );
+    let listed: BTreeMap<String, BTreeSet<String>> = rows.values().cloned().collect();
+    assert_eq!(
+        uorust::mir::proof_batches(&listed, 1).expect("plan"),
+        ["chain::leaf", "chain::middle", "chain::top"]
+            .map(|f| BTreeSet::from([kappa(f)]))
+            .to_vec()
+    );
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// A planted defect: a shard whose rust-src is absent. Its census refuses,
