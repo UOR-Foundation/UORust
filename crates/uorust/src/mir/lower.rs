@@ -6028,7 +6028,7 @@ impl Fun<'_, '_> {
                     result: c.result.clone(),
                     generic: c.generic.clone(),
                 };
-                let (term, result, calls) = lift::bind_model_call(
+                let (term, result, calls, declarations) = lift::bind_model_call(
                     &sig,
                     &modeled,
                     self.cx.types,
@@ -6039,6 +6039,15 @@ impl Fun<'_, '_> {
                 .map_err(|r| kind(k, &format!("{callee}: {}", r.detail())))?;
                 if !result.same(dt) {
                     return Err(bad_types());
+                }
+                for declaration in declarations {
+                    let name = declaration.name().to_string();
+                    if self.aux.get(&name).is_some_and(|prior| {
+                        crate::lex::render_decl(prior) != crate::lex::render_decl(&declaration)
+                    }) {
+                        return Err(kind(k, "conflicting generic carrier declaration"));
+                    }
+                    self.aux.insert(name, declaration);
                 }
                 self.calls.extend(calls);
                 return Ok(Called::value(term));

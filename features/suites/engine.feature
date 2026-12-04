@@ -639,3 +639,10 @@ Feature: engine
     When native lowering composes their dependency views through SDK products
     Then known field access and update agree with executable Rust while retaining opaque payloads
     But opaque methods, incomplete shapes and unmodeled drop effects remain typed refusals
+
+  @SB-49 @build
+  Scenario: Parametric container dependencies share canonical product entries
+    Given generic maps transported and read by source and compiler bodies
+    When lowering binds their entry representation and dependency declarations
+    Then actual SDK models elaborate and agree with executable Rust at distinct instantiations
+    But unavailable key comparison evidence remains a typed refusal
