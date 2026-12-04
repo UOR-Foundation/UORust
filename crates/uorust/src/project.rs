@@ -9578,10 +9578,11 @@ mod tests {
         assert!(position("late") < position("first"));
         assert_eq!(position("first") + 1, position("second"));
         assert_eq!(&names[..2], &["quoted", "prefix"]);
+        let rendered = |decls: &[Decl]| decls.iter().map(crate::lex::render_decl).collect::<Vec<_>>();
         let duplicate = vec![def("same", "true", None), def("same", "false", None)];
-        assert_eq!(super::in_dependency_order(duplicate.clone()), duplicate);
+        assert_eq!(rendered(&super::in_dependency_order(duplicate.clone())), rendered(&duplicate));
         let cycle = vec![def("a", "(ref b)", None), def("b", "(ref a)", None)];
-        assert_eq!(super::in_dependency_order(cycle.clone()), cycle);
+        assert_eq!(rendered(&super::in_dependency_order(cycle.clone())), rendered(&cycle));
     }
 
     /// SB-05 (source UE-25 of PR #11, Alexander Flom, 10c8ef5d): surface
