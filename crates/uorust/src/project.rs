@@ -5110,6 +5110,15 @@ fn mir_lift(
     );
     let consts_of = with_literal_consts(ctx, syntax, &dumps.consts);
     let definition_keys = embedding_keys(ctx);
+    // A registered function's compiler source identity, its impl's file
+    // read as the function's own.
+    let definition_key = |r: FnRef| {
+        let mut key = definition_keys.get(&ctx.path(r))?.clone();
+        if let Some((file, _, _)) = &mut key.impl_at {
+            file.clone_from(&ctx.file(r).rel);
+        }
+        Some(key)
+    };
     // The source question owns its Rust generic scope: compiler spellings
     // from another function never supply it implicitly.
     let frame = |r: FnRef| crate::register::kappa(&ctx.path(r), &ctx.func(r).tokens);
@@ -5198,13 +5207,7 @@ fn mir_lift(
                 .crates
                 .get(&krate)
                 .and_then(|c| c.get(&local))
-                .or_else(|| {
-                    let mut key = definition_keys.get(&path)?.clone();
-                    if let Some((file, _, _)) = &mut key.impl_at {
-                        file.clone_from(&ctx.file(r).rel);
-                    }
-                    dumps.definitions.get(&key)
-                });
+                .or_else(|| dumps.definitions.get(&definition_key(r)?));
             let Some(body) = body else {
                 continue;
             };
@@ -5539,15 +5542,12 @@ fn mir_lift(
                 digest: sha(text.as_bytes()),
             }
         };
+        // A body's pair by its path, or by its compiler source identity
+        // where implementations share an owner path (SC-10).
         let pair_of = |r: FnRef, body: &crate::mir::IrBody| {
-            let krate = ctx.crate_ident(r);
-            let own = dumps
-                .crates
-                .get(&krate)
-                .and_then(|rows| rows.get(&body.path))
-                .is_some_and(|original| std::ptr::eq(original, body));
-            own.then(|| dumps.residual_bodies.get(&(krate, body.path.clone())))
-                .flatten()
+            dumps
+                .alternate(ctx.crate_ident(r), body)
+                .or_else(|| dumps.definition_alternate(&definition_key(r)?, body))
         };
         for (r, name, body) in &todo {
             let (r, body) = (*r, *body);
@@ -5585,7 +5585,7 @@ fn mir_lift(
         // native calls of the providers then close, the primary body kept
         // wherever it closes on its own (SC-06).
         let mut provider_listing = String::new();
-        if !dumps.residual_bodies.is_empty() {
+        if dumps.has_alternates() {
             let native: BTreeSet<&str> = translations.keys().map(String::as_str).collect();
             let mut graph: BTreeMap<&str, Vec<Vec<&str>>> = done
                 .iter()

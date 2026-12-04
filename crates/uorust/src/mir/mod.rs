@@ -402,6 +402,10 @@ pub(crate) struct Dumps {
     /// A function's paired runtime body from the same compiler invocation,
     /// by crate and path, with the primary and runtime dump digests (SC-05).
     pub(crate) residual_bodies: BTreeMap<(String, String), (IrBody, String, String)>,
+    /// An impl body's paired runtime body by its compiler source identity,
+    /// so implementations whose owner paths collide keep their own pairs;
+    /// read only while the catalogue binds the same primary dump (SC-10).
+    pub(crate) residual_definitions: BTreeMap<crate::embedding::Key, (IrBody, String, String)>,
     /// A closure's paired runtime body, by the closure's type, where no
     /// other body has that environment (SC-09).
     pub(crate) residual_closures: BTreeMap<String, IrBody>,
@@ -413,6 +417,41 @@ pub(crate) struct Dumps {
     pub(crate) closures: BTreeMap<String, BTreeMap<String, IrBody>>,
     /// The declared targets' data layouts, as [`LAYOUTS`] records them.
     pub(crate) layouts: Vec<layout::DataLayout>,
+}
+
+impl Dumps {
+    /// The paired runtime body of `body` where it is the dump's own body
+    /// of its path in `krate` (SC-05).
+    pub(crate) fn alternate(
+        &self,
+        krate: String,
+        body: &IrBody,
+    ) -> Option<&(IrBody, String, String)> {
+        let original = self.crates.get(&krate)?.get(&body.path)?;
+        if !std::ptr::eq(original, body) {
+            return None;
+        }
+        self.residual_bodies.get(&(krate, body.path.clone()))
+    }
+
+    /// The paired runtime body of the impl body `body` of source identity
+    /// `key`, where it is that identity's own body and the catalogue binds
+    /// the same primary dump (SC-10).
+    pub(crate) fn definition_alternate(
+        &self,
+        key: &crate::embedding::Key,
+        body: &IrBody,
+    ) -> Option<&(IrBody, String, String)> {
+        let pair = self.residual_definitions.get(key)?;
+        let authority = self.compiler_identities.get(key)?;
+        (std::ptr::eq(self.definitions.get(key)?, body) && authority.body_sha256 == pair.1)
+            .then_some(pair)
+    }
+
+    /// Whether any paired runtime body was read.
+    pub(crate) fn has_alternates(&self) -> bool {
+        !self.residual_bodies.is_empty() || !self.residual_definitions.is_empty()
+    }
 }
 
 /// The type of the closure whose body this is: its environment `_1`'s type,
@@ -548,7 +587,16 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
                 if let Some(path) = &resolved {
                     body.path.clone_from(path);
                 }
+                let pair = alternative.map(|mut runtime| {
+                    runtime.path.clone_from(&body.path);
+                    let primary = crate::project::sha(text.as_bytes());
+                    let digest = pairs[&primary].clone();
+                    (runtime, primary, digest)
+                });
                 if let Some(key) = definition_key {
+                    if let Some(pair) = &pair {
+                        dumps.residual_definitions.insert(key.clone(), pair.clone());
+                    }
                     if dumps
                         .definitions
                         .insert(key.clone(), body.clone())
@@ -560,13 +608,10 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
                 let Some(path) = resolved else {
                     continue;
                 };
-                if let Some(mut alternate) = alternative {
-                    alternate.path.clone_from(&path);
-                    let primary = crate::project::sha(text.as_bytes());
-                    let runtime = pairs[&primary].clone();
+                if let Some(pair) = pair {
                     dumps
                         .residual_bodies
-                        .insert((krate.clone(), path.clone()), (alternate, primary, runtime));
+                        .insert((krate.clone(), path.clone()), pair);
                 }
                 if entry.insert(path.clone(), body).is_some() {
                     ambiguous.push((krate.clone(), path));
@@ -581,6 +626,7 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
         }
     }
     for key in ambiguous_definitions {
+        dumps.residual_definitions.remove(&key);
         dumps.definitions.remove(&key);
     }
     if !dir.join(definitions::CATALOGUE).is_file() {

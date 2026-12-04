@@ -361,3 +361,10 @@ Feature: engine
     When its caller is translated from the caller's own primary body
     Then the closure is translated from its runtime body and the caller lifts
     But a runtime body with changed capture types, names or fields supplies nothing, and one naming another closure is refused
+
+  @SC-10 @build
+  Scenario: Implementations of one method path keep their own compiler pairs
+    Given two trait implementations of one owner and method name, each with a residue and a paired runtime body
+    When each is translated by its compiler source identity
+    Then each recovers from its own pair, recorded with its own digests
+    But removing one pair leaves that implementation unrecovered and the other recovered

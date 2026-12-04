@@ -489,3 +489,9 @@ id = "SC-09"
 level = "build"
 suite = "engine"
 statement = "A refused compiler closure can use its paired runtime body when its owner, argument types and complete capture layout match, preserving ordinary dependency checks and SDK proof requirements: the runtime body must name the same closure, have the same closure type and the same ordered, named and typed captures, a closure environment two bodies share pairs neither, and the caller keeps its own primary body"
+
+[[id]]
+id = "SC-10"
+level = "build"
+suite = "engine"
+statement = "A uniquely catalogued implementation may recover its own compiler-paired body across otherwise ambiguous method paths, subject to exact source, compiler-catalogue and interface bindings: an impl body's pair is kept by its compiler source identity, read only while it is that identity's own body and the compiler-definition catalogue binds the same primary dump bytes, and an identity two bodies share has no pair"

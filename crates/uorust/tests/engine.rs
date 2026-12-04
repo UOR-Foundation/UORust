@@ -3511,3 +3511,67 @@ pub fn evaluate(mut n:u8, input:bool, expected:bool)->bool {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Two trait implementations of one owner and method name keep separate
+/// compiler pairs by their compiler source identities; dropping one pair
+/// leaves that implementation unlifted and the other lifted (SC-10; source
+/// UE-129 of PR #11, Alexander Flom, f9c3ad03). The source's SDK proof
+/// (`prove_bounded`) needs the pinned SDK and is not run here.
+#[test]
+fn source_identified_implementations_keep_separate_compiler_pairs_sc_10() {
+    let dir = scratch("paired-trait-implementations", &[
+        ("Cargo.toml", "[package]\nname=\"pair_slots\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n[profile.dev]\nopt-level=3\n"),
+        ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"pair_slots\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs", "pub struct Mark;\npub trait First { fn apply(x:u32)->u32; }\npub trait Second { fn apply(x:u32)->u32; }\nextern \"C\" { fn external(x:u32)->u32; }\nimpl First for Mark { fn apply(x:u32)->u32 { if std::mem::size_of::<u32>()==0 {unsafe{external(x)}} else {x} } }\nimpl Second for Mark { fn apply(x:u32)->u32 { if std::mem::size_of::<u32>()==0 {unsafe{external(x)}} else {0} } }\n"),
+    ]);
+    let dump = dumped(&dir, "source-identified-pair");
+    let mut opts = options("pair_slots");
+    opts.mir = Some(mir_options(
+        dump.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let project = || uorust::project_workspace(&dir, &opts).unwrap();
+    let files = project();
+    let candidates = text(&files, uorust::mir::CANDIDATES)
+        .parse::<toml::Table>()
+        .unwrap();
+    let mut pairs = BTreeMap::new();
+    for row in candidates
+        .get("candidate")
+        .and_then(|r| r.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let path = row["function"].as_str().unwrap();
+        if path.ends_with("::apply") {
+            pairs.insert(
+                path.to_owned(),
+                (
+                    row["primary_mir_sha256"].as_str().unwrap().to_owned(),
+                    row["runtime_mir_sha256"].as_str().unwrap().to_owned(),
+                ),
+            );
+        }
+    }
+    assert_eq!(
+        pairs.len(),
+        2,
+        "each implementation needs its own compiler pair: {candidates:?}"
+    );
+    let mut rows = pairs.iter();
+    let (first_path, first) = rows.next().unwrap();
+    let (second_path, second) = rows.next().unwrap();
+    assert_ne!(first.0, second.0);
+    assert_ne!(first.1, second.1);
+    let index = dump.join("lib-pair_slots/residue-mir/pairs.json");
+    let mut mapping: BTreeMap<String, String> =
+        serde_json::from_slice(&std::fs::read(&index).unwrap()).unwrap();
+    assert!(mapping.remove(&first.0).is_some());
+    std::fs::write(&index, serde_json::to_vec(&mapping).unwrap()).unwrap();
+    let lifted = frontier_rows(&project(), "lifted");
+    let has = |path: &str| lifted.iter().any(|r| r["function"].as_str() == Some(path));
+    assert!(has(second_path), "{second_path} must keep its own pair");
+    assert!(!has(first_path), "{first_path} lost its pair");
+    std::fs::remove_dir_all(dir).unwrap();
+}
