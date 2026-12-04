@@ -45,6 +45,17 @@ impl Format {
             .then_some(Format { exp, frac })
     }
 
+    /// Rust fixes the two stable primitive formats independently of the
+    /// compilation target. Read the core constants of the tool's compiler
+    /// rather than manufacturing a platform-dependent layout.
+    pub(crate) fn primitive(name: &str) -> Option<Self> {
+        match name {
+            "f32" => Self::from_core(u32::try_from(std::mem::size_of::<f32>()).ok()? * u8::BITS, f32::MANTISSA_DIGITS, i64::from(f32::MAX_EXP)),
+            "f64" => Self::from_core(u32::try_from(std::mem::size_of::<f64>()).ok()? * u8::BITS, f64::MANTISSA_DIGITS, i64::from(f64::MAX_EXP)),
+            _ => None,
+        }
+    }
+
     /// The prelude's operation `op` of this format on the terms `args`.
     pub(crate) fn term(self, op: &str, args: &[&str]) -> String {
         let mut parts = vec![
@@ -54,6 +65,25 @@ impl Format {
         ];
         parts.extend(args.iter().map(|a| a.to_string()));
         format!("({})", parts.join(" "))
+    }
+}
+
+/// Exact standard trait identities; unqualified core-internal paths are
+/// permitted only when translating core's own captured bodies.
+pub(super) fn trait_name(path: &str, core: bool) -> Option<&str> {
+    let path = if let Some(p) = path.strip_prefix("core::").or_else(|| path.strip_prefix("std::")) {
+        p
+    } else if core {
+        path
+    } else {
+        return None;
+    };
+    let (module, name) = path.rsplit_once("::")?;
+    match (module, name) {
+        ("ops" | "ops::arith", "Add" | "Sub" | "Mul" | "Div" | "Rem" | "Neg"
+            | "AddAssign" | "SubAssign" | "MulAssign" | "DivAssign" | "RemAssign") => Some(name),
+        ("cmp", "PartialEq" | "PartialOrd") => Some(name),
+        _ => None,
     }
 }
 

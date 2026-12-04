@@ -7085,7 +7085,7 @@ impl Fun<'_, '_> {
                     let (on, tr) = q.split_once(" as ")?;
                     Some((
                         on.to_string(),
-                        split_path(tr).last()?.to_string(),
+                        float::trait_name(tr, self.cx.types.core)?.to_string(),
                         m.to_string(),
                     ))
                 }),
@@ -7133,8 +7133,11 @@ impl Fun<'_, '_> {
                 }
                 float::Kind::Bits
                     if args.len() == 1
-                        && ((args[0].1 == float && *dt == bits)
-                            || (args[0].1 == bits && *dt == float)) =>
+                        && match erased.rsplit_once("::").map(|(_, method)| method) {
+                            Some("to_bits") => args[0].1 == float && *dt == bits,
+                            Some("from_bits") => args[0].1 == bits && *dt == float,
+                            _ => false,
+                        } =>
                 {
                     return Ok(Called::value(args[0].0.clone()))
                 }

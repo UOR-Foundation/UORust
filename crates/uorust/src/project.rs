@@ -4459,6 +4459,19 @@ fn behavior(
     for (pkg, package) in ws.packages.iter().enumerate() {
         for target in 0..package.targets.len() {
             let mut scope = scopes[pkg].clone();
+            // A root declaration with a primitive spelling remains a
+            // declaration. Core's own captured formats are never replaced.
+            for primitive in ["f32", "f64"] {
+                let declared = package.files.iter().filter(|file| file.target == target)
+                    .any(|file| file.declared.iter().any(|(at, name, _)| {
+                        name == primitive && file.item_module(*at).is_empty()
+                    }));
+                if !declared {
+                    if let Some(format) = crate::mir::float::Format::primitive(primitive) {
+                        scope.floats.entry(primitive.to_string()).or_insert(format);
+                    }
+                }
+            }
             for ((t, module, name), lex) in &lexes[pkg] {
                 if *t == target {
                     let printed = if module.is_empty() {
