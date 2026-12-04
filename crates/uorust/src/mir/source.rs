@@ -72,7 +72,7 @@ pub(super) fn type_model(text: &str, types: &Types) -> Option<Ty> {
         }
     }
     let reading = source_type(text, types)?;
-    compatible(&reading).then_some(reading)
+    (compatible(&reading) && types.model_declared(&reading)).then_some(reading)
 }
 
 /// The source ABI is immutable and closed. The shared native codec
@@ -210,7 +210,7 @@ fn value_interface(ty: &Ty, types: &Types) -> bool {
                             next.extend(more);
                         }
                     }
-                } else if name.starts_with("Prelude::") {
+                } else if name.starts_with("Prelude::") && types.model_declared(&Ty::Named(name.clone())) {
                     // The source reader admits SDK-owned value schemas;
                     // allocation references carry identity rather than
                     // mutable contents.

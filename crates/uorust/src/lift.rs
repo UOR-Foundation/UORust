@@ -1262,6 +1262,30 @@ impl Types {
             .unwrap_or_else(|| bare.to_string())
     }
 
+    /// Fixed Prelude bytes are bound by the projection's semantic context.
+    /// Local algebraic declarations and exact qualified Prelude types alone
+    /// establish model dependency authority.
+    pub(crate) fn model_declared(&self, ty: &Ty) -> bool {
+        static PRELUDE_TYPES: std::sync::OnceLock<Option<BTreeSet<String>>> =
+            std::sync::OnceLock::new();
+        let prelude = PRELUDE_TYPES.get_or_init(|| {
+            crate::lex::type_names(PRELUDE_SOURCE).ok().map(|names| {
+                names.into_iter().map(|name| format!("{PRELUDE}::{name}")).collect()
+            })
+        });
+        ty.mentions().iter().all(|mentioned| match mentioned {
+            Ty::Named(name) if name.contains("::") => {
+                prelude.as_ref().is_some_and(|names| names.contains(name))
+            }
+            Ty::Named(name) => {
+                self.structs.contains_key(name)
+                    || self.enums.contains_key(name)
+                    || self.datas.contains_key(name)
+            }
+            _ => true,
+        })
+    }
+
     /// Whether the workspace declares a type of this Rust name, inside the
     /// lift or outside it: a name of the standard library that is not in
     /// the prelude (`Rc`, `Range`) is the library's only where it does not.

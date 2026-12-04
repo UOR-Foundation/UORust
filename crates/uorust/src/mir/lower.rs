@@ -9152,12 +9152,13 @@ fn inhabited_variant(text: &str) -> Option<Inhabited> {
 
 /// A std type as std's own bodies print it, without its crate
 /// (`slice::iter::Iter<'_, T>` inside core): the table's model of it.
-fn std_printed(segs: &[&str], name: &str, args: &[Ty]) -> Option<Ty> {
+fn std_printed(segs: &[&str], name: &str, args: &[Ty], types: &Types) -> Option<Ty> {
     if segs.len() < 2 {
         return None;
     }
     let head: Vec<&str> = segs[..segs.len() - 1].to_vec();
     stdlib::model_type(&format!("{}::{name}", head.join("::")), args)
+        .filter(|model| types.model_declared(model))
 }
 
 /// A type as MIR prints it, as the lift names it.
@@ -9260,7 +9261,8 @@ fn native_type(text: &str, types: &Types) -> Lift<Ty> {
             .into_iter()
             .map(str::trim)
             .find(|b| !b.starts_with('\'') && !matches!(*b, "Send" | "Sync" | "Unpin"));
-        if let Some(model) = trait_path.and_then(|p| stdlib::model_type(&format!("dyn {p}"), &[])) {
+        if let Some(model) = trait_path.and_then(|p| stdlib::model_type(&format!("dyn {p}"), &[]))
+            .filter(|model| types.model_declared(model)) {
             return Ok(model);
         }
         return bad();
@@ -9506,14 +9508,7 @@ fn native_type(text: &str, types: &Types) -> Lift<Ty> {
             // A model that names a struct of the crate's needs the scope
             // to declare it.
             return stdlib::model_type(&path, &args)
-                .filter(|m| {
-                    m.mentions().iter().all(|n| match n {
-                        Ty::Named(n) => {
-                            types.structs.contains_key(n) || types.enums.contains_key(n)
-                        }
-                        _ => true,
-                    })
-                })
+                .filter(|m| types.model_declared(m))
                 .ok_or_else(|| Residue::Type(t.to_string()));
         }
         (n, []) => {
@@ -9551,21 +9546,14 @@ fn native_type(text: &str, types: &Types) -> Lift<Ty> {
                 // In core's scope, a type the std table models, printed by
                 // its name alone.
                 if types.core {
-                    if let Some(m) = stdlib::model_type(n, &args).filter(|m| {
-                        m.mentions().iter().all(|x| match x {
-                            Ty::Named(x) => {
-                                types.structs.contains_key(x) || types.enums.contains_key(x)
-                            }
-                            _ => true,
-                        })
-                    }) {
+                    if let Some(m) = stdlib::model_type(n, &args).filter(|m| types.model_declared(m)) {
                         return Ok(m);
                     }
                 }
-                return std_printed(&segs, name, &args).ok_or_else(|| Residue::Type(t.to_string()));
+                return std_printed(&segs, name, &args, types).ok_or_else(|| Residue::Type(t.to_string()));
             }
         }
-        _ => return std_printed(&segs, name, &args).ok_or_else(|| Residue::Type(t.to_string())),
+        _ => return std_printed(&segs, name, &args, types).ok_or_else(|| Residue::Type(t.to_string())),
     })
 }
 

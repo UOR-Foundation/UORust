@@ -160,6 +160,19 @@ fn module_syntax(text: &str) -> Result<ModuleSyntax<'_>, crate::UorustError> {
     Ok(ModuleSyntax { start, finish, tokens, blocks, names, groups })
 }
 
+/// Only actual outer type declarations establish nominal type authority.
+pub(crate) fn type_names(
+    text: &str,
+) -> Result<std::collections::BTreeSet<String>, crate::UorustError> {
+    let module = module_syntax(text)?;
+    Ok(module.names.iter()
+        .filter(|(_, index)| matches!(
+            module.tokens[module.blocks[**index].0].2, "structure" | "inductive"
+        ))
+        .map(|(name, _)| (*name).to_string())
+        .collect())
+}
+
 /// A diagnostic's line must be within a complete, unique declaration.
 /// Blank lines and module-level metadata never belong to a function.
 pub(crate) fn declaration_at_line(text: &str, line: usize) -> Option<String> {
