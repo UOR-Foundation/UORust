@@ -10362,6 +10362,34 @@ fn spdx(ws: &Workspace, options: &Options) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn merged_declarations_keep_mutual_schemas_and_invalid_cycles_sb_86() {
+        let data = |name: &str, field: &str| Decl::Data {
+            name: name.into(), type_parameters: vec![],
+            constructors: vec![("mk".into(), vec![field.into()])], mutual: Some("Nodes".into()),
+        };
+        let consumer = Decl::Structure { name: "Packet".into(), type_parameters: vec![],
+            fields: vec![("item".into(), "Left".into())] };
+        let sorted = super::in_dependency_order(vec![
+            consumer, data("Left", "(Option Right)"), data("Right", "(List Left)")
+        ]);
+        assert_eq!(sorted.iter().map(Decl::name).collect::<Vec<_>>(), ["Left", "Right", "Packet"]);
+        let def = |name: &str, body: &str| Decl::Definition {
+            name: name.into(), type_parameters: vec![], parameters: vec![],
+            result: "Bool".into(), body: crate::lex::Expr::Flat(body.into()),
+            axioms: vec![], recursive: None, termination: None, mutual: None,
+        };
+        for input in [
+            vec![def("left", "(right)"), def("independent", "true"), def("right", "(left)")],
+            vec![def("collision", "true"), def("collision", "false")],
+            vec![def("missing", "(absent)")],
+        ] {
+            let before: Vec<_> = input.iter().map(crate::lex::render_decl).collect();
+            let after: Vec<_> = super::in_dependency_order(input).iter().map(crate::lex::render_decl).collect();
+            assert_eq!(before, after);
+        }
+    }
+
+    #[test]
     fn outcome_dependency_closure_is_exact_and_fail_closed_sb_74() {
         use crate::lex::{Decl, Expr};
         use crate::lift::Ty;

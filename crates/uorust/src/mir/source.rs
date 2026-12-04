@@ -419,6 +419,26 @@ pub(super) fn apply(
 mod tests {
     use super::*;
 
+    #[test]
+    fn literal_empty_results_cannot_materialize_payloads_sb_96() {
+        let result = Ty::List(Box::new(Ty::Named("Payload".into())));
+        let make = |body: &str| Decl::Definition {
+            name: "model".into(), type_parameters: vec![], parameters: vec![],
+            result: result.render(), body: crate::lex::Expr::Flat(body.into()),
+            axioms: vec![], recursive: None, termination: None, mutual: None,
+        };
+        assert!(literal_empty_kernel(&[make("(nil Payload)")], "model", &result));
+        assert!(!literal_empty_kernel(&[make("(cons item (nil Payload))")], "model", &result));
+        assert!(!literal_empty_kernel(&[make("(nil Other)")], "model", &result));
+        assert!(!literal_empty_kernel(&[make("(nil Payload)")], "other", &result));
+        let mut input = make("(nil Payload)");
+        if let Decl::Definition { parameters, .. } = &mut input {
+            parameters.push(("xs".into(), result.render()));
+        }
+        assert!(!literal_empty_kernel(&[input], "model", &result));
+        assert!(!literal_empty_kernel(&[make("(nil Payload)"), make("(nil Payload)")], "model", &result));
+    }
+
     /// 38956ddd's recursive check, the oracle for the rewrite (SB-42).
     /// Nominal values retain their source schema at the MIR boundary. Inspect the
     /// dependency closure so a recursive container neither hides a mutable cell

@@ -844,3 +844,15 @@ id = "SB-89"
 level = "build"
 suite = "engine"
 statement = "Rooted native proof contexts share one immutable lexical dependency index per combined model, retaining exact declaration bytes, UTF-8 boundaries and mutual groups across independently selected roots"
+
+[[id]]
+id = "SB-86"
+level = "build"
+suite = "engine"
+statement = "Source and imported native declarations share one lexical dependency order before emission, preserving mutual groups and retaining invalid cyclic or conflicting declarations for SDK refusal"
+
+[[id]]
+id = "SB-96"
+level = "build"
+suite = "engine"
+statement = "Zero-input source kernels may return empty containers over otherwise unsupported payload interfaces only when an exact owner and result reading and literal typed empty constructor establish that no payload state is materialized"

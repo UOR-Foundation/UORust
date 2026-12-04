@@ -770,3 +770,17 @@ Feature: engine
     When the suite exercises SB-89
     Then independent roots reuse the same dependency graph with exact retained bytes
     But missing roots and unrelated declarations cannot enter the proof closure
+
+  @SB-86 @build
+  Scenario: Combined declaration ordering preserves invalid graphs
+    Given source and native declarations with mutual type groups or invalid cycles
+    When the suite exercises SB-86
+    Then complete groups precede consumers in valid graphs
+    But cyclic or conflicting declarations remain unchanged for SDK diagnosis
+
+  @SB-96 @build
+  Scenario: Empty source kernels do not materialize payload state
+    Given a zero-input source kernel with a nonordinary payload interface
+    When the suite exercises SB-96
+    Then an exact typed empty constructor is permitted
+    But nonempty, ambiguous or input-bearing kernels cannot bypass the ordinary carrier checks
