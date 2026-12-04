@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 import subprocess
 import sys
 import tempfile
@@ -38,13 +38,25 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+CREDENTIALS = ('C47_READ_TOKEN', 'C47_APP_TOKEN', 'C47_RELEASE_PR_TOKEN',
+               'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN',
+               'GITHUB_ENTERPRISE_TOKEN')
+
+
 def clean_env():
-    # Do not pass either credential or inherited Git/GH authentication into
-    # subprocesses; explicitly install only the credential for the operation.
     return {k: v for k, v in os.environ.items()
-            if k not in ('C47_READ_TOKEN', 'C47_APP_TOKEN', 'C47_RELEASE_PR_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN',
-                         'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN')
-            and not k.startswith('GIT_')}
+            if k not in CREDENTIALS and not k.startswith('GIT_')}
+
+
+@contextmanager
+def isolated_environment():
+    """Run local validation without credentials or inherited Git overrides."""
+    saved = {k: os.environ.pop(k) for k in list(os.environ)
+             if k in CREDENTIALS or k.startswith('GIT_')}
+    try:
+        yield
+    finally:
+        os.environ.update(saved)
 
 
 class Provider:
@@ -253,8 +265,9 @@ def deliver(provider, replay, repo, run_id, attempt, artifact_id, writer='ordina
     if writer == 'release-bump':
         provider.verify_release_observation(files['manifest.json'])
     provider.fetch_base(repo, base)
-    proposal = validate(repo, base, files['manifest.json'], files['payload.zip'],
-                        identity['manifest_digest'], writer=writer)
+    with isolated_environment():
+        proposal = validate(repo, base, files['manifest.json'], files['payload.zip'],
+                            identity['manifest_digest'], writer=writer)
     require(provider.main() == base, 'main moved during validation')
     require(provider.get(f'/actions/runs/{run_id}').get('run_attempt') == attempt,
             'producer attempt superseded')

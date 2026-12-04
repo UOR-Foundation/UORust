@@ -146,3 +146,19 @@ def verify_release(read, base, candidate, observation):
     require(len(matches) == 1, 'missing lakefile lock identity')
     matches[0]['sha256'] = lakefile
     require(previous_lock == next_lock, 'unrelated LexLean lock change')
+
+
+def main():
+    import json
+    import sys
+    from pathlib import Path
+    require(len(sys.argv) == 3, 'expected latest and exact Bootstrap metadata')
+    latest, exact = (json.loads(Path(path).read_bytes()) for path in sys.argv[1:])
+    observation = dict(run=latest.get('id'), attempt=latest.get('run_attempt'),
+                       head=latest.get('head_sha'))
+    check_green(observation, latest, exact)
+    print(json.dumps(observation, sort_keys=True))
+
+
+if __name__ == '__main__':
+    main()

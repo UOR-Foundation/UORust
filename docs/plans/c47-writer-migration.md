@@ -119,3 +119,11 @@ its dedicated PR-only credential is not provisioned. This does not grant tag
 or publication authority. Renderer wiring, SDK verification and actual provider
 permission enforcement remain outstanding. New offline tests are included in
 the mandatory script suite inventory; no full suite result claimed here.
+
+Release renderer successor: source-level Engine::proposalWorkloads and renderer
+now include release. Exact event checkout, read-only Bootstrap metadata query,
+ancestor check, distinct NO_CHANGE/DEFERRED, full candidate generation and local
+semantic validation precede the separate digest-bound signing job. No direct
+release-bump push or dispatch. Adapter isolation includes the separate release
+credential and preserves the staging correction. Canonical workflow regeneration,
+formal verification and actual SDK/provider qualification remain NOT_RUN.
