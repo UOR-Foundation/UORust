@@ -5444,3 +5444,73 @@ fn main(){let cell=Rc::new(RefCell::new(19));let _borrow=cell.borrow_mut();let a
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// SB-45: generic compiler bodies read their declared type parameters and
+/// keep them through products and generated control-flow declarations.
+/// Ported from 22de721c; its SDK campaign (prove_bounded, computed Rust
+/// vectors, lexlean verification) is not run here, so this checks
+/// candidates, the lifted source product and structural refusals.
+#[test]
+fn compiler_generic_bodies_preserve_product_state_sb_45() {
+    let dir = scratch("generic-compiler-bodies", &[
+        ("Cargo.toml", "[package]\nname=\"generic_bodies\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),
+        ("src/lib.rs", r#"
+pub fn transport<T>(mut n:u8,x:T)->T {while n>0 {n-=1;}x}
+pub fn product<T>(mut n:u8,x:T)->(T,bool,u8) {while n>0 {n-=1;}(x,true,n)}
+pub fn tuple<T>(x:T,n:u8,b:bool)->(T,u8,bool) {(x,n,b)}
+pub fn nested<T>(mut n:u8,x:T)->T {while n>0 {let mut m=n;while m>0 {m-=1;}n-=1;}x}
+pub fn discard<T>(mut n:u8,x:T)->bool {while n>0 {n-=1;}true}
+pub trait Read {fn read(&self)->bool;}
+pub fn dispatch<T:Read>(mut n:u8,x:&T)->bool {while n>0 {n-=1;}x.read()}
+pub trait Mimic {fn clone(&self)->Self;}
+pub fn mimic<T:Mimic>(mut n:u8,x:&T)->T {while n>0 {n-=1;}x.clone()}
+pub fn bounded<T:Clone>(mut n:u8,x:T)->T {while n>0 {n-=1;}x}
+pub fn cloned<T:Clone>(mut n:u8,x:&T)->T {while n>0 {n-=1;}x.clone()}
+"#),
+    ]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock source");
+    assert!(lock.status.success());
+    let dumps = dumped(&dir, "generic-compiler-bodies");
+    let mut opts = options("generic_bodies");
+    opts.mir = Some(mir_options(
+        dumps,
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    for f in ["mimic", "cloned"] {
+        assert!(
+            residue_detail(&files, &format!("generic_bodies::{f}")).is_some(),
+            "{f}: generic dispatch has no admitted dictionary"
+        );
+    }
+    for f in ["transport", "product", "nested", "bounded"] {
+        let path = format!("generic_bodies::{f}");
+        assert!(
+            text(&files, uorust::mir::CANDIDATES).contains(&format!("{path}\"")),
+            "{path}: {:?}",
+            residue_detail(&files, &path)
+        );
+    }
+    assert!(
+        frontier_rows(&files, "lifted")
+            .iter()
+            .any(|r| r["function"].as_str() == Some("generic_bodies::tuple")),
+        "generic source product"
+    );
+    for f in ["discard", "dispatch"] {
+        assert!(
+            residue_detail(&files, &format!("generic_bodies::{f}")).is_some(),
+            "{f}"
+        );
+    }
+
+    assert!(residue_detail(&files, "generic_bodies::discard")
+        .unwrap()
+        .contains("drop glue"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

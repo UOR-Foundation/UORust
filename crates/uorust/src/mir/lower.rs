@@ -896,6 +896,25 @@ fn lower_paired(cx: &Cx<'_>, body: &IrBody, runtime: Option<&IrBody>, name: &str
 
 /// Translate one body to the definition `name`.
 pub(crate) fn lower(cx: &Cx<'_>, body: &IrBody, name: &str) -> Lift<Lowered> {
+    if !cx.types.generic.is_empty() {
+        let mut pending = vec![0];
+        let mut visited = BTreeSet::new();
+        while let Some(block) = pending.pop() {
+            if !visited.insert(block) {
+                continue;
+            }
+            let Some(block) = body.blocks.get(block) else {
+                continue;
+            };
+            if matches!(block.terminator, IrTerminator::Drop(_)) {
+                return Err(kind(
+                    "TerminatorKind::Drop",
+                    "a generic body's drop glue needs an admitted effect model",
+                ));
+            }
+            pending.extend(block.terminator.successors());
+        }
+    }
     // A body reaches memory where it takes an address or reads through a
     // pointer, or where a callee does: then the memory is threaded through
     // it.
@@ -1664,6 +1683,7 @@ impl Fun<'_, '_> {
             )
         }));
         self.decls.push(Decl::Data {
+            type_parameters: Vec::new(),
             name: name.clone(),
             constructors,
             mutual: None,
@@ -2066,6 +2086,7 @@ impl Fun<'_, '_> {
                 .collect();
             parameters.extend(st.binders.iter().map(|(n, t)| (n.clone(), t.render())));
             self.evidence.push(Decl::Theorem {
+                type_parameters: Vec::new(),
                 name,
                 parameters,
                 statement,
@@ -2109,6 +2130,7 @@ impl Fun<'_, '_> {
             .collect();
         parameters.extend(st.binders.iter().map(|(n, t)| (n.clone(), t.render())));
         self.evidence.push(Decl::Theorem {
+            type_parameters: Vec::new(),
             name,
             parameters,
             statement,
@@ -2165,6 +2187,7 @@ impl Fun<'_, '_> {
             proof
         };
         self.decls.push(Decl::Theorem {
+            type_parameters: Vec::new(),
             name,
             parameters,
             statement,
@@ -4264,6 +4287,7 @@ impl Fun<'_, '_> {
             self.aux.insert(
                 length.clone(),
                 Decl::Theorem {
+                    type_parameters: Vec::new(),
                     name: length,
                     parameters,
                     statement: format!("((prim length ({name} count value) : Nat) = count)"),
@@ -4941,6 +4965,7 @@ impl Fun<'_, '_> {
         self.aux.insert(
             evidence.clone(),
             Decl::Theorem {
+                type_parameters: Vec::new(),
                 name: evidence.clone(),
                 parameters: parameters.clone(),
                 statement: implication(
@@ -5925,6 +5950,21 @@ impl Fun<'_, '_> {
                 memory: false,
                 backward: None,
             });
+        }
+        // A bound permits Rust to dispatch here; it does not supply a value
+        // model for the method. In particular, a same-named standard adapter
+        // must never stand in for an arbitrary trait implementation.
+        if let Some((owner, _)) = callee
+            .strip_prefix('<')
+            .and_then(|q| q.rsplit_once(">::").map(|(q, _)| q))
+            .and_then(|q| q.split_once(" as "))
+        {
+            if ty(owner, self.cx.types).is_ok_and(|t| !t.parameters().is_empty()) {
+                return Err(kind(
+                    k,
+                    "parametric trait dispatch needs an admitted dictionary",
+                ));
+            }
         }
         // A trait method of one of the crate's types is the impl method its
         // owner and trait identities name in this question's scope; a
@@ -8172,6 +8212,9 @@ pub(crate) fn ty(text: &str, types: &Types) -> Lift<Ty> {
 
 fn native_type(text: &str, types: &Types) -> Lift<Ty> {
     let t = text.trim();
+    if let Some(reading) = types.generic.get(t) {
+        return Ok(reading.clone());
+    }
     let bad = || Err(Residue::Type(t.to_string()));
     // A registered crate's type, where the package's lock admits its
     // reading: the source lift's carrier (SB-20).
@@ -8310,7 +8353,7 @@ fn native_type(text: &str, types: &Types) -> Lift<Ty> {
         return Ok(match ts.len() {
             0 => Ty::Unit,
             1 => ts.remove(0),
-            _ => Ty::Tuple(ts),
+            _ => types.tuple(ts),
         });
     }
     if let Some(inner) = t.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
