@@ -3739,11 +3739,50 @@ impl Fun<'_, '_> {
                     Ok((lit, t))
                 }
                 None => match c {
-                    IrConstant::Path(p) => Err(kind(k, &format!("the constant item {p}"))),
+                    IrConstant::Path(p) => self
+                        .function_item(p)
+                        .ok_or_else(|| kind(k, &format!("the constant item {p}"))),
                     _ => Err(kind(k, p)),
                 },
             },
         }
+    }
+
+    /// A function item carries its admitted signature, including dependencies.
+    /// Mutable functions need an environment/backward function, not a pure value.
+    fn function_item(&mut self, path: &str) -> Option<(String, Ty)> {
+        let key = format!("{}::{path}", self.cx.krate);
+        if let Some(c) = self
+            .cx
+            .callees
+            .get(&key)
+            .or_else(|| self.cx.callees.get(path))
+            .cloned()
+        {
+            if c.threads.is_some() || c.name == self.name || c.params.is_empty() {
+                return None;
+            }
+            self.calls.insert(c.name.clone());
+            let arguments: Vec<String> = (0..c.params.len())
+                .map(|i| self.fresh(Some("argument"), i))
+                .collect();
+            let parameters = arguments
+                .iter()
+                .zip(&c.params)
+                .map(|(name, ty)| format!("({name} : {})", ty.render()))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let term = format!("(fun {parameters} => ({} {}))", c.name, arguments.join(" "));
+            let t = Ty::Fn(c.params, Box::new(c.result));
+            self.mention(&t);
+            return Some((term, t));
+        }
+        let inner = shared_borrow_item(path, self.cx.types)?;
+        let argument = self.fresh(Some("borrowed"), 0);
+        let term = format!("(fun ({argument} : {}) => {argument})", inner.render());
+        let t = Ty::Fn(vec![inner.clone()], Box::new(inner));
+        self.mention(&t);
+        Some((term, t))
     }
 
     /// A constant's own body (a promoted constant or a constant item),
@@ -5603,6 +5642,102 @@ impl Fun<'_, '_> {
         Ok(Val::V(term, t))
     }
 
+    /// Reify compiler closure environments only for value-model interfaces.
+    /// Other lowering paths retain the original environment and Rust type.
+    fn model_callables(
+        &mut self,
+        args: &[(String, Ty)],
+        texts: &[Option<String>],
+    ) -> (Vec<(String, Ty)>, Vec<Option<String>>) {
+        let mut values = args.to_vec();
+        let mut signatures = texts.to_vec();
+        for (position, ((environment, et), text)) in args.iter().zip(texts).enumerate() {
+            let Some(written) = text.as_deref() else {
+                continue;
+            };
+            let closure = written
+                .trim_start_matches('&')
+                .trim_start_matches("mut ")
+                .trim();
+            let Some(body) = self.cx.closures.get(closure).cloned() else {
+                continue;
+            };
+            if body.arity == 0
+                || !threaded(&body.locals, body.arity, true, self.cx.types).is_empty()
+                || !super::source::callable_environment(et, self.cx.types)
+                || reaches_memory(&body)
+            {
+                continue;
+            }
+            let inputs: Lift<Vec<Ty>> = body
+                .locals
+                .iter()
+                .take(body.arity + 1)
+                .skip(2)
+                .map(|t| ty(t, self.cx.types))
+                .collect();
+            let (Ok(mut inputs), Some(Ok(result))) =
+                (inputs, body.locals.first().map(|t| ty(t, self.cx.types)))
+            else {
+                continue;
+            };
+            let Ok((name, _)) = self.closure_def(closure) else {
+                continue;
+            };
+            let Some(Decl::Definition {
+                parameters,
+                result: actual,
+                ..
+            }) = self.aux.get(&name)
+            else {
+                continue;
+            };
+            // Memory and threaded results cannot hide behind a pure Fn carrier.
+            if parameters.len() != body.arity || *actual != result.render() {
+                continue;
+            }
+            let rust_inputs = body
+                .locals
+                .iter()
+                .take(body.arity + 1)
+                .skip(2)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            if inputs.is_empty() {
+                inputs.push(Ty::Unit);
+            }
+            let binders: Vec<_> = inputs
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (self.fresh(Some("callbackInput"), i), t.clone()))
+                .collect();
+            let params = binders
+                .iter()
+                .map(|(n, t)| format!("({n} : {})", t.render()))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let arguments = binders
+                .iter()
+                .take(body.arity - 1)
+                .map(|(n, _)| n.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            // Bind the complete environment once, so the SDK capture list is
+            // exact without guessing the free variables of its expression.
+            let captured = self.fresh(Some("callbackEnvironment"), usize::MAX);
+            let term = format!(
+                "(let {captured} : {} := {environment}; (fun [{captured}] {params} => ({name} {captured} {arguments})))",
+                et.render()
+            );
+            let function = Ty::Fn(inputs, Box::new(result));
+            self.mention(&function);
+            values[position] = (term, function);
+            signatures[position] = Some(format!("fn({rust_inputs}) -> {}", body.locals[0]));
+        }
+        (values, signatures)
+    }
+
     /// A call: a function the lift has, or one of the standard library's
     /// operations whose meaning on values is fixed.
     fn call(
@@ -5931,7 +6066,10 @@ impl Fun<'_, '_> {
         // A std operation whose body bottoms out below values: its model.
         let types = self.cx.types;
         let defaults = |t: &Ty| lift::default_of(t, types);
-        if let Some(applied) = stdlib::apply(&erase(callee), &args, dt, &defaults) {
+        let (model_args, model_texts) = self.model_callables(&args, texts);
+        if let Some(applied) =
+            stdlib::apply_with_types(&erase(callee), &model_args, dt, &defaults, types)
+        {
             for t in &applied.mentions {
                 self.mention(t);
             }
@@ -5947,6 +6085,29 @@ impl Fun<'_, '_> {
                 memory: false,
                 backward: None,
             });
+        }
+        // Reuse the source translator's semantics after compiler ownership and
+        // exact immutable carrier bindings have been established. No operation
+        // name acquires a second, handwritten model here.
+        let import_name = self.fresh(Some(&format!("{}SourceModel", self.name)), usize::MAX);
+        if let Some(imported) = super::source::apply(
+            callee,
+            &model_args,
+            &model_texts,
+            dt,
+            self.cx.types,
+            self.cx.widths,
+            self.cx.taken,
+            &import_name,
+        ) {
+            self.types.extend(imported.types);
+            for declaration in imported.decls {
+                self.calls.insert(declaration.name().to_string());
+                self.aux
+                    .entry(declaration.name().to_string())
+                    .or_insert(declaration);
+            }
+            return Ok(Called::value(imported.term));
         }
         // `Arguments::new(template, args)` of `format_args!`, where the
         // table models Arguments as its pieces: the template is the
@@ -7313,6 +7474,37 @@ impl Fun<'_, '_> {
         let (parameters, result) = (parameters.clone(), result.clone());
         self.instance_called(&name, &path, &body, &parameters, &result, args, dt, memory)
             .map(Some)
+    }
+}
+
+/// The exact standard shared-owner adapters whose function values borrow content.
+fn shared_borrow_item(path: &str, types: &Types) -> Option<Ty> {
+    let (owner, rest) = path.strip_prefix('<')?.split_once(" as ")?;
+    if !matches!(
+        erase(owner).as_str(),
+        "std::rc::Rc" | "alloc::rc::Rc" | "std::sync::Arc" | "alloc::sync::Arc"
+    ) {
+        return None;
+    }
+    let (tr, method) = rest.rsplit_once(">::")?;
+    let content = owner.split_once('<')?.1.strip_suffix('>')?;
+    let inner = ty(content, types).ok()?;
+    if ty(owner, types).ok()? != inner {
+        return None;
+    }
+    let (trait_name, target) = match tr.split_once('<') {
+        Some((name, target)) => (name, Some(target.strip_suffix('>')?)),
+        None => (tr, None),
+    };
+    match (trait_name, method, target) {
+        ("std::convert::AsRef" | "core::convert::AsRef", "as_ref", Some(target))
+        | ("std::borrow::Borrow" | "core::borrow::Borrow", "borrow", Some(target))
+            if ty(target, types).ok()? == inner =>
+        {
+            Some(inner)
+        }
+        ("std::ops::Deref" | "core::ops::Deref", "deref", None) => Some(inner),
+        _ => None,
     }
 }
 
@@ -9374,6 +9566,31 @@ fn wrap(_1: (u8, u8)) -> ((u8, u8),) {
             variant_key("held", &Ty::Bool),
             variant_key("held", &Ty::Bool)
         );
+    }
+
+    #[test]
+    fn shared_borrow_function_items_require_exact_owners_and_targets_sb_39() {
+        let types = Types::default();
+        for path in [
+            "<std::sync::Arc<u32> as std::convert::AsRef<u32>>::as_ref",
+            "<alloc::rc::Rc<u32> as core::borrow::Borrow<u32>>::borrow",
+            "<std::rc::Rc<u32> as std::ops::Deref>::deref",
+        ] {
+            assert_eq!(
+                shared_borrow_item(path, &types),
+                Some(Ty::Nat(Some(32))),
+                "{path}"
+            );
+        }
+        for path in [
+            "<other::Arc<u32> as std::convert::AsRef<u32>>::as_ref",
+            "<std::sync::Arc<u32> as other::AsRef<u32>>::as_ref",
+            "<std::sync::Arc<u32> as std::convert::AsRef<u64>>::as_ref",
+            "<std::sync::Arc<u32> as std::convert::AsMut<u32>>::as_mut",
+            "<std::sync::Arc<std::sync::Mutex<u32>> as std::ops::Deref>::deref",
+        ] {
+            assert_eq!(shared_borrow_item(path, &types), None, "{path}");
+        }
     }
 
     #[test]

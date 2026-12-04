@@ -1,0 +1,516 @@
+//! A typed import of source semantic models, with compiler-owned call identity.
+//!
+//! Source and native carriers must agree exactly, rather than merely rendering
+//! to the same Lean type. In particular, signed words and Unicode scalars are
+//! not source integers and characters. Mutable inputs and trait dispatch need
+//! their own state/dictionary interface and cannot enter this value interface.
+//!
+//! Ported-from: 87f18c4b (#11, SB-42 / source UE-64). The source checks a
+//! nominal type's shared-cell fields (`Types::cells`, #11 ed44e4e2); this
+//! staging reader reads no `Cell`/`RefCell` field at all (a struct holding one
+//! is outside the lift), so such a type never reaches this interface.
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::lex::Decl;
+use crate::lift::{self, Candidate, Ty, Types};
+
+pub(super) struct Imported {
+    pub(super) term: String,
+    pub(super) decls: Vec<Decl>,
+    pub(super) types: BTreeSet<Ty>,
+}
+
+fn source_type(text: &str, types: &Types) -> Option<Ty> {
+    let ty: syn::Type = syn::parse_str(&text.replace("::<", "<")).ok()?;
+    types.ty(&crate::convert::ty(&ty)).ok()
+}
+
+/// A standard inherent owner, never a workspace trait or lookalike type.
+fn inherent(callee: &str) -> Option<(String, String)> {
+    let parts = super::parse::split_path(callee);
+    let method = super::lower::erase(parts.last()?);
+    if parts.len() < 2 || syn::parse_str::<syn::Ident>(&method).is_err() {
+        return None;
+    }
+    if !matches!(parts[0], "std" | "core" | "alloc")
+        && !(parts.len() == 2 && lift::PRIMITIVE_TYPES.contains(&parts[0]))
+    {
+        return None;
+    }
+    let owner = parts[parts.len() - 2];
+    let owner = match owner
+        .strip_prefix("<impl ")
+        .and_then(|s| s.strip_suffix('>'))
+    {
+        Some(ty) => ty.to_string(),
+        None => parts[..parts.len() - 1].join("::"),
+    };
+    Some((owner, method))
+}
+
+/// The structural parts of a type the value interface reads: whether it
+/// holds no signed word or Unicode scalar, and the named types it mentions.
+fn interface_parts(ty: &Ty) -> (bool, BTreeSet<String>) {
+    match ty {
+        Ty::Signed(_) | Ty::Scalar => (false, BTreeSet::new()),
+        Ty::Named(name) => (true, BTreeSet::from([name.clone()])),
+        Ty::Option(t) | Ty::List(t) | Ty::Set(t, _) => interface_parts(t),
+        Ty::Outcome(a, b) | Ty::Map(a, b, _) => {
+            let (left, mut names) = interface_parts(a);
+            let (right, more) = interface_parts(b);
+            names.extend(more);
+            (left && right, names)
+        }
+        Ty::Tuple(ts) | Ty::Pair(ts) => {
+            let mut ok = true;
+            let mut names = BTreeSet::new();
+            for t in ts {
+                let (each, more) = interface_parts(t);
+                ok = ok && each;
+                names.extend(more);
+            }
+            (ok, names)
+        }
+        Ty::Fn(ins, out) => {
+            let (mut ok, mut names) = interface_parts(out);
+            for t in ins {
+                let (each, more) = interface_parts(t);
+                ok = ok && each;
+                names.extend(more);
+            }
+            (ok, names)
+        }
+        _ => (true, BTreeSet::new()),
+    }
+}
+
+/// Nominal values retain their source schema at the MIR boundary. Inspect the
+/// dependency closure so a recursive container neither hides a mutable cell
+/// nor loses coverage merely because its immutable payload has a name.
+///
+/// The closure is walked in rounds, each reading the fields of the names the
+/// last one reached; a path of distinct known names is at most as long as
+/// there are known names, so that many rounds and one more reach every part
+/// (and an unknown name refuses at once).
+fn value_interface(ty: &Ty, types: &Types) -> bool {
+    let (mut ok, mut pending) = interface_parts(ty);
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let known: Vec<&String> = types
+        .structs
+        .keys()
+        .chain(types.datas.keys())
+        .chain(types.enums.keys())
+        .collect();
+    for _ in 0..known.len() + 1 {
+        let mut next: BTreeSet<String> = BTreeSet::new();
+        for name in &pending {
+            if !seen.contains(name) {
+                seen.insert(name.clone());
+                if let Some(fields) = types.structs.get(name) {
+                    for (_, t) in fields {
+                        let (each, more) = interface_parts(t);
+                        ok = ok && each;
+                        next.extend(more);
+                    }
+                } else if let Some(variants) = types.datas.get(name) {
+                    for (_, fields) in variants {
+                        for (_, t) in fields {
+                            let (each, more) = interface_parts(t);
+                            ok = ok && each;
+                            next.extend(more);
+                        }
+                    }
+                } else if !types.enums.contains_key(name) {
+                    ok = false;
+                }
+            }
+        }
+        pending = next;
+    }
+    ok
+}
+
+/// Captured values must have an immutable schema in this shared interface.
+pub(super) fn callable_environment(ty: &Ty, types: &Types) -> bool {
+    value_interface(ty, types)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply(
+    callee: &str,
+    args: &[(String, Ty)],
+    texts: &[Option<String>],
+    result: &Ty,
+    types: &Types,
+    widths: &[(u32, Vec<String>)],
+    taken: &BTreeSet<String>,
+    name: &str,
+) -> Option<Imported> {
+    let (owner, method) = inherent(callee)?;
+    let (_, receiver) = args.first()?;
+    if args.len() != texts.len() || source_type(&format!("&{owner}"), types)? != *receiver {
+        return None;
+    }
+    for ((_, native), text) in args.iter().zip(texts) {
+        if !matches!(native, Ty::Fn(..)) && source_type(text.as_deref()?, types)? != *native {
+            return None;
+        }
+    }
+    if args
+        .iter()
+        .map(|(_, t)| t)
+        .chain(std::iter::once(result))
+        .any(|t| !value_interface(t, types))
+    {
+        return None;
+    }
+    let params: Vec<_> = args
+        .iter()
+        .enumerate()
+        .map(|(i, (_, t))| {
+            let name = format!("modelArg{i}");
+            (name.clone(), name, t.clone())
+        })
+        .collect();
+    let arguments = params
+        .iter()
+        .enumerate()
+        .skip(1)
+        .map(|(position, (n, _, t))| match t {
+            // A source combinator expects closure syntax. The function carrier
+            // is already immutable: eta expansion preserves its value semantics.
+            Ty::Fn(ins, _) => {
+                let zero = texts[position]
+                    .as_deref()
+                    .and_then(|text| syn::parse_str::<syn::TypeFnPtr>(text).ok())
+                    .is_some_and(|signature| signature.inputs.is_empty());
+                if zero && ins.as_slice() == [Ty::Unit] {
+                    return format!("|| {n}(())");
+                }
+                let vars = (0..ins.len())
+                    .map(|i| format!("input{i}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("|{vars}| {n}({vars})")
+            }
+            _ => n.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let syntax: syn::Block =
+        syn::parse_str(&format!("{{ modelArg0.{method}({arguments}) }}")).ok()?;
+    let block = crate::convert::block(&syntax);
+    let candidate = Candidate {
+        rust: name.into(),
+        name: name.into(),
+        params,
+        result: result.clone(),
+        block: &block,
+        threads: None,
+        imports: BTreeMap::new(),
+        aliases: BTreeMap::new(),
+        homonyms: BTreeMap::new(),
+        called: name.into(),
+        formatter: None,
+    };
+    let lifted = lift::lift_models(&[candidate], types, widths, taken);
+    if !lifted.failed.is_empty() || !lifted.divergences.is_empty() || lifted.decls.is_empty() {
+        return None;
+    }
+    let mut decls = crate::order::decls(&lifted.ordered, types);
+    decls.extend(lifted.decls);
+    Some(Imported {
+        term: format!(
+            "({name} {})",
+            args.iter()
+                .map(|(v, _)| v.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+        decls,
+        types: lifted.types,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 38956ddd's recursive check, the oracle for the rewrite (SB-42).
+    /// Nominal values retain their source schema at the MIR boundary. Inspect the
+    /// dependency closure so a recursive container neither hides a mutable cell
+    /// nor loses coverage merely because its immutable payload has a name.
+    fn reference_value_interface(ty: &Ty, types: &Types, seen: &mut BTreeSet<String>) -> bool {
+        match ty {
+            Ty::Signed(_) | Ty::Scalar => false,
+            Ty::Named(name) => {
+                if !seen.insert(name.clone()) {
+                    return true;
+                }
+                if let Some(fields) = types.structs.get(name) {
+                    fields
+                        .iter()
+                        .all(|(_, t)| reference_value_interface(t, types, seen))
+                } else if let Some(variants) = types.datas.get(name) {
+                    variants.iter().all(|(_, fields)| {
+                        fields
+                            .iter()
+                            .all(|(_, t)| reference_value_interface(t, types, seen))
+                    })
+                } else {
+                    types.enums.contains_key(name)
+                }
+            }
+            Ty::Option(t) | Ty::List(t) | Ty::Set(t, _) => {
+                reference_value_interface(t, types, seen)
+            }
+            Ty::Outcome(a, b) | Ty::Map(a, b, _) => {
+                reference_value_interface(a, types, seen)
+                    && reference_value_interface(b, types, seen)
+            }
+            Ty::Tuple(ts) | Ty::Pair(ts) => {
+                ts.iter().all(|t| reference_value_interface(t, types, seen))
+            }
+            Ty::Fn(ins, out) => {
+                ins.iter()
+                    .all(|t| reference_value_interface(t, types, seen))
+                    && reference_value_interface(out, types, seen)
+            }
+            _ => true,
+        }
+    }
+
+    /// The round-based check decides as 38956ddd's recursive one on
+    /// pseudo-random schemas with recursion, signed words, scalars, unknown
+    /// names, data variants and enums.
+    #[test]
+    fn value_interface_agrees_with_the_recursive_reference_sb_42() {
+        let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut next = |bound: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % bound
+        };
+        let names = ["A", "B", "C", "D", "E", "Missing"];
+        fn random(next: &mut dyn FnMut(u64) -> u64, names: &[&str], depth: u32) -> Ty {
+            let leaf = depth == 0;
+            match next(if leaf { 5 } else { 13 }) {
+                0 => Ty::Bool,
+                1 => Ty::Named(names[next(names.len() as u64) as usize].to_string()),
+                2 => {
+                    if next(6) == 0 {
+                        Ty::Signed(Some(8))
+                    } else {
+                        Ty::Unit
+                    }
+                }
+                3 => {
+                    if next(8) == 0 {
+                        Ty::Scalar
+                    } else {
+                        Ty::Str
+                    }
+                }
+                4 => Ty::Named(names[next(5) as usize].to_string()),
+                5 => Ty::Option(Box::new(random(next, names, depth - 1))),
+                6 => Ty::List(Box::new(random(next, names, depth - 1))),
+                7 => Ty::Set(Box::new(random(next, names, depth - 1)), false),
+                8 => Ty::Outcome(
+                    Box::new(random(next, names, depth - 1)),
+                    Box::new(random(next, names, depth - 1)),
+                ),
+                9 => Ty::Map(
+                    Box::new(random(next, names, depth - 1)),
+                    Box::new(random(next, names, depth - 1)),
+                    true,
+                ),
+                10 => Ty::Tuple(
+                    (0..next(3))
+                        .map(|_| random(next, names, depth - 1))
+                        .collect(),
+                ),
+                11 => Ty::Pair(
+                    (0..next(3))
+                        .map(|_| random(next, names, depth - 1))
+                        .collect(),
+                ),
+                _ => Ty::Fn(
+                    (0..next(3))
+                        .map(|_| random(next, names, depth - 1))
+                        .collect(),
+                    Box::new(random(next, names, depth - 1)),
+                ),
+            }
+        }
+        let (mut accepted, mut refused) = (0, 0);
+        for _ in 0..3000 {
+            let mut types = Types::default();
+            for name in &names[..5] {
+                match next(4) {
+                    0 => {
+                        let fields = (0..next(3))
+                            .map(|i| (format!("f{i}"), random(&mut next, &names, 2)))
+                            .collect();
+                        types.structs.insert(name.to_string(), fields);
+                    }
+                    1 => {
+                        let variants = (0..next(3))
+                            .map(|i| {
+                                let fields = (0..next(3))
+                                    .map(|_| (None, random(&mut next, &names, 2)))
+                                    .collect();
+                                (format!("V{i}"), fields)
+                            })
+                            .collect();
+                        types.datas.insert(name.to_string(), variants);
+                    }
+                    2 => {
+                        types.enums.insert(name.to_string(), vec!["X".to_string()]);
+                    }
+                    _ => {}
+                }
+            }
+            let ty = random(&mut next, &names, 3);
+            let expected = reference_value_interface(&ty, &types, &mut BTreeSet::new());
+            assert_eq!(
+                value_interface(&ty, &types),
+                expected,
+                "{ty:?} in {types:?}"
+            );
+            if expected {
+                accepted += 1;
+            } else {
+                refused += 1;
+            }
+        }
+        assert!(
+            accepted > 300 && refused > 300,
+            "{accepted} accepted, {refused} refused"
+        );
+    }
+
+    #[test]
+    fn source_model_import_checks_recursive_schema_closure_sb_42() {
+        let mut types = Types::default();
+        types.structs.insert(
+            "Payload".into(),
+            vec![
+                (
+                    "next".into(),
+                    Ty::Option(Box::new(Ty::Named("Payload".into()))),
+                ),
+                ("flag".into(), Ty::Bool),
+            ],
+        );
+        assert!(value_interface(&Ty::Named("Payload".into()), &types));
+        let optional = Ty::Option(Box::new(Ty::Named("Payload".into())));
+        let call = |types: &Types| {
+            apply(
+                "std::option::Option::<Payload>::is_some",
+                &[("value".into(), optional.clone())],
+                &[Some("Option<Payload>".into())],
+                &Ty::Bool,
+                types,
+                &[(64, Vec::new())],
+                &BTreeSet::new(),
+                "imported",
+            )
+        };
+        assert!(call(&types).is_some());
+        // A recursive payload holding a signed word is not the source's value.
+        types.structs.insert(
+            "Payload".into(),
+            vec![
+                (
+                    "next".into(),
+                    Ty::Option(Box::new(Ty::Named("Payload".into()))),
+                ),
+                ("word".into(), Ty::Signed(Some(8))),
+            ],
+        );
+        assert!(
+            call(&types).is_none(),
+            "a recursive incompatible carrier is not an exact binding"
+        );
+    }
+
+    #[test]
+    fn source_model_import_requires_exact_compiler_bindings_sb_42() {
+        let types = Types::default();
+        let widths = [(64, Vec::new())];
+        let taken = BTreeSet::new();
+        let optional = Ty::Option(Box::new(Ty::Nat(Some(8))));
+        let invoke = |path: &str, text: &str, input: Ty, result: Ty| {
+            apply(
+                path,
+                &[("value".into(), input)],
+                &[Some(text.into())],
+                &result,
+                &types,
+                &widths,
+                &taken,
+                "imported",
+            )
+        };
+        assert!(invoke(
+            "std::option::Option::<u8>::unwrap_or_default",
+            "Option<u8>",
+            optional.clone(),
+            Ty::Nat(Some(8))
+        )
+        .is_some());
+        for (path, text, input, result) in [
+            (
+                "std::option::Option::<u8>::unwrap",
+                "Option<u8>",
+                optional.clone(),
+                Ty::Nat(Some(8)),
+            ),
+            (
+                "std::option::Option::<u8>::unwrap_or_default",
+                "&mut Option<u8>",
+                optional.clone(),
+                Ty::Nat(Some(8)),
+            ),
+            (
+                "local::Option::<u8>::unwrap_or_default",
+                "Option<u8>",
+                optional.clone(),
+                Ty::Nat(Some(8)),
+            ),
+            (
+                "<Option<u8> as local::Trait>::unwrap_or_default",
+                "Option<u8>",
+                optional.clone(),
+                Ty::Nat(Some(8)),
+            ),
+            (
+                "std::vec::Vec::<u8>::unwrap_or_default",
+                "Option<u8>",
+                optional,
+                Ty::Nat(Some(8)),
+            ),
+            (
+                "std::option::Option::<i8>::unwrap_or_default",
+                "Option<i8>",
+                Ty::Option(Box::new(Ty::Signed(Some(8)))),
+                Ty::Signed(Some(8)),
+            ),
+            (
+                "std::str::<impl str>::to_lowercase",
+                "&str",
+                Ty::Str,
+                Ty::Str,
+            ),
+            (
+                "std::str::<impl str>::to_ascii_lowercase",
+                "&str",
+                Ty::Str,
+                Ty::Nat(Some(8)),
+            ),
+        ] {
+            assert!(invoke(path, text, input, result).is_none(), "{path} {text}");
+        }
+    }
+}
