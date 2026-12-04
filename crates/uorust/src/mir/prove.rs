@@ -130,6 +130,15 @@ fn inconclusive(diagnostics: &[Diagnostic], receipt: &Path) -> UorustError {
     ))
 }
 
+/// Shared-module failures cannot establish a native function verdict.
+fn shared_context_error(d: &Diagnostic) -> bool {
+    let source = Path::new(&d.path);
+    (d.path.ends_with(".lex.tex") && !d.path.ends_with("Behavior.lex.tex"))
+        || (source.file_name().is_some_and(|n| n == "lexlean.toml")
+            && !d.code.starts_with("LLV")
+            && !d.message.contains(".Behavior"))
+}
+
 /// Run `lexlean check`, then `lexlean verify` when it succeeds, on the
 /// trial's Behavior module and its dependency closure in `dir` (SB-21):
 /// success, or the diagnostics of the phase that failed. Each phase's
@@ -181,6 +190,16 @@ fn verify(dir: &Path) -> Result<Option<Vec<Diagnostic>>, UorustError> {
                 .and_then(|l| usize::try_from(l).ok())
                 .unwrap_or(0),
         });
+    }
+    if let Some(diagnostic) = out.iter().find(|d| shared_context_error(d)) {
+        return Err(UorustError::Tool(format!(
+            "shared proof context {}:{}: {}: {}; SDK receipt {}",
+            diagnostic.path,
+            diagnostic.line,
+            diagnostic.code,
+            diagnostic.message,
+            dir.join("uorust-proof-result.json").display()
+        )));
     }
     Ok(Some(out))
 }
@@ -760,6 +779,78 @@ mod tests {
                 ["first"]
             );
         }
+    }
+
+    /// Needs the SDK (`lexlean`): not run where it is absent.
+    #[test]
+    fn a_shared_model_failure_is_not_a_function_verdict_sb_30() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let opts = Options {
+            name: "shared_failure".into(),
+            last_modified: "2026-11-11T00:00:00Z".into(),
+            advisories: None,
+            mir: None,
+            limits: None,
+            embedding: None,
+        };
+        let mut files = crate::project_workspace(&root.join("tests/fixtures/thermostat"), &opts)
+            .expect("valid generated project");
+        let bad = crate::lex::Decl::Definition {
+            name: "brokenSharedType".into(),
+            parameters: Vec::new(),
+            result: "Nat".into(),
+            body: crate::lex::Expr::Flat("false".into()),
+            axioms: Vec::new(),
+            recursive: None,
+            termination: None,
+            mutual: None,
+        };
+        let prelude = String::from_utf8(files["src/Prelude.lex.tex"].clone()).expect("UTF-8");
+        files.insert(
+            "src/Prelude.lex.tex".into(),
+            prelude
+                .replace(
+                    "\\end{semanticmodule}",
+                    &format!("{}\\end{{semanticmodule}}", crate::lex::render_decl(&bad)),
+                )
+                .into_bytes(),
+        );
+        let dir =
+            std::env::temp_dir().join(format!("uorust-shared-failure-{}", std::process::id()));
+        write_scratch(&dir, &files).expect("planted owned-model defect");
+        assert!(
+            matches!(verify(&dir),Err(UorustError::Tool(message)) if message.contains("shared proof context") && message.contains("Prelude.lex.tex"))
+        );
+        let actual: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(dir.join("uorust-proof-result.json")).expect("raw SDK result"),
+        )
+        .expect("SDK JSON");
+        assert_eq!(actual["success"], false);
+        std::fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[test]
+    fn module_behavior_failures_remain_batch_feedback_sb_30() {
+        let module = Diagnostic {
+            code: "LLV7002".into(),
+            message: "Lean rejected `Example.Behavior`: ".into(),
+            path: "lexlean.toml".into(),
+            line: 1,
+        };
+        assert!(!shared_context_error(&module));
+        let prelude = Diagnostic {
+            code: "LLT4001".into(),
+            message: "expected Nat, got Bool".into(),
+            path: "src/Prelude.lex.tex".into(),
+            line: 7,
+        };
+        assert!(shared_context_error(&prelude));
+        // A failure at a line of the Behavior module is its declaration's.
+        let behavior = Diagnostic {
+            path: "src/Behavior.lex.tex".into(),
+            ..prelude
+        };
+        assert!(!shared_context_error(&behavior));
     }
 
     #[test]

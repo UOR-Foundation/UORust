@@ -4490,6 +4490,221 @@ fn native_aggregates_check_field_representations_sb_19() {
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
 
+/// The candidates of a trial listing: (function, kappa, digest).
+fn listed_candidates(listing: &str) -> Vec<(String, String, String)> {
+    let doc: toml::Value = toml::from_str(listing).expect("the listing parses");
+    doc.get("candidate")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .map(|row| {
+            let field = |name: &str| row[name].as_str().expect(name).to_string();
+            (field("function"), field("kappa"), field("digest"))
+        })
+        .collect()
+}
+
+/// SB-30 (source UE-52): a native digest is one versioned scheme, and a
+/// decision of another scheme admits nothing.
+#[test]
+fn native_digests_are_versioned_and_legacy_decisions_never_admit_sb_30() {
+    use uorust::mir::verdict::{digest_version, Decision, DIGEST_SCHEME};
+    use uorust::mir::Trial;
+    let trial = walk(Default::default(), Trial::All);
+    let candidates = listed_candidates(&text(&trial, uorust::mir::CANDIDATES));
+    assert!(!candidates.is_empty());
+    for (function, _, digest) in &candidates {
+        assert!(
+            digest.starts_with(&format!("{DIGEST_SCHEME}:")) && digest_version(digest) == 2,
+            "{function}: {digest}"
+        );
+    }
+    // Planning twice gives the same digests: the context is canonical.
+    let again = walk(Default::default(), Trial::All);
+    assert_eq!(
+        candidates,
+        listed_candidates(&text(&again, uorust::mir::CANDIDATES))
+    );
+    // Build a synthetic legacy register from these candidate identities.
+    // This control remains valid even after the committed fixture is
+    // independently re-proved under the new scheme.
+    let mut committed = uorust::mir::verdict::Verdicts::default();
+    for (function, kappa, digest) in &candidates {
+        let legacy = digest.split_once(':').expect("versioned digest").1;
+        committed.rows.insert(
+            kappa.clone(),
+            uorust::mir::verdict::Verdict {
+                function: function.clone(),
+                digest: legacy.to_string(),
+                status: Decision::Proved,
+                axioms: Default::default(),
+            },
+        );
+    }
+    let original = committed.to_text();
+    let parsed = uorust::mir::verdict::Verdicts::parse(Path::new("legacy.toml"), &original)
+        .expect("legacy register");
+    assert_eq!(parsed.to_text(), original);
+    let legacy = walk(committed.clone(), Trial::Off);
+    for function in ["walk::capped_sum", "walk::distinct", "walk::count"] {
+        assert!(
+            !lifted_functions(&legacy).contains(&function.to_string()),
+            "{function} reused a legacy decision"
+        );
+        assert_eq!(
+            residue_detail(&legacy, function).as_deref(),
+            Some("mir::Verdict: a translation the verifier has not decided yet"),
+            "{function}"
+        );
+    }
+    // A decision of the current digest admits, and deciding the function
+    // again keeps the legacy decision as history.
+    let (function, kappa, digest) = candidates
+        .iter()
+        .find(|(f, _, _)| f == "walk::capped_sum")
+        .expect("capped_sum is a candidate")
+        .clone();
+    let mut current = committed.clone();
+    current.retire(&std::collections::BTreeMap::from([(
+        kappa.as_str(),
+        digest.as_str(),
+    )]));
+    assert!(current.history.iter().any(|(k, v)| *k == kappa
+        && digest_version(&v.digest) == 1
+        && v.status == Decision::Proved));
+    current.rows.insert(
+        kappa,
+        uorust::mir::verdict::Verdict {
+            function,
+            digest,
+            status: Decision::Proved,
+            axioms: Default::default(),
+        },
+    );
+    let admitted = walk(current.clone(), Trial::Off);
+    assert!(lifted_functions(&admitted).contains(&"walk::capped_sum".to_string()));
+    let text = current.to_text();
+    assert!(text.contains("[[superseded]]"));
+    assert_eq!(
+        uorust::mir::verdict::Verdicts::parse(Path::new("v.toml"), &text).expect("parses"),
+        current
+    );
+}
+
+/// SB-30 (source UE-52): a digest binds the callee a native translation
+/// calls and the shared source, and nothing else moves it.
+#[test]
+fn native_digests_bind_callees_and_shared_context_sb_30() {
+    let project = |name: &str, source: &str| {
+        let dir = scratch(name, &[
+            ("Cargo.toml", "[package]\nname = \"digest_context\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n"),
+            ("src/lib.rs", source),
+        ]);
+        let lock = std::process::Command::new("cargo")
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(&dir)
+            .output()
+            .expect("lock");
+        assert!(lock.status.success());
+        let mut opts = options("digest_context");
+        opts.mir = Some(mir_options(
+            dumped(&dir, name),
+            Default::default(),
+            uorust::mir::Trial::All,
+        ));
+        let files = uorust::project_workspace(&dir, &opts).expect("projects");
+        std::fs::remove_dir_all(dir).expect("cleanup");
+        listed_candidates(&text(&files, uorust::mir::CANDIDATES))
+    };
+    let digest_of = |rows: &[(String, String, String)], function: &str| {
+        rows.iter()
+            .find(|(f, _, _)| f == function)
+            .unwrap_or_else(|| panic!("{function} is not a candidate: {rows:?}"))
+            .2
+            .clone()
+    };
+    let caller = "pub fn caller(mut n: u8, x: bool) -> bool { while n > 0 { n -= 1; } flag(x) }\n";
+    let first = project(
+        "digest-context-a",
+        &format!("pub fn flag(x: bool) -> bool {{ x }}\n{caller}"),
+    );
+    let same = project(
+        "digest-context-b",
+        &format!("pub fn flag(x: bool) -> bool {{ x }}\n{caller}"),
+    );
+    let callee = project(
+        "digest-context-c",
+        &format!("pub fn flag(x: bool) -> bool {{ !x }}\n{caller}"),
+    );
+    let shared = project(
+        "digest-context-d",
+        &format!(
+            "pub fn flag(x: bool) -> bool {{ x }}\npub fn unrelated() -> u8 {{ 7 }}\n{caller}"
+        ),
+    );
+    let name = "digest_context::caller";
+    // The same inputs, the same digest, in another directory.
+    assert_eq!(digest_of(&first, name), digest_of(&same, name));
+    // A changed source callee invalidates its caller's decision.
+    assert_ne!(digest_of(&first, name), digest_of(&callee, name));
+    // The shared source is bound too: invalidation is coarse by design.
+    assert_ne!(digest_of(&first, name), digest_of(&shared, name));
+}
+
+/// SB-31 (source UE-53): unrelated source assertions do not belong to a
+/// native trial's proof closure. Needs the SDK (`lexlean`).
+#[test]
+fn native_trials_keep_only_reachable_obligations_sb_31() {
+    let dir = scratch("native-proof-closure", &[
+        ("Cargo.toml", "[package]\nname = \"proof_closure\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n"),
+        ("src/lib.rs", "pub fn pass(mut n: u8, x: bool) -> bool { while n > 0 { n -= 1; } x }\npub fn overflow(mut n: u8, x: u8) -> u8 { while n > 0 { n -= 1; } x + 1 }\npub fn unrelated() -> bool { false }\n#[test] fn unrelated_claim() { assert!(unrelated()); }\n"),
+    ]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock");
+    assert!(lock.status.success());
+    let dumps = dumped(&dir, "native-proof-closure");
+    let register = dir.join("verdicts.toml");
+    let trial = dir.join("trial");
+    let summary = uorust::mir::prove(
+        &dir,
+        &options("proof_closure"),
+        &dumps,
+        &register,
+        &trial,
+        2,
+    )
+    .expect("actual scoped decisions");
+    assert_eq!((summary.proved, summary.refused), (1, 1));
+    let scoped =
+        std::fs::read_to_string(trial.join("src/Behavior.lex.tex")).expect("actual proof input");
+    assert!(!scoped.contains("unrelated"));
+    let mut opts = options("proof_closure");
+    opts.mir = Some(mir_options(
+        dumps,
+        verdicts(&register),
+        uorust::mir::Trial::Off,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).expect("full projection");
+    assert!(text(&files, "src/Behavior.lex.tex").contains("unrelated"));
+    let out = dir.join("full");
+    uorust::write(&out, &files).expect("full project");
+    let full = std::process::Command::new("lexlean")
+        .args([
+            "verify",
+            "src/Behavior.lex.tex",
+            "--diagnostic-format",
+            "json",
+        ])
+        .current_dir(&out)
+        .output()
+        .expect("full acceptance remains required");
+    assert!(!full.status.success() && String::from_utf8_lossy(&full.stdout).contains("unrelated"));
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
 /// SB-33 (source UE-55): compiler temporaries preserve matched enum values
 /// across reference copies and tuple-pattern aliases.
 #[test]
