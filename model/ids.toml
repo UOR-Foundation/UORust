@@ -461,6 +461,12 @@ suite = "engine"
 statement = "Native BigInt and BigRational unary observations and identities resolved by the compiler through num-traits Zero, One and Signed or the Ratio accessors lower to their checksum-admitted stored-value readings, including noncanonical raw ratio pairs; wrong checksums and unsupported operations stay refused"
 
 [[id]]
+id = "SB-35"
+level = "build"
+suite = "engine"
+statement = "Native standard Rc and Arc transport, construction, cloning and readonly access reuse the source content representation, while reference counts, pointer identity, shared mutable cells and unrelated same-named types remain outside that content model"
+
+[[id]]
 id = "SB-78"
 level = "build"
 suite = "engine"

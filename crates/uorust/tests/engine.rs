@@ -3457,6 +3457,60 @@ fn locked_bit_vectors_retain_logical_bits_without_raw_storage_sb_15() {
 /// Ported-from: 3a18116f (`native_registry_carriers_require_locked_readings_ue_42`);
 /// the source's `lexlean check` and `prove_bounded` steps need the pinned
 /// SDK and are not run here.
+/// SB-35: readonly owners share the source's content semantics, not identity semantics.
+#[test]
+fn native_readonly_owners_use_content_models_sb_35() {
+    let dir=scratch("native-content-owners",&[("Cargo.toml","[package]\nname=\"content_owners\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),("src/lib.rs",r#"
+use std::rc::Rc;
+use std::sync::{Arc,Mutex};
+pub struct Wide {pub value:u32}
+pub fn arc_read(mut n:u8,value:&Arc<Wide>)->u32 {while n>0 {n-=1;} value.value}
+pub fn rc_read(mut n:u8,value:&Rc<Wide>)->u32 {while n>0 {n-=1;} value.value}
+pub fn arc_make(mut n:u8,value:u32)->Arc<Wide> {while n>0 {n-=1;} Arc::new(Wide {value})}
+pub fn rc_make(mut n:u8,value:u32)->Rc<Wide> {while n>0 {n-=1;} Rc::new(Wide {value})}
+pub fn arc_copy(mut n:u8,value:&Arc<Wide>)->Arc<Wide> {while n>0 {n-=1;} value.clone()}
+pub fn rc_copy(mut n:u8,value:&Rc<Wide>)->Rc<Wide> {while n>0 {n-=1;} value.clone()}
+pub fn count(mut n:u8,value:&Arc<Wide>)->usize {while n>0 {n-=1;} Arc::strong_count(value)}
+pub fn identity(mut n:u8,left:&Arc<Wide>,right:&Arc<Wide>)->bool {while n>0 {n-=1;} Arc::ptr_eq(left,right)}
+pub fn cell(mut n:u8,value:&Arc<Mutex<u32>>)->u32 {while n>0 {n-=1;} *value.lock().unwrap()}
+#[test] fn reference() {for value in [0,1,127,u32::MAX] {let a=arc_make(2,value);let r=rc_make(2,value);assert_eq!(arc_read(2,&arc_copy(2,&a)),value);assert_eq!(rc_read(2,&rc_copy(2,&r)),value);assert!(identity(2,&a,&a));assert_eq!(count(2,&a),1);}}
+"#)]);
+    let reference = std::process::Command::new("cargo")
+        .args(["test", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("Rust owner vectors");
+    assert!(
+        reference.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reference.stderr)
+    );
+    let dumps = dumped(&dir, "native-content-owners");
+    let mut opts = options("content_owners");
+    opts.mir = Some(mir_options(
+        dumps.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let proposed = uorust::project_workspace(&dir, &opts).expect("owner candidates");
+    for owner in ["arc", "rc"] {
+        for mode in ["read", "make", "copy"] {
+            let function = format!("content_owners::{owner}_{mode}");
+            assert!(
+                text(&proposed, uorust::mir::CANDIDATES).contains(&format!("{function}\"")),
+                "{function}: {:?}",
+                residue_detail(&proposed, &function)
+            );
+        }
+    }
+    for function in ["count", "identity", "cell"] {
+        assert!(residue_detail(&proposed, &format!("content_owners::{function}")).is_some());
+    }
+    // The SDK proof campaign and closed vectors of the source test need the
+    // pinned SDK, which this environment does not provide.
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn native_numeric_observations_follow_locked_values_sb_27() {
     let dir = scratch("native-numeric-observations", &[
