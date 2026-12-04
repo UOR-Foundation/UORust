@@ -11008,6 +11008,36 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
     }
 
     #[test]
+    fn outcome_provider_abi_is_exact_and_threads_state_sb_74() {
+        let byte = Ty::Nat(Some(8));
+        let normal = Callee {
+            name: "normal".into(), outcomes: false, method: None,
+            params: vec![Ty::Bool, byte.clone()], generic: None, result: byte.clone(),
+            threads: Some((threaded_result(&byte, std::slice::from_ref(&byte), &Types::default()), vec![1])),
+        };
+        let expected = Ty::Outcome(Box::new(byte.clone()), Box::new(Ty::Str));
+        let result = threaded_result(&expected, std::slice::from_ref(&byte), &Types::default());
+        let definition = |result: String| Decl::Definition {
+            name: "alternate".into(), type_parameters: Vec::new(),
+            parameters: vec![("flag".into(), Ty::Bool.render()), ("state".into(), byte.render())],
+            result, body: Expr::Flat("unused".into()), axioms: Vec::new(),
+            recursive: None, termination: None, mutual: None,
+        };
+        let valid = definition(result.render());
+        let alternative = outcome_callee(&normal, &valid, &Types::default()).unwrap();
+        assert!(alternative.outcomes);
+        assert_eq!(alternative.name, "alternate");
+        assert_eq!(alternative.result, byte);
+        assert_eq!(alternative.threads, Some((result, vec![1])));
+        assert!(!normal.outcomes);
+        assert!(outcome_callee(&normal, &definition(Ty::Bool.render()), &Types::default()).is_err());
+        let mut wrong = normal.clone();
+        wrong.threads.as_mut().unwrap().1 = vec![2];
+        assert!(outcome_callee(&wrong, &valid, &Types::default()).is_err());
+        assert!(outcome_callee(&alternative, &valid, &Types::default()).is_err());
+    }
+
+    #[test]
     fn direct_outcome_calls_bind_once_and_do_not_continue_after_panic_sb_74() {
         let text = "fn caller(_1: u8, _2: &mut u8) -> u8 {\n let mut _0: u8;\n bb0: {\n _0 = partial(copy _1, copy _2) -> [return: bb1, unwind continue];\n }\n bb1: {\n (*_2) = const 19_u8;\n return;\n }\n}\n";
         let byte = Ty::Nat(Some(8));

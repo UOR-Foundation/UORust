@@ -10316,7 +10316,7 @@ mod tests {
             ("shared".into(), &shared),
         ]);
         let (decls, types, reached) = super::outcome_dependency_closure(&root, &providers).unwrap();
-        assert_eq!(reached, 3);
+        assert_eq!(reached, vec!["shared", "second", "first"]);
         assert_eq!(decls.len(), 4);
         assert_eq!(decls.first().map(Decl::name), Some("root"));
         assert!(types.contains(&Ty::Bool));
@@ -10340,7 +10340,32 @@ mod tests {
         assert!(super::outcome_dependency_closure(&root, &collision).is_none());
         let mut local = model("localRoot", "true", &["helper"]);
         local.aux.insert("helper".into(), def("helper", "true"));
-        assert_eq!(super::outcome_dependency_closure(&local, &BTreeMap::new()).unwrap().2, 0);
+        assert_eq!(super::outcome_dependency_closure(&local, &BTreeMap::new()).unwrap().2.len(), 0);
+    }
+
+    #[test]
+    fn outcome_bindings_replace_only_exact_provider_names_sb_74() {
+        use crate::lift::Ty;
+        use crate::mir::lower::Callee;
+        use std::collections::BTreeMap;
+        let normal = |name: &str| Callee {
+            name: name.into(), outcomes: false, method: None,
+            params: vec![Ty::Bool], generic: None, result: Ty::Bool, threads: None,
+        };
+        let mut alternative = normal("alternate");
+        alternative.outcomes = true;
+        let originals = BTreeMap::from([
+            ("pins::a".into(), normal("exact")),
+            ("pins::b".into(), normal("unrelated")),
+        ]);
+        let alternatives = BTreeMap::from([("exact".into(), alternative)]);
+        let bound = super::outcome_bindings(&originals, &alternatives);
+        assert_eq!(bound["pins::a"].name, "alternate");
+        assert!(bound["pins::a"].outcomes);
+        assert_eq!(bound["pins::b"].name, "unrelated");
+        assert!(!bound["pins::b"].outcomes);
+        assert_eq!(originals["pins::a"].name, "exact");
+        assert!(!originals["pins::a"].outcomes);
     }
 
     #[test]
