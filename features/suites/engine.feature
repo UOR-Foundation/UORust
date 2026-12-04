@@ -653,3 +653,10 @@ Feature: engine
     When the existing generic binder supplies each concrete implementation
     Then native calls and loop helpers retain that exact typed dictionary
     But unrelated traits and unavailable dictionary interfaces cannot supply a method
+
+@SB-64 @build
+  Scenario: Source field identities constrain compiler value transport
+    Given complete source views with abstract field carriers and actual compiler bodies
+    When field projections and value transport constrain compiler locals and results
+    Then signatures and lowering use the same source-bound type environment
+    But conflicting identities and unknown operations or effects remain refused

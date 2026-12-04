@@ -5382,7 +5382,7 @@ fn mir_lift(
             (r, scope)
         })
         .collect();
-    let scope = |r: FnRef| {
+    let base_scope = |r: FnRef| {
         generic_scopes
             .get(&r)
             .unwrap_or(&scopes[&(r.pkg, ctx.file(r).target)])
@@ -5538,6 +5538,9 @@ fn mir_lift(
         // The residue functions whose bodies the dump holds, with their names
         // and signatures.
         let mut todo: Vec<(FnRef, String, &crate::mir::IrBody)> = Vec::new();
+        // Keep inferred frames local to this complete-or-revert body selection.
+        let mut flow_environments = BTreeMap::new();
+        let mut flow_frames = BTreeMap::new();
         let mut callees = lifted.clone();
         let mut names: BTreeSet<String> = taken.clone();
         // The callees and names before the first reached function's, which an
@@ -5605,7 +5608,26 @@ fn mir_lift(
                 pass.put(path, Row::Residue(span, Residue::Collision(name)), false);
                 continue;
             }
-            let types = scope(r);
+            let base = base_scope(r);
+            // Only the exact selected compiler body supplies flow constraints.
+            let inferred = match crate::mir::flow::infer(body, base) {
+                Ok(inferred) => inferred,
+                Err(reason) => {
+                    pass.put(path, Row::Residue(f.span.clone(), mir_residue(reason)), false);
+                    continue;
+                }
+            };
+            let bindings = crate::mir::flow::bindings(body, base, &inferred);
+            let types = if bindings == base.generic {
+                base
+            } else {
+                let key = (r.pkg, ctx.file(r).target, bindings);
+                flow_frames.insert(r, key.clone());
+                flow_environments.entry(key.clone()).or_insert_with(|| Types {
+                    generic: key.2.clone(),
+                    ..base.clone()
+                })
+            };
             // The lift's signature: its parameters (a `&mut T` as the `T` it
             // borrows), its forward result (`_0`'s type), the positions of its
             // threaded parameters (`lower::threaded`), and the definition's
@@ -5659,6 +5681,12 @@ fn mir_lift(
                 }
             }
         }
+        let scope = |r: FnRef| {
+            flow_frames
+                .get(&r)
+                .and_then(|key| flow_environments.get(key))
+                .unwrap_or_else(|| base_scope(r))
+        };
         if !snapped {
             base_callees = callees.clone();
             base_names = names.clone();
@@ -5998,6 +6026,17 @@ fn mir_lift(
                 .alternate(ctx.crate_ident(r), body)
                 .or_else(|| dumps.definition_alternate(&definition_key(r)?, body))
         };
+        // A paired body may not borrow a type identity established only by
+        // its primary body. Independently derive the same frame before reuse.
+        let compatible_flow = |r: FnRef, alternate: &crate::mir::IrBody| {
+            if !flow_frames.contains_key(&r) {
+                return true;
+            }
+            let base = base_scope(r);
+            crate::mir::flow::infer(alternate, base).is_ok_and(|inferred| {
+                crate::mir::flow::bindings(alternate, base, &inferred) == scope(r).generic
+            })
+        };
         for (r, name, body) in &todo {
             let (r, body) = (*r, *body);
             let cx = context(r);
@@ -6005,6 +6044,9 @@ fn mir_lift(
             // asks for its paired runtime body, under the same context.
             let lowered = lower::lower(&cx, body, name).or_else(|reason| {
                 if let Some((alternate, primary, runtime)) = pair_of(r, body) {
+                    if !compatible_flow(r, alternate) {
+                        return Err(reason);
+                    }
                     if let Ok(recovered) = lower::lower(&cx, alternate, name) {
                         recoveries.insert(
                             r,
@@ -6055,6 +6097,9 @@ fn mir_lift(
                 let Some(pair) = pair_of(*r, body) else {
                     continue;
                 };
+                if !compatible_flow(*r, &pair.0) {
+                    continue;
+                }
                 let Ok(other) = lower::lower(&context(*r), &pair.0, name) else {
                     continue;
                 };
