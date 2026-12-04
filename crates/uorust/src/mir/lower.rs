@@ -11106,6 +11106,33 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
     }
 
     #[test]
+    fn closure_memory_abi_threads_exact_state_once_sb_76() {
+        let types = Types::default();
+        let byte = Ty::Nat(Some(8));
+        let memory = super::super::memory::memory_ty();
+        let mut parameters = vec![("env".into(), Ty::Unit.render()), ("input".into(), byte.render())];
+        let args = vec![Ty::Unit, byte.clone()];
+        let full = threaded_result(&byte, std::slice::from_ref(&memory), &types);
+        parameters.push(("memory".into(), memory.render()));
+        let (takes_memory, result) = closure_call_abi(
+            &parameters, &full.render(), &args, &byte, &[], &types,
+        ).unwrap();
+        assert!(takes_memory);
+        assert_eq!(result, full);
+        assert!(closure_call_abi(&parameters, &byte.render(), &args, &byte, &[], &types).is_err());
+        let threaded = threaded_result(&byte, &[Ty::Unit, memory.clone()], &types);
+        assert_eq!(closure_call_abi(
+            &parameters, &threaded.render(), &args, &byte, &[Ty::Unit], &types,
+        ).unwrap(), (true, threaded));
+        parameters.pop();
+        assert_eq!(closure_call_abi(
+            &parameters, &byte.render(), &args, &byte, &[], &types,
+        ).unwrap(), (false, byte.clone()));
+        assert!(closure_call_abi(&parameters, &byte.render(), &[Ty::Bool, byte.clone()], &byte, &[], &types).is_err());
+        assert!(closure_call_abi(&parameters, &full.render(), &args, &byte, &[], &types).is_err());
+    }
+
+    #[test]
     fn outcome_provider_abi_is_exact_and_threads_state_sb_74() {
         let byte = Ty::Nat(Some(8));
         let normal = Callee {

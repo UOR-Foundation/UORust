@@ -735,3 +735,10 @@ Feature: engine
     When the suite exercises SB-74
     Then the call binds once, updates state on both exits, and continues only on success
     But normal-only callers and mismatched result interfaces cannot consume the alternate ABI
+
+  @SB-76 @build
+  Scenario: Direct compiler closure calls preserve the memory interface
+    Given a compiler closure with an exact memory-threading definition and caller state
+    When the suite exercises SB-76
+    Then its call passes the current memory and binds the result and returned memory once
+    But mismatched effect interfaces and unsupported returned-borrow memory combinations cannot be read as pure calls
