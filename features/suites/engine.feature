@@ -499,3 +499,11 @@ Feature: engine
     When the suite exercises SB-23
     Then compiler-derived countdown loops that transport them are candidates over the unordered collection models and a workspace homonym retains its own type
     But hasher inspection, iteration order and unsupported element types stay unlifted
+
+  @SB-12 @build
+  Scenario: Shared mutable owners retain references instead of frozen contents
+    Given Rc and Arc owners of RefCell and Cell, including two fields that may alias
+    When the suite exercises SB-12
+    Then owner transport and cloning lift over the allocation reference carriers
+    But heap allocation, content reads and writes, owner counts and value equality stay unlifted
+    And native roots reaching these reference carriers are refused individually
