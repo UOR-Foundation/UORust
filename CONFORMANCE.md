@@ -101,6 +101,7 @@ model does not sanction.
 | `SC-14` | `build` | The MIR reader preserves qualified nullary constructors whose compiler-written type arguments contain compound Rust types and sends them through the existing aggregate model |
 | `SB-56` | `build` | Compiler bodies retain authoritative implementation source sites when erased owner/method paths collide, allowing registered trait and inherent methods to bind to their own unique MIR body without guessing from a shared method name; only a registered trait implementation's method satisfies a qualified trait call's fallback to its owner's path, and duplicate compiler source identities remain ambiguous |
 | `SB-79` | `build` | Qualified type paths in fields and signatures (crate::, self::, super:: and a path through the scope's own child modules) are resolved in their declaring module before localization, distinguishing homonymous declarations and retaining the binding of bare imported types; a qualified path that leads to no declaration of the crate stays refused, and a shared name written through a path in a function body still reads as no type |
+| `SB-18` | `build` | Renamed imports (use .. as) of workspace types retain their declared type in fields and signatures of their scope, and a function's own type parameters and its impl block's shadow such a module import rather than being rebound to it |
 
 ## factory
 

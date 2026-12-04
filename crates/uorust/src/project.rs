@@ -3726,7 +3726,12 @@ fn behavior(
                 let module: Vec<&str> = reader.split("::").filter(|s| !s.is_empty()).collect();
                 let uses = file.scopes.get(scope).map(|s| s.uses.as_slice());
                 for (local, path) in uses.unwrap_or_default() {
-                    if !names.contains_key(local) {
+                    // A shared name, or a `use .. as` renaming: the local
+                    // name is the type the path leads to in this scope, not
+                    // a type of its own spelling (SB-18; ported from UE-40
+                    // of PR #11, Alexander Flom, 3a18116f).
+                    let renamed = path.rsplit("::").next() != Some(local.as_str());
+                    if !names.contains_key(local) && !renamed {
                         continue;
                     }
                     // `crate::`, `self::` and `super::` as Rust reads them,
@@ -4096,17 +4101,42 @@ fn behavior(
         }
         out
     };
+    // A function's own type parameters, and its impl block's, shadow any
+    // type of their names its scope binds, a renaming `use` among them
+    // (SB-18).
+    let shadowed = |r: FnRef| -> BTreeSet<String> {
+        let own = syntax
+            .function(&ctx.file(r).rel, r.idx)
+            .signature
+            .generics
+            .iter()
+            .filter_map(|p| match p {
+                crate::ast::GenericParam::Type(name) => Some(name.clone()),
+                _ => None,
+            });
+        own.chain(ctx.func(r).impl_params.iter().cloned()).collect()
+    };
     let fn_aliases = |r: FnRef| -> BTreeMap<String, String> {
         let at = (r.pkg, r.file, ctx.func(r).scope);
-        blinded(&overlays[&at], Some(&blind_of(r)))
+        let mut names = blinded(&overlays[&at], Some(&blind_of(r)));
+        for name in shadowed(r) {
+            names.remove(&name);
+        }
+        names
     };
     let fn_scopes: BTreeMap<FnRef, Types> = ctx
         .all_fns()
         .into_iter()
-        .filter(|&r| !blind_of(r).is_empty())
+        .filter(|&r| {
+            let file = &file_scopes[&(r.pkg, r.file, ctx.func(r).scope)];
+            !blind_of(r).is_empty() || shadowed(r).iter().any(|n| file.aliases.contains_key(n))
+        })
         .map(|r| {
             let mut scope = file_scopes[&(r.pkg, r.file, ctx.func(r).scope)].clone();
             scope.aliases.extend(fn_aliases(r));
+            for name in shadowed(r) {
+                scope.aliases.remove(&name);
+            }
             (r, scope)
         })
         .collect();
@@ -8487,7 +8517,13 @@ mod tests {
             at("Q.c: RefCell<u8>"),
             ("[\"src/lib.rs:11\"]".into(), none.clone())
         );
-        assert_eq!(at("Alias"), ("[\"src/lib.rs:75\"]".into(), none.clone()));
+        // `pub use inner::Deep as Alias` makes `Alias` name `Deep` (rustc's
+        // MIR: `fn fr(_1: &Deep)`), so `fr` stops at Deep's `RefCell` field
+        // where the alias is written, not at the alias (SB-18).
+        assert_eq!(
+            at("Deep.c: RefCell<u16>"),
+            ("[\"src/lib.rs:75\"]".into(), none.clone())
+        );
         assert_eq!(at("Made"), ("[\"src/lib.rs:65\"]".into(), none.clone()));
         let four = sites(&frontier_of(
             "kaifour",
@@ -9564,6 +9600,44 @@ pub fn unresolved(x: &crate::missing::Declared) -> u8 { let _ = x; 0 }
         assert!(!row(&frontier, "pathed::unresolved").starts_with("[[lifted]]"));
         assert!(behavior.contains("result: Bool"), "{behavior}");
         assert!(behavior.contains("result: Nat"), "{behavior}");
+    }
+
+    #[test]
+    fn renamed_unique_types_preserve_imports_and_generic_shadowing_sb_18() {
+        // SB-18 (ported from UE-40 of PR #11, Alexander Flom, 3a18116f): a
+        // `use .. as` renaming of a crate type names that type in its scope,
+        // and a function's own type parameter shadows the renaming.
+        let (frontier, behavior) = projected(
+            "renamed_types",
+            &[
+                ("src/lib.rs", "//! Renamed.\npub mod data;\npub mod holder;\n"),
+                (
+                    "src/data.rs",
+                    "//! Data.\n/// Payload.\npub struct Payload {\n    /// Value.\n    pub value: u8,\n}\n",
+                ),
+                (
+                    "src/holder.rs",
+                    "//! Holder.\nuse crate::data::Payload as Renamed;\nuse crate::data::Payload as T;\n\
+                     /// Held.\npub struct Held {\n    /// Payload.\n    pub payload: Renamed,\n}\n\
+                     /// Keep.\npub fn keep(x: Held) -> Held {\n    x\n}\n\
+                     /// Get.\npub fn get(x: &Held) -> u8 {\n    x.payload.value\n}\n\
+                     /// Direct.\npub fn direct(x: Renamed) -> Renamed {\n    x\n}\n\
+                     /// Read.\npub trait Read {\n    /// Read.\n    fn read(&self) -> u8;\n}\n\
+                     /// Generic.\npub fn hold_generic<T: Read>(x: &T) -> u8 {\n    x.read()\n}\n",
+                ),
+            ],
+        );
+        for name in ["keep", "get", "direct"] {
+            let row = row(&frontier, &format!("renamed_types::holder::{name}"));
+            assert!(row.starts_with("[[lifted]]"), "{name}: {row}");
+        }
+        let direct = definition(&behavior, "direct");
+        assert!(direct.contains("parameters: [x : Payload]"), "{direct}");
+        // The generic function's `T` is its parameter, not the imported
+        // `Payload`: it is not read as a concrete function of `Payload`.
+        let generic = row(&frontier, "renamed_types::holder::hold_generic");
+        assert!(!generic.starts_with("[[lifted]]"), "{generic}");
+        assert!(!generic.contains("Payload"), "{generic}");
     }
 
     /// The register row of a function: its kind and its lines.

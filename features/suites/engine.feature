@@ -421,3 +421,9 @@ Feature: engine
     Given two modules declaring different types with the same short name, and a holder that uses a qualified type and a conflicting bare imported type
     When the suite exercises SB-79
     Then both field getters and the qualified signatures lift with the types their written paths identify, and an unresolved qualified path remains refused
+
+  @SB-18 @build
+  Scenario: Renamed imports keep their declared type without rebinding generic parameters
+    Given a module importing a workspace type under two new names, one spelled like a function's own type parameter
+    When the suite exercises SB-18
+    Then the fields and signatures written with the renamed import lift with the declared type, and the generic function's parameter is not read as the import

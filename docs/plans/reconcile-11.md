@@ -82,7 +82,7 @@ older aggregate wording
 | UE-37 | SB-15 | The locked default bitvec 1.0.1 BitVec model retains its logical Boolean sequence for transport and logical length; raw backing storage, ... | missing | #11: f6dd5c58 (tests/engine.rs:2543). Staging: needs the registry carrier register `crates/uorust/src/registered.rs` and its lift/names readings (source 5522629b, +395/+1260/+1077 lines); staging has no registered.rs, no BigInt/BitVec/JSON carrier in `assets/project/src/Prelude.lex.tex` | REG workstream first; then native carriers |
 | UE-38 | SB-16 | A changed native translation may reuse prior SDK-observed axiom policies as trial hints, but its new digest always requires actual SDK ... | missing | #11: f6dd5c58 (tests/engine.rs:2610). Staging: extends `uorust prove` campaign/verdict reuse; staging `crates/uorust/src/mir/prove.rs` (374 lines) has no batch planner, catalogue, rooted bindings or policy-hint reuse | PROVE workstream (translator scope; SDK-decided acceptance) |
 | UE-39 | SB-17 | Workspace type aliases retain the scope of their defining module when expanded inside fields and signatures, including nested tuple arguments, ... | partial | #11: f6dd5c58 (tests/engine.rs:2660). Staging: probe of the source test (projection part) on staging: passes on staging (left::keep, holder::keep, holder::retained lift; holder::unread does not; Behavior names LeftNode/RightNode and `List ScopedAliasesRightNode`); acceptance test runs the pinned SDK (`lexlean verify`/`fmt`), unavailable locally | projection behaviour present on staging; only the SDK-verified Behavior and `cargo check` evidence of the source test are not established locally; register SB-17 only with that evidence |
-| UE-40 | SB-18 | Renamed imports of unique workspace types retain their declared type in fields and signatures without rebinding a function's own generic type ... | missing | #11: 3a18116f (tests/engine.rs:5737). Staging: probe of the source test (projection part) on staging: fails (renamed_types::holder::keep does not lift); acceptance test runs the pinned SDK (`lexlean verify`/`fmt`), unavailable locally | stopped (owner decision): the port changes an existing staging construct-site expectation (`at("Alias")`) and couples to the SB-79 scoped-path change |
+| UE-40 | SB-18 | Renamed imports of unique workspace types retain their declared type in fields and signatures without rebinding a function's own generic type ... | missing | #11: 3a18116f (tests/engine.rs:5737). Staging: probe of the source test (projection part) on staging: fails (renamed_types::holder::keep does not lift); acceptance test runs the pinned SDK (`lexlean verify`/`fmt`), unavailable locally | built here (round 2, D-1204-4), partial: `renamed_unique_types_preserve_imports_and_generic_shadowing_sb_18` (failing first: `keep` stopped at `Held.payload: Renamed`); keep/get/direct lift and generic parameters shadow the import. Not built: #11's `hold_generic` lifting with `type_parameters: [T]` depends on #11 generic-signature lifting, which staging refuses ("generic, async, unsafe or variadic", UE-41 erases only bound-only parameters); the source's `lexlean verify` step needs the SDK |
 | UE-41 | SB-19 | Native field reads and aggregate construction check each operand against its destination field representation before emitting a tuple, array, ... | missing | #11: 3a18116f (tests/engine.rs:5665). Staging: extends native MIR lowering kernels (`mir/lower.rs`, `mir/int.rs`, and new `mir/codec.rs`, `mir/flow.rs`, `mir/views.rs`, all absent on staging) | LOWER workstream (translator scope) |
 | UE-42 | SB-20 | Native type lowering reuses lock-admitted registry carrier readings for passive values, including BigInt, BigRational, JSON and default BitVec; ... | missing | #11: 3a18116f (tests/engine.rs:5587). Staging: needs the registry carrier register `crates/uorust/src/registered.rs` and its lift/names readings (source 5522629b, +395/+1260/+1077 lines); staging has no registered.rs, no BigInt/BitVec/JSON carrier in `assets/project/src/Prelude.lex.tex` | REG workstream first; then native carriers |
 | UE-43 | SB-21 | Native proof trials verify Behavior and its actual dependency closure through the pinned SDK, persist the SDK's structured result for machine ... | missing | #11: 3a18116f (tests/engine.rs:5534). Staging: extends `uorust prove` campaign/verdict reuse; staging `crates/uorust/src/mir/prove.rs` (374 lines) has no batch planner, catalogue, rooted bindings or policy-hint reuse | PROVE workstream (translator scope; SDK-decided acceptance) |
@@ -284,6 +284,32 @@ that two of the crate's modules declare. Field and signature types are qualified
 `localized`. A shared name is blinded only where a path to it does not resolve (fields), or
 where it is written through a path in a function body. `project.rs` and `ast.rs` are outside
 UE-18 translator scope; `lift.rs` is unchanged.
+
+### SB-18 (UE-40): renamed imports and generic shadowing
+
+Rust semantics: `use path as Name` binds `Name` in the importing module to the item at `path`
+(Rust Reference, Use declarations: `as` renaming). A generic parameter of a function or impl
+is a type name in scope inside that item and shadows a module-level name of the same
+spelling (Reference, Generic parameters; Names, scopes: generic parameter scopes).
+
+rustc behaviour (rustc 1.97.0, `--emit=mir`):
+
+- `pub use inner::Deep as Alias; pub fn fr(x: &Alias)` compiles to `fn fr(_1: &Deep) -> u16`.
+- With `use crate::data::Payload as Renamed;`: `fn direct(_1: Payload) -> Payload`, `fn
+  keep(_1: Held) -> Held`, and `get` reads `_0 = copy (((*_1).0: data::Payload).0: u8)`.
+- With `use crate::data::Payload as T;` also in scope, `hold_generic<T: Read>(x: &T)` is
+  `fn hold_generic(_1: &T)` and `main` calls `hold_generic::<u8>`, so its `T` is the parameter,
+  not `Payload`.
+
+Changed expectation, and why the old one was wrong: `project.rs`
+`register_kai_a_type_construct_is_sited_where_its_names_are_written` expected `fr` to stop at
+the construct `Alias`, as if `Alias` named no type. rustc types the parameter as `inner::Deep`,
+whose field `c: RefCell<u16>` is outside the lift. So the stop is now `Deep.c: RefCell<u16>`,
+at the same site, line 75. (#11 wrote `UnsafeCell<u16>`; staging's fixture uses `RefCell`.)
+
+Implementation on staging: a scope's overlay maps each `use .. as` local name whose path leads
+to a type of the crate. A function's own type parameters and its impl block's parameters are
+removed from its scope's names. Outside UE-18 translator scope.
 
 ## Owner decisions needed
 
