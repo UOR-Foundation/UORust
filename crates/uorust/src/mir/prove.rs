@@ -506,7 +506,7 @@ pub fn prove(
                             entry.insert(decl.clone(), axioms);
                             progress = true;
                         }
-                    } else if register.rows.get(&c.kappa).is_none_or(|v| !v.binds(&c.digest)) {
+                    } else if register.rows.get(&c.kappa).is_none_or(|v| !v.matches_rooted(&c.digest, None)) {
                         let first = d.message.lines().next().unwrap_or_default();
                         register.record(
                             c.kappa.clone(),

@@ -6538,7 +6538,7 @@ fn mir_lift(
                 .verdicts
                 .rows
                 .get(&t.kappa)
-                .filter(|v| v.binds(&t.digest));
+                .filter(|v| v.matches_rooted(&t.digest, None));
             let ok = match verdict.map(|v| &v.status) {
                 Some(Decision::Proved) => true,
                 Some(Decision::Refused(cause)) => {
@@ -6637,7 +6637,7 @@ fn mir_lift(
                 .verdicts
                 .rows
                 .get(&t.kappa)
-                .filter(|v| v.binds(&t.digest))
+                .filter(|v| v.matches_rooted(&t.digest, None))
                 .map(|v| v.axioms.clone())
                 .or_else(|| options.learned.get(&t.kappa).cloned())
                 .unwrap_or_default();
