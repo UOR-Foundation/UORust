@@ -4273,3 +4273,48 @@ pub fn updated(mut n:u8,mut value:Choice)->bool {while n>0 {n-=1;} let before=ma
     }
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// SB-55: a native caller of a parameterless lifted source definition
+/// applies it, never emits its name as a bare local. Ported from 255375d0;
+/// the source test's SDK steps (prove_bounded, lexlean verify) are not
+/// run here, so this checks the emitted application text only.
+#[test]
+fn native_calls_apply_parameterless_source_models_sb_55() {
+    let code="pub struct Flag{pub value:bool}\npub fn zero()->bool{true}\npub fn seven()->u8{7}\npub fn read(mut n:u8)->bool{while n>0{n-=1;}zero()}\npub fn number(mut n:u8)->u8{while n>0{n-=1;}seven()}\npub fn make(mut n:u8)->Flag{while n>0{n-=1;}Flag{value:zero()}}\npub fn update(mut n:u8,x:&mut Flag)->bool{while n>0{n-=1;}x.value=zero();x.value}\n";
+    let dir=scratch("parameterless-applications",&[("Cargo.toml","[package]\nname=\"applications\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),("src/lib.rs",code)]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock source");
+    assert!(lock.status.success());
+    let dumps = dumped(&dir, "parameterless-applications");
+    let mut opts = options("applications");
+    opts.mir = Some(mir_options(
+        dumps,
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    let listing = text(&files, uorust::mir::CANDIDATES);
+    for f in ["read", "number", "make", "update"] {
+        let path = format!("applications::{f}");
+        assert!(
+            listing.contains(&format!("function = \"{path}\"\n")),
+            "{path}: {:?}",
+            residue_detail(&files, &path)
+        );
+    }
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    for callee in ["zero", "seven"] {
+        assert!(
+            behavior.contains(&format!("({callee})")),
+            "{callee} is not applied:\n{behavior}"
+        );
+        assert!(
+            !behavior.contains(&format!(" {callee} ")) && !behavior.contains(&format!(" {callee})")),
+            "{callee} is read as a value:\n{behavior}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
