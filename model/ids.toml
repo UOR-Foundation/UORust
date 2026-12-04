@@ -772,3 +772,9 @@ id = "SB-50"
 level = "build"
 suite = "engine"
 statement = "Compiler constant operands reuse exact admitted source constant definitions through target and module identities, retaining their semantic dependency closure; ambiguous declarations, function items, unavailable initializers and incompatible or mutable carriers remain typed residue"
+
+[[id]]
+id = "SB-69"
+level = "build"
+suite = "engine"
+statement = "Source and native auxiliary definitions share one complete declaration dependency graph, including function values; providers precede consumers across the auxiliary/native boundary, quoted text creates no dependency, and mutual groups stay intact"

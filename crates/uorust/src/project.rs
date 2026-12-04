@@ -5147,6 +5147,9 @@ fn behavior(
             .into_iter()
             .filter(|d| shared.get(d.name()) != Some(&crate::lex::render_decl(d))),
     );
+    // Source, schema, comparison, native body and auxiliary declarations
+    // are ordered together. No proof or definition is synthesized here.
+    decls = in_dependency_order(decls);
     // Closed assertions of tests over lifted functions are theorems.
     let mut theorems = BTreeSet::new();
     for &r in &all {
@@ -6440,7 +6443,9 @@ fn mir_lift(
                 pass.put(t.path.clone(), row, false);
             }
         }
-        out.decls.extend(in_dependency_order(aux));
+        // Do not order auxiliaries in isolation: they may depend on an
+        // ordinary native body. The combined Behavior graph orders both.
+        out.decls.extend(aux.into_values());
         out.decls.extend(body_decls);
         if options.trial != crate::mir::Trial::Off {
             out.listing = Some(listing);
@@ -6761,46 +6766,47 @@ fn appended_groups(mut into: Vec<String>, from: Vec<String>) -> Vec<String> {
     into
 }
 
-/// Auxiliary declarations, each after every other one its text names (a
-/// helper after the definitions it applies, a theorem after the
-/// definitions it states), in name order otherwise.
-fn in_dependency_order(aux: BTreeMap<String, Decl>) -> Vec<Decl> {
-    let texts: BTreeMap<String, String> = aux
-        .iter()
-        .map(|(n, d)| (n.clone(), crate::lex::render_decl(d)))
-        .collect();
-    let names: Vec<String> = aux.keys().cloned().collect();
-    let mentions = |text: &str, name: &str| {
-        text.match_indices(name).any(|(i, _)| {
-            let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-            !word(text[..i].chars().next_back()) && !word(text[i + name.len()..].chars().next())
-        })
-    };
-    let mut placed: BTreeSet<String> = BTreeSet::new();
-    let mut order: Vec<String> = Vec::new();
-    fn visit(
-        n: &str,
-        names: &[String],
-        texts: &BTreeMap<String, String>,
-        mentions: &dyn Fn(&str, &str) -> bool,
-        placed: &mut BTreeSet<String>,
-        order: &mut Vec<String>,
-    ) {
-        if !placed.insert(n.to_string()) {
-            return;
-        }
-        for m in names {
-            if m != n && mentions(&texts[n], m) {
-                visit(m, names, texts, mentions, placed, order);
-            }
-        }
-        order.push(n.to_string());
+/// The combined Behavior graph uses the existing stable group scheduler
+/// (SB-05) and complete semantic references (SB-69). Preserve conflicting
+/// declarations verbatim for SDK diagnostics. A dependency cycle between
+/// groups is not converted into a mutual definition.
+fn in_dependency_order(decls: Vec<Decl>) -> Vec<Decl> {
+    let names: Vec<_> = decls.iter().map(|d| d.name().to_string()).collect();
+    let unique: BTreeSet<_> = names.iter().collect();
+    if unique.len() != names.len() {
+        return decls;
     }
-    for n in &names {
-        visit(n, &names, &texts, &mentions, &mut placed, &mut order);
+    let keys: Vec<_> = decls.iter().map(complete_group).collect();
+    let groups = named_groups(&keys, &names);
+    let mut dependencies = BTreeMap::new();
+    for (key, decl) in keys.iter().zip(&decls) {
+        let calls = referenced_groups(decl, &groups, key);
+        let had = dependencies.remove(key).unwrap_or_default();
+        dependencies.insert(key.clone(), union_into(had, calls));
     }
-    let mut aux = aux;
-    order.into_iter().filter_map(|n| aux.remove(&n)).collect()
+    let mut out = Vec::new();
+    for group in group_order(first_groups(&keys), &dependencies) {
+        out = appended_indices(out, group_members(&keys, &group));
+    }
+    out.into_iter().map(|i| decls[i].clone()).collect()
+}
+
+fn complete_group(decl: &Decl) -> String {
+    if let Decl::Data { mutual: Some(group), .. } = decl {
+        format!("data-mutual:{group}")
+    } else {
+        surface_group(decl)
+    }
+}
+
+fn referenced_groups(
+    decl: &Decl,
+    groups: &BTreeMap<String, String>,
+    own: &str,
+) -> BTreeSet<String> {
+    crate::lex::declaration_references(decl).into_iter()
+        .filter_map(|name| groups.get(&name).filter(|group| group.as_str() != own).cloned())
+        .collect()
 }
 
 /// A translation's residue: a type the lift does not name is a MIR type
@@ -9544,6 +9550,40 @@ fn spdx(ws: &Workspace, options: &Options) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn declaration_dependencies_include_function_values_sb_69() {
+        use crate::lex::Decl;
+        let def = |name: &str, body: &str, mutual: Option<&str>| Decl::Definition {
+            type_parameters: Vec::new(),
+            name: name.into(),
+            parameters: Vec::new(),
+            result: "Bool".into(),
+            body: crate::lex::Expr::Flat(body.into()),
+            axioms: Vec::new(),
+            recursive: None,
+            termination: None,
+            mutual: mutual.map(str::to_string),
+        };
+        let ordered = super::in_dependency_order(vec![
+            def("early", "(apply late true)", None),
+            def("quoted", r#""(ref early) \" late""#, None),
+            def("prefix", "lateExtra", None),
+            def("first", "(ref second)", Some("pair")),
+            def("second", "(ref late)", Some("pair")),
+            def("late", "true", None),
+        ]);
+        let names: Vec<_> = ordered.iter().map(Decl::name).collect();
+        let position = |name| names.iter().position(|n| *n == name).unwrap();
+        assert!(position("late") < position("early"));
+        assert!(position("late") < position("first"));
+        assert_eq!(position("first") + 1, position("second"));
+        assert_eq!(&names[..2], &["quoted", "prefix"]);
+        let duplicate = vec![def("same", "true", None), def("same", "false", None)];
+        assert_eq!(super::in_dependency_order(duplicate.clone()), duplicate);
+        let cycle = vec![def("a", "(ref b)", None), def("b", "(ref a)", None)];
+        assert_eq!(super::in_dependency_order(cycle.clone()), cycle);
+    }
+
     /// SB-05 (source UE-25 of PR #11, Alexander Flom, 10c8ef5d): surface
     /// definitions follow the definitions their expressions call across
     /// files, a mutual group stays together and a string names no call.

@@ -688,3 +688,10 @@ Feature: engine
     When native bodies read the constants through the shared dependency interface
     Then actual SDK results agree with executable Rust and bind the reached initializers
     But unavailable initializers and incompatible carriers remain typed refusals
+
+  @SB-69 @build
+  Scenario: Callbacks and native auxiliaries share complete declaration ordering
+    Given compiler callbacks whose auxiliary bodies reference native definitions
+    When source and native declarations are emitted and their declaration dependencies resolved
+    Then function values and direct calls share one provider-before-consumer order
+    And quoted content and indivisible mutual groups retain their existing behavior

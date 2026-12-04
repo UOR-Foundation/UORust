@@ -399,6 +399,71 @@ fn binding_words(text: &str) -> Vec<(usize, usize, &str)> {
     out
 }
 
+/// References in the emitter's semantic fields (SB-69). Use the same word
+/// boundaries and opaque strings as generic parameter binding. Metadata
+/// labels, declaration names and formal binder names are not dependencies.
+/// Constructor paths also name their declaring type.
+pub(crate) fn declaration_references(decl: &Decl) -> std::collections::BTreeSet<String> {
+    use std::collections::BTreeSet;
+    fn read(text: &str, names: &mut BTreeSet<String>) {
+        for (_, _, word) in binding_words(text) {
+            if word.starts_with('\'') || word.ends_with(':') {
+                continue;
+            }
+            names.insert(word.to_string());
+            if let Some((owner, _)) = word.split_once('.') {
+                names.insert(owner.to_string());
+            }
+        }
+    }
+    let mut references = BTreeSet::new();
+    match decl {
+        Decl::Structure { fields, .. } => {
+            for (_, ty) in fields {
+                read(ty, &mut references);
+            }
+        }
+        Decl::Inductive { .. } => {}
+        Decl::Data { constructors, .. } => {
+            for (_, fields) in constructors {
+                for ty in fields {
+                    read(ty, &mut references);
+                }
+            }
+        }
+        Decl::Definition {
+            parameters, result, body, termination, ..
+        } => {
+            read(&body.flat(), &mut references);
+            if let Some((measure, evidence)) = termination {
+                read(measure, &mut references);
+                for theorem in evidence {
+                    read(theorem, &mut references);
+                }
+            }
+            for (name, _) in parameters {
+                references.remove(name);
+            }
+            for (_, ty) in parameters {
+                read(ty, &mut references);
+            }
+            read(result, &mut references);
+        }
+        Decl::Theorem { parameters, statement, proof, .. } => {
+            read(statement, &mut references);
+            read(proof, &mut references);
+            for (name, _) in parameters {
+                references.remove(name);
+            }
+            for (_, ty) in parameters {
+                read(ty, &mut references);
+            }
+        }
+    }
+    references.remove(decl.name());
+    references
+}
+
 /// Bind generated compiler declarations by the type variables they and their
 /// dependencies actually use. The SDK still checks every resulting type,
 /// recursive call and proof; this pass introduces no Rust operation model.
