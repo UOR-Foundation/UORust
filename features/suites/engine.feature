@@ -805,3 +805,31 @@ Feature: engine
     When the suite exercises SB-48
     Then the original carrier reaches the exact storage leaf
     But different opaque, signedness or width carriers cannot silently overwrite storage
+
+  @SB-34 @build
+  Scenario: Mathematical source integers retain native ABI identity
+    Given compiler and source carriers with an exact Rust type identity
+    When the suite exercises SB-34
+    Then the admitted representation boundary preserves values and type identity
+    But incompatible widths or container shapes are refused
+
+  @SB-51 @build
+  Scenario: Fixed-width signed values normalize through the shared codec
+    Given compiler and source carriers with an exact Rust type identity
+    When the suite exercises SB-51
+    Then the admitted representation boundary preserves values and type identity
+    But incompatible widths or container shapes are refused
+
+  @SB-53 @build
+  Scenario: Signed word decoding uses balanced SDK bit operations
+    Given compiler and source carriers with an exact Rust type identity
+    When the suite exercises SB-53
+    Then the admitted representation boundary preserves values and type identity
+    But incompatible widths or container shapes are refused
+
+  @SB-54 @build
+  Scenario: Structural integer boundaries preserve container shape
+    Given compiler and source carriers with an exact Rust type identity
+    When the suite exercises SB-54
+    Then the admitted representation boundary preserves values and type identity
+    But incompatible widths or container shapes are refused

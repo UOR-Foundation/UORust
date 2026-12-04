@@ -874,3 +874,27 @@ id = "SB-48"
 level = "build"
 suite = "engine"
 statement = "Compiler mutations retain the incoming carrier throughout place-update recursion and refuse incompatible storage leaves unless an admitted representation conversion exists"
+
+[[id]]
+id = "SB-34"
+level = "build"
+suite = "engine"
+statement = "Matching-width mathematical source integers cross native fields, aggregates and nonthreaded calls through exact width-derived conversion kernels with range obligations"
+
+[[id]]
+id = "SB-51"
+level = "build"
+suite = "engine"
+statement = "Compiler representation boundaries normalize fixed-width signed source values through the pinned SDK integer conversion and shared width-derived word codec"
+
+[[id]]
+id = "SB-53"
+level = "build"
+suite = "engine"
+statement = "Native signed word values cross source integer boundaries through balanced content-bound pinned SDK bit operations with exact width checks"
+
+[[id]]
+id = "SB-54"
+level = "build"
+suite = "engine"
+statement = "Admitted integer representations compose through products, lists, options, results and collection entries while preserving shape and ordering"

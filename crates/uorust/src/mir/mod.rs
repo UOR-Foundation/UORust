@@ -35,6 +35,7 @@ pub(crate) mod definitions;
 #[cfg(test)]
 mod generate;
 pub(crate) mod identity;
+mod codec;
 mod int;
 mod intrinsic;
 pub(crate) mod ir;
