@@ -298,6 +298,60 @@ Feature: engine
     When the suite exercises SB-10
     Then the dump flags write metadata and no native archive with the linked inventory byte for byte, and the build without forced encoding differs
 
+  @SB-16 @build
+  Scenario: Proof refresh reuses observations without trusting stale proofs
+    Given SDK-proved translations whose prior records contain observed axiom policies
+    When one translation digest is made stale
+    Then the prover puts it on trial with the prior policies as hints and the record keeps its stale digest
+    And the actual SDK decides its refreshed proof, and unchanged replay uses zero verifier calls
+    But incorrect policy hints require corrective SDK diagnostics and another verification
+
+  @SB-21 @build
+  Scenario: Verification produces scoped reusable feedback
+    Given candidates on trial
+    When the prover submits their trial to the verifier
+    Then it type-checks and then proves only the Behavior module and its dependency closure
+    And it keeps the verifier's structured result beside the trial
+    And the actual SDK proves compatible candidates and refuses an overflowing one
+    And unchanged replay performs no new verification and retains the same verdicts
+
+  @SB-24 @build
+  Scenario: Compiler-input selection preserves proof history
+    Given an SDK-decided register with proved and refused translations
+    When the prover replays one compiler body and then all compiler bodies
+    Then it retains the other selection's actual verdicts and performs zero verifier runs
+    But a live translation with a stale digest still needs actual verification
+
+  @SB-28 @build
+  Scenario: Proof campaigns publish their own measured completion position
+    Given compiler inputs and an existing actual SDK verdict register
+    When prove writes a requested machine report
+    Then it writes the final projection and reports its census, remaining functions and blockers with exact byte bindings
+    And unchanged proofs require zero verifier calls without claiming full-project SDK acceptance
+    But a foreign projection directory is a typed refusal and its files are preserved
+
+  @SB-32 @build
+  Scenario: Feedback uses the exact root trial module
+    Given a root proof obligation and a lexicographically earlier library Behavior module in the trial
+    When the verifier points to the root obligation's opening line
+    Then UORust attributes the feedback to the root declaration and records its refusal at once
+
+  @SB-37 @build
+  Scenario: A blocked partial caller preserves its complete-context record
+    Given decisions of a caller and its transitive callees
+    When a partial compiler selection retains the caller but omits a transitive callee
+    Then the caller remains unadmitted without erasing any cached decision, even one of another digest
+    And restoring complete compiler inputs requires zero verifier calls
+    But an eligible translation of another digest is on trial again
+
+  @SB-58 @build
+  Scenario: A shared kernel keeps its observed policy whichever owner comes first
+    Given two translations sharing one generated kernel
+    When only one owner carries the verifier's observation of that kernel
+    Then the kernel is declared once with that observation, in either emission order
+    And its statement and proof stay as generated
+    But an observation transfers only to a declaration of identical content, and the SDK still checks it
+
   @SC-14 @build
   Scenario: The MIR reader keeps nullary constructors whose owners hold compound types
     Given compiler-printed nullary constructors whose owners hold a tuple, an array, a nested Result and a function pointer, and two malformed owners

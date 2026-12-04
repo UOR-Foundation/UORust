@@ -1875,6 +1875,305 @@ fn the_prover_keeps_a_decided_register_ue_17() {
     );
 }
 
+/// A copy of the dumps at `all` holding only the bodies whose text passes
+/// `keep`, with the dump's configuration and layouts.
+fn selected_dumps(all: &Path, library: &str, to: &Path, keep: impl Fn(&str) -> bool) -> usize {
+    let _ = std::fs::remove_dir_all(to);
+    std::fs::create_dir_all(to.join(library)).expect("selected input");
+    for name in ["configuration.toml", "layouts.toml"] {
+        std::fs::copy(all.join(name), to.join(name)).expect("compiler metadata");
+    }
+    let mut count = 0;
+    for entry in std::fs::read_dir(all.join(library)).expect("actual compiler bodies") {
+        let path = entry.expect("entry").path();
+        if path.extension().is_some_and(|x| x == "mir")
+            && keep(&std::fs::read_to_string(&path).expect("body"))
+        {
+            std::fs::copy(
+                &path,
+                to.join(library).join(path.file_name().expect("name")),
+            )
+            .expect("exact compiler bytes");
+            count += 1;
+        }
+    }
+    count
+}
+
+/// SB-24 (ported from #11 UE-46): narrowing the compiler inputs keeps the
+/// actual SDK decisions of every other translation, so the full selection
+/// replays them with no verifier run.
+#[test]
+fn verdicts_survive_compiler_input_selections_sb_24() {
+    let source = mir_fixture();
+    let all = dumped(&source, "walk");
+    let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("selection-history-sb-24");
+    let _ = std::fs::remove_dir_all(&work);
+    let selected = work.join("selected");
+    let count = selected_dumps(&all, "lib-walk", &selected, |body| {
+        body.contains("fn through_raw(")
+    });
+    assert_eq!(count, 1);
+    let register = work.join("verdicts.toml");
+    std::fs::copy(source.join("lift-verdicts.toml"), &register)
+        .expect("actual committed SDK verdicts");
+    let before = verdicts(&register);
+    assert!(before
+        .rows
+        .values()
+        .any(|r| matches!(r.status, uorust::mir::verdict::Decision::Refused(_))));
+    assert!(before.rows.len() > 1);
+    for inputs in [&all, &selected, &all] {
+        let replay = uorust::mir::prove(
+            &source,
+            &options("walk"),
+            inputs,
+            &register,
+            &work.join("trial"),
+        )
+        .expect("cached selection replay");
+        assert_eq!((replay.proved, replay.refused, replay.runs), (0, 0, 0));
+        assert_eq!(
+            verdicts(&register).rows,
+            before.rows,
+            "a selection discarded reusable proof history"
+        );
+    }
+    let _ = std::fs::remove_dir_all(work);
+}
+
+/// SB-37 (ported from #11 UE-59): a caller whose callee is missing from a
+/// partial compiler selection is blocked, not on trial, so its record (even
+/// one of another digest) survives and is never admitted; restoring the
+/// complete inputs replays without a verifier run, and a changed digest of
+/// an eligible translation is put back on trial. The decisions are planted
+/// refusals, which admit nothing; no proof status is stated.
+#[test]
+fn blocked_partial_callers_keep_their_records_sb_37() {
+    let dir = scratch(
+        "blocked-history-sb-37",
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"blocked_history\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n",
+            ),
+            (
+                "src/lib.rs",
+                "pub fn leaf(xs: &[u8], needle: u8) -> usize {\n    let mut n = 0usize;\n    let mut i = 0usize;\n    while i < xs.len() {\n        if xs[i] == needle {\n            n += 1;\n        }\n        i += 1;\n    }\n    n\n}\n\npub fn middle(xs: &[u8], needle: u8) -> usize {\n    let mut i = 0usize;\n    while i < xs.len() {\n        i += 1;\n    }\n    leaf(xs, needle)\n}\n\npub fn caller(xs: &[u8], needle: u8) -> usize {\n    let mut i = 0usize;\n    while i < xs.len() {\n        i += 1;\n    }\n    middle(xs, needle)\n}\n",
+            ),
+        ],
+    );
+    assert!(std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .status()
+        .expect("cargo")
+        .success());
+    let all = dumped(&dir, "blocked-history-sb-37");
+    let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("blocked-history-sb-37");
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).expect("work");
+    let listed = |dumps: &Path, register: &uorust::mir::verdict::Verdicts| {
+        let mut opts = options("blocked_history");
+        opts.mir = Some(mir_options(
+            dumps.to_path_buf(),
+            register.clone(),
+            uorust::mir::Trial::All,
+        ));
+        let files = uorust::project_workspace(&dir, &opts).expect("projects");
+        let doc: toml::Value =
+            toml::from_str(&text(&files, uorust::mir::CANDIDATES)).expect("listing");
+        let rows: BTreeMap<String, (String, String, bool)> = doc["candidate"]
+            .as_array()
+            .expect("candidates")
+            .iter()
+            .map(|r| {
+                (
+                    r["function"].as_str().expect("function").to_string(),
+                    (
+                        r["kappa"].as_str().expect("kappa").to_string(),
+                        r["digest"].as_str().expect("digest").to_string(),
+                        r["trial"].as_bool().expect("trial"),
+                    ),
+                )
+            })
+            .collect();
+        (files, rows)
+    };
+    let (_, complete) = listed(&all, &Default::default());
+    let (caller, middle, leaf) = (
+        "blocked_history::caller",
+        "blocked_history::middle",
+        "blocked_history::leaf",
+    );
+    assert!(
+        complete[caller].2 && complete[middle].2 && complete[leaf].2,
+        "{complete:?}"
+    );
+    let planted = |function: &str, digest: &str| uorust::mir::verdict::Verdict {
+        function: function.to_string(),
+        digest: digest.to_string(),
+        status: uorust::mir::verdict::Decision::Refused(
+            "planted decision of this test, not a verifier verdict".to_string(),
+        ),
+        axioms: BTreeMap::new(),
+    };
+    let mut decided = uorust::mir::verdict::Verdicts::default();
+    for f in [caller, middle, leaf] {
+        decided
+            .rows
+            .insert(complete[f].0.clone(), planted(f, &complete[f].1));
+    }
+    let register = work.join("verdicts.toml");
+    let selected = work.join("selected");
+    let count = selected_dumps(&all, "lib-blocked_history", &selected, |body| {
+        body.contains("fn caller(") || body.contains("fn middle(")
+    });
+    assert_eq!(count, 2);
+    let (partial, rows) = listed(&selected, &decided);
+    assert!(!rows[caller].2, "a blocked caller is on trial: {rows:?}");
+    assert!(!rows.contains_key(leaf));
+    assert!(residue_detail(&partial, caller).is_some());
+    let prove = |dumps: &Path| {
+        uorust::mir::prove(
+            &dir,
+            &options("blocked_history"),
+            dumps,
+            &register,
+            &work.join("trial"),
+        )
+        .expect("replays")
+    };
+    std::fs::write(&register, decided.to_text()).expect("register");
+    for dumps in [&selected, &all] {
+        let replay = prove(dumps);
+        assert_eq!((replay.proved, replay.refused, replay.runs), (0, 0, 0));
+        assert_eq!(verdicts(&register), decided);
+    }
+    // A record of another digest of the blocked caller survives the partial
+    // selection and admits nothing there.
+    let mut stale = decided.clone();
+    let key = complete[caller].0.clone();
+    stale.rows.get_mut(&key).expect("caller").digest = "0".repeat(64);
+    std::fs::write(&register, stale.to_text()).expect("register");
+    let replay = prove(&selected);
+    assert_eq!((replay.proved, replay.refused, replay.runs), (0, 0, 0));
+    assert_eq!(
+        verdicts(&register),
+        stale,
+        "a blocked caller's digest erased its record"
+    );
+    let (partial, _) = listed(&selected, &stale);
+    assert!(residue_detail(&partial, caller).is_some());
+    // With complete inputs a translation whose record is of another digest
+    // and whose callees are decided is eligible: on trial, awaiting an
+    // actual verifier decision.
+    let mut changed = decided.clone();
+    let key = complete[leaf].0.clone();
+    changed.rows.get_mut(&key).expect("leaf").digest = "0".repeat(64);
+    let (_, restored) = listed(&all, &changed);
+    assert!(
+        restored[leaf].2 && !restored[middle].2 && !restored[caller].2,
+        "{restored:?}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_dir_all(work);
+}
+
+/// SB-58 (ported from #11 UE-80): a kernel two translations share is
+/// declared once, with the policy the verifier observed for it whichever of
+/// its owners is emitted first. The observations here are trial hints
+/// (`MirOptions::learned`), which state no proof.
+#[test]
+fn shared_kernel_observations_survive_owner_order_sb_58() {
+    let dir = scratch(
+        "shared-kernel-sb-58",
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"kernels\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n",
+            ),
+            (
+                "src/lib.rs",
+                "pub fn one(a: &str) -> usize {\n    let mut seen = std::collections::BTreeSet::new();\n    seen.insert(a.to_string());\n    seen.len()\n}\n\npub fn two(a: &str, b: &str) -> usize {\n    let mut seen = std::collections::BTreeSet::new();\n    seen.insert(a.to_string());\n    seen.insert(b.to_string());\n    seen.len()\n}\n",
+            ),
+        ],
+    );
+    assert!(std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .status()
+        .expect("cargo")
+        .success());
+    let dumps = dumped(&dir, "shared-kernel-sb-58");
+    let project = |learned: BTreeMap<String, BTreeMap<String, Vec<String>>>| {
+        let mut opts = options("kernels");
+        let mut mir = mir_options(dumps.clone(), Default::default(), uorust::mir::Trial::All);
+        mir.learned = learned;
+        opts.mir = Some(mir);
+        uorust::project_workspace(&dir, &opts).expect("projects")
+    };
+    let plain = project(BTreeMap::new());
+    let doc: toml::Value = toml::from_str(&text(&plain, uorust::mir::CANDIDATES)).expect("listing");
+    let owners: Vec<(String, Vec<String>)> = doc["candidate"]
+        .as_array()
+        .expect("candidates")
+        .iter()
+        .map(|r| {
+            (
+                r["kappa"].as_str().expect("kappa").to_string(),
+                r["decls"]
+                    .as_array()
+                    .expect("decls")
+                    .iter()
+                    .filter_map(|d| d.as_str().map(str::to_string))
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(owners.len(), 2, "{owners:?}");
+    let shared: Vec<&String> = owners[0]
+        .1
+        .iter()
+        .filter(|d| owners[1].1.contains(d) && d.starts_with("std"))
+        .collect();
+    let kernel = shared.first().expect("a shared kernel").to_string();
+    let observed = vec![
+        "Classical.choice".to_string(),
+        "Quot.sound".to_string(),
+        "propext".to_string(),
+    ];
+    let policy = format!("axioms: [{}]", observed.join(", "));
+    let declared = |files: &BTreeMap<String, Vec<u8>>| {
+        let behavior = text(files, "src/Behavior.lex.tex");
+        let at = behavior
+            .find(&format!("name: {kernel},"))
+            .expect("the kernel is declared");
+        assert_eq!(
+            behavior.matches(&format!("name: {kernel},")).count(),
+            1,
+            "the kernel is declared twice"
+        );
+        let end = behavior[at..]
+            .find("\n}")
+            .map_or(behavior.len(), |e| at + e);
+        behavior[at..end].to_string()
+    };
+    assert!(!declared(&plain).contains(&policy));
+    for (owner, _) in &owners {
+        let learned = BTreeMap::from([(
+            owner.clone(),
+            BTreeMap::from([(kernel.clone(), observed.clone())]),
+        )]);
+        let text = declared(&project(learned));
+        assert!(
+            text.contains(&policy),
+            "the observation of the owner {owner} was lost:\n{text}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A planted defect: a shard whose rust-src is absent. Its census refuses,
 /// so the shard and the run are red, rather than translating every body
 /// against no declarations and recording what it got.

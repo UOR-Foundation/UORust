@@ -3,7 +3,8 @@
 //!
 //! The prover projects the workspace with every undecided translation
 //! admitted on trial, writes the projection to a scratch directory, and runs
-//! `lexlean verify` on it. When it verifies, every translation on trial is
+//! `lexlean check` and then `lexlean verify` on its Behavior module and that
+//! module's dependency closure. When it verifies, every translation on trial is
 //! proved. When it does not, each diagnostic is attributed to the
 //! declaration it names (or whose source lines it points at): a report of
 //! the axioms a declaration elaborated with is learned, any other refusal
@@ -12,7 +13,7 @@
 //! does. The verdicts are written after every decision, so an interrupted
 //! run keeps what it decided.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::process::Command;
 
@@ -92,19 +93,31 @@ struct Diagnostic {
     line: usize,
 }
 
-/// Run `lexlean verify` in `dir`: success, or its diagnostics.
+/// Run `lexlean check`, then `lexlean verify` when it succeeds, on the
+/// trial's Behavior module and its dependency closure in `dir` (SB-21):
+/// success, or the diagnostics of the phase that failed. Each phase's
+/// structured result is kept in `uorust-proof-result.json` beside the
+/// trial for machine feedback. Full-project acceptance is a separate gate.
 fn verify(dir: &Path) -> Result<Option<Vec<Diagnostic>>, UorustError> {
-    let run = Command::new("lexlean")
-        .args(["verify", "--diagnostic-format", "json"])
-        .current_dir(dir)
-        .output()
-        .map_err(|e| UorustError::Tool(format!("lexlean verify: {e}")))?;
-    let doc: serde_json::Value = serde_json::from_slice(&run.stdout).map_err(|e| {
-        UorustError::Tool(format!(
-            "lexlean verify: {e}: {}",
-            String::from_utf8_lossy(&run.stderr)
-        ))
-    })?;
+    let mut doc = serde_json::Value::Null;
+    for phase in ["check", "verify"] {
+        let run = Command::new("lexlean")
+            .args([phase, "src/Behavior.lex.tex", "--diagnostic-format", "json"])
+            .current_dir(dir)
+            .output()
+            .map_err(|e| UorustError::Tool(format!("lexlean {phase}: {e}")))?;
+        let receipt = dir.join("uorust-proof-result.json");
+        std::fs::write(&receipt, &run.stdout).map_err(|e| io(&receipt, e))?;
+        doc = serde_json::from_slice(&run.stdout).map_err(|e| {
+            UorustError::Tool(format!(
+                "lexlean {phase}: {e}: {}",
+                String::from_utf8_lossy(&run.stderr)
+            ))
+        })?;
+        if doc.get("success").and_then(serde_json::Value::as_bool) != Some(true) {
+            break;
+        }
+    }
     if doc.get("success").and_then(serde_json::Value::as_bool) == Some(true) {
         return Ok(None);
     }
@@ -193,8 +206,17 @@ pub fn prove(
 ) -> Result<Summary, UorustError> {
     let mut register = Verdicts::read(verdicts)?;
     let mut summary = Summary::default();
-    // Axioms learned for declarations of translations still on trial.
-    let mut learned: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
+    // Axioms learned for declarations of translations still on trial,
+    // starting from those the verifier observed for each proved record
+    // (SB-16). They are policy hints for a translation whose digest went
+    // stale, never proof of its new bytes: the verifier checks each exact
+    // policy again and its observation replaces a wrong hint.
+    let mut learned: BTreeMap<String, BTreeMap<String, Vec<String>>> = register
+        .rows
+        .iter()
+        .filter(|(_, v)| v.status == Decision::Proved)
+        .map(|(k, v)| (k.clone(), v.axioms.clone()))
+        .collect();
     let mut groups: VecDeque<Trial> = VecDeque::from([Trial::All]);
     while let Some(trial) = groups.pop_front() {
         let current = register.clone();
@@ -210,10 +232,21 @@ pub fn prove(
         };
         let mut files = crate::project_workspace(root, &opts)?;
         let all = candidates(&files)?;
-        // Rows of translations that no longer exist are dropped.
-        let live: BTreeSet<(&String, &String)> =
-            all.iter().map(|c| (&c.kappa, &c.digest)).collect();
-        register.rows.retain(|k, v| live.contains(&(k, &v.digest)));
+        // Decisions outside this compiler-input selection are history the
+        // register keeps (SB-24): admission still matches the digest, and
+        // the frontier, not the register's row count, states eligibility.
+        // Only a translation on trial, verifiable now with no decision of
+        // its digest, replaces a decision; a caller blocked by a missing
+        // callee is not on trial and keeps its record (SB-37).
+        let live: BTreeMap<&str, &str> = all
+            .iter()
+            .filter(|c| c.trial)
+            .map(|c| (c.kappa.as_str(), c.digest.as_str()))
+            .collect();
+        register.rows.retain(|k, v| {
+            live.get(k.as_str())
+                .is_none_or(|digest| *digest == v.digest.as_str())
+        });
         let on_trial: Vec<&Trialled> = all.iter().filter(|c| c.trial).collect();
         if on_trial.is_empty() {
             continue;
@@ -221,11 +254,12 @@ pub fn prove(
         files.remove(CANDIDATES);
         write_scratch(scratch, &files)?;
         summary.runs += 1;
+        // Locations are read against the root Behavior module the verifier
+        // was given, never a library's whose path sorts first (SB-32).
         let behavior = String::from_utf8_lossy(
             files
-                .iter()
-                .find(|(p, _)| p.ends_with("Behavior.lex.tex"))
-                .map_or(&[][..], |(_, b)| b.as_slice()),
+                .get("src/Behavior.lex.tex")
+                .map_or(&[][..], Vec::as_slice),
         )
         .into_owned();
         let Some(diagnostics) = verify(scratch)? else {
@@ -236,7 +270,15 @@ pub fn prove(
                         function: c.function.clone(),
                         digest: c.digest.clone(),
                         status: Decision::Proved,
-                        axioms: learned.get(&c.kappa).cloned().unwrap_or_default(),
+                        // Only declarations of this translation: a hint
+                        // for a declaration it no longer has was not observed.
+                        axioms: learned
+                            .get(&c.kappa)
+                            .into_iter()
+                            .flatten()
+                            .filter(|(d, _)| c.decls.contains(d))
+                            .map(|(d, a)| (d.clone(), a.clone()))
+                            .collect(),
                     },
                 );
                 summary.proved += 1;

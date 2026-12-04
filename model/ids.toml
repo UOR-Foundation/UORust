@@ -431,6 +431,48 @@ suite = "engine"
 statement = "The MIR dump flags (mir::FLAGS) encode every body into metadata with `--emit=metadata` and `-Zalways-encode-mir`: compiled with those flags alone a target emits its metadata and no native archive, and its pre-LLVM body inventory and bytes equal a linked build's, including private, generic, closure and impl bodies; omitting the forced MIR encoding is detected"
 
 [[id]]
+id = "SB-16"
+level = "build"
+suite = "engine"
+statement = "A changed native translation may reuse prior SDK-observed axiom policies as trial hints, but its new digest always requires actual SDK verification; incorrect hints are corrected by verifier diagnostics and never confer proof status"
+
+[[id]]
+id = "SB-21"
+level = "build"
+suite = "engine"
+statement = "Native proof trials verify Behavior and its actual dependency closure through the pinned SDK, persist the SDK's structured result for machine feedback, and reuse unchanged proved and refused translation digests without new verifier calls; full-project acceptance remains a separate complete gate"
+
+[[id]]
+id = "SB-24"
+level = "build"
+suite = "engine"
+statement = "Selecting a subset of compiler bodies preserves historical proved and refused verdicts for other selections, so returning to the full selection reuses matching digests with zero verification; a stale digest for a live translation still requires actual SDK verification, and only the frontier states current lifting eligibility"
+
+[[id]]
+id = "SB-28"
+level = "build"
+suite = "engine"
+statement = "A requested machine report from prove writes the final verdict-backed projection and derives its census, remaining work and ranked blockers from that projection, binds its bytes to the running tool and actual verdict register, and distinguishes translation closure from full-project SDK acceptance; unchanged campaigns reuse SDK decisions with zero verifier calls and output errors remain typed"
+
+[[id]]
+id = "SB-32"
+level = "build"
+suite = "engine"
+statement = "Native SDK source locations are attributed against the exact root trial Behavior module even when a projection also contains library Behavior modules, so concrete function refusals are retained instead of repeated as inconclusive batches"
+
+[[id]]
+id = "SB-37"
+level = "build"
+suite = "engine"
+statement = "A partial compiler selection whose caller is blocked by a missing transitive callee cannot invalidate the caller's reusable SDK verdict; cached history never admits the blocked caller, restoring complete inputs replays without verifier calls, and changed eligible translations still require current SDK decisions"
+
+[[id]]
+id = "SB-58"
+level = "build"
+suite = "engine"
+statement = "Shared auxiliary proof kernels retain exact-input SDK axiom observations independently of their owners' emission order; current observations transfer only between identical declaration contents; retained observations are policy hints requiring SDK revalidation and never change the kernel's statement or proof"
+
+[[id]]
 id = "SC-14"
 level = "build"
 suite = "engine"

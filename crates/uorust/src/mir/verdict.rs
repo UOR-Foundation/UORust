@@ -45,7 +45,10 @@ pub struct Verdict {
 /// Every verdict, by the κ of its function.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Verdicts {
-    /// Rows by κ.
+    /// Recorded decisions by κ, including functions outside the current
+    /// compiler-input selection. Admission always matches the translation
+    /// digest; the frontier, not this record's row count, states which
+    /// functions are lifted now.
     pub rows: BTreeMap<String, Verdict>,
 }
 
