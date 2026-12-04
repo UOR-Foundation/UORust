@@ -69,10 +69,12 @@ fn module_syntax(text: &str) -> Result<ModuleSyntax<'_>, crate::UorustError> {
                 return Err(bad("unterminated string"));
             }
             tokens.push((at, i, ""));
-        } else if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
-            i += 1;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                i += 1;
+        } else if text[i..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            for ch in text[i..].chars() {
+                if !ch.is_alphanumeric() && ch != '_' {
+                    break;
+                }
+                i += ch.len_utf8();
             }
             tokens.push((at, i, &text[at..i]));
         } else {
@@ -117,8 +119,11 @@ fn module_syntax(text: &str) -> Result<ModuleSyntax<'_>, crate::UorustError> {
                     .get(pos + 2)
                     .ok_or_else(|| bad("missing field value"))?
                     .2;
-                if value.is_empty() {
-                    return Err(bad("quoted declaration identity"));
+                if value.is_empty()
+                    || !value.chars().all(|c| c.is_alphanumeric() || c == '_')
+                    || !matches!(tokens.get(pos + 3).map(|t| t.2), Some("," | "}"))
+                {
+                    return Err(bad("invalid declaration identity"));
                 }
                 if token == "name" {
                     if name.replace(value).is_some() {
@@ -181,6 +186,25 @@ pub(crate) fn declaration_at_line(text: &str, line: usize) -> Option<String> {
 /// Strings are opaque and mutual groups are indivisible. The retained bytes
 /// are unchanged; this only scopes native trials, never full-project output.
 pub(crate) fn proof_closure(text: &str, roots: &[String]) -> Result<String, crate::UorustError> {
+    let closure = rooted_proof_closure(text, roots)?;
+    if !roots.iter().all(|root| closure.names.contains(root)) {
+        return Err(crate::UorustError::Tool(
+            "proof closure: omitted root declaration".into(),
+        ));
+    }
+    Ok(closure.text)
+}
+
+/// Exact retained proof bytes and declaration identities from one parse.
+pub(crate) struct ProofClosure {
+    pub(crate) text: String,
+    pub(crate) names: std::collections::BTreeSet<String>,
+}
+
+pub(crate) fn rooted_proof_closure(
+    text: &str,
+    roots: &[String],
+) -> Result<ProofClosure, crate::UorustError> {
     use std::collections::BTreeSet;
     let bad = |reason: &str| crate::UorustError::Tool(format!("proof closure: {reason}"));
     let ModuleSyntax { start, finish, tokens, blocks, names, groups } = module_syntax(text)?;
@@ -210,6 +234,11 @@ pub(crate) fn proof_closure(text: &str, roots: &[String]) -> Result<String, crat
             pending.extend(&groups[group]);
         }
     }
+    let retained = names
+        .into_iter()
+        .filter(|(_, index)| kept.contains(index))
+        .map(|(name, _)| name.to_string())
+        .collect();
     let mut out = text[..start].to_string();
     for index in kept {
         out.push('\n');
@@ -218,7 +247,7 @@ pub(crate) fn proof_closure(text: &str, roots: &[String]) -> Result<String, crat
         out.push('\n');
     }
     out.push_str(&text[finish..]);
-    Ok(out)
+    Ok(ProofClosure { text: out, names: retained })
 }
 
 /// An expression: a flat term, or a form whose `match` may break its arms
@@ -1280,6 +1309,33 @@ theorem{name: obligation, statement: (root = root), proof: reflexivity}
         assert!(proof_closure(text, &["missing".into()]).is_err());
         assert!(proof_closure(&text.replace("inductive{", "opaque{"), &["root".into()]).is_err());
         assert!(proof_closure(text, &[]).is_err());
+    }
+
+    #[test]
+    fn rooted_membership_is_exact_and_preserves_trial_bytes_sb_46() {
+        let text = r#"\begin{semanticmodule}
+definition{name: αβ, result: Nat, body: 0, mutual: pair}
+definition{name: sibling, result: Nat, body: 1, mutual: pair}
+definition{name: root, result: Nat, body: (let note := "name: unrelated,"; αβ)}
+definition{name: unrelated, result: Nat, body: 2}
+\end{semanticmodule}"#;
+        let roots = ["root".into()];
+        let closure = rooted_proof_closure(text, &roots).unwrap();
+        assert_eq!(
+            closure.names,
+            std::collections::BTreeSet::from(["root".into(), "αβ".into(), "sibling".into()])
+        );
+        assert_eq!(closure.text, proof_closure(text, &roots).unwrap());
+        assert!(closure.text.contains("name: unrelated,"));
+        let edited = text.replace("body: 2", "body: 3");
+        assert_eq!(closure.text, rooted_proof_closure(&edited, &roots).unwrap().text);
+        let edited = text.replace("body: 0", "body: 4");
+        assert_ne!(closure.text, rooted_proof_closure(&edited, &roots).unwrap().text);
+        let malformed = text.replace("name: αβ,", "name: α β,");
+        assert!(rooted_proof_closure(&malformed, &roots).is_err());
+        let malformed = text.replace("name: αβ,", "name: !,");
+        assert!(rooted_proof_closure(&malformed, &roots).is_err());
+        assert!(rooted_proof_closure(text, &["unavailable".into()]).is_err());
     }
 
     #[test]

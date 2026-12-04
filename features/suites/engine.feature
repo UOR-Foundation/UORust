@@ -714,3 +714,10 @@ Feature: engine
     Given declarations with transitive types, mutual groups and unrelated assertions, and a trial that fails without attribution
     When the suite exercises SB-31
     Then the trial keeps the reachable closure and the unattributed failure is an inconclusive error with no function verdict
+
+  @SB-46 @build
+  Scenario: Native proof reuse binds the reached model and original decision evidence
+    Given exact proof declaration closures, pinned SDK assets and original versioned verdicts
+    When the suite exercises SB-46
+    Then unrelated changes preserve the original decision only for the same rooted proof identity
+    But reached changes, missing or malformed identities and incompatible digest schemes cannot admit a stale proof
