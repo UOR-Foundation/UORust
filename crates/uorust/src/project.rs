@@ -5326,69 +5326,9 @@ fn behavior(
         translated = out.decls;
         listing = out.listing;
     }
-    // The enums, structs and tuples the lifted definitions name, each after
-    // the types its fields name.
-    // The surface definitions' texts, first, for their order as well.
-    let surface = lifted.len();
-    let mut rendered: Vec<String> = lifted.iter().map(crate::lex::render_decl).collect();
-    rendered.extend(translated.iter().map(crate::lex::render_decl));
-    let compared: BTreeSet<String> = types
-        .enums
-        .keys()
-        .filter(|n| {
-            let call = format!("({} ", lift::equality_name(n));
-            rendered.iter().any(|d| d.contains(&call))
-        })
-        .cloned()
-        .collect();
-    let mut emitted: BTreeSet<Ty> = BTreeSet::new();
-    // The raw pointer and the memory, where a translation reaches memory:
-    // the MIR path's own structures (see `mir_lift`'s scopes).
-    let mut with_memory = types.clone();
-    // A literal path module's enum a translation names (SC-16).
-    for (name, variants) in path_enum_schemas {
-        if mentioned.contains(&Ty::Named(name.clone())) {
-            with_memory.enums.entry(name).or_insert(variants);
-        }
-    }
-    for (name, fields) in [
-        (
-            crate::mir::lower::POINTER.to_string(),
-            crate::mir::lower::pointer_fields(),
-        ),
-        (
-            crate::mir::memory::MEMORY.to_string(),
-            crate::mir::memory::memory_fields(),
-        ),
-    ] {
-        if mentioned.contains(&Ty::Named(name.clone())) {
-            with_memory.structs.entry(name).or_insert(fields);
-        }
-    }
-    for ty in &mentioned {
-        type_decls(ty, &with_memory, &compared, &mut emitted, &mut decls);
-    }
-    // The derived orders the definitions compare by, after the types.
-    if !ordered.is_empty() {
-        decls.extend(crate::order::tests());
-        decls.push(crate::order::reverse());
-        decls.extend(crate::order::decls(&ordered, &types));
-    }
-    decls.extend(surface_dependency_order(lifted, &rendered[..surface]));
-    // Source and native lowering can require the same shared comparison.
-    // Retain differing declarations so the SDK still rejects a collision.
-    let shared: BTreeMap<_, _> = decls
-        .iter()
-        .map(|d| (d.name().to_string(), crate::lex::render_decl(d)))
-        .collect();
-    decls.extend(
-        translated
-            .into_iter()
-            .filter(|d| shared.get(d.name()) != Some(&crate::lex::render_decl(d))),
+    decls = behavior_declarations(
+        decls, lifted, translated, &types, &mentioned, &ordered, path_enum_schemas,
     );
-    // Source, schema, comparison, native body and auxiliary declarations
-    // are ordered together. No proof or definition is synthesized here.
-    decls = in_dependency_order(decls);
     // Closed assertions of tests over lifted functions are theorems.
     let mut theorems = BTreeSet::new();
     for &r in &all {
@@ -5470,15 +5410,98 @@ fn behavior(
         }
     }
     (
-        Module {
-            name: BEHAVIOR.into(),
-            glossaries: vec![BOOL, NAT, TITLES],
-            imports: vec![lift::PRELUDE.into()],
-            title: "Lifted Rust behavior",
-            decls,
-        },
+        behavior_module(decls),
         listing,
     )
+}
+
+/// The common emitter for source, schema, comparison and native declarations.
+/// Rooted proof planning must use this same assembly path, not a parallel
+/// approximation of the Behavior module (SB-46).
+#[allow(clippy::too_many_arguments)]
+fn behavior_declarations(
+    mut decls: Vec<Decl>,
+    lifted: Vec<Decl>,
+    translated: Vec<Decl>,
+    types: &Types,
+    mentioned: &BTreeSet<Ty>,
+    ordered: &BTreeSet<Ty>,
+    path_enum_schemas: BTreeMap<String, Vec<String>>,
+) -> Vec<Decl> {
+    // The enums, structs and tuples the lifted definitions name, each after
+    // the types its fields name.
+    // The surface definitions' texts, first, for their order as well.
+    let surface = lifted.len();
+    let mut rendered: Vec<String> = lifted.iter().map(crate::lex::render_decl).collect();
+    rendered.extend(translated.iter().map(crate::lex::render_decl));
+    let compared: BTreeSet<String> = types
+        .enums
+        .keys()
+        .filter(|n| {
+            let call = format!("({} ", lift::equality_name(n));
+            rendered.iter().any(|d| d.contains(&call))
+        })
+        .cloned()
+        .collect();
+    let mut emitted: BTreeSet<Ty> = BTreeSet::new();
+    // The raw pointer and the memory, where a translation reaches memory:
+    // the MIR path's own structures (see `mir_lift`'s scopes).
+    let mut with_memory = types.clone();
+    // A literal path module's enum a translation names (SC-16).
+    for (name, variants) in path_enum_schemas {
+        if mentioned.contains(&Ty::Named(name.clone())) {
+            with_memory.enums.entry(name).or_insert(variants);
+        }
+    }
+    for (name, fields) in [
+        (
+            crate::mir::lower::POINTER.to_string(),
+            crate::mir::lower::pointer_fields(),
+        ),
+        (
+            crate::mir::memory::MEMORY.to_string(),
+            crate::mir::memory::memory_fields(),
+        ),
+    ] {
+        if mentioned.contains(&Ty::Named(name.clone())) {
+            with_memory.structs.entry(name).or_insert(fields);
+        }
+    }
+    for ty in mentioned {
+        type_decls(ty, &with_memory, &compared, &mut emitted, &mut decls);
+    }
+    // The derived orders the definitions compare by, after the types.
+    if !ordered.is_empty() {
+        decls.extend(crate::order::tests());
+        decls.push(crate::order::reverse());
+        decls.extend(crate::order::decls(ordered, types));
+    }
+    decls.extend(surface_dependency_order(lifted, &rendered[..surface]));
+    // Source and native lowering can require the same shared comparison.
+    // Retain differing declarations so the SDK still rejects a collision.
+    let shared: BTreeMap<_, _> = decls
+        .iter()
+        .map(|d| (d.name().to_string(), crate::lex::render_decl(d)))
+        .collect();
+    decls.extend(
+        translated
+            .into_iter()
+            .filter(|d| shared.get(d.name()) != Some(&crate::lex::render_decl(d))),
+    );
+    // Source, schema, comparison, native body and auxiliary declarations
+    // are ordered together. No proof or definition is synthesized here.
+    in_dependency_order(decls)
+}
+    
+/// The exact Behavior envelope used both by projection and proof planning.
+fn behavior_module(decls: Vec<Decl>) -> Module {
+    Module {
+        name: BEHAVIOR.into(),
+        glossaries: vec![BOOL, NAT, TITLES],
+        imports: vec![lift::PRELUDE.into()],
+        title: "Lifted Rust behavior",
+        decls,
+    }
 }
 
 /// What the MIR path adds to the behavior module.
