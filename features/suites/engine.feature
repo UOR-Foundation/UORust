@@ -674,3 +674,10 @@ Feature: engine
     When an existing source model only transports those payloads through callbacks
     Then a shared generic kernel imports that model through exact type bindings
     But arithmetic without a payload model and mutable schemas remain refused
+
+  @SB-81 @build
+  Scenario: Constructor function values reuse admitted enum schemas
+    Given compiler function items naming tuple variants of admitted enums
+    When a native dependency passes them to an existing higher-order model
+    Then shared callable kernels construct those exact variants through the established aggregate lowering
+    But unavailable schemas and incompatible carriers cannot acquire a callable meaning
