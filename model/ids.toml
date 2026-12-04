@@ -784,3 +784,15 @@ id = "SB-75"
 level = "build"
 suite = "engine"
 statement = "Closed inherent constants of source-owned types import through the existing source initializer and native constant ABI, retaining owner/module identities and Self bindings; generic, trait, aliased and unresolved owners supply no constant model"
+
+[[id]]
+id = "SB-30"
+level = "build"
+suite = "engine"
+statement = "Native proof digests are one versioned scheme: a digest binds a canonical serialization of the shared source and type context, the bundled semantic assets, the pinned SDK lock, the limits and the proof strategy, plus the translation's native dependency closure, and carries its scheme prefix; a verdict of another scheme or context never admits a translation and is kept as history when its function is decided again, so changing a source callee invalidates its callers' decisions while unchanged replay reuses them; a failure of the shared proof context stops the campaign without recording any function verdict"
+
+[[id]]
+id = "SB-31"
+level = "build"
+suite = "engine"
+statement = "A native trial verifies the reachable declaration closure of its own proof obligations, including transitive definitions, type schemas and mutual groups, instead of unrelated source acceptance roots, while full-project acceptance still fails on its own false assertions; a trial that fails without an attributed diagnostic and cannot be reduced records no function verdict and ends the campaign as inconclusive"

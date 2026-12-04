@@ -702,3 +702,15 @@ Feature: engine
     When native MIR refers to their source-owned values and an aggregate typed Self
     Then the existing source initializer kernels supply each owner's exact value
     But generic, trait and unresolved owner interfaces supply no model
+
+  @SB-30 @build
+  Scenario: Native proof digests bind their semantic context under a versioned scheme
+    Given native translations whose callees and shared source change, and a register of legacy digests
+    When the suite exercises SB-30
+    Then each translation digest carries the current scheme, changes with its callee and with the shared context, and a legacy decision admits nothing and is kept as history
+
+  @SB-31 @build
+  Scenario: Native trials verify reachable obligations and never fabricate a function verdict
+    Given declarations with transitive types, mutual groups and unrelated assertions, and a trial that fails without attribution
+    When the suite exercises SB-31
+    Then the trial keeps the reachable closure and the unattributed failure is an inconclusive error with no function verdict
