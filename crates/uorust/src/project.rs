@@ -12289,6 +12289,31 @@ pub fn unresolved(x: &crate::missing::Declared) -> u8 { let _ = x; 0 }
     }
 
     #[test]
+    fn qualified_reexports_retain_identity_across_registry_globs_sb_93() {
+        let frontier = resolved_frontier(
+            "resolved-glob-identity",
+            "\n[dependencies]\nbits = \"1\"\n",
+            "pub mod defs {pub enum Policy { First, Second }}\n\
+             pub mod parent {pub use crate::defs::Policy;\n\
+              pub mod wire { use bits::prelude::*;\n\
+               pub struct Input {pub policy:super::Policy}\n\
+               pub fn keep(value:Input)->Input {value}\n\
+               pub fn nested(value:Vec<super::Policy>)->Vec<super::Policy> {value}\n\
+               pub struct Foreign {pub policy:Policy}\n\
+               pub fn foreign(value:Foreign)->Foreign {value}\n\
+               pub struct Missing {pub policy:super::missing::Policy}\n\
+               pub fn missing(value:Missing)->Missing {value}\n\
+              }\n}\n",
+        );
+        for name in ["keep", "nested"] {
+            assert!(row(&frontier, &format!("w::parent::wire::{name}")).starts_with("[[lifted]]"), "{frontier}");
+        }
+        for name in ["foreign", "missing"] {
+            assert!(!row(&frontier, &format!("w::parent::wire::{name}")).starts_with("[[lifted]]"), "{frontier}");
+        }
+    }
+
+    #[test]
     fn renamed_unique_types_preserve_imports_and_generic_shadowing_sb_18() {
         // SB-18 (ported from UE-40 of PR #11, Alexander Flom, 3a18116f): a
         // `use .. as` renaming of a crate type names that type in its scope,

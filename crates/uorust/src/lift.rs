@@ -13550,6 +13550,20 @@ pub(crate) fn entry_ty(types: &Types, sig: &rs::Signature, param: &Ty) -> Lift<T
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn frozen_type_identity_is_not_rewritten_by_registry_aliases_sb_93() {
+        let mut types = super::Types::default();
+        let tag = format!("{}identity", super::FROZEN_TYPE_PREFIX);
+        types.aliases.insert(tag.clone(), "Policy".into());
+        types.aliases.insert("Policy".into(), "registry::Policy".into());
+        types.aliases.insert("Self".into(), tag.clone());
+        assert_eq!(types.resolve(&tag), "Policy");
+        assert_eq!(types.resolve("Self<'a>"), "Policy");
+        assert_eq!(types.resolve("Policy"), "registry::Policy");
+        let missing = format!("{}missing", super::FROZEN_TYPE_PREFIX);
+        assert_eq!(types.resolve(&missing), missing);
+    }
+
 
     #[test]
     fn map_carriers_keep_closed_abi_and_transport_generic_instances_sb_49() {

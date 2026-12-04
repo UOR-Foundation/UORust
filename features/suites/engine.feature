@@ -882,3 +882,10 @@ Feature: engine
     When the suite exercises SB-61
     Then one evaluated call result is bound by a shared typed constructor
     And recursive obligations retain the corresponding lexical binder and path equality
+
+  @SB-93 @build
+  Scenario: Qualified workspace identities survive registry overlays
+    Given a qualified parent reexport and an external glob in its consumer scope
+    When the suite exercises SB-93
+    Then the resolved declaration remains the exact type through nested carrier reads
+    But an unknown qualified path or ambiguous bare glob name does not acquire that identity

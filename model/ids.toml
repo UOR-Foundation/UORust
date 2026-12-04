@@ -940,3 +940,9 @@ id = "SB-61"
 level = "build"
 suite = "engine"
 statement = "Compiler-generated administrative call results inside recursive regions are evaluated once through a shared typed constructor frame; recursive evidence includes the actual enclosing match binder and path hypothesis, and ordinary nonrecursive bindings retain their existing form"
+
+[[id]]
+id = "SB-93"
+level = "build"
+suite = "engine"
+statement = "Resolved qualified workspace type identities survive later registry and local alias rewrites, including parent reexports and nested types; unresolved qualified paths and ambiguous external glob bindings do not borrow a local declaration identity"
