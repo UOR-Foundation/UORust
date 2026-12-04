@@ -41,7 +41,9 @@ impl Format {
     pub(crate) fn from_core(bits: u32, digits: u32, max_exp: i64) -> Option<Format> {
         let exp = bits.checked_sub(digits)?;
         let frac = digits.checked_sub(1)?;
-        (exp >= 2 && frac >= 1 && exp < 63 && max_exp == 1i64 << (exp - 1))
+        // `2^(exp-1)` is read only where `2 <= exp < 63`, so it is an `i64`
+        // and `exp - 1` does not underflow: the shift `1 << (exp - 1)`.
+        (exp >= 2 && frac >= 1 && exp < 63 && exp.checked_sub(1).and_then(two_to) == Some(max_exp))
             .then_some(Format { exp, frac })
     }
 
@@ -54,6 +56,31 @@ impl Format {
         ];
         parts.extend(args.iter().map(|a| a.to_string()));
         format!("({})", parts.join(" "))
+    }
+}
+
+/// `2^n` where an `i64` holds it (`n < 63`), else `None`: one doubling for
+/// each step below `n` of the 63 exponents an `i64` holds, so the walk is
+/// a cursor below a fixed bound (the form the lift reads) and never
+/// overflows.
+fn two_to(n: u32) -> Option<i64> {
+    let mut power = Some(1i64);
+    let mut k = 0u32;
+    let mut i = 0usize;
+    while i < 63 {
+        if k < n {
+            power = match power {
+                Some(p) => p.checked_mul(2),
+                None => None,
+            };
+        }
+        k = k.wrapping_add(1);
+        i += 1;
+    }
+    if n < 63 {
+        power
+    } else {
+        None
     }
 }
 
@@ -1137,5 +1164,92 @@ mod tests {
         for op in named {
             assert!(defs.contains_key(&format!("float{op}")), "float{op}");
         }
+    }
+}
+
+/// The lift rewrite of [`Format::from_core`] (SB-25): the committed
+/// implementation, kept verbatim as the reference, against the rewrite.
+#[cfg(test)]
+mod lift_rewrite {
+    use super::{two_to, Format};
+
+    /// `Format::from_core` as committed before the rewrite (ec68bd7d).
+    fn from_core_reference(bits: u32, digits: u32, max_exp: i64) -> Option<Format> {
+        let exp = bits.checked_sub(digits)?;
+        let frac = digits.checked_sub(1)?;
+        (exp >= 2 && frac >= 1 && exp < 63 && max_exp == 1i64 << (exp - 1))
+            .then_some(Format { exp, frac })
+    }
+
+    fn xorshift(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    /// `two_to(n)` is `2^n` exactly where an `i64` holds it.
+    #[test]
+    fn two_to_is_the_shift_where_an_i64_holds_it() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let written = (0..=200u32).chain([u32::MAX, u32::MAX - 1, 1 << 31]);
+        let generated = (0..20_000).map(|_| xorshift(&mut state) as u32);
+        for n in written.chain(generated) {
+            let expected = (n < 63).then(|| 1i64 << n);
+            assert_eq!(two_to(n), expected, "2^{n}");
+        }
+    }
+
+    /// The rewrite decides every `(BITS, MANTISSA_DIGITS, MAX_EXP)` as the
+    /// reference does: every width and digit count to 160 against every
+    /// power of two an `i64` holds, its neighbours and the extremes, and
+    /// generated triples.
+    #[test]
+    fn from_core_agrees_with_the_shift_reading() {
+        let mut exps = vec![0, -1, 1, i64::MIN, i64::MAX, i64::MIN + 1, i64::MAX - 1];
+        for k in 0..63 {
+            let p = 1i64 << k;
+            exps.extend([p, p - 1, p + 1, -p]);
+        }
+        let mut checked = 0usize;
+        let mut accepted = 0usize;
+        for bits in 0..=160u32 {
+            for digits in 0..=160u32 {
+                for &max_exp in &exps {
+                    let expected = from_core_reference(bits, digits, max_exp);
+                    assert_eq!(
+                        Format::from_core(bits, digits, max_exp),
+                        expected,
+                        "({bits}, {digits}, {max_exp})"
+                    );
+                    checked += 1;
+                    accepted += usize::from(expected.is_some());
+                }
+            }
+        }
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        for _ in 0..200_000 {
+            let bits = xorshift(&mut state) as u32;
+            let digits = match xorshift(&mut state) % 3 {
+                0 => xorshift(&mut state) as u32,
+                _ => bits.wrapping_sub((xorshift(&mut state) % 70) as u32),
+            };
+            let max_exp = match xorshift(&mut state) % 3 {
+                0 => xorshift(&mut state) as i64,
+                _ => 1i64 << (xorshift(&mut state) % 63),
+            };
+            assert_eq!(
+                Format::from_core(bits, digits, max_exp),
+                from_core_reference(bits, digits, max_exp),
+                "({bits}, {digits}, {max_exp})"
+            );
+            checked += 1;
+        }
+        // The binary interchange formats of every width are among them.
+        assert!(accepted > 1000, "{accepted} accepted of {checked}");
+        assert_eq!(
+            Format::from_core(32, 24, 128),
+            Some(Format { exp: 8, frac: 23 })
+        );
     }
 }

@@ -1314,22 +1314,15 @@ impl Types {
         // The width of a float is that of the unsigned integer its
         // `to_bits` returns; its digits and largest exponent are core's
         // `MANTISSA_DIGITS` and `MAX_EXP`. The language fixes both types
-        // as binary32 and binary64, so no build of core states others.
-        let (bytes, digits, max_exp) = match name {
-            "f32" => (
-                std::mem::size_of::<f32>(),
-                f32::MANTISSA_DIGITS,
-                f32::MAX_EXP,
-            ),
-            "f64" => (
-                std::mem::size_of::<f64>(),
-                f64::MANTISSA_DIGITS,
-                f64::MAX_EXP,
-            ),
+        // as binary32 and binary64, so no build of core states others:
+        // the values core states for them, written out (the lift reads no
+        // constant of core), which the tests hold to core's constants.
+        let (bits, digits, max_exp) = match name {
+            "f32" => (32, 24, 128i64),
+            "f64" => (64, 53, 1024i64),
             _ => return None,
         };
-        let bits = u8::BITS * u32::try_from(bytes).ok()?;
-        crate::mir::float::Format::from_core(bits, digits, i64::from(max_exp))
+        crate::mir::float::Format::from_core(bits, digits, max_exp)
     }
 
     /// The type a registered crate's path reads as, where the scope admits
@@ -15440,6 +15433,114 @@ mod tests {
             def("tinted").contains("body: (record ColorBand {hue := 2})"),
             "{}",
             def("tinted")
+        );
+    }
+}
+
+/// The lift rewrite of [`Types::float`] (SB-25): the committed
+/// implementation, kept verbatim as the reference, against the rewrite.
+#[cfg(test)]
+mod float_rewrite {
+    use super::Types;
+    use crate::mir::float::Format;
+
+    /// `Types::float` as committed before the rewrite (ec68bd7d), of the
+    /// scope `types`.
+    fn float_reference(types: &Types, name: &str) -> Option<crate::mir::float::Format> {
+        if let Some(f) = types.floats.get(name) {
+            return Some(*f);
+        }
+        // The width of a float is that of the unsigned integer its
+        // `to_bits` returns; its digits and largest exponent are core's
+        // `MANTISSA_DIGITS` and `MAX_EXP`. The language fixes both types
+        // as binary32 and binary64, so no build of core states others.
+        let (bytes, digits, max_exp) = match name {
+            "f32" => (
+                std::mem::size_of::<f32>(),
+                f32::MANTISSA_DIGITS,
+                f32::MAX_EXP,
+            ),
+            "f64" => (
+                std::mem::size_of::<f64>(),
+                f64::MANTISSA_DIGITS,
+                f64::MAX_EXP,
+            ),
+            _ => return None,
+        };
+        let bits = u8::BITS * u32::try_from(bytes).ok()?;
+        crate::mir::float::Format::from_core(bits, digits, i64::from(max_exp))
+    }
+
+    /// The written-out values are core's constants of `f32` and `f64`.
+    #[test]
+    fn float_values_are_cores_constants() {
+        assert_eq!(
+            (u32::BITS, f32::MANTISSA_DIGITS, f32::MAX_EXP),
+            (32, 24, 128)
+        );
+        assert_eq!(
+            (u64::BITS, f64::MANTISSA_DIGITS, f64::MAX_EXP),
+            (64, 53, 1024)
+        );
+        assert_eq!(std::mem::size_of::<f32>() * 8, 32);
+        assert_eq!(std::mem::size_of::<f64>() * 8, 64);
+    }
+
+    /// Over scopes with no, some and overriding formats of their own, and
+    /// written and generated names, the rewrite reads every name as the
+    /// reference does.
+    #[test]
+    fn float_agrees_with_the_constant_reading() {
+        let odd = Format { exp: 5, frac: 10 };
+        let scopes = [
+            Types::default(),
+            Types {
+                floats: [("f16".to_string(), odd)].into_iter().collect(),
+                ..Types::default()
+            },
+            Types {
+                floats: [
+                    ("f32".to_string(), odd),
+                    ("f64".to_string(), Format::default()),
+                    ("f128".to_string(), Format { exp: 15, frac: 112 }),
+                ]
+                .into_iter()
+                .collect(),
+                ..Types::default()
+            },
+        ];
+        let mut names: Vec<String> = [
+            "f32", "f64", "f16", "f128", "", "f", "F32", "f32 ", " f64", "f6", "f640", "u32",
+            "i64", "f32\0",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let mut state = 0x853c_49e6_748f_ea9bu64;
+        let alphabet = ['f', '3', '2', '6', '4', '1', '8', 'x', ' '];
+        for _ in 0..20_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let len = (state % 5) as usize;
+            names.push(
+                (0..len)
+                    .map(|i| alphabet[((state >> (8 + 4 * i)) % alphabet.len() as u64) as usize])
+                    .collect(),
+            );
+        }
+        let mut found = 0usize;
+        for types in &scopes {
+            for name in &names {
+                let expected = float_reference(types, name);
+                assert_eq!(types.float(name), expected, "{name:?}");
+                found += usize::from(expected.is_some());
+            }
+        }
+        assert!(found >= 8, "{found}");
+        assert_eq!(
+            Types::default().float("f64"),
+            Some(Format { exp: 11, frac: 52 })
         );
     }
 }
