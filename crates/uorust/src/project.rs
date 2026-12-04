@@ -4151,6 +4151,18 @@ fn behavior(
     for (pkg, package) in ws.packages.iter().enumerate() {
         for target in 0..package.targets.len() {
             let mut scope = scopes[pkg].clone();
+            // Ordinary workspaces read the same primitive IEEE formats as
+            // source lifting; core-library scopes already carry their own.
+            // A root declaration under a primitive's name keeps its own
+            // reading (SB-25).
+            for primitive in ["f32", "f64"] {
+                let declared = (target, String::new(), primitive.to_string());
+                if !lexes[pkg].contains_key(&declared) {
+                    if let Some(format) = scope.float(primitive) {
+                        scope.floats.insert(primitive.to_string(), format);
+                    }
+                }
+            }
             for ((t, module, name), lex) in &lexes[pkg] {
                 if *t == target {
                     let printed = if module.is_empty() {

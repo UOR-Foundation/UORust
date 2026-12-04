@@ -5527,6 +5527,12 @@ impl Fun<'_, '_> {
             })
         } else {
             // `<f32 as ops::arith::Add>::add`, or `f32::<impl f32>::is_nan`.
+            // A core or std facade path (`core::f64::from_bits`) names the
+            // primitive's method as the bare path does (SB-25).
+            let bare: &[&str] = match segs.as_slice() {
+                ["core" | "std", rest @ ..] => rest,
+                all => all,
+            };
             let parts = match erased.strip_prefix('<') {
                 Some(rest) => rest.rsplit_once(">::").and_then(|(q, m)| {
                     let (on, tr) = q.split_once(" as ")?;
@@ -5536,7 +5542,7 @@ impl Fun<'_, '_> {
                         m.to_string(),
                     ))
                 }),
-                None => match segs.as_slice() {
+                None => match bare {
                     [on, m] => Some((on.to_string(), String::new(), m.to_string())),
                     [on, imp, m] if *imp == format!("<impl {on}>") => {
                         Some((on.to_string(), String::new(), m.to_string()))

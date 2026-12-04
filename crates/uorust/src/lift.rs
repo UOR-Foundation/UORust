@@ -1303,6 +1303,35 @@ impl Types {
         }
     }
 
+    /// The format a float type of the language reads as: the scope's own
+    /// (core's scope reads its formats from core's sources), and otherwise
+    /// IEEE 754's binary format of `f32` or `f64` as the core the tool is
+    /// built with states it (SB-25).
+    pub(crate) fn float(&self, name: &str) -> Option<crate::mir::float::Format> {
+        if let Some(f) = self.floats.get(name) {
+            return Some(*f);
+        }
+        // The width of a float is that of the unsigned integer its
+        // `to_bits` returns; its digits and largest exponent are core's
+        // `MANTISSA_DIGITS` and `MAX_EXP`. The language fixes both types
+        // as binary32 and binary64, so no build of core states others.
+        let (bytes, digits, max_exp) = match name {
+            "f32" => (
+                std::mem::size_of::<f32>(),
+                f32::MANTISSA_DIGITS,
+                f32::MAX_EXP,
+            ),
+            "f64" => (
+                std::mem::size_of::<f64>(),
+                f64::MANTISSA_DIGITS,
+                f64::MAX_EXP,
+            ),
+            _ => return None,
+        };
+        let bits = u8::BITS * u32::try_from(bytes).ok()?;
+        crate::mir::float::Format::from_core(bits, digits, i64::from(max_exp))
+    }
+
     /// The type a registered crate's path reads as, where the scope admits
     /// the reading: the package's lock pins a version it was read from
     /// (see [`crate::registered::of_package`]), which puts the path among

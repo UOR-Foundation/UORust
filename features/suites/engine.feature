@@ -452,3 +452,11 @@ Feature: engine
     Given MIR `Transmute` casts from a word to its byte array, to a char, from a byte slice to a str, from a raw pointer to a NonNull view and from a wider word to a byte array, on one target and on targets whose byte orders differ
     When the suite exercises SB-88
     Then the word and its bytes relate, the char and the str carry their validity obligations, and the pointer view, the size change and the mixed byte orders stay refused
+
+  @SB-25 @build
+  Scenario: Workspace native bodies share the primitive IEEE formats
+    Given ordinary f32 and f64 functions without a core-library scope
+    When compiler-derived loops transport floats, compute supported operations, test finiteness, convert their bits and read a negative-zero literal
+    Then each is a native candidate whose primitive header keeps the bit carrier
+    And a workspace declaration under a primitive name retains its own type
+    But an operation outside the IEEE model stays unlifted
