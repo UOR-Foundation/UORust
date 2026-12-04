@@ -604,9 +604,16 @@ pub fn prove(
         };
         let allowed: BTreeSet<String> = on_trial.iter().flat_map(|c| c.decls.clone()).collect();
         let corrections = policy_corrections(&diagnostics, &behavior, &allowed);
+        // A modified package is useful for discovering policy corrections,
+        // but it cannot establish a refusal against a stale catalogue.
+        // Reproject before attributing a non-policy failure.
+        if reused && corrections.is_none() {
+            groups.push_front(trial);
+            continue;
+        }
         // A conflicting or malformed policy-only diagnostic must not be
         // converted to an ordinary semantic refusal.
-        if diagnostics.iter().all(|d| d.code == "LLV7005") && corrections.is_none() {
+        if !diagnostics.is_empty() && diagnostics.iter().all(|d| d.code == "LLV7005") && corrections.is_none() {
             return Err(inconclusive(&diagnostics, &scratch.join("uorust-proof-result.json")));
         }
         let mut progress = false;
@@ -644,7 +651,8 @@ pub fn prove(
             std::fs::write(verdicts, register.to_text()).map_err(|e| io(verdicts, e))?;
             if let Some(policies) = corrections {
                 let edited = crate::lex::with_axiom_policies(&behavior, &policies)?;
-                let identity = crate::project::sha(edited.as_bytes());
+                let identity = (on_trial.iter().map(|c| c.kappa.clone()).collect::<Vec<_>>(),
+                    crate::project::sha(edited.as_bytes()));
                 if edited == behavior || !seen_retries.insert(identity) {
                     return Err(inconclusive(&diagnostics, &scratch.join("uorust-proof-result.json")));
                 }
