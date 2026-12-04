@@ -459,3 +459,10 @@ Feature: engine
     When the suite exercises SB-23
     Then compiler-derived countdown loops that transport them are candidates over the unordered collection models and a workspace homonym retains its own type
     But hasher inspection, iteration order and unsupported element types stay unlifted
+
+  @SB-38 @build
+  Scenario: Readonly hash-map operations reuse model-owned lookup semantics
+    Given unordered maps with primitive keys and keys with admitted derived equality
+    When the suite exercises SB-38
+    Then native code that searches entries or queries their size is a candidate over the shared lookup models
+    But custom key equality, hasher observations and unordered iteration remain unadmitted
