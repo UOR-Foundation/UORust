@@ -697,6 +697,11 @@ struct ProveArgs {
     /// is refused before verification.
     #[arg(long, default_value_t = uorust::mir::DEFAULT_PROOF_BATCH_SIZE)]
     proof_batch_size: usize,
+    /// Qualify one explicitly selected outcome bridge by original κ.
+    /// Writes only independent scratch projects and prints a JSON receipt;
+    /// never updates --verdicts, --register or --out.
+    #[arg(long)]
+    outcome_kappa: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -844,6 +849,33 @@ fn run(cli: Cli) -> Result<(), UorustError> {
                     "prove needs --mir and --verdicts".to_string(),
                 ));
             };
+            if let Some(key) = &prove.outcome_kappa {
+                if args.register.is_some() {
+                    return Err(UorustError::Tool(
+                        "outcome qualification does not update a lift register".into(),
+                    ));
+                }
+                let receipt = uorust::mir::qualify_outcome(
+                    &args.workspace, &options(args)?, dumps, verdicts, &prove.scratch, key,
+                )?;
+                println!("{}", serde_json::json!({
+                    "spec": "uorust/outcome-qualification/1",
+                    "source_kappa": receipt.source_kappa,
+                    "source_function": receipt.source_function,
+                    "original_digest": receipt.original_digest,
+                    "identity": receipt.identity,
+                    "outcome_input_sha256": receipt.outcome_input_sha256,
+                    "equivalence_input_sha256": receipt.equivalence_input_sha256,
+                    "outcome_project_sha256": receipt.outcome_project_sha256,
+                    "equivalence_project_sha256": receipt.equivalence_project_sha256,
+                    "outcome_receipt_sha256": receipt.outcome_receipt_sha256,
+                    "equivalence_receipt_sha256": receipt.equivalence_receipt_sha256,
+                    "outcome_proved": receipt.outcome_proved,
+                    "equivalence_proved": receipt.equivalence_proved,
+                    "original_admission_changed": false,
+                }));
+                return Ok(());
+            }
             let summary = uorust::mir::prove(
                 &args.workspace,
                 &options(args)?,

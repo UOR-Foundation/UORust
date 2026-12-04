@@ -671,6 +671,13 @@ pub fn qualify_outcome(
     };
     let (outcome, outcome_input_sha256) = input("outcome")?;
     let (equivalence, equivalence_input_sha256) = input("equivalence")?;
+    // Never reuse the ordinary prover's destructive scratch replacement
+    // against existing outcome directories or symlinks.
+    std::fs::create_dir_all(scratch).map_err(|e| io(scratch, e))?;
+    for kind in ["outcome", "equivalence"] {
+        let dir = scratch.join(kind);
+        std::fs::create_dir(&dir).map_err(|e| io(&dir, e))?;
+    }
     let run = |kind: &str, input: &str| -> Result<(bool, String, String), UorustError> {
         let mut isolated = files.clone();
         isolated.insert("src/Behavior.lex.tex".into(), input.as_bytes().to_vec());
@@ -681,7 +688,11 @@ pub fn qualify_outcome(
         }).collect();
         let project_sha256 = crate::project::sha(serde_json::json!(manifest).to_string().as_bytes());
         let dir = scratch.join(kind);
-        write_scratch(&dir, &isolated)?;
+        crate::write(&dir, &isolated)?;
+        let submitted = dir.join("src/Behavior.lex.tex");
+        if std::fs::read(&submitted).map_err(|e| io(&submitted, e))? != input.as_bytes() {
+            return Err(bad("submitted scoped module differs from its binding"));
+        }
         let proved = verify(&dir)?.is_none();
         let receipt = dir.join("uorust-proof-result.json");
         let receipt_sha256 = crate::project::sha(&std::fs::read(&receipt).map_err(|e| io(&receipt, e))?);

@@ -7187,3 +7187,58 @@ fn native_rooted_proof_reuses_only_the_reached_model_sb_46() {
     assert_ne!(after.rows[key].model_context_sha256, original.model_context_sha256);
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// SB-73: an explicit outcome qualification does not change the ordinary
+/// candidate identity or the normal-return frontier, even after refusal.
+#[test]
+fn outcome_qualification_is_separate_from_normal_admission_sb_73() {
+    use uorust::mir::{Trial, verdict::{Decision, Verdict, Verdicts}};
+    let dir = scratch("outcome-qualification-boundary", &[
+        ("Cargo.toml", "[package]\nname = \"outcome_boundary\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n"),
+        ("src/lib.rs", "pub fn guard(mut n: u8, x: u8) -> u8 { while n > 0 { n -= 1; } x + 1 }\n"),
+    ]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"]).current_dir(&dir).output().unwrap();
+    assert!(lock.status.success());
+    let dumps = dumped(&dir, "outcome-qualification-boundary");
+    let mut opts = options("outcome_boundary");
+    opts.mir = Some(mir_options(dumps.clone(), Verdicts::default(), Trial::All));
+    let all = uorust::project_workspace(&dir, &opts).unwrap();
+    let listing = text(&all, uorust::mir::CANDIDATES);
+    assert!(!listing.contains("[[outcome_candidate]]"));
+    let (function, key, digest) = listed_candidates(&listing).into_iter()
+        .find(|(f, _, _)| f == "outcome_boundary::guard").expect("original native question");
+    let mut register = Verdicts::default();
+    register.rows.insert(key.clone(), Verdict {
+        function: function.clone(), digest, model_context_sha256: None,
+        status: Decision::Refused("planted normal-only refusal".into()),
+        axioms: BTreeMap::new(),
+    });
+    let before = register.to_text();
+    let register_path = dir.join("verdicts.toml");
+    std::fs::write(&register_path, &before).unwrap();
+    let project = |trial| {
+        let mut opts = opts.clone();
+        opts.mir = Some(mir_options(dumps.clone(), register.clone(), trial));
+        uorust::project_workspace(&dir, &opts).unwrap()
+    };
+    let ordinary = project(Trial::All);
+    assert!(!text(&ordinary, uorust::mir::CANDIDATES).contains("[[outcome_candidate]]"));
+    assert!(!lifted_functions(&ordinary).contains(&function));
+    let wrong = project(Trial::Outcome("f".repeat(64)));
+    assert!(!text(&wrong, uorust::mir::CANDIDATES).contains("[[outcome_candidate]]"));
+    let selected = project(Trial::Outcome(key.clone()));
+    assert!(!lifted_functions(&selected).contains(&function));
+    let doc: toml::Value = toml::from_str(&text(&selected, uorust::mir::CANDIDATES)).unwrap();
+    let candidates = doc["outcome_candidate"].as_array().expect("explicit outcome candidate");
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0]["source_kappa"].as_str(), Some(key.as_str()));
+    let computed = candidates[0]["outcome_input"].as_str().unwrap();
+    let equivalence = candidates[0]["equivalence_input"].as_str().unwrap();
+    assert!(computed.contains("Result.error") && !computed.contains("nativeEquivalent"));
+    assert!(equivalence.contains("nativeEquivalent"));
+    assert!(selected.get("src/Behavior.lex.tex")
+        .is_none_or(|v| !String::from_utf8_lossy(v).contains("nativeOutcome")));
+    assert_eq!(std::fs::read_to_string(&register_path).unwrap(), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
