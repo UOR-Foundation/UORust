@@ -30,9 +30,11 @@ SB-73. The 34 prerequisite-chained rows fan out once SB-42 and the LINK rows lan
 | #45 reconcile-45 | Integrated, pending qualification |
 | #45 UE-42 admit hold | Integrated, pending qualification |
 | #45 ownership reading (UT-02, lane/e45b aa1e352b) | Implemented but not integrated (owner: VR-01 exception, ID) |
-| #45 D45-3 sized stack | Actively implementing (HOLD-B) |
+| #45 D45-3 sized stack (2 effect rows, inventory VR-01-D45-3) | Integrated, pending qualification (f264b18f) |
 | C47 provider delivery + writer migration (70bbe8c5) | Integrated, pending qualification |
-| Ratchet exception mechanism (lane/hold-a) | Implemented but not integrated (HOLD-A measuring) |
+| Ratchet exception mechanism (hold-a c1a8fa40 via HOLD-B) | Integrated, pending qualification (f264b18f) |
+| SB-02 reductions + 4 inventory entries (VR-01-SB-02) | Integrated, pending qualification (f264b18f) |
+| SB-05 lifting rewrite (lane/hold-b-sb05-held b4096507) | Implemented but not integrated (owner: ASCII-only names) |
 | Native Windows workflow (ci/windows-native-85) | Implemented; PR at freeze (D-1204-7) |
 | Translator crash fix (lane I) | Integrated, pending qualification |
 | Pages / Bootstrap CI / README corrections | Integrated, pending qualification |

@@ -287,6 +287,14 @@ on any Windows machine is equivalent evidence.
   held tip 498. Not covered by D-1204-8. Held pending a lifting rewrite or a
   bounded exception decision.
 - SB-73: decided (D-1204-11).
+- SB-05 lifting rewrite (lane HOLD-B, held b4096507): `expression_calls` cannot
+  lift while treating any Unicode letter or digit as a name character (no
+  Unicode table model, lift.rs:6046). The rewrite treats only ASCII letters,
+  digits, `_` and `:` as name characters; equivalent on 20,000 generated texts
+  and 3,000 declaration sets except a non-ASCII letter or digit directly after
+  a name. Expected VR-01 residue -2, lifted +14 (probe; workspace measurement
+  not completed). Accept ASCII-only names and integrate, or keep both
+  functions unlifted.
 - #45 ownership reading (lane E45, lane/e45b aa1e352b, built, held): the
   ownership reading adds 17 functions (5 lifted, 9 residue, 2 foreign, 1
   effect), a VR-01 breach; UE-18 unchanged (503 -> 503 on the lane base).
