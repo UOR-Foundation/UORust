@@ -89,9 +89,11 @@ impl Verdict {
         }
     }
 
-    /// Observe an identity only under the original exact current digest.
-    /// Never rewrite a proof decision or its existing observation.
-    pub fn observe_rooted(&mut self, digest: &str, model: &str) -> bool {
+    /// Test-only observation constructor: exercise the matching invariant.
+    /// Production binds a model only with the actual scoped SDK decision,
+    /// not by retroactively upgrading an unbound historical record.
+    #[cfg(test)]
+    fn observe_rooted(&mut self, digest: &str, model: &str) -> bool {
         if self.model_context_sha256.is_some()
             || !current_digest(digest)
             || !self.binds(digest)
@@ -356,6 +358,26 @@ mod tests {
         let text = register.to_text();
         assert_eq!(Verdicts::parse(Path::new("v.toml"), &text).unwrap(), register);
         assert!(Verdicts::parse(Path::new("v.toml"), &text.replace(&rooted, "invalid")).is_err());
+    }
+
+    #[test]
+    fn an_unbound_current_decision_remains_exact_only_sb_46() {
+        let digest = format!("{DIGEST_SCHEME}:{}", "a".repeat(64));
+        let changed = format!("{DIGEST_SCHEME}:{}", "b".repeat(64));
+        let model = "c".repeat(64);
+        for decision in [Decision::Proved, Decision::Refused("original".into())] {
+            let original = row(&digest, decision);
+            assert!(original.matches_rooted(&digest, Some(&model)));
+            assert!(original.matches_rooted(&digest, None));
+            assert!(!original.matches_rooted(&changed, Some(&model)));
+            assert!(original.model_context_sha256.is_none());
+            let mut register = Verdicts::default();
+            register.record("key".into(), original);
+            let text = register.to_text();
+            assert!(!text.contains("model_context_sha256"));
+            let parsed = Verdicts::parse(Path::new("v.toml"), &text).unwrap();
+            assert_eq!(parsed.to_text(), text);
+        }
     }
 
     #[test]

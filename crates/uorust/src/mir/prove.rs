@@ -443,6 +443,11 @@ pub fn prove(
         },
     )?;
     let listed = candidates(&catalogue)?;
+    // A prior current-scheme row without a rooted observation may still
+    // answer its exact full digest, but planning is not SDK evidence of
+    // its original scoped input. Do not backfill a binding from today's
+    // plan. When it actually needs redecision, the trial below can attach
+    // a new binding and the register retains the original decision.
     let mut groups: VecDeque<Trial> = proof_batches(&trial_graph(&listed), maximum)?
         .into_iter()
         .map(Trial::Only)
@@ -539,7 +544,11 @@ pub fn prove(
                             entry.insert(decl.clone(), axioms);
                             progress = true;
                         }
-                    } else if register.rows.get(&c.kappa).is_none_or(|v| !v.matches_rooted(&c.digest, bindings.get(&c.kappa).map(String::as_str))) {
+                    } else if register.rows.get(&c.kappa).is_none_or(|v| {
+                        v.function != c.function || !v.matches_rooted(
+                            &c.digest, bindings.get(&c.kappa).map(String::as_str),
+                        )
+                    }) {
                         let first = d.message.lines().next().unwrap_or_default();
                         register.record(
                             c.kappa.clone(),
