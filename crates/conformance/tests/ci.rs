@@ -613,7 +613,9 @@ fn ci_ci_08() {
     );
     match verdict(Kind::Python, output.status.success(), &out, &err) {
         Ok(25) => (),
-        other => panic!("{suite}: expected twenty-five complete controls, got {other:?}\n{out}\n{err}"),
+        other => {
+            panic!("{suite}: expected twenty-five complete controls, got {other:?}\n{out}\n{err}")
+        }
     }
 }
 
@@ -632,7 +634,9 @@ fn ci_ci_09() {
     );
     match verdict(Kind::Python, output.status.success(), &out, &err) {
         Ok(14) => (),
-        other => panic!("{suite}: expected fourteen complete controls, got {other:?}\n{out}\n{err}"),
+        other => {
+            panic!("{suite}: expected fourteen complete controls, got {other:?}\n{out}\n{err}")
+        }
     }
 }
 
