@@ -403,6 +403,86 @@ pub(crate) fn split_top(text: &str, sep: char) -> Vec<&str> {
     out
 }
 
+/// Whether [`split_top`] splits `text` at `sep`: whether `sep` occurs
+/// outside brackets, string literals and char literals.
+///
+/// One pass over the characters with no cursor (so the lift reads it): a
+/// char literal is decided by the characters after its quote, which the
+/// pass reads alongside (`next`, `after`, and whether a quote comes at or
+/// past the third character on, `later`), and the characters it spans are
+/// then skipped as `split_top` skips them.
+pub(crate) fn splits_at_top(text: &str, sep: char) -> bool {
+    let cs: Vec<char> = text.chars().collect();
+    let mut seen = false;
+    let mut backward: Vec<bool> = Vec::new();
+    for c in cs.iter().rev() {
+        seen = seen || *c == '\'';
+        backward.push(seen);
+    }
+    let quote_from: Vec<bool> = backward.into_iter().rev().collect();
+    let next: Vec<Option<char>> = cs.iter().skip(1).map(|c| Some(*c)).chain([None]).collect();
+    let after: Vec<Option<char>> = cs
+        .iter()
+        .skip(2)
+        .map(|c| Some(*c))
+        .chain([None, None])
+        .collect();
+    let later: Vec<bool> = quote_from
+        .iter()
+        .skip(3)
+        .copied()
+        .chain([false, false, false])
+        .collect();
+    let mut depth: i64 = 0;
+    let (mut quoted, mut escaped, mut split) = (false, false, false);
+    let mut prev = ' ';
+    // The characters of a char literal still to skip, then whether it
+    // ends at the next quote.
+    let mut skip: u32 = 0;
+    let mut to_quote = false;
+    for (((c, n1), n2), q3) in cs.iter().zip(next).zip(after).zip(later) {
+        let c = *c;
+        let opens = c == '\'' && !quoted;
+        if skip > 0 {
+            skip = if skip == 2 { 1 } else { 0 };
+        } else if to_quote {
+            to_quote = c != '\'';
+        } else if opens && n1 == Some('\\') && n2.is_some_and(|d| d.is_ascii()) && q3 {
+            // `'\x...'`: up to the next quote past the escaped character.
+            skip = 2;
+            to_quote = true;
+            prev = '\'';
+        } else if opens && n1.is_some() && n1 != Some('\\') && n2 == Some('\'') {
+            // `'x'`.
+            skip = 2;
+            prev = '\'';
+        } else if quoted {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                quoted = false;
+            }
+            prev = c;
+        } else {
+            if c == '"' {
+                quoted = true;
+            } else if c == '(' || c == '[' || c == '{' || c == '<' {
+                depth = depth.checked_add(1).unwrap_or(depth);
+            } else if c == '>' && prev == '-' {
+                // `->` is an arrow, not a closing bracket.
+            } else if c == ')' || c == ']' || c == '}' || c == '>' {
+                depth = depth.checked_sub(1).unwrap_or(depth);
+            } else if c == sep && depth == 0 {
+                split = true;
+            }
+            prev = c;
+        }
+    }
+    split
+}
+
 /// `_n` as a local.
 fn local_of(text: &str) -> Option<IrLocal> {
     text.strip_prefix('_')?.parse().ok()
@@ -893,29 +973,98 @@ fn adt(path: &str) -> IrAggregate {
 
 /// A path's segments at the top level, generic arguments kept with theirs
 /// (`Option::<u8>` is one segment).
+///
+/// One pass over the characters, no cursor (so the lift reads it): a `:`
+/// at the top level, the `::` it starts and the `<impl ` after `::<` are
+/// each a state of the pass, with the characters after `::` pending until
+/// the state decides whether `::` separates (it does unless `::<` opens
+/// the segment's generic arguments, and `::<impl X>` is a segment of its
+/// own). Each segment is then the part of `path` its text spans.
 pub(crate) fn split_path(path: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let (mut depth, mut start) = (0i64, 0usize);
-    let bytes = path.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'<' => depth += 1,
-            b'>' if i == 0 || bytes[i - 1] != b'-' => depth -= 1,
-            b':' if depth == 0 && bytes.get(i + 1) == Some(&b':') => {
-                // `::<` opens the generic arguments of this segment, except
-                // `::<impl X>`, a segment of its own.
-                if bytes.get(i + 2) != Some(&b'<') || path[i + 2..].starts_with("<impl ") {
-                    out.push(&path[start..i]);
-                    start = i + 2;
-                }
-                i += 1;
+    let mut segments: Vec<String> = Vec::new();
+    let (mut cur, mut pending) = (String::new(), String::new());
+    let mut depth: i64 = 0;
+    let mut prev = ' ';
+    // 0: none; 1: a `:` at the top level; 2: `::`; 3 to 7: `::` and the
+    // characters of `<impl` read so far.
+    let mut state: u32 = 0;
+    for c in path.chars() {
+        let was = state;
+        state = if was == 1 {
+            if c == ':' {
+                2
+            } else {
+                0
             }
-            _ => {}
+        } else if was == 2 {
+            if c == '<' {
+                3
+            } else {
+                0
+            }
+        } else if was == 3 && c == 'i' {
+            4
+        } else if was == 4 && c == 'm' {
+            5
+        } else if was == 5 && c == 'p' {
+            6
+        } else if was == 6 && c == 'l' {
+            7
+        } else {
+            0
+        };
+        // A lone `:` is text of the segment.
+        if was == 1 && state == 0 {
+            cur.push(':');
         }
-        i += 1;
+        if (was == 2 && state == 0) || (was == 7 && c == ' ') {
+            segments.push(cur);
+            cur = pending;
+            pending = String::new();
+        } else if was >= 3 && state == 0 {
+            cur.push_str("::");
+            cur.push_str(&pending);
+            pending = String::new();
+        }
+        if state >= 3 {
+            pending.push(c);
+        } else if state == 0 {
+            if c == ':' && depth == 0 {
+                state = 1;
+            } else {
+                cur.push(c);
+            }
+        }
+        // `->` is an arrow, not a closing bracket. The depth never passes
+        // the text's length, so neither step overflows.
+        if c == '<' {
+            depth = depth.checked_add(1).unwrap_or(depth);
+        } else if c == '>' && prev != '-' {
+            depth = depth.checked_sub(1).unwrap_or(depth);
+        }
+        prev = c;
     }
-    out.push(&path[start..]);
+    if state == 1 {
+        cur.push(':');
+    }
+    // A trailing `::` separates an empty last segment.
+    if state == 2 {
+        segments.push(cur);
+        cur = String::new();
+    } else if state >= 3 {
+        cur.push_str("::");
+        cur.push_str(&pending);
+    }
+    segments.push(cur);
+    // `path` is the segments joined by `::`: each is the part of what
+    // remains that it starts.
+    let mut out = Vec::new();
+    let mut rest = path;
+    for s in &segments {
+        let tail = rest.strip_prefix(s.as_str()).unwrap_or_default();
+        out.push(rest.strip_suffix(tail).unwrap_or_default());
+        rest = tail.strip_prefix("::").unwrap_or(tail);
+    }
     out
 }
 
@@ -1507,5 +1656,144 @@ fn take(_1: Holder) -> usize {
                 2
             ))
         );
+    }
+
+    /// The committed byte scan of `split_path` before the lifted rewrite
+    /// (09d64dd4), kept as the reference the rewrite is held to.
+    fn old_split_path(path: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        let (mut depth, mut start) = (0i64, 0usize);
+        let bytes = path.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'<' => depth += 1,
+                b'>' if i == 0 || bytes[i - 1] != b'-' => depth -= 1,
+                b':' if depth == 0 && bytes.get(i + 1) == Some(&b':') => {
+                    // `::<` opens the generic arguments of this segment, except
+                    // `::<impl X>`, a segment of its own.
+                    if bytes.get(i + 2) != Some(&b'<') || path[i + 2..].starts_with("<impl ") {
+                        out.push(&path[start..i]);
+                        start = i + 2;
+                    }
+                    i += 1;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        out.push(&path[start..]);
+        out
+    }
+    /// Texts of up to 17 pieces drawn from `alphabet` by a fixed xorshift
+    /// sequence: the same texts on every run.
+    fn generated(alphabet: &[&str], count: usize, seed: u64) -> Vec<String> {
+        let mut x = seed;
+        let mut step = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            usize::try_from(x % 1024).expect("small")
+        };
+        (0..count)
+            .map(|_| {
+                let n = step() % 18;
+                (0..n).map(|_| alphabet[step() % alphabet.len()]).collect()
+            })
+            .collect()
+    }
+
+    /// The lifted `split_path` splits every path as the byte scan did:
+    /// written cases of each state (a lone `:`, `::<`, `::<impl `, a
+    /// trailing `::`, `->`, unbalanced brackets, multi-byte text), then
+    /// 40000 generated texts over the characters the states read.
+    #[test]
+    fn split_path_splits_as_the_byte_scan() {
+        let written = [
+            "",
+            ":",
+            "::",
+            ":::",
+            "a::",
+            "::a",
+            "a:b",
+            "a:::b",
+            "a::<b>::c",
+            "a::<impl b>::c",
+            "a::<impl",
+            "a::<imp",
+            "a::<impl b",
+            "a::<implb>::c",
+            "Fn() -> u8::x",
+            ">::a",
+            "a<b::c>::d",
+            "a>::b",
+            "\u{e9}::\u{3000}::<\u{e9}>",
+            " std::mem::MaybeUninit<u8> ",
+        ];
+        let alphabet = [
+            ":", ":", ":", "<", ">", "-", "i", "m", "p", "l", " ", "a", ",", "<impl ", "::",
+            "\u{e9}", "\u{3000}",
+        ];
+        for _ in 0..2 {
+            let texts = written
+                .iter()
+                .map(|t| (*t).to_string())
+                .chain(generated(&alphabet, 40_000, 0x5b19));
+            for text in texts {
+                assert_eq!(split_path(&text), old_split_path(&text), "{text:?}");
+            }
+        }
+    }
+
+    /// `splits_at_top` says whether `split_top` splits, for every text and
+    /// separator: written char literals (`'x'`, `'\''`, `'\u{..}'`, a
+    /// lifetime, an unclosed quote, a multi-byte escaped character),
+    /// strings with escapes, brackets and `->`, then 40000 generated texts
+    /// per separator. What `wrapper` reads of it, one item, is
+    /// `split_top(arg, ',')` of length one.
+    #[test]
+    fn splits_at_top_agrees_with_split_top() {
+        let written = [
+            "",
+            " ",
+            ",",
+            "a,b",
+            "','",
+            "'\\'',x",
+            "'\\u{2c}',x",
+            "'a,b",
+            "'\\",
+            "'\\,",
+            "'\\\u{e9}',x",
+            "'',x",
+            "''',x",
+            "&'a str, u8",
+            "\"a,\\\"b\",c",
+            "Fn(u8, u8) -> u8, x",
+            "a<b, c>",
+            ">,a",
+            "\u{3000}",
+        ];
+        let alphabet = [
+            "'", "'", "\\", "\"", ",", ";", "(", ")", "[", "]", "{", "}", "<", ">", "-", "a", " ",
+            "\u{e9}", "\u{3000}",
+        ];
+        for _ in 0..2 {
+            for (seed, sep) in [(1, ','), (2, ';'), (3, '>'), (4, '('), (5, 'a'), (6, '\'')] {
+                let texts = written.iter().map(|t| (*t).to_string()).chain(generated(
+                    &alphabet,
+                    40_000,
+                    0x5b19 + seed,
+                ));
+                for text in texts {
+                    let items = split_top(&text, sep).len();
+                    assert_eq!(splits_at_top(&text, sep), items >= 2, "{text:?} at {sep:?}");
+                    let one =
+                        !splits_at_top(&text, sep) && text.chars().any(|c| !c.is_whitespace());
+                    assert_eq!(one, items == 1, "{text:?} at {sep:?}");
+                }
+            }
+        }
     }
 }

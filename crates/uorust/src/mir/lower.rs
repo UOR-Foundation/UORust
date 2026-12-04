@@ -31,7 +31,7 @@ use super::ir::{
     IrAggregate, IrBlockId, IrBody, IrConstant, IrLocal, IrOperand, IrPlace, IrProjection,
     IrRvalue, IrStatement, IrTerminator,
 };
-use super::parse::{split_path, split_top};
+use super::parse::{split_path, split_top, splits_at_top};
 use super::spec;
 use super::stdlib;
 use crate::lex::{Arm, Decl, Expr};
@@ -5276,6 +5276,10 @@ impl Fun<'_, '_> {
 
     /// Source fields and native locals may use distinct representations of
     /// the same Rust integer. Construction cannot silently convert them.
+    ///
+    /// Written in the forms the lift reads: the fields a construction
+    /// leaves unchecked are `None`, and a struct field no operand names is
+    /// the one error found before the comparison.
     fn check_aggregate_fields(
         &self,
         agg: &IrAggregate,
@@ -5284,83 +5288,90 @@ impl Fun<'_, '_> {
         actual: &[Ty],
     ) -> Lift<()> {
         let k = spec::MirRvalue::Aggregate.path();
-        if let IrAggregate::Adt(path, None) = agg {
-            let name = wrapper(path)
+        let name = match agg {
+            IrAggregate::Adt(path, None) => wrapper(path)
                 .map(|(n, _)| n)
-                .or_else(|| split_path(path).last().copied());
-            if matches!(
-                name,
-                Some("ManuallyDrop" | "MaybeUninit" | "NonNull" | "Unique")
-            ) {
-                return Ok(());
-            }
+                .or_else(|| split_path(path).last().copied()),
+            _ => None,
+        };
+        if matches!(
+            name,
+            Some("ManuallyDrop" | "MaybeUninit" | "NonNull" | "Unique")
+        ) {
+            return Ok(());
         }
-        let expected: Vec<&Ty> = match (agg, target) {
-            (IrAggregate::Tuple, Ty::Unit) if actual.is_empty() => Vec::new(),
+        let expected: Result<Option<Vec<&Ty>>, Residue> = match (agg, target) {
+            (IrAggregate::Tuple, Ty::Unit) if actual.is_empty() => Ok(Some(Vec::new())),
             // A tuple of one item is the item, as `aggregate` reads it,
             // even where the item is itself a tuple.
-            (IrAggregate::Tuple, t) if actual.len() == 1 => vec![t],
-            (IrAggregate::Tuple, Ty::Tuple(ts) | Ty::Pair(ts)) => ts.iter().collect(),
-            (IrAggregate::Array, Ty::List(t)) => vec![t.as_ref(); actual.len()],
+            (IrAggregate::Tuple, t) if actual.len() == 1 => Ok(Some(vec![t])),
+            (IrAggregate::Tuple, Ty::Tuple(ts) | Ty::Pair(ts)) => Ok(Some(ts.iter().collect())),
+            (IrAggregate::Array, Ty::List(t)) => Ok(Some(actual.iter().map(|_| &**t).collect())),
             (IrAggregate::Adt(_, Some(v)), Ty::Option(t)) => match v.as_str() {
-                "Some" => vec![t],
-                "None" => Vec::new(),
-                _ => return Ok(()),
+                "Some" => Ok(Some(vec![&**t])),
+                "None" => Ok(Some(Vec::new())),
+                _ => Ok(None),
             },
             (IrAggregate::Adt(_, Some(v)), Ty::Outcome(ok, err)) => match v.as_str() {
-                "Ok" | "Continue" => vec![ok],
-                "Err" | "Break" => vec![err],
-                _ => return Ok(()),
+                "Ok" | "Continue" => Ok(Some(vec![&**ok])),
+                "Err" | "Break" => Ok(Some(vec![&**err])),
+                _ => Ok(None),
             },
-            (IrAggregate::Adt(_, Some(v)), Ty::Named(n)) => {
-                if let Some(fields) = self
-                    .cx
-                    .types
-                    .datas
-                    .get(n)
-                    .and_then(|vs| vs.iter().find(|(name, _)| name == v))
-                    .map(|(_, fields)| fields)
-                {
-                    fields.iter().map(|(_, t)| t).collect()
-                } else {
-                    return Ok(());
+            (IrAggregate::Adt(_, Some(v)), Ty::Named(n)) => Ok(self
+                .cx
+                .types
+                .datas
+                .get(n)
+                .and_then(|vs| vs.iter().find(|(name, _)| name == v))
+                .map(|(_, fields)| fields.iter().map(|(_, t)| t).collect())),
+            (IrAggregate::Adt(_, None), Ty::Named(n)) => match self.cx.types.structs.get(n) {
+                None => Ok(None),
+                Some(fields) => {
+                    let found: Vec<Option<&Ty>> = ops
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (name, _))| {
+                            let field = match name {
+                                Some(name) => {
+                                    fields.iter().find(|(f, _)| *f == lift::local_name(name))
+                                }
+                                None => fields.get(i),
+                            };
+                            field.map(|(_, t)| t)
+                        })
+                        .collect();
+                    if found.iter().any(Option::is_none) {
+                        Err(kind(k, "an unknown aggregate field"))
+                    } else {
+                        Ok(Some(found.iter().filter_map(|f| *f).collect()))
+                    }
                 }
-            }
-            (IrAggregate::Adt(_, None), Ty::Named(n)) => {
-                let Some(fields) = self.cx.types.structs.get(n) else {
-                    return Ok(());
-                };
-                ops.iter()
-                    .enumerate()
-                    .map(|(i, (name, _))| {
-                        let field = match name {
-                            Some(name) => fields.iter().find(|(f, _)| *f == lift::local_name(name)),
-                            None => fields.get(i),
-                        };
-                        field
-                            .map(|(_, t)| t)
-                            .ok_or_else(|| kind(k, "an unknown aggregate field"))
-                    })
-                    .collect::<Lift<Vec<_>>>()?
-            }
-            _ => return Ok(()),
+            },
+            _ => Ok(None),
         };
-        if expected.len() != actual.len() {
-            return Err(kind(k, "aggregate field representation arity mismatch"));
-        }
-        for (i, (expected, actual)) in expected.iter().zip(actual).enumerate() {
-            if !expected.same(actual) {
-                return Err(kind(
+        let expected = expected?;
+        match expected {
+            None => Ok(()),
+            Some(expected) if expected.len() != actual.len() => {
+                Err(kind(k, "aggregate field representation arity mismatch"))
+            }
+            Some(expected) => match expected
+                .iter()
+                .zip(actual)
+                .enumerate()
+                .find(|(_, (expected, actual))| !expected.same(actual))
+            {
+                Some((i, (expected, actual))) => Err(kind(
                     k,
                     &format!(
                         "aggregate field representation {i}: {} cannot be stored as {}",
                         actual.render(),
                         expected.render()
                     ),
-                ));
-            }
+                )),
+                None => Ok(()),
+            },
         }
-        Ok(())
     }
 
     /// The constructor a printed aggregate is, read against the admitted
@@ -8485,14 +8496,16 @@ fn holds_no_pointer(t: &Ty) -> bool {
 }
 
 /// The type's name and its one argument, where `text` is an instance of a
-/// generic struct of one parameter: `MaybeUninit<T>`.
+/// generic struct of one parameter: `MaybeUninit<T>`. One argument is what
+/// `split_top(arg, ',')` reads as one item: no separator at the top level,
+/// and not blank.
 fn wrapper(text: &str) -> Option<(&str, &str)> {
     let t = text.trim();
     let last = split_path(t).last().copied()?;
-    let at = last.find('<')?;
-    let name = last[..at].trim_end_matches("::");
-    let arg = last[at + 1..].strip_suffix('>')?;
-    (split_top(arg, ',').len() == 1).then_some((name, arg))
+    let (name, rest) = last.split_once('<')?;
+    let arg = rest.strip_suffix('>')?;
+    let one = !splits_at_top(arg, ',') && arg.chars().any(|c| !c.is_whitespace());
+    one.then_some((name.trim_end_matches("::"), arg))
 }
 
 impl Fun<'_, '_> {
@@ -10665,5 +10678,393 @@ fn rebind(_1: &mut u32, _2: &mut u32) -> () {
             lowered(PAUSE),
             Err(Residue::Mir("TerminatorKind::InlineAsm".to_string()))
         );
+    }
+
+    /// The committed `split_path`, `wrapper` and `check_aggregate_fields`
+    /// before the lifted rewrite (09d64dd4), kept as the reference the
+    /// rewrite is held to.
+    fn old_split_path(path: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        let (mut depth, mut start) = (0i64, 0usize);
+        let bytes = path.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'<' => depth += 1,
+                b'>' if i == 0 || bytes[i - 1] != b'-' => depth -= 1,
+                b':' if depth == 0 && bytes.get(i + 1) == Some(&b':') => {
+                    // `::<` opens the generic arguments of this segment, except
+                    // `::<impl X>`, a segment of its own.
+                    if bytes.get(i + 2) != Some(&b'<') || path[i + 2..].starts_with("<impl ") {
+                        out.push(&path[start..i]);
+                        start = i + 2;
+                    }
+                    i += 1;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        out.push(&path[start..]);
+        out
+    }
+    fn old_wrapper(text: &str) -> Option<(&str, &str)> {
+        let t = text.trim();
+        let last = old_split_path(t).last().copied()?;
+        let at = last.find('<')?;
+        let name = last[..at].trim_end_matches("::");
+        let arg = last[at + 1..].strip_suffix('>')?;
+        (split_top(arg, ',').len() == 1).then_some((name, arg))
+    }
+    fn old_check_aggregate_fields(
+        f: &Fun<'_, '_>,
+        agg: &IrAggregate,
+        target: &Ty,
+        ops: &[(Option<String>, IrOperand)],
+        actual: &[Ty],
+    ) -> Lift<()> {
+        let k = spec::MirRvalue::Aggregate.path();
+        if let IrAggregate::Adt(path, None) = agg {
+            let name = old_wrapper(path)
+                .map(|(n, _)| n)
+                .or_else(|| old_split_path(path).last().copied());
+            if matches!(
+                name,
+                Some("ManuallyDrop" | "MaybeUninit" | "NonNull" | "Unique")
+            ) {
+                return Ok(());
+            }
+        }
+        let expected: Vec<&Ty> = match (agg, target) {
+            (IrAggregate::Tuple, Ty::Unit) if actual.is_empty() => Vec::new(),
+            // A tuple of one item is the item, as `aggregate` reads it,
+            // even where the item is itself a tuple.
+            (IrAggregate::Tuple, t) if actual.len() == 1 => vec![t],
+            (IrAggregate::Tuple, Ty::Tuple(ts) | Ty::Pair(ts)) => ts.iter().collect(),
+            (IrAggregate::Array, Ty::List(t)) => vec![t.as_ref(); actual.len()],
+            (IrAggregate::Adt(_, Some(v)), Ty::Option(t)) => match v.as_str() {
+                "Some" => vec![t],
+                "None" => Vec::new(),
+                _ => return Ok(()),
+            },
+            (IrAggregate::Adt(_, Some(v)), Ty::Outcome(ok, err)) => match v.as_str() {
+                "Ok" | "Continue" => vec![ok],
+                "Err" | "Break" => vec![err],
+                _ => return Ok(()),
+            },
+            (IrAggregate::Adt(_, Some(v)), Ty::Named(n)) => {
+                if let Some(fields) =
+                    f.cx.types
+                        .datas
+                        .get(n)
+                        .and_then(|vs| vs.iter().find(|(name, _)| name == v))
+                        .map(|(_, fields)| fields)
+                {
+                    fields.iter().map(|(_, t)| t).collect()
+                } else {
+                    return Ok(());
+                }
+            }
+            (IrAggregate::Adt(_, None), Ty::Named(n)) => {
+                let Some(fields) = f.cx.types.structs.get(n) else {
+                    return Ok(());
+                };
+                ops.iter()
+                    .enumerate()
+                    .map(|(i, (name, _))| {
+                        let field = match name {
+                            Some(name) => fields.iter().find(|(f, _)| *f == lift::local_name(name)),
+                            None => fields.get(i),
+                        };
+                        field
+                            .map(|(_, t)| t)
+                            .ok_or_else(|| kind(k, "an unknown aggregate field"))
+                    })
+                    .collect::<Lift<Vec<_>>>()?
+            }
+            _ => return Ok(()),
+        };
+        if expected.len() != actual.len() {
+            return Err(kind(k, "aggregate field representation arity mismatch"));
+        }
+        for (i, (expected, actual)) in expected.iter().zip(actual).enumerate() {
+            if !expected.same(actual) {
+                return Err(kind(
+                    k,
+                    &format!(
+                        "aggregate field representation {i}: {} cannot be stored as {}",
+                        actual.render(),
+                        expected.render()
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+    /// A fixed xorshift sequence: the same draws on every run.
+    fn draws(seed: u64) -> impl FnMut(usize) -> usize {
+        let mut x = seed;
+        move |n| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            usize::try_from(x % 4096).expect("small") % n
+        }
+    }
+
+    /// The lifted `wrapper` reads every type text as the slice reading
+    /// did: written instances (paths, `::<`, blank or several arguments,
+    /// nested generics, `->`, char literals in the argument, surrounding
+    /// whitespace), then 60000 generated texts.
+    #[test]
+    fn wrapper_reads_as_the_slice_reading() {
+        let written = [
+            "MaybeUninit<u8>",
+            " core::mem::MaybeUninit<u8> ",
+            "ManuallyDrop::<T>",
+            "a::b::NonNull<(u8, u16)>",
+            "NonNull<u8, u16>",
+            "NonNull<>",
+            "NonNull< >",
+            "Unique<Vec<u8>>",
+            "Unique<Vec<u8>",
+            "F<fn(u8, u8) -> u8>",
+            "F<fn(u8) -> u8, u8>",
+            "Q<','>",
+            "Q<'\\'', u8>",
+            "x::<impl NonNull<u8>>::y",
+            "NonNull",
+            "",
+            "<u8>",
+            "a::<b>",
+        ];
+        let alphabet = [
+            "MaybeUninit",
+            "NonNull",
+            "::",
+            ":",
+            "<",
+            ">",
+            ",",
+            " ",
+            "u8",
+            "'",
+            "\\",
+            "(",
+            ")",
+            "-",
+            "<impl ",
+            "\u{e9}",
+            "\u{3000}",
+        ];
+        let mut draw = draws(0x5b19);
+        let generated: Vec<String> = (0..60_000)
+            .map(|_| {
+                let n = draw(14);
+                (0..n).map(|_| alphabet[draw(alphabet.len())]).collect()
+            })
+            .collect();
+        for _ in 0..2 {
+            for text in written
+                .iter()
+                .map(|t| (*t).to_string())
+                .chain(generated.iter().cloned())
+            {
+                assert_eq!(wrapper(&text), old_wrapper(&text), "{text:?}");
+            }
+        }
+    }
+
+    /// A translation context over `types`, and a body for its function.
+    fn with_fun<R>(types: &Types, run: impl FnOnce(&Fun<'_, '_>) -> R) -> R {
+        let text = "// MIR for `unit` before ElaborateBoxDerefs
+
+fn unit() -> () {
+    let mut _0: ();
+
+    bb0: {
+        return;
+    }
+}
+";
+        let body = super::super::parse::bodies(text).remove(0);
+        let widths = vec![(64, vec!["x86_64-unknown-linux-gnu".to_string()])];
+        let callees = BTreeMap::new();
+        let none = BTreeSet::new();
+        let consts = BTreeMap::new();
+        let closures = BTreeMap::new();
+        let cx = Cx {
+            types,
+            widths: &widths,
+            callees: &callees,
+            compiler_scope: "",
+            compiler_bindings: &BTreeMap::new(),
+            closure_scopes: &BTreeMap::new(),
+            compiler_definitions: &BTreeMap::new(),
+            krate: "probe".to_string(),
+            taken: &none,
+            explicit: &none,
+            limit: crate::project::MAX_FILE_BYTES,
+            consts: &consts,
+            closures: &closures,
+            active: &[],
+            core: None,
+            layouts: &[],
+            backward: false,
+        };
+        let f = Fun {
+            cx: &cx,
+            body: &body,
+            name: "unit".to_string(),
+            params: Vec::new(),
+            ret: Ty::Unit,
+            result: Ty::Unit,
+            diverges: false,
+            loops: BTreeMap::new(),
+            regions: BTreeMap::new(),
+            decls: Vec::new(),
+            calls: BTreeSet::new(),
+            types: BTreeSet::new(),
+            aux: BTreeMap::new(),
+            used: BTreeSet::new(),
+            obligations: 0,
+            size: 0,
+            scope: Vec::new(),
+            evidence: Vec::new(),
+            measure: None,
+            ranged: BTreeMap::new(),
+            admitted: BTreeMap::new(),
+            const_params: BTreeMap::new(),
+            mut_params: BTreeSet::new(),
+            memory: false,
+            strides: BTreeSet::new(),
+            mirrored_shared: false,
+            observes_address: false,
+            backward: None,
+            wants_address: Vec::new(),
+            unthreaded: BTreeSet::new(),
+            boundary: None,
+        };
+        run(&f)
+    }
+
+    /// The lifted `check_aggregate_fields` decides every construction as
+    /// before: each aggregate kind (tuples of none, one and several items,
+    /// arrays, Option, Result and ControlFlow variants, enum variants,
+    /// structs by field name and position, the transparent wrappers by
+    /// path, closures) against each target type, with operand names that
+    /// are fields, are not, or are raw, and operand types that agree or
+    /// not, over 60000 generated constructions.
+    #[test]
+    fn check_aggregate_fields_decides_as_before() {
+        let nat = Ty::Nat(Some(64));
+        let mut types = Types::default();
+        types.structs.insert(
+            "Point".to_string(),
+            vec![
+                ("x".to_string(), nat.clone()),
+                ("y".to_string(), Ty::Int(64)),
+            ],
+        );
+        types.structs.insert("Unit0".to_string(), Vec::new());
+        types.datas.insert(
+            "Shape".to_string(),
+            vec![
+                ("Circle".to_string(), vec![(None, nat.clone())]),
+                (
+                    "Pair".to_string(),
+                    vec![
+                        (Some("a".to_string()), Ty::Bool),
+                        (Some("b".to_string()), nat.clone()),
+                    ],
+                ),
+            ],
+        );
+        let targets = [
+            Ty::Unit,
+            Ty::Bool,
+            nat.clone(),
+            Ty::Int(64),
+            Ty::Tuple(vec![nat.clone(), Ty::Bool]),
+            Ty::Pair(vec![Ty::Bool, Ty::Bool]),
+            Ty::List(Box::new(nat.clone())),
+            Ty::Option(Box::new(nat.clone())),
+            Ty::Outcome(Box::new(nat.clone()), Box::new(Ty::Bool)),
+            Ty::Named("Point".to_string()),
+            Ty::Named("Unit0".to_string()),
+            Ty::Named("Shape".to_string()),
+            Ty::Named("Missing".to_string()),
+        ];
+        let paths = [
+            "Point",
+            "a::Point",
+            "core::mem::ManuallyDrop<u8>",
+            "std::mem::MaybeUninit<Point>",
+            "NonNull<u8>",
+            "core::ptr::Unique<T>",
+            "Unique",
+            "a::NonNull",
+            "MaybeUninit<u8, u8>",
+            "NonNull<>",
+            " ManuallyDrop<u8> ",
+            "x::<impl NonNull>::y",
+            "ManuallyDrop::<u8>",
+            "Option",
+            "Shape",
+        ];
+        let variants = [
+            "Some", "None", "Ok", "Err", "Continue", "Break", "Circle", "Pair", "Other",
+        ];
+        let names = [
+            None,
+            Some("x"),
+            Some("y"),
+            Some("z"),
+            Some("r#x"),
+            Some("a"),
+        ];
+        let operand_types = [
+            nat.clone(),
+            Ty::Int(64),
+            Ty::Bool,
+            Ty::Unit,
+            Ty::Named("Point".to_string()),
+        ];
+        with_fun(&types, |f| {
+            for _ in 0..2 {
+                let mut draw = draws(0x5b19);
+                for _ in 0..60_000 {
+                    let agg = match draw(6) {
+                        0 => IrAggregate::Tuple,
+                        1 => IrAggregate::Array,
+                        2 | 3 => IrAggregate::Adt(paths[draw(paths.len())].to_string(), None),
+                        4 => IrAggregate::Adt(
+                            paths[draw(paths.len())].to_string(),
+                            Some(variants[draw(variants.len())].to_string()),
+                        ),
+                        _ => IrAggregate::Closure("{closure@a.rs:1:1: 1:2}".to_string()),
+                    };
+                    let target = &targets[draw(targets.len())];
+                    let n = draw(4);
+                    let ops: Vec<(Option<String>, IrOperand)> = (0..n)
+                        .map(|_| {
+                            (
+                                names[draw(names.len())].map(str::to_string),
+                                IrOperand::Check(spec::MirRuntimeChecks::UbChecks),
+                            )
+                        })
+                        .collect();
+                    let m = if draw(3) == 0 { draw(4) } else { n };
+                    let actual: Vec<Ty> = (0..m)
+                        .map(|_| operand_types[draw(operand_types.len())].clone())
+                        .collect();
+                    assert_eq!(
+                        f.check_aggregate_fields(&agg, target, &ops, &actual),
+                        old_check_aggregate_fields(f, &agg, target, &ops, &actual),
+                        "{agg:?} as {target:?} of {ops:?}: {actual:?}"
+                    );
+                }
+            }
+        });
     }
 }
