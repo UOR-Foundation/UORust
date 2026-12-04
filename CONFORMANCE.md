@@ -129,6 +129,7 @@ model does not sanction.
 | `SB-12` | `build` | Passive Rc and Arc ownership of RefCell and Cell retains allocation identity in explicit reference carriers rather than snapshotting mutable contents; transport and cloning lift, while allocation, content reads and writes, owner counts, value equality and native export without a heap model remain refused |
 | `SB-13` | `build` | Generated structure fields and recursive size-proof records retain the pinned LexLean canonical layout when qualified and nested type names exceed an inline line's width |
 | `SB-17` | `build` | Workspace type aliases retain the scope of their defining module when expanded inside fields and signatures, including nested tuple arguments, generic parameter shadowing and homonymous types at the use site; unresolved alias targets remain refused |
+| `SB-43` | `build` | Native type lowering imports closed source semantic type readings when its own reading is absent, preserving native primitive ABI priority and admitted SDK identities without inventing shared-cell contents, locks, reference counts or pointer equality; incompatible scalar, callable and unregistered nominal readings remain typed refusals |
 
 ## factory
 

@@ -5261,3 +5261,59 @@ fn aliases_keep_their_declaring_scope_through_nested_types_sb_17() {
     );
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// SB-43: import semantic type readings; never freeze a shared cell.
+/// Ported-from: 4391afe6 (`native_type_models_import_source_readings_sb_43`);
+/// the source's SDK vector proof needs the pinned SDK and is not run here
+/// (NOT_RUN).
+#[test]
+fn native_type_models_import_source_readings_sb_43() {
+    let dir=scratch("source-type-readings",&[("Cargo.toml","[package]\nname=\"type_readings\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),("src/lib.rs",r#"
+use std::rc::Rc;use std::sync::{Arc,Mutex};use std::cell::{RefCell,Cell};
+pub fn rc(mut n:u8,x:Rc<RefCell<u32>>)->Rc<RefCell<u32>> {while n>0 {n-=1;} x}
+pub fn arc(mut n:u8,x:Arc<Cell<u32>>)->Arc<Cell<u32>> {while n>0 {n-=1;} x.clone()}
+pub fn some(mut n:u8,x:Option<Rc<RefCell<u32>>>)->bool {while n>0 {n-=1;} x.is_some()}
+pub fn length(mut n:u8,x:&[Rc<RefCell<u32>>])->usize {while n>0 {n-=1;} x.len()}
+pub fn read(mut n:u8,x:Rc<RefCell<u32>>)->u32 {while n>0 {n-=1;} *x.borrow()}
+pub fn write(mut n:u8,x:Rc<RefCell<u32>>,v:u32) {while n>0 {n-=1;} *x.borrow_mut()=v;}
+pub fn locked(mut n:u8,x:Arc<Mutex<u32>>)->u32 {while n>0 {n-=1;} *x.lock().unwrap()}
+pub fn counts(mut n:u8,x:Rc<RefCell<u32>>)->usize {while n>0 {n-=1;} Rc::strong_count(&x)}
+pub fn pointer_equal(mut n:u8,x:Rc<RefCell<u32>>,y:Rc<RefCell<u32>>)->bool {while n>0 {n-=1;} Rc::ptr_eq(&x,&y)}
+"#),("src/bin/vectors.rs",r#"
+use type_readings::*;use std::rc::Rc;use std::sync::Arc;use std::cell::{RefCell,Cell};
+fn main(){let cell=Rc::new(RefCell::new(19));let _borrow=cell.borrow_mut();let atomic=Arc::new(Cell::new(23));for n in [0,2] {assert!(Rc::ptr_eq(&rc(n,cell.clone()),&cell));assert!(Arc::ptr_eq(&arc(n,atomic.clone()),&atomic));assert!(!some(n,None));assert!(some(n,Some(cell.clone())));assert_eq!(length(n,&[]),0);assert_eq!(length(n,&[cell.clone(),cell.clone()]),2);}}
+"#)]);
+    let rust = std::process::Command::new("cargo")
+        .args(["run", "--offline", "--quiet", "--bin", "vectors"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        rust.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rust.stderr)
+    );
+    let dumps = dumped(&dir, "source-type-readings");
+    let mut opts = options("type_readings");
+    opts.mir = Some(mir_options(
+        dumps.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    for f in ["rc", "arc", "some", "length"] {
+        let path = format!("type_readings::{f}");
+        assert!(
+            text(&files, uorust::mir::CANDIDATES).contains(&format!("{path}\"")),
+            "{path}: {:?}",
+            residue_detail(&files, &path)
+        );
+    }
+    for f in ["read", "write", "locked", "counts", "pointer_equal"] {
+        assert!(
+            residue_detail(&files, &format!("type_readings::{f}")).is_some(),
+            "{f}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

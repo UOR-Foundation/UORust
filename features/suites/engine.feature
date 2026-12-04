@@ -611,3 +611,10 @@ Feature: engine
     When the suite exercises SB-17
     Then its fields retain the original element type and alias type parameters retain their own binding
     But an alias of an unread interior-mutable type stays unlifted
+
+  @SB-43 @build
+  Scenario: Native transport reuses admitted source type models
+    Given source-admitted semantic types nested in compiler parameters and containers
+    When the suite exercises SB-43
+    Then native lowering imports their closed readings after its primitive ABI rules
+    But contents, synchronization, owner counts and pointer comparisons require their own admitted semantics

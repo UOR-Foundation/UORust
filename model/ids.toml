@@ -706,3 +706,9 @@ id = "SB-17"
 level = "build"
 suite = "engine"
 statement = "Workspace type aliases retain the scope of their defining module when expanded inside fields and signatures, including nested tuple arguments, generic parameter shadowing and homonymous types at the use site; unresolved alias targets remain refused"
+
+[[id]]
+id = "SB-43"
+level = "build"
+suite = "engine"
+statement = "Native type lowering imports closed source semantic type readings when its own reading is absent, preserving native primitive ABI priority and admitted SDK identities without inventing shared-cell contents, locks, reference counts or pointer equality; incompatible scalar, callable and unregistered nominal readings remain typed refusals"
