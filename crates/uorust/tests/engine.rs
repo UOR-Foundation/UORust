@@ -2174,6 +2174,120 @@ fn shared_kernel_observations_survive_owner_order_sb_58() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The MIR candidates of the workspace at `dir` translated from `dumps`,
+/// by Rust path: each one's body declaration name and translation digest.
+fn candidate_names(dir: &Path, name: &str, dumps: &Path) -> BTreeMap<String, (String, String)> {
+    let mut opts = options(name);
+    opts.mir = Some(mir_options(
+        dumps.to_path_buf(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(dir, &opts).expect("trial projection");
+    let doc: toml::Value = toml::from_str(&text(&files, uorust::mir::CANDIDATES)).expect("listing");
+    doc.get("candidate")
+        .and_then(toml::Value::as_array)
+        .unwrap_or_else(|| panic!("no MIR candidates: {}", unlifted(&files)))
+        .iter()
+        .map(|row| {
+            let body = row["decls"]
+                .as_array()
+                .and_then(|d| d.last())
+                .and_then(toml::Value::as_str)
+                .expect("a body declaration");
+            (
+                row["function"].as_str().expect("function").to_string(),
+                (
+                    body.to_string(),
+                    row["digest"].as_str().expect("digest").to_string(),
+                ),
+            )
+        })
+        .collect()
+}
+
+/// A scratch library of `modules`, its lockfile generated offline.
+fn owners_crate(test: &str, modules: &str) -> PathBuf {
+    let dir = scratch(
+        test,
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"owners\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[workspace]\n",
+            ),
+            ("src/lib.rs", modules),
+        ],
+    );
+    assert!(std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .status()
+        .expect("cargo")
+        .success());
+    dir
+}
+
+/// SB-08 (ported from #11 UE-28): methods of one owner name and short name
+/// in several modules are each translated under a name their source
+/// identity fixes, whichever compiler bodies are selected; a method no
+/// other candidate shares a name with keeps its name and digest.
+#[test]
+fn mir_method_homonyms_have_stable_names_sb_08() {
+    let method = |module: &str, owner: &str, name: &str| {
+        format!("pub mod {module} {{ pub struct {owner}; impl {owner} {{ pub fn {name}(mut value: u32) -> u32 {{ while value > 0 {{ value -= 1; }} value }} }} }}\n")
+    };
+    let solo = method("d", "Solo", "reduce");
+    let mut code: String = ["a", "b", "c"]
+        .iter()
+        .map(|m| method(m, "Token", "convert"))
+        .collect();
+    code.push_str(&solo);
+    let dir = owners_crate("homonyms-sb-08", &code);
+    let all = dumped(&dir, "homonyms-sb-08");
+    let full = candidate_names(&dir, "owners", &all);
+    let tokens: Vec<&String> = full
+        .iter()
+        .filter(|(f, _)| f.ends_with("::Token::convert"))
+        .map(|(_, (name, _))| name)
+        .collect();
+    assert_eq!(tokens.len(), 3, "a homonym was lost: {full:?}");
+    assert_eq!(
+        tokens
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        3,
+        "{full:?}"
+    );
+    // Only the last module's body selected: the same name and bytes.
+    let selected = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("homonyms-sb-08-selected");
+    let count = selected_dumps(&all, "lib-owners", &selected, |body| {
+        body.contains("fn c::<impl at ")
+    });
+    assert_eq!(count, 1, "the selected compiler body");
+    let one = candidate_names(&dir, "owners", &selected);
+    assert_eq!(one.len(), 1, "{one:?}");
+    assert_eq!(
+        one["owners::c::Token::convert"],
+        full["owners::c::Token::convert"]
+    );
+    // A method alone of its name: the name and digest it has without any
+    // homonym beside it.
+    let alone_dir = owners_crate("homonyms-sb-08-alone", &solo);
+    let alone = candidate_names(
+        &alone_dir,
+        "owners",
+        &dumped(&alone_dir, "homonyms-sb-08-alone"),
+    );
+    assert_eq!(
+        full["owners::d::Solo::reduce"],
+        alone["owners::d::Solo::reduce"]
+    );
+    let _ = std::fs::remove_dir_all(selected);
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_dir_all(alone_dir);
+}
+
 /// A planted defect: a shard whose rust-src is absent. Its census refuses,
 /// so the shard and the run are red, rather than translating every body
 /// against no declarations and recording what it got.

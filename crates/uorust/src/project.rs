@@ -5140,6 +5140,27 @@ fn mir_lift(
     let no_consts = BTreeMap::new();
     let mut reach: BTreeSet<String> = BTreeSet::new();
     let mut isolated: BTreeSet<String> = BTreeSet::new();
+    // The name a translation is first given: its owner's and its own, or
+    // its module-qualified homonym name.
+    let base_name = |r: FnRef| {
+        let f = ctx.func(r);
+        let site = (r.pkg, ctx.file(r).target, ctx.module_of(r), f.name.clone());
+        match (&f.owner, homonyms.get(&site)) {
+            (Some(o), _) => lift::local_name(&format!("{o}_{}", f.name)),
+            (None, Some((_, lex))) => lex.clone(),
+            (None, None) => lift::local_name(&f.name),
+        }
+    };
+    // Functions the MIR path may translate that share that name (methods of
+    // one owner name in several modules): the source, not which compiler
+    // bodies a run selected nor which was named first, tells them apart, so
+    // each takes its κ (SB-08). A name no other such function shares is kept.
+    let mut families: BTreeMap<String, usize> = BTreeMap::new();
+    for path in residue.iter().filter(|p| !notes.multi.contains(*p)) {
+        if let Some(&r) = product.get(path) {
+            *families.entry(base_name(r)).or_default() += 1;
+        }
+    }
     // Each residue function's row in a pass: its residue, or none where it
     // lifts.
     type Rows = BTreeMap<String, Option<(Span, Residue)>>;
@@ -5215,13 +5236,11 @@ fn mir_lift(
                 continue;
             };
             let f = ctx.func(r);
-            let site = (r.pkg, ctx.file(r).target, ctx.module_of(r), f.name.clone());
-            let base = match (&f.owner, homonyms.get(&site)) {
-                (Some(o), _) => lift::local_name(&format!("{o}_{}", f.name)),
-                (None, Some((_, lex))) => lex.clone(),
-                (None, None) => lift::local_name(&f.name),
-            };
-            let name = if names.contains(&base) {
+            let base = base_name(r);
+            let name = if families.get(&base).is_some_and(|&n| n > 1) {
+                let kappa = crate::register::kappa(&path, &f.tokens);
+                lift::local_name(&format!("{base}_{kappa}"))
+            } else if names.contains(&base) {
                 lift::local_name(&format!("{}_{base}", ctx.package(r).name))
             } else {
                 base
