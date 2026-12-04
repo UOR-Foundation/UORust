@@ -5320,6 +5320,13 @@ fn behavior(
             &homonyms,
             syntax,
             &proof_context,
+            &BehaviorProofInputs {
+                initial: &decls,
+                source: &lifted,
+                types: &types,
+                mentioned: &mentioned,
+                ordered: &ordered,
+            },
         );
         mentioned.extend(out.types);
         path_enum_schemas = out.enums;
@@ -5492,7 +5499,7 @@ fn behavior_declarations(
     // are ordered together. No proof or definition is synthesized here.
     in_dependency_order(decls)
 }
-    
+
 /// The exact Behavior envelope used both by projection and proof planning.
 fn behavior_module(decls: Vec<Decl>) -> Module {
     Module {
@@ -5502,6 +5509,188 @@ fn behavior_module(decls: Vec<Decl>) -> Module {
         title: "Lifted Rust behavior",
         decls,
     }
+}
+
+/// Borrow the same source and schema inputs that the full Behavior emitter
+/// receives. Planning does not construct a second declaration model.
+struct BehaviorProofInputs<'a> {
+    initial: &'a [Decl],
+    source: &'a [Decl],
+    types: &'a Types,
+    mentioned: &'a BTreeSet<Ty>,
+    ordered: &'a BTreeSet<Ty>,
+}
+
+/// Construct a rooted producer identity from the exact retained proof bytes
+/// and canonical static and native scope readings. No SDK verdict is made here.
+/// Whole reached native scopes are retained conservatively until narrower
+/// type-context equivalence is qualified.
+fn planned_proof_contexts(
+    inputs: &BehaviorProofInputs<'_>,
+    done: &BTreeMap<String, Translation>,
+    blocked: &BTreeMap<String, String>,
+    path_enum_schemas: &BTreeMap<String, Vec<String>>,
+    options: &crate::mir::MirOptions,
+    limits: &crate::limits::Limits,
+) -> BTreeMap<String, (String, String)> {
+    let selected: BTreeMap<_, _> = done.keys()
+        .map(|name| (name.clone(), !blocked.contains_key(name)))
+        .collect();
+    let mut order = Vec::new();
+    let mut placed = BTreeSet::new();
+    for name in done.keys() {
+        place_after_callees(name, done, &selected, &mut placed, &mut order);
+    }
+    let (native, native_types) = native_declarations(done, &order, options);
+    let mut mentioned = inputs.mentioned.clone();
+    mentioned.extend(native_types);
+    let module = behavior_module(behavior_declarations(
+        inputs.initial.to_vec(),
+        inputs.source.to_vec(),
+        native,
+        inputs.types,
+        &mentioned,
+        inputs.ordered,
+        path_enum_schemas.clone(),
+    )).render();
+    let static_context = serde_json::json!({
+        "spec": "uorust/rooted-native-model/1",
+        "proof_strategy": "reachable-declarations/1",
+        "sdk": sha(include_str!("../../../prismpm.lock").as_bytes()),
+        "assets": crate::assets::FIXED.iter()
+            .map(|(name, text)| serde_json::json!([name, sha(text.as_bytes())]))
+            .collect::<Vec<_>>(),
+        "limits": canonical_limits(limits),
+    });
+    // A shared auxiliary with competing meanings cannot authorize a rooted
+    // reuse, even if the emitter currently chooses one of those meanings.
+    let mut auxiliary = BTreeMap::new();
+    let mut conflicts = BTreeSet::new();
+    for t in done.values() {
+        for d in t.lowered.aux.values() {
+            let bare = BTreeMap::from([(d.name().to_string(), Vec::new())]);
+            let text = crate::lex::render_decl(&with_axioms(d.clone(), &bare));
+            if auxiliary.get(d.name()).is_some_and(|old| old != &text) {
+                conflicts.insert(d.name().to_string());
+            }
+            auxiliary.entry(d.name().to_string()).or_insert(text);
+        }
+    }
+    done.iter().filter_map(|(name, t)| {
+        if blocked.contains_key(name) {
+            return None;
+        }
+        let roots: Vec<String> = t.lowered.aux.keys().cloned()
+            .chain(t.lowered.decls.iter().map(|d| d.name().to_string()))
+            .collect();
+        let closure = crate::lex::rooted_proof_closure(&module, &roots).ok()?;
+        if conflicts.iter().any(|n| closure.names.contains(n)) {
+            return None;
+        }
+        let mut pending = vec![name.clone()];
+        let mut reached = BTreeSet::new();
+        // Include native bodies reached through function values as well as
+        // the explicit MIR call graph.
+        pending.extend(done.iter().filter_map(|(n, body)| {
+            body.lowered.decls.iter().any(|d| closure.names.contains(d.name()))
+                .then(|| n.clone())
+        }));
+        while let Some(next) = pending.pop() {
+            if reached.insert(next.clone()) {
+                let body = done.get(&next)?;
+                if blocked.contains_key(&next) {
+                    return None;
+                }
+                pending.extend(body.lowered.calls.iter()
+                    .filter(|n| done.contains_key(*n)).cloned());
+            }
+        }
+        let readings: Vec<_> = reached.iter().map(|n| {
+            let body = &done[n];
+            serde_json::json!({
+                "name": n,
+                "scope_sha256": body.scope_context_sha256,
+                "types": body.lowered.types.iter().map(canonical_ty).collect::<Vec<_>>(),
+            })
+        }).collect();
+        let closure_sha256 = sha(closure.text.as_bytes());
+        let document = serde_json::json!({
+            "context": static_context,
+            "closure_sha256": closure_sha256,
+            "declarations": closure.names,
+            "readings": readings,
+        });
+        Some((name.clone(), (sha(canonical_json(&document).as_bytes()), closure_sha256)))
+    }).collect()
+}
+
+/// Emit native declarations with precisely the policy observations and
+/// shared-kernel selection used by the normal projection.
+fn native_declarations(
+    done: &BTreeMap<String, Translation>,
+    order: &[String],
+    options: &crate::mir::MirOptions,
+) -> (Vec<Decl>, BTreeSet<Ty>) {
+    use crate::mir::verdict::Decision;
+    let mut types = BTreeSet::new();
+    // A kernel several translations share is declared once, yet any of
+    // its owners may carry the verifier's observation of it (SB-58).
+    // The observations of proved records are policy hints for its first
+    // declaration, never evidence admitting another function: the
+    // verifier checks the exact policy again.
+    let mut kernel_hints: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for row in options
+        .verdicts
+        .rows
+        .values()
+        .filter(|row| row.status == Decision::Proved)
+    {
+        for (name, policy) in &row.axioms {
+            kernel_hints
+                .entry(name.clone())
+                .or_insert_with(|| policy.clone());
+        }
+    }
+    let mut aux: BTreeMap<String, Decl> = BTreeMap::new();
+    let mut body_decls = Vec::new();
+    for n in order {
+        let t = &done[n];
+        let learned = options
+            .verdicts
+            .rows
+            .get(&t.kappa)
+            .filter(|v| v.matches_rooted(&t.digest, None))
+            .map(|v| v.axioms.clone())
+            .or_else(|| options.learned.get(&t.kappa).cloned())
+            .unwrap_or_default();
+        for (k, d) in &t.lowered.aux {
+            match aux.get(k) {
+                None => {
+                    let hinted = with_axioms(d.clone(), &kernel_hints);
+                    aux.insert(k.clone(), with_axioms(hinted, &learned));
+                }
+                // A later owner's own observation replaces the first
+                // declaration only when the two are the same apart from
+                // their policies; default metadata is no observation.
+                Some(first) if learned.contains_key(d.name()) => {
+                    let bare = BTreeMap::from([(d.name().to_string(), Vec::new())]);
+                    if crate::lex::render_decl(&with_axioms(first.clone(), &bare))
+                        == crate::lex::render_decl(&with_axioms(d.clone(), &bare))
+                    {
+                        aux.insert(k.clone(), with_axioms(d.clone(), &learned));
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        for d in &t.lowered.decls {
+            body_decls.push(with_axioms(d.clone(), &learned));
+        }
+        types.extend(t.lowered.types.iter().cloned());
+    }
+    let mut decls: Vec<_> = aux.into_values().collect();
+    decls.extend(body_decls);
+    (decls, types)
 }
 
 /// What the MIR path adds to the behavior module.
@@ -5523,6 +5712,7 @@ struct Translation {
     name: String,
     lowered: crate::mir::lower::Lowered,
     digest: String,
+    scope_context_sha256: String,
 }
 
 /// A registered trait impl method's identity, its owner and trait read by
@@ -5621,6 +5811,7 @@ fn mir_lift(
     homonyms: &BTreeMap<FnSite, (String, String)>,
     syntax: &Syntax,
     proof_context: &str,
+    proof_inputs: &BehaviorProofInputs<'_>,
 ) -> MirOut {
     use crate::mir::lower;
     use crate::mir::verdict::Decision;
@@ -6320,10 +6511,12 @@ fn mir_lift(
                     name,
                 );
             }
+            let scope_context = canonical_types(scope(r));
+            let scope_context_sha256 = sha(canonical_json(&scope_context).as_bytes());
             let document = serde_json::json!({
                 "declarations": lowered.aux.values().chain(&lowered.decls)
                     .map(crate::lex::render_decl).collect::<Vec<_>>(),
-                "scope": canonical_types(scope(r)),
+                "scope": scope_context,
                 "types": lowered.types.iter().map(canonical_ty).collect::<Vec<_>>(),
             });
             let path = ctx.path(r);
@@ -6334,6 +6527,7 @@ fn mir_lift(
                 name: name.to_string(),
                 lowered,
                 digest: sha(canonical_json(&document).as_bytes()),
+                scope_context_sha256,
             }
         };
         // A body's pair by its path, or by its compiler source identity
@@ -6632,62 +6826,20 @@ fn mir_lift(
                 })
                 .collect(),
         };
-        // A kernel several translations share is declared once, yet any of
-        // its owners may carry the verifier's observation of it (SB-58).
-        // The observations of proved records are policy hints for its first
-        // declaration, never evidence admitting another function: the
-        // verifier checks the exact policy again.
-        let mut kernel_hints: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for row in options
-            .verdicts
-            .rows
-            .values()
-            .filter(|row| row.status == Decision::Proved)
-        {
-            for (name, policy) in &row.axioms {
-                kernel_hints
-                    .entry(name.clone())
-                    .or_insert_with(|| policy.clone());
-            }
-        }
-        let mut aux: BTreeMap<String, Decl> = BTreeMap::new();
-        let mut body_decls = Vec::new();
+        let (native, native_types) = native_declarations(&done, &order, options);
+        out.decls = native;
+        out.types = native_types;
+        let planned = if options.trial == crate::mir::Trial::Off {
+            BTreeMap::new()
+        } else {
+            planned_proof_contexts(
+                proof_inputs, &done, &blocked, &out.enums, options, &ctx.limits,
+            )
+        };
         let mut listing = String::from("spec = \"uorust/mir-candidates/1\"\n");
         listing.push_str(&provider_listing);
         for n in &order {
             let t = &done[n];
-            let learned = options
-                .verdicts
-                .rows
-                .get(&t.kappa)
-                .filter(|v| v.matches_rooted(&t.digest, None))
-                .map(|v| v.axioms.clone())
-                .or_else(|| options.learned.get(&t.kappa).cloned())
-                .unwrap_or_default();
-            for (k, d) in &t.lowered.aux {
-                match aux.get(k) {
-                    None => {
-                        let hinted = with_axioms(d.clone(), &kernel_hints);
-                        aux.insert(k.clone(), with_axioms(hinted, &learned));
-                    }
-                    // A later owner's own observation replaces the first
-                    // declaration only when the two are the same apart from
-                    // their policies; default metadata is no observation.
-                    Some(first) if learned.contains_key(d.name()) => {
-                        let bare = BTreeMap::from([(d.name().to_string(), Vec::new())]);
-                        if crate::lex::render_decl(&with_axioms(first.clone(), &bare))
-                            == crate::lex::render_decl(&with_axioms(d.clone(), &bare))
-                        {
-                            aux.insert(k.clone(), with_axioms(d.clone(), &learned));
-                        }
-                    }
-                    Some(_) => {}
-                }
-            }
-            for d in &t.lowered.decls {
-                body_decls.push(with_axioms(d.clone(), &learned));
-            }
-            out.types.extend(t.lowered.types.iter().cloned());
             let row = Row::Lifted(
                 ctx.func(t.r).span.clone(),
                 qualified(BEHAVIOR, &t.name),
@@ -6722,6 +6874,12 @@ fn mir_lift(
                 decls.join(", "),
                 dependencies.into_iter().collect::<Vec<_>>().join(", ")
             ));
+            if let Some((model, closure)) = planned.get(&t.name) {
+                listing.push_str(&format!(
+                    "planned_model_context_sha256 = {}\nplanned_proof_closure_sha256 = {}\n",
+                    toml_string(model), toml_string(closure)
+                ));
+            }
             if let Some((residue, primary, runtime)) = recoveries.get(&t.r) {
                 listing.push_str(&format!(
                     "primary_residue = {}\nprimary_mir_sha256 = {}\nruntime_mir_sha256 = {}\n",
@@ -6736,10 +6894,7 @@ fn mir_lift(
                 pass.put(t.path.clone(), row, false);
             }
         }
-        // Do not order auxiliaries in isolation: they may depend on an
-        // ordinary native body. The combined Behavior graph orders both.
-        out.decls.extend(aux.into_values());
-        out.decls.extend(body_decls);
+        // The combined Behavior graph orders auxiliary and body declarations.
         if options.trial != crate::mir::Trial::Off {
             out.listing = Some(listing);
         }
