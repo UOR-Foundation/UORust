@@ -41,6 +41,9 @@ use crate::lift::{self, Lift, Residue, Ty, Types};
 #[derive(Clone, Debug)]
 pub(crate) struct Callee {
     pub(crate) name: String,
+    /// Whether the definition is a method of a registered trait impl: only
+    /// such a method satisfies a trait call's fallback to its owner's path.
+    pub(crate) trait_method: bool,
     pub(crate) params: Vec<Ty>,
     /// The forward result: the type of the body's `_0`.
     pub(crate) result: Ty,
@@ -5395,7 +5398,11 @@ impl Fun<'_, '_> {
             .callees
             .get(&key)
             .or_else(|| self.cx.callees.get(callee))
-            .or_else(|| own.as_ref().and_then(|o| self.cx.callees.get(o)))
+            .or_else(|| {
+                own.as_ref()
+                    .and_then(|o| self.cx.callees.get(o))
+                    .filter(|c| c.trait_method)
+            })
         {
             if c.name == self.name {
                 return Err(kind(
@@ -9255,6 +9262,61 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 .map(crate::lex::render_decl)
                 .collect()
         })
+    }
+
+    /// SB-56 (source UE-78 of PR #11, Alexander Flom, 1c23cffc): a
+    /// qualified trait call falls back to its owner's method path only when
+    /// that path's definition is a registered trait impl's method; an
+    /// inherent method sharing the name is never the trait's provider.
+    #[test]
+    fn trait_fallback_requires_a_registered_trait_method_sb_56() {
+        let text = "fn caller(_1: u8) -> u8 {\n    let mut _0: u8;\n\n    bb0: {\n        _0 = <Mark as std::convert::From<u8>>::from(copy _1) -> [return: bb1, unwind continue];\n    }\n\n    bb1: {\n        return;\n    }\n}\n";
+        let body = super::super::parse::bodies(text).remove(0);
+        let types = Types::default();
+        let widths = vec![(64, vec!["x86_64-unknown-linux-gnu".to_string()])];
+        let none = BTreeSet::new();
+        let consts = BTreeMap::new();
+        let closures = BTreeMap::new();
+        let active = ["pinsCaller".to_string()];
+        let lower_with = |trait_method: bool| {
+            let callees = BTreeMap::from([(
+                "pins::Mark::from".to_string(),
+                Callee {
+                    name: "pinsMarkFrom".into(),
+                    trait_method,
+                    params: vec![Ty::Nat(Some(8))],
+                    result: Ty::Nat(Some(8)),
+                    threads: None,
+                },
+            )]);
+            let cx = Cx {
+                types: &types,
+                widths: &widths,
+                callees: &callees,
+                krate: "pins".into(),
+                taken: &none,
+                explicit: &none,
+                limit: crate::project::MAX_FILE_BYTES,
+                consts: &consts,
+                closures: &closures,
+                active: &active,
+                core: None,
+                layouts: &[],
+                backward: false,
+            };
+            lower(&cx, &body, "pinsCaller").map(|l| {
+                l.decls
+                    .iter()
+                    .map(crate::lex::render_decl)
+                    .collect::<String>()
+            })
+        };
+        let bound = lower_with(true).expect("the trait impl's method binds");
+        assert!(bound.contains("(pinsMarkFrom "), "{bound}");
+        match lower_with(false) {
+            Ok(text) => assert!(!text.contains("pinsMarkFrom"), "{text}"),
+            Err(_) => {}
+        }
     }
 
     /// `text` lowered as the workspace path lowers it: no core in scope.

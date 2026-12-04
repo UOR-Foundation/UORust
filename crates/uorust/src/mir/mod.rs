@@ -356,6 +356,11 @@ fn record_layouts(root: &Path, out: &Path) -> Result<(), UorustError> {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Dumps {
     pub(crate) crates: BTreeMap<String, BTreeMap<String, IrBody>>,
+    /// The impl methods' bodies by their compiler source identity (crate,
+    /// module, impl span and name), so a method whose erased owner path
+    /// another impl shares keeps its own body; a source identity two bodies
+    /// share is removed, not guessed.
+    pub(crate) definitions: BTreeMap<crate::embedding::Key, IrBody>,
     /// The constants' bodies (promoted constants and constant items), by
     /// crate and the path MIR prints for them where they are used.
     pub(crate) consts: BTreeMap<String, BTreeMap<String, IrBody>>,
@@ -383,6 +388,7 @@ pub(crate) fn closure_type(body: &IrBody) -> Option<String> {
 pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
     let mut dumps = Dumps::default();
     let mut ambiguous: Vec<(String, String)> = Vec::new();
+    let mut ambiguous_definitions = std::collections::BTreeSet::new();
     if !dir.is_dir() {
         return Ok(dumps);
     }
@@ -442,6 +448,8 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
         for file in files {
             let text = std::fs::read_to_string(&file).map_err(|e| io(&file, e))?;
             for mut body in parse::bodies(&text) {
+                let definition_key = crate::embedding::body_key(&krate, &body.path)
+                    .filter(|key| key.impl_at.is_some());
                 if body.arity == 0 && (body.path.contains("promoted[") || !body.path.contains('{'))
                 {
                     dumps
@@ -461,6 +469,15 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
                     continue;
                 };
                 body.path.clone_from(&path);
+                if let Some(key) = definition_key {
+                    if dumps
+                        .definitions
+                        .insert(key.clone(), body.clone())
+                        .is_some()
+                    {
+                        ambiguous_definitions.insert(key);
+                    }
+                }
                 if entry.insert(path.clone(), body).is_some() {
                     ambiguous.push((krate.clone(), path));
                 }
@@ -472,6 +489,9 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
         if let Some(e) = dumps.crates.get_mut(&k) {
             e.remove(&p);
         }
+    }
+    for key in ambiguous_definitions {
+        dumps.definitions.remove(&key);
     }
     Ok(dumps)
 }
@@ -574,6 +594,61 @@ pub(super) fn impl_header(root: &Path, span: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SB-56 (source UE-78 of PR #11, Alexander Flom, 1c23cffc): a body is
+    /// also kept by its compiler source identity (crate, module, impl span,
+    /// name), so a method whose erased owner path another impl shares still
+    /// has its own body; a repeated source identity is ambiguous, in that
+    /// index as in the path index, and no first body is chosen.
+    #[test]
+    fn repeated_compiler_source_identities_remain_ambiguous_sb_56() {
+        let dir = std::env::temp_dir().join(format!(
+            "uorust-ambiguous-definition-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "pub struct Mark;\nimpl Mark { fn from()->u8 { 0 } }\nimpl Mark { fn from()->u8 { 1 } }\n",
+        )
+        .unwrap();
+        let target = dir.join("dumps/lib-definitions");
+        std::fs::create_dir_all(&target).unwrap();
+        let body = |line: usize, value: u8| {
+            format!("fn <impl at src/lib.rs:{line}:1: {line}:10>::from() -> u8 {{\n    let mut _0: u8;\n\n    bb0: {{\n        _0 = const {value}_u8;\n        return;\n    }}\n}}\n")
+        };
+        std::fs::write(target.join(format!("first{DUMPED}")), body(2, 0)).unwrap();
+        let unique = load(&dir, &dir.join("dumps")).unwrap();
+        assert_eq!(unique.definitions.len(), 1);
+        assert!(unique.crates["definitions"].contains_key("Mark::from"));
+        // A second impl of the same erased path: the path index cannot say
+        // which body is `Mark::from`, the source identities can.
+        std::fs::write(target.join(format!("second{DUMPED}")), body(3, 1)).unwrap();
+        let colliding = load(&dir, &dir.join("dumps")).unwrap();
+        assert!(!colliding.crates["definitions"].contains_key("Mark::from"));
+        assert_eq!(colliding.definitions.len(), 2);
+        let at = |line: usize| crate::embedding::Key {
+            krate: "definitions".into(),
+            module: Vec::new(),
+            impl_at: Some(("src/lib.rs".into(), line, 1)),
+            name: "from".into(),
+        };
+        assert!(colliding.definitions[&at(2)].blocks[0]
+            .statements
+            .iter()
+            .any(|s| format!("{s:?}").contains('0')));
+        assert_ne!(
+            format!("{:?}", colliding.definitions[&at(2)].blocks),
+            format!("{:?}", colliding.definitions[&at(3)].blocks)
+        );
+        // The same source identity twice is no one's.
+        std::fs::write(target.join(format!("duplicate{DUMPED}")), body(2, 0)).unwrap();
+        let ambiguous = load(&dir, &dir.join("dumps")).unwrap();
+        assert!(!ambiguous.definitions.contains_key(&at(2)));
+        assert!(ambiguous.definitions.contains_key(&at(3)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     /// SB-10 (source UE-32 of PR #11, Alexander Flom, 58f8f08f): the dump
     /// flags encode every body into metadata without a native archive, and

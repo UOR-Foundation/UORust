@@ -519,3 +519,9 @@ id = "SC-14"
 level = "build"
 suite = "engine"
 statement = "The MIR reader preserves qualified nullary constructors whose compiler-written type arguments contain compound Rust types and sends them through the existing aggregate model"
+
+[[id]]
+id = "SB-56"
+level = "build"
+suite = "engine"
+statement = "Compiler bodies retain authoritative implementation source sites when erased owner/method paths collide, allowing registered trait and inherent methods to bind to their own unique MIR body without guessing from a shared method name; only a registered trait implementation's method satisfies a qualified trait call's fallback to its owner's path, and duplicate compiler source identities remain ambiguous"
