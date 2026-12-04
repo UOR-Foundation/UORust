@@ -3241,7 +3241,7 @@ impl Fun<'_, '_> {
                         .map(|l| l.strip_suffix('_').unwrap_or(l));
                     let named = p
                         .rsplit_once("::")
-                        .filter(|(owner, _)| super::int::primitive_owner(owner) == Some(t.as_str()))
+                        .filter(|(owner, _)| primitive_owner(owner) == Some(t.as_str()))
                         .map(|(_, literal)| literal);
                     lit.or(named).and_then(|l| float::literal(*f, l)).is_some()
                 }) =>
@@ -3256,7 +3256,7 @@ impl Fun<'_, '_> {
                         let named = p
                             .rsplit_once("::")
                             .filter(|(owner, _)| {
-                                super::int::primitive_owner(owner) == Some(t.as_str())
+                                primitive_owner(owner) == Some(t.as_str())
                             })
                             .map(|(_, literal)| literal);
                         let term = lit.or(named).and_then(|l| float::literal(*f, l))?;
@@ -7448,12 +7448,41 @@ fn std_printed(segs: &[&str], name: &str, args: &[Ty]) -> Option<Ty> {
     stdlib::model_type(&format!("{}::{name}", head.join("::")), args)
 }
 
+/// The language's primitive types a path of one segment may name (the
+/// source's `lift::PRIMITIVE_TYPES`).
+const PRIMITIVE_TYPES: [&str; 17] = [
+    "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64",
+    "i128", "isize", "f32", "f64",
+];
+
+/// The primitive an inherent owner printed by rustc names
+/// (`core::num::<impl i32>`, `f64::<impl f64>`). Compiler-owned namespaces
+/// cannot be rebound by a workspace alias or similarly named module.
+fn primitive_owner(owner: &str) -> Option<&str> {
+    let owner = match owner.strip_prefix("core::") {
+        Some(rest) => rest,
+        None => match owner.strip_prefix("std::") {
+            Some(rest) => rest,
+            None => owner,
+        },
+    };
+    let (namespace, implementation) = owner.split_once("::")?;
+    let opened = implementation.strip_prefix("<impl ")?;
+    let primitive = opened.strip_suffix('>')?;
+    let known = PRIMITIVE_TYPES.contains(&primitive) || primitive == "f16" || primitive == "f128";
+    if (namespace == "num" || namespace == primitive) && known {
+        Some(primitive)
+    } else {
+        None
+    }
+}
+
 /// A type as MIR prints it, as the lift names it.
 pub(crate) fn ty(text: &str, types: &Types) -> Lift<Ty> {
     let original = text.trim();
     // A compiler-owned primitive owner (`core::num::<impl i32>`) is that
     // builtin primitive, never a registered or workspace type (SB-80).
-    let primitive = super::int::primitive_owner(original);
+    let primitive = primitive_owner(original);
     let t = primitive.unwrap_or(original);
     let bad = || Err(Residue::Type(t.to_string()));
     // A registered crate's type, where the package's lock admits its
@@ -8798,11 +8827,11 @@ mod tests {
             assert!(ty(path, &types).is_err(), "{path}");
         }
         assert_eq!(
-            super::super::int::primitive_owner("f64::<impl f64>"),
+            primitive_owner("f64::<impl f64>"),
             Some("f64")
         );
         assert_eq!(
-            super::super::int::primitive_owner("core::f32::<impl f64>"),
+            primitive_owner("core::f32::<impl f64>"),
             None
         );
     }
