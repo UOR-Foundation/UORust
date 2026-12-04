@@ -457,6 +457,15 @@ pub fn prove(
             continue;
         }
         files.remove(CANDIDATES);
+        // Only the trial's obligations and their dependencies are checked
+        // here. Full-project acceptance still checks the unreduced model.
+        let roots: Vec<String> = on_trial.iter().flat_map(|c| c.decls.clone()).collect();
+        let module = files
+            .get_mut("src/Behavior.lex.tex")
+            .ok_or_else(|| UorustError::Tool("proof closure: missing Behavior module".into()))?;
+        let text = std::str::from_utf8(module)
+            .map_err(|e| UorustError::Tool(format!("proof closure: invalid UTF-8: {e}")))?;
+        *module = crate::lex::proof_closure(text, &roots)?.into_bytes();
         write_scratch(scratch, &files)?;
         summary.runs += 1;
         // Locations are read against the root Behavior module the verifier
