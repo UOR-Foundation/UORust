@@ -116,6 +116,8 @@ model does not sanction.
 | `SB-38` | `build` | Native HashMap get, contains_key, len and is_empty read the existing unordered logical carrier through shared standard-library models, using primitive or already-admitted derived equality without inventing iteration order; custom key equality, hasher observations and unordered iteration remain typed refusals |
 | `SB-39` | `build` | Native first-class calls reuse admitted immutable workspace signatures and exact standard Rc/Arc AsRef, Borrow and Deref content adapters; mutable signatures, custom owners and mismatched targets remain typed residue |
 | `SB-42` | `build` | Native standard inherent calls import the existing source translator's semantic models through compiler-owned paths and exact source/native type bindings, retaining their declaration dependencies and SDK obligations, including immutable compiler closure environments reified through the same callable interface; mutable inputs, incompatible carriers, partial panic models, divergent readings and custom owners remain refused |
+| `SB-55` | `build` | Native calls of admitted parameterless source definitions materialize explicit SDK applications through the common call boundary, in returned values, constructed fields and mutable final state; the original dependency bindings remain mandatory |
+| `SB-59` | `build` | Native calls import existing source semantics for immutable ABI-compatible receiver and associated call forms, including parameterless standard factories, through the common source model binder; workspace lookalikes and mutable or incompatible interfaces remain typed residue |
 
 ## factory
 

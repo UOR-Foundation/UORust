@@ -520,3 +520,17 @@ Feature: engine
     When the suite exercises SB-42
     Then native lowering imports the source translator's existing semantic declarations across unrelated standard receiver families and callback values
     But partial panic models, divergent readings, mutable inputs and captured state, and custom owners remain refused
+
+  @SB-55 @build
+  Scenario: Parameterless source models remain applications at the compiler boundary
+    Given native calls returning values from admitted parameterless source definitions
+    When the suite exercises SB-55
+    Then native lowering applies each parameterless definition in returned values, constructed fields and mutable state
+    But no parameterless definition is read as a bare value
+
+  @SB-59 @build
+  Scenario: Existing semantic models serve receiver and associated compiler calls
+    Given existing source models for immutable standard values
+    When the suite exercises SB-59
+    Then native lowering imports the existing source meaning for associated factories as well as receiver calls
+    But unrelated namespaces and incompatible state interfaces remain refused

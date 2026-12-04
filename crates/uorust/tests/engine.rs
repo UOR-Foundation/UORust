@@ -1697,9 +1697,11 @@ fn the_mir_path_translates_and_admits_on_verdicts_ue_17() {
         "name: walkCappedSum,",
         "name: walkCount,",
         "termination: {",
-        // std's own `Option::unwrap_or`, lifted from its vendored MIR at
-        // `u32`, and a promoted constant lowered from its own body.
-        "name: stdOptionOptionUnwrapOrU32,",
+        // `floor.unwrap_or(7)` in `walk::above` is admitted through the
+        // source model of `Option::unwrap_or` (SB-42, D-1204-22), not
+        // through std's own MIR lift; the lift remains where no source
+        // model applies (the `find` closure below).
+        "name: walkAboveSourceModel,",
         "name: walkAbove,",
         // `BTreeSet::insert` by its model, a backward function of the
         // mutable borrow; `str::trim` by its model over the prelude.
@@ -1741,7 +1743,6 @@ fn the_mir_path_translates_and_admits_on_verdicts_ue_17() {
         "walk::capped_sum",
         "walk::distinct",
         "walk::first_blank",
-        "walk::above",
         // `for` loops over a slice and a set, `break`, and `?` on an option.
         "walk::first_rise",
         "walk::sum_until",
@@ -1757,6 +1758,13 @@ fn the_mir_path_translates_and_admits_on_verdicts_ue_17() {
         );
     }
     assert!(text(&decided, "src/Behavior.lex.tex").contains("name: walkCappedSumLoop1,"));
+    // `walk::above` now translates through the source model (SB-42): a new
+    // question the committed verdict of its std-MIR translation does not
+    // decide, until the verdict is regenerated with the SDK.
+    assert_eq!(
+        residue_detail(&decided, "walk::above").as_deref(),
+        Some("mir::Verdict: a translation the verifier has not decided yet")
+    );
     assert!(!decided.contains_key(uorust::mir::CANDIDATES));
     let count = residue_detail(&decided, "walk::count").expect("count is residue");
     assert!(count.starts_with("mir::Verdict: LLV"), "{count}");
@@ -4622,4 +4630,86 @@ pub fn borrowed(mut n:u8,m:u8,value:&mut bool)->bool {while n>0 {n-=1;let refere
         "no explicit exit-state packet"
     );
     std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// SB-55: a native caller of a parameterless lifted source definition
+/// applies it, never emits its name as a bare local. Ported from 255375d0;
+/// the source test's SDK steps (prove_bounded, lexlean verify) are not
+/// run here, so this checks the emitted application text only.
+#[test]
+fn native_calls_apply_parameterless_source_models_sb_55() {
+    let code="pub struct Flag{pub value:bool}\npub fn zero()->bool{true}\npub fn seven()->u8{7}\npub fn read(mut n:u8)->bool{while n>0{n-=1;}zero()}\npub fn number(mut n:u8)->u8{while n>0{n-=1;}seven()}\npub fn make(mut n:u8)->Flag{while n>0{n-=1;}Flag{value:zero()}}\npub fn update(mut n:u8,x:&mut Flag)->bool{while n>0{n-=1;}x.value=zero();x.value}\n";
+    let dir=scratch("parameterless-applications",&[("Cargo.toml","[package]\nname=\"applications\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),("src/lib.rs",code)]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock source");
+    assert!(lock.status.success());
+    let dumps = dumped(&dir, "parameterless-applications");
+    let mut opts = options("applications");
+    opts.mir = Some(mir_options(
+        dumps,
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    let listing = text(&files, uorust::mir::CANDIDATES);
+    for f in ["read", "number", "make", "update"] {
+        let path = format!("applications::{f}");
+        assert!(
+            listing.contains(&format!("function = \"{path}\"\n")),
+            "{path}: {:?}",
+            residue_detail(&files, &path)
+        );
+    }
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    for callee in ["zero", "seven"] {
+        assert!(
+            behavior.contains(&format!("({callee})")),
+            "{callee} is not applied:\n{behavior}"
+        );
+        assert!(
+            !behavior.contains(&format!(" {callee} "))
+                && !behavior.contains(&format!(" {callee})")),
+            "{callee} is read as a value:\n{behavior}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// SB-59: the source model importer serves associated (constructor-form)
+/// compiler calls as well as receiver calls. Ported from 5bdf5a10; the
+/// source extends the UE-64 test, here a separate test keeps SB-42's
+/// registered expectations unchanged. SDK vectors are not run here.
+#[test]
+fn native_calls_import_associated_source_models_sb_59() {
+    let dir=scratch("associated-source-models",&[("Cargo.toml","[package]\nname=\"associated_models\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),("src/lib.rs",r#"
+pub fn capacity(mut n:u8,x:usize)->Vec<u8> {while n>0 {n-=1;} Vec::with_capacity(x)}
+pub fn empty_map(mut n:u8)->std::collections::BTreeMap<u8,u8> {while n>0 {n-=1;} std::collections::BTreeMap::new()}
+pub fn empty_text(mut n:u8)->String {while n>0 {n-=1;} String::new()}
+"#)]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock source");
+    assert!(lock.status.success());
+    let dumps = dumped(&dir, "associated-source-models");
+    let mut opts = options("associated_models");
+    opts.mir = Some(mir_options(
+        dumps,
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let proposed = uorust::project_workspace(&dir, &opts).unwrap();
+    for f in ["capacity", "empty_map", "empty_text"] {
+        let path = format!("associated_models::{f}");
+        assert!(
+            text(&proposed, uorust::mir::CANDIDATES).contains(&format!("{path}\"")),
+            "{path}: {:?}",
+            residue_detail(&proposed, &path)
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -5910,7 +5910,7 @@ impl Fun<'_, '_> {
             self.import_compiler_definition(c)?;
             self.calls.insert(c.name.clone());
             let term = if args.is_empty() {
-                c.name.clone()
+                format!("({})", c.name)
             } else {
                 let a: Vec<String> = args.into_iter().map(|(v, _)| v).collect();
                 format!("({} {})", c.name, a.join(" "))
