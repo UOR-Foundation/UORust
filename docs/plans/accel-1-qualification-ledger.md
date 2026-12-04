@@ -287,3 +287,16 @@ on any Windows machine is equivalent evidence.
   held tip 498. Not covered by D-1204-8. Held pending a lifting rewrite or a
   bounded exception decision.
 - SB-73: decided (D-1204-11).
+- #45 ownership reading (lane E45, lane/e45b aa1e352b, built, held): the
+  ownership reading adds 17 functions (5 lifted, 9 residue, 2 foreign, 1
+  effect), a VR-01 breach; UE-18 unchanged (503 -> 503 on the lane base).
+  The UE-42 admit hold already integrated in staging (6965e24d) adds one
+  residue row, `register::admit_closure`, which joins the Q5 VR-01 residual.
+  Question: a bounded VR-01 exception for these rows (at most +10 residue,
+  +13 unlifted), or rewriting until they lift?
+- #45 ownership reading ID: no two-digit UE ID is free on every branch (UE-01
+  to UE-99 are each registered somewhere, including #11's source IDs before
+  remapping). The lane used UT-02, free in the model and on every branch
+  (UT-01 exists). Confirm UT-02, or name a UE ID to free.
+- SB-12 now gates the SB-64 critical path: SB-43 needs UE-34/35 (SB-12 and
+  SB-13); lane VIEWS builds up to that point.
