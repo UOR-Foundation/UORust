@@ -386,6 +386,17 @@ Feature: engine
     Then the kernel is declared once with that observation, in either emission order
     And its statement and proof stay as generated
     But an observation transfers only to a declaration of identical content, and the SDK still checks it
+  @SB-19 @build
+  Scenario: Native aggregates retain their field representations
+    Given source structures and native tuples, arrays, options and variants holding a signed integer whose source and native representations differ, and an unsigned tuple function
+    When the suite exercises SB-19
+    Then the incompatible reads and constructions are typed field representation residue and the compatible tuple is a translation candidate
+
+  @SB-33 @build
+  Scenario: Native enum matches keep their evidence across reference copies
+    Given native functions matching a tuple of enum references, a gate with an optional reference, and an enum rebuilt between two matches
+    When the suite exercises SB-33
+    Then each is a translation candidate, binding the matched value's fields rather than a temporary local's
 
   @SC-14 @build
   Scenario: The MIR reader keeps nullary constructors whose owners hold compound types

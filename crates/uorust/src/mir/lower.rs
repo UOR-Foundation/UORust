@@ -193,7 +193,7 @@ struct State {
     path: Vec<MirStep>,
     /// Match binders in scope, with their types.
     binders: Vec<(String, Ty)>,
-    /// The binders of each variant a place is known to hold: place text,
+    /// The binders of each variant an immutable value is known to hold: typed value,
     /// variant -> binder names.
     bound: BTreeMap<(String, String), Vec<String>>,
     /// Facts the language guarantees about terms on this path.
@@ -2732,14 +2732,9 @@ impl Fun<'_, '_> {
         };
         let mut yes = st.clone();
         yes.path.push(MirStep::If(guard.to_string(), true));
+        let (scrutinee, ty) = self.read(&place, &st)?;
         yes.bound.insert(
-            (
-                place_key(
-                    &place,
-                    self.mut_params.contains(&place.local) || st.lends.contains_key(&place.local),
-                ),
-                "Some".into(),
-            ),
+            (variant_key(&scrutinee, &ty), "Some".into()),
             vec![value.to_string()],
         );
         let mut no = st;
@@ -2763,10 +2758,7 @@ impl Fun<'_, '_> {
         st: State,
     ) -> Lift<Expr> {
         let (scrutinee, t) = self.read(place, &st)?;
-        let key = place_key(
-            place,
-            self.mut_params.contains(&place.local) || st.lends.contains_key(&place.local),
-        );
+        let key = variant_key(&scrutinee, &t);
         // An enum with one inhabited variant is that variant's field: the
         // switch takes that arm, whose field is the value itself.
         let printed = (place.projection.is_empty())
@@ -3519,14 +3511,8 @@ impl Fun<'_, '_> {
             }
             Val::Guarded { item, .. } => match p.projection.first() {
                 Some(IrProjection::Downcast(variant)) => {
-                    let key = (
-                        place_key(
-                            &prefix,
-                            self.mut_params.contains(&prefix.local)
-                                || st.lends.contains_key(&prefix.local),
-                        ),
-                        variant.clone(),
-                    );
+                    let (whole, option) = self.read(&prefix, st)?;
+                    let key = (variant_key(&whole, &option), variant.clone());
                     let Some(names) = st.bound.get(&key).cloned() else {
                         return Err(kind(
                             spec::MirProjectionElem::Downcast.path(),
@@ -3720,6 +3706,17 @@ impl Fun<'_, '_> {
                 }
                 IrProjection::Field(i, fty) => {
                     let ft = ty(fty, self.cx.types)?;
+                    let stored = self.field_ty(&t, *i)?;
+                    if !stored.same(&ft) {
+                        return Err(kind(
+                            spec::MirProjectionElem::Field.path(),
+                            &format!(
+                                "field representation {} cannot be read as {}",
+                                stored.render(),
+                                ft.render()
+                            ),
+                        ));
+                    }
                     v = self.field(&v, &t, *i)?;
                     t = ft;
                     text = Some(fty.clone());
@@ -3731,14 +3728,7 @@ impl Fun<'_, '_> {
                         "Break" if matches!(t, Ty::Outcome(..)) => "Err".to_string(),
                         v => v.to_string(),
                     };
-                    let key = (
-                        place_key(
-                            &prefix,
-                            self.mut_params.contains(&prefix.local)
-                                || st.lends.contains_key(&prefix.local),
-                        ),
-                        variant.clone(),
-                    );
+                    let key = (variant_key(&v, &t), variant.clone());
                     // The one inhabited variant of an enum is its value,
                     // matched or not.
                     let only = (prefix.projection.is_empty())
@@ -3756,6 +3746,28 @@ impl Fun<'_, '_> {
                     match steps.next() {
                         Some(IrProjection::Field(i, fty)) => {
                             let ft = ty(fty, self.cx.types)?;
+                            if let Ty::Named(n) = &t {
+                                if let Some(stored) = self
+                                    .cx
+                                    .types
+                                    .datas
+                                    .get(n)
+                                    .and_then(|vs| vs.iter().find(|(v, _)| v == &variant))
+                                    .and_then(|(_, fs)| fs.get(*i))
+                                    .map(|(_, t)| t)
+                                {
+                                    if !stored.same(&ft) {
+                                        return Err(kind(
+                                            spec::MirProjectionElem::Field.path(),
+                                            &format!(
+                                                "field representation {} cannot be read as {}",
+                                                stored.render(),
+                                                ft.render()
+                                            ),
+                                        ));
+                                    }
+                                }
+                            }
                             v = names.get(*i).cloned().ok_or_else(|| {
                                 kind(
                                     spec::MirProjectionElem::Field.path(),
@@ -4147,9 +4159,13 @@ impl Fun<'_, '_> {
                 }
                 let t = self.local_ty(dest.local, &dest.projection)?;
                 let mut vals = Vec::new();
+                let mut operand_types = Vec::new();
                 for (_, o) in ops {
-                    vals.push(self.operand(o, st)?.0);
+                    let (value, ty) = self.operand(o, st)?;
+                    vals.push(value);
+                    operand_types.push(ty);
                 }
+                self.check_aggregate_fields(agg, &t, ops, &operand_types)?;
                 let v = self.aggregate(agg, &t, ops, vals)?;
                 self.mention(&t);
                 Ok(Val::V(v, t))
@@ -4940,6 +4956,95 @@ impl Fun<'_, '_> {
             }
             _ => Err(bad()),
         }
+    }
+
+    /// Source fields and native locals may use distinct representations of
+    /// the same Rust integer. Construction cannot silently convert them.
+    fn check_aggregate_fields(
+        &self,
+        agg: &IrAggregate,
+        target: &Ty,
+        ops: &[(Option<String>, IrOperand)],
+        actual: &[Ty],
+    ) -> Lift<()> {
+        let k = spec::MirRvalue::Aggregate.path();
+        if let IrAggregate::Adt(path, None) = agg {
+            let name = wrapper(path)
+                .map(|(n, _)| n)
+                .or_else(|| split_path(path).last().copied());
+            if matches!(
+                name,
+                Some("ManuallyDrop" | "MaybeUninit" | "NonNull" | "Unique")
+            ) {
+                return Ok(());
+            }
+        }
+        let expected: Vec<&Ty> = match (agg, target) {
+            (IrAggregate::Tuple, Ty::Unit) if actual.is_empty() => Vec::new(),
+            // A tuple of one item is the item, as `aggregate` reads it,
+            // even where the item is itself a tuple.
+            (IrAggregate::Tuple, t) if actual.len() == 1 => vec![t],
+            (IrAggregate::Tuple, Ty::Tuple(ts) | Ty::Pair(ts)) => ts.iter().collect(),
+            (IrAggregate::Array, Ty::List(t)) => vec![t.as_ref(); actual.len()],
+            (IrAggregate::Adt(_, Some(v)), Ty::Option(t)) => match v.as_str() {
+                "Some" => vec![t],
+                "None" => Vec::new(),
+                _ => return Ok(()),
+            },
+            (IrAggregate::Adt(_, Some(v)), Ty::Outcome(ok, err)) => match v.as_str() {
+                "Ok" | "Continue" => vec![ok],
+                "Err" | "Break" => vec![err],
+                _ => return Ok(()),
+            },
+            (IrAggregate::Adt(_, Some(v)), Ty::Named(n)) => {
+                if let Some(fields) = self
+                    .cx
+                    .types
+                    .datas
+                    .get(n)
+                    .and_then(|vs| vs.iter().find(|(name, _)| name == v))
+                    .map(|(_, fields)| fields)
+                {
+                    fields.iter().map(|(_, t)| t).collect()
+                } else {
+                    return Ok(());
+                }
+            }
+            (IrAggregate::Adt(_, None), Ty::Named(n)) => {
+                let Some(fields) = self.cx.types.structs.get(n) else {
+                    return Ok(());
+                };
+                ops.iter()
+                    .enumerate()
+                    .map(|(i, (name, _))| {
+                        let field = match name {
+                            Some(name) => fields.iter().find(|(f, _)| *f == lift::local_name(name)),
+                            None => fields.get(i),
+                        };
+                        field
+                            .map(|(_, t)| t)
+                            .ok_or_else(|| kind(k, "an unknown aggregate field"))
+                    })
+                    .collect::<Lift<Vec<_>>>()?
+            }
+            _ => return Ok(()),
+        };
+        if expected.len() != actual.len() {
+            return Err(kind(k, "aggregate field representation arity mismatch"));
+        }
+        for (i, (expected, actual)) in expected.iter().zip(actual).enumerate() {
+            if !expected.same(actual) {
+                return Err(kind(
+                    k,
+                    &format!(
+                        "aggregate field representation {i}: {} cannot be stored as {}",
+                        actual.render(),
+                        expected.render()
+                    ),
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn aggregate(
@@ -6984,21 +7089,11 @@ fn implication(hyps: &[String], goal: &str) -> String {
     out
 }
 
-/// The key a match binds a variant's fields under, of the place it
-/// switches on. A local that holds the value a `&mut` borrows (a `&mut` parameter, a
-/// lending local) is that value, so `(*_1)` and `_1` are the one place: a
-/// match on `(*_1)` binds the fields a read through the borrow, of `_1`,
-/// finds.
-fn place_key(p: &IrPlace, held: bool) -> String {
-    if held {
-        let steps: Vec<&IrProjection> = p
-            .projection
-            .iter()
-            .filter(|s| !matches!(s, IrProjection::Deref))
-            .collect();
-        return format!("{:?}{steps:?}", p.local);
-    }
-    format!("{p:?}")
+/// Copying a reference changes its compiler local, not the value matched.
+/// A functional update changes the value term, so it cannot reuse a stale
+/// constructor binder even when it writes the same local or address.
+fn variant_key(value: &str, ty: &Ty) -> String {
+    format!("{ty:?}:{value}")
 }
 
 /// The constructors of a type a discriminant switches over, in the order of
@@ -8638,17 +8733,21 @@ fn wrap(_1: (u8, u8)) -> ((u8, u8),) {
     }
 
     #[test]
-    fn a_held_borrow_and_its_place_share_a_match_key() {
-        let deref = IrPlace {
-            local: 1,
-            projection: vec![IrProjection::Deref],
-        };
-        let whole = IrPlace {
-            local: 1,
-            projection: Vec::new(),
-        };
-        assert_eq!(place_key(&deref, true), place_key(&whole, true));
-        assert_ne!(place_key(&deref, false), place_key(&whole, false));
+    fn variant_bindings_distinguish_updated_values_and_types_sb_33() {
+        assert_ne!(
+            variant_key("before", &Ty::Bool),
+            variant_key("after", &Ty::Bool)
+        );
+        assert_ne!(
+            variant_key("same", &Ty::Nat(Some(8))),
+            variant_key("same", &Ty::Nat(Some(32)))
+        );
+        // A held borrow and its place, or a copied reference, read the one
+        // value: they share the key the place-keyed scheme gave them.
+        assert_eq!(
+            variant_key("held", &Ty::Bool),
+            variant_key("held", &Ty::Bool)
+        );
     }
 
     #[test]

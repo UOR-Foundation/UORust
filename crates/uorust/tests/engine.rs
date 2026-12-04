@@ -3805,3 +3805,81 @@ fn native_registry_carriers_require_locked_readings_sb_20() {
     );
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// SB-19 (source UE-41): source integer fields cannot silently become native
+/// bit patterns; a compatible tuple is still translated.
+#[test]
+fn native_aggregates_check_field_representations_sb_19() {
+    let dir = scratch("aggregate-representations", &[
+        ("Cargo.toml", "[package]\nname = \"aggregate_representations\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n"),
+        ("src/lib.rs", "pub struct Signed { pub x: i32 }\npub enum Payload { Number(i32), Empty }\npub fn variant(n: i32) -> Payload { let mut count = 1u8; while count > 0 { count -= 1; } Payload::Number(n) }\npub fn array(s: Signed) -> [i32; 2] { let mut n = 1u8; while n > 0 { n -= 1; } [s.x, s.x] }\npub fn optional(s: Signed) -> Option<i32> { let mut n = 1u8; while n > 0 { n -= 1; } Some(s.x) }\npub fn unpack(s: Signed) -> (i32, u8, u8) { let mut n = 1u8; while n > 0 { n -= 1; } (s.x, n, 0) }\npub fn pack(n: i32) -> Signed { let mut count = 1u8; while count > 0 { count -= 1; } Signed { x: n } }\npub fn good(mut n: u8) -> (u8, u8, u8) { while n > 0 { n -= 1; } (n, 1, 2) }\n"),
+    ]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock source fixture");
+    assert!(
+        lock.status.success(),
+        "{}",
+        String::from_utf8_lossy(&lock.stderr)
+    );
+    let dumps = dumped(&dir, "aggregate-representations");
+    let mut opts = options("aggregate_representations");
+    opts.mir = Some(mir_options(
+        dumps,
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).expect("native aggregate projection");
+    for name in ["unpack", "pack", "variant", "array", "optional"] {
+        let detail = residue_detail(&files, &format!("aggregate_representations::{name}"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "incompatible aggregate was admitted: {name}: {}",
+                    text(&files, "frontier.toml")
+                )
+            });
+        assert!(detail.contains("field representation"), "{name}: {detail}");
+    }
+    let listing = text(&files, uorust::mir::CANDIDATES);
+    assert!(
+        listing.contains("aggregate_representations::good"),
+        "{listing}"
+    );
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// SB-33 (source UE-55): compiler temporaries preserve matched enum values
+/// across reference copies and tuple-pattern aliases.
+#[test]
+fn native_tuple_reference_matches_preserve_value_identity_sb_33() {
+    let dir=scratch("native-match-aliases",&[("Cargo.toml","[package]\nname=\"match_aliases\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),("src/lib.rs",r#"
+#[derive(Clone, Copy)] pub enum Choice { A(bool), B }
+pub fn paired(mut n:u8,left:&Choice,right:&Choice)->bool {while n>0 {n-=1;} match(left,right) {(Choice::A(a),Choice::A(b))=>*a==*b,_=>false}}
+pub fn optional(mut n:u8,gate:bool,value:&Option<bool>)->bool {while n>0 {n-=1;} match(gate,value) {(true,Some(flag))=>*flag,_=>false}}
+pub fn updated(mut n:u8,mut value:Choice)->bool {while n>0 {n-=1;} let before=match &value {Choice::A(flag)=>*flag,Choice::B=>false};value=Choice::A(!before);match(&value,&Choice::B) {(Choice::A(flag),_)=>*flag,_=>false}}
+"#)]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock");
+    assert!(lock.status.success());
+    let mut trial = options("match_aliases");
+    trial.mir = Some(mir_options(
+        dumped(&dir, "native-match-aliases"),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let proposed = uorust::project_workspace(&dir, &trial).expect("compiler-derived candidates");
+    for function in ["paired", "optional", "updated"] {
+        assert!(
+            text(&proposed, uorust::mir::CANDIDATES)
+                .contains(&format!("match_aliases::{function}\"")),
+            "{function}: {:?}",
+            residue_detail(&proposed, &format!("match_aliases::{function}"))
+        );
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
