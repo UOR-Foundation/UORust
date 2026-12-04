@@ -471,3 +471,9 @@ id = "SC-05"
 level = "build"
 suite = "engine"
 statement = "A native lowering residue may retry the same function through the pinned compiler's paired runtime MIR, preserving its argument and result interface, dependency checks and SDK proof requirements: the dump pairs each function's primary body with the runtime-optimized body of the same item from the same compiler invocation by their exact bytes, only a residue of the dump's own body for that path asks for the pair, a pair of another path or interface supplies nothing, and the candidate listing records the primary residue and both dump digests"
+
+[[id]]
+id = "SC-06"
+level = "build"
+suite = "engine"
+statement = "A native translation with a blocked transitive call may select a content-bound compiler provider with a closed dependency graph, retaining ordinary providers where possible and requiring the existing SDK proof: a function's paired runtime body is a second provider, a provider is viable only where every native function it calls is provided, unavailable providers are pruned transitively with recursive components kept, the first viable provider is taken, and primary bytes paired with two runtime bodies pair neither"

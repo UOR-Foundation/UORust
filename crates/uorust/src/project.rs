@@ -5491,17 +5491,17 @@ fn mir_lift(
         // A function translated from its paired runtime body: the primary
         // body's residue and both dump digests (SC-05).
         let mut recoveries: BTreeMap<FnRef, (String, String, String)> = BTreeMap::new();
-        for (r, name, body) in todo {
-            let path = ctx.path(r);
-            // An isolated function is translated as it was before any function
-            // was reached: with the callees and names of the others alone.
-            let isolate = isolated.contains(&path);
-            let question = frame(r);
-            let cx = lower::Cx {
+        let questions: BTreeMap<FnRef, String> =
+            todo.iter().map(|(r, _, _)| (*r, frame(*r))).collect();
+        // An isolated function is translated as it was before any function
+        // was reached: with the callees and names of the others alone.
+        let context = |r: FnRef| {
+            let isolate = isolated.contains(&ctx.path(r));
+            lower::Cx {
                 types: scope(r),
                 widths: &widths,
                 callees: if isolate { &base_callees } else { &callees },
-                compiler_scope: &question,
+                compiler_scope: &questions[&r],
                 compiler_bindings: if isolate {
                     &base_bindings
                 } else {
@@ -5519,21 +5519,43 @@ fn mir_lift(
                 core: None,
                 layouts: &layouts,
                 backward: false,
-            };
+            }
+        };
+        let translation = |r: FnRef, name: &str, lowered: lower::Lowered| {
+            let text: String = lowered
+                .aux
+                .values()
+                .chain(&lowered.decls)
+                .map(crate::lex::render_decl)
+                .collect();
+            let path = ctx.path(r);
+            Translation {
+                r,
+                kappa: crate::register::kappa(&path, &ctx.func(r).tokens),
+                path,
+                name: name.to_string(),
+                lowered,
+                digest: sha(text.as_bytes()),
+            }
+        };
+        let pair_of = |r: FnRef, body: &crate::mir::IrBody| {
+            let krate = ctx.crate_ident(r);
+            let own = dumps
+                .crates
+                .get(&krate)
+                .and_then(|rows| rows.get(&body.path))
+                .is_some_and(|original| std::ptr::eq(original, body));
+            own.then(|| dumps.residual_bodies.get(&(krate, body.path.clone())))
+                .flatten()
+        };
+        for (r, name, body) in &todo {
+            let (r, body) = (*r, *body);
+            let cx = context(r);
             // Only a lowering residue of the dump's own body for this path
             // asks for its paired runtime body, under the same context.
-            let lowered = lower::lower(&cx, body, &name).or_else(|reason| {
-                let krate = ctx.crate_ident(r);
-                let own = dumps
-                    .crates
-                    .get(&krate)
-                    .and_then(|rows| rows.get(&body.path))
-                    .is_some_and(|original| std::ptr::eq(original, body));
-                let pair = own
-                    .then(|| dumps.residual_bodies.get(&(krate, body.path.clone())))
-                    .flatten();
-                if let Some((alternate, primary, runtime)) = pair {
-                    if let Ok(recovered) = lower::lower(&cx, alternate, &name) {
+            let lowered = lower::lower(&cx, body, name).or_else(|reason| {
+                if let Some((alternate, primary, runtime)) = pair_of(r, body) {
+                    if let Ok(recovered) = lower::lower(&cx, alternate, name) {
                         recoveries.insert(
                             r,
                             (
@@ -5549,30 +5571,76 @@ fn mir_lift(
             });
             match lowered {
                 Ok(lowered) => {
-                    let text: String = lowered
-                        .aux
-                        .values()
-                        .chain(&lowered.decls)
-                        .map(crate::lex::render_decl)
-                        .collect();
-                    let digest = sha(text.as_bytes());
-                    let kappa = crate::register::kappa(&path, &ctx.func(r).tokens);
-                    done.insert(
-                        name.clone(),
-                        Translation {
-                            r,
-                            path,
-                            kappa,
-                            name,
-                            lowered,
-                            digest,
-                        },
-                    );
+                    done.insert(name.clone(), translation(r, name, lowered));
                 }
                 Err(reason) => {
                     let span = ctx.func(r).span.clone();
-                    pass.put(path, Row::Residue(span, mir_residue(reason)), false);
+                    pass.put(ctx.path(r), Row::Residue(span, mir_residue(reason)), false);
                 }
+            }
+        }
+        // A function whose own body translates can still call a native
+        // function that did not. Its paired runtime body is taken where the
+        // native calls of the providers then close, the primary body kept
+        // wherever it closes on its own (SC-06).
+        if !dumps.residual_bodies.is_empty() {
+            let native: BTreeSet<&str> = translations.keys().map(String::as_str).collect();
+            let mut graph: BTreeMap<&str, Vec<Vec<&str>>> = done
+                .iter()
+                .map(|(name, t)| {
+                    (
+                        name.as_str(),
+                        vec![t.lowered.calls.iter().map(String::as_str).collect()],
+                    )
+                })
+                .collect();
+            let closed = crate::mir::residual::closed_providers(&native, &graph);
+            let mut alternatives = BTreeMap::new();
+            for (r, name, body) in &todo {
+                let Some(t) = done.get(name) else { continue };
+                if closed.contains_key(name.as_str()) || recoveries.contains_key(r) {
+                    continue;
+                }
+                let Some(pair) = pair_of(*r, body) else {
+                    continue;
+                };
+                let Ok(other) = lower::lower(&context(*r), &pair.0, name) else {
+                    continue;
+                };
+                let Some(missing) = t
+                    .lowered
+                    .calls
+                    .iter()
+                    .find(|c| native.contains(c.as_str()) && !closed.contains_key(c.as_str()))
+                else {
+                    continue;
+                };
+                alternatives.insert(
+                    name.clone(),
+                    (*r, other, pair, translations[missing].clone()),
+                );
+            }
+            for (name, (_, other, _, _)) in &alternatives {
+                graph
+                    .get_mut(name.as_str())
+                    .expect("a translated function")
+                    .push(other.calls.iter().map(String::as_str).collect());
+            }
+            let selected: BTreeSet<String> =
+                crate::mir::residual::closed_providers(&native, &graph)
+                    .into_iter()
+                    .filter(|(_, provider)| *provider == 1)
+                    .map(|(name, _)| name.to_owned())
+                    .collect();
+            for (name, (r, other, (_, primary, runtime), missing)) in alternatives {
+                if !selected.contains(&name) {
+                    continue;
+                }
+                let cause = Residue::Mir(format!(
+                    "TerminatorKind::Call: {missing}, whose translation is not admitted"
+                ));
+                recoveries.insert(r, (cause.detail(), primary.clone(), runtime.clone()));
+                done.insert(name.clone(), translation(r, &name, other));
             }
         }
         // Admission: a verdict of the digest, or the trial; then every

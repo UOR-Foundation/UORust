@@ -340,3 +340,10 @@ Feature: engine
     When normal lowering of the primary body leaves a residue
     Then the runtime body can enter the same dependency and SDK proof gates
     But a changed compiler body cannot supply another function's implementation
+
+  @SC-06 @build
+  Scenario: A blocked transitive call selects a closed compiler provider
+    Given a caller whose primary body calls a native function that leaves a residue
+    When its paired runtime body calls only provided functions
+    Then the runtime body is selected and records the blocked call as its primary residue
+    But a provider that still reaches an unavailable function is pruned and the primary body is kept wherever it closes

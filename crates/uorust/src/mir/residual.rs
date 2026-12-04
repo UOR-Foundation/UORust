@@ -5,9 +5,12 @@
 //! be translated again from its paired runtime body, which must carry the
 //! same path and the same argument and result interface; the translation
 //! then meets the same dependency checks and SDK proof requirements.
+//! A function whose own body translates but calls a native function that
+//! did not may take its paired body where that body's native calls close
+//! (SC-06; source UE-125, d848395e).
 use super::{parse, IrBody, UorustError, DUMPED};
 use crate::error::io;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// The suffix of a body's runtime-optimized dump.
@@ -54,6 +57,9 @@ pub(super) fn collect(target: &Path) -> Result<(), UorustError> {
     }
     std::fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
     let mut index = Pairs::new();
+    // Identical primary bytes paired with different runtime bodies bind
+    // none of them.
+    let mut ambiguous = BTreeSet::new();
     for (stem, path) in early {
         let Some(Some(runtime)) = phases.get(&stem) else {
             continue;
@@ -63,8 +69,13 @@ pub(super) fn collect(target: &Path) -> Result<(), UorustError> {
         let digest = crate::project::sha(&secondary);
         let destination = dir.join(&digest);
         std::fs::write(&destination, secondary).map_err(|e| io(&destination, e))?;
-        index.insert(crate::project::sha(&primary), digest);
+        let key = crate::project::sha(&primary);
+        if index.get(&key).is_some_and(|previous| previous != &digest) {
+            ambiguous.insert(key.clone());
+        }
+        index.insert(key, digest);
     }
+    index.retain(|key, _| !ambiguous.contains(key));
     let file = dir.join("pairs.json");
     std::fs::write(
         &file,
@@ -145,6 +156,37 @@ pub(super) fn read(
     .then_some(body))
 }
 
+/// The providers that close over the native functions `native`: `graph`
+/// gives each function's alternative providers in order of preference,
+/// each as the functions it calls. A provider is viable where every native
+/// function it calls is itself provided; a function none of whose
+/// providers is viable is removed, transitively, and each remaining
+/// function takes its first viable provider. Recursive components survive
+/// unless an unavailable native function reaches them.
+pub(crate) fn closed_providers<'a>(
+    native: &BTreeSet<&'a str>,
+    graph: &BTreeMap<&'a str, Vec<Vec<&'a str>>>,
+) -> BTreeMap<&'a str, usize> {
+    let mut feasible: BTreeSet<_> = graph.keys().copied().collect();
+    loop {
+        let selected: BTreeMap<_, _> = graph
+            .iter()
+            .filter_map(|(&node, providers)| {
+                let provider = providers.iter().position(|calls| {
+                    calls
+                        .iter()
+                        .all(|c| !native.contains(c) || feasible.contains(c))
+                })?;
+                Some((node, provider))
+            })
+            .collect();
+        if selected.len() == feasible.len() {
+            return selected;
+        }
+        feasible = selected.keys().copied().collect();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,6 +232,61 @@ mod tests {
         assert!(read(&root, &index(&root).unwrap(), primary, &original)
             .unwrap()
             .is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A caller blocked by a missing native callee takes the provider whose
+    /// calls close, a recursive pair closes over itself, a chain into the
+    /// missing function is removed, and the first viable provider wins.
+    #[test]
+    fn transitive_residue_selects_closed_compiler_dependencies_sc_06() {
+        let graph = BTreeMap::from([
+            ("caller", vec![vec!["middle"]]),
+            ("middle", vec![vec!["missing"], vec!["a"]]),
+            ("a", vec![vec!["b"]]),
+            ("b", vec![vec!["a"]]),
+            ("open", vec![vec!["missing"], vec!["still_open"]]),
+            ("still_open", vec![vec!["missing"]]),
+            ("optional", vec![vec![], vec!["missing"]]),
+        ]);
+        let names = graph
+            .keys()
+            .copied()
+            .chain(["missing"])
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            closed_providers(&names, &graph),
+            BTreeMap::from([
+                ("caller", 0),
+                ("middle", 1),
+                ("a", 0),
+                ("b", 0),
+                ("optional", 0)
+            ])
+        );
+    }
+
+    /// Two items of identical primary bytes with different runtime bodies
+    /// pair neither.
+    #[test]
+    fn ambiguous_primary_bytes_pair_nothing_sc_06() {
+        let root = scratch("pass-ambiguous");
+        let primary = "// MIR for `f` before ElaborateBoxDerefs\n\nfn f(_1: u32) -> u32 {\n    let mut _0: u32;\n\n    bb0: {\n        _0 = copy _1;\n        return;\n    }\n}\n";
+        let late = primary.replace("before ElaborateBoxDerefs", "after runtime-optimized");
+        for (item, runtime) in [("f", late.clone()), ("other", late.replace("copy", "move"))] {
+            std::fs::write(
+                root.join(format!("k.{item}.2-2-009.ElaborateBoxDerefs.before.mir")),
+                primary,
+            )
+            .unwrap();
+            std::fs::write(
+                root.join(format!("k.{item}.3-3-000.runtime-optimized.after.mir")),
+                runtime,
+            )
+            .unwrap();
+        }
+        collect(&root).unwrap();
+        assert!(index(&root).unwrap().is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
 

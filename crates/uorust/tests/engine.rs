@@ -3363,3 +3363,53 @@ fn residue_recovery_from_paired_compiler_mir_sc_05() {
         .any(|r| r["function"].as_str() == Some(name)));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A caller whose own body translates but calls a native function that
+/// leaves a residue takes its paired runtime body, whose native calls
+/// close, and records the blocked call as its primary residue; without the
+/// pair index the caller stays unlifted (SC-06; source UE-125 of PR #11,
+/// Alexander Flom, d848395e). The source's SDK proof (`prove_bounded`)
+/// needs the pinned SDK and is not run here.
+#[test]
+fn dependency_residue_routes_a_closed_runtime_provider_sc_06() {
+    let dir = scratch("paired-compiler-dependencies", &[
+        ("Cargo.toml", "[package]\nname=\"pass_graph\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n[profile.dev]\nopt-level=3\n"),
+        ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"pass_graph\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs", "extern \"C\" { fn external_value(x:u32)->u32; }\n#[inline(never)] pub fn conditional(x:u32)->u32 { if x==3 {unsafe {external_value(x)}} else {x} }\npub fn caller(x:u32)->u32 {if x!=x {conditional(x)} else {x}}\n"),
+    ]);
+    let dump = dumped(&dir, "dependency-pair");
+    let mut opts = options("pass_graph");
+    opts.mir = Some(mir_options(
+        dump.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let caller = "pass_graph::caller";
+    let lifted = |files: &BTreeMap<String, Vec<u8>>| {
+        frontier_rows(files, "lifted")
+            .iter()
+            .any(|r| r["function"].as_str() == Some(caller))
+    };
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    let candidates = text(&files, uorust::mir::CANDIDATES)
+        .parse::<toml::Table>()
+        .unwrap();
+    let row = candidates["candidate"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["function"].as_str() == Some(caller))
+        .expect("native caller");
+    assert!(
+        row.get("primary_residue")
+            .and_then(|v| v.as_str())
+            .is_some_and(
+                |s| s.contains("pass_graph::conditional, whose translation is not admitted")
+            ),
+        "{row:?}"
+    );
+    assert!(lifted(&files));
+    std::fs::remove_file(dump.join("lib-pass_graph/residue-mir/pairs.json")).unwrap();
+    assert!(!lifted(&uorust::project_workspace(&dir, &opts).unwrap()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
