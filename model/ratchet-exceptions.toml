@@ -62,6 +62,16 @@ limit = 3
 status = "effect"
 statement = "D45-3: at most three additional effect rows"
 
+[[decision]]
+id = "UE-18-SRC"
+ratchet = "UE-18"
+owner = "owner"
+date = "2026-12-04"
+source = "D-1204-23 (docs/plans/accel-1-qualification-ledger.md), A5: the ten named SOURCE foundation functions"
+rows = ["SB-38", "SB-39", "SB-42"]
+limit = 10
+statement = "A5: exactly the ten named functions, no transferable allowance and no additional functions; entries are removed when no longer necessary"
+
 # SB-02 (D-1204-1): the four rows left after the reductions of 415ef75c;
 # irreducibility per row in docs/plans/vr01-exceptions.md section 3. Kappas
 # and blockers from the host measurement of 415ef75c.
@@ -334,4 +344,121 @@ decision = "UE-18-A"
 purpose = "Maps each aggregate operand to exactly one declared field, all named or all positional"
 blocker = "residue (mir): mir::Ty: std::slice::Iter over the operands"
 necessity = "SB-68 requires a printed aggregate to be read against its admitted declaration and each operand to fill exactly one declared field; without it compiler_aggregate_forms_follow_admitted_shapes_sb_68 and aggregate_field_identity_rejects_duplicates_missing_and_unknown_slots_sb_68 fail. The existing aggregate lowering trusted the printed path's casing and let a duplicate field replace another; no existing certified or lifted function decides either"
+expiry = "remove when certified"
+
+# UE-18-SRC (D-1204-23): the ten uncertified translator functions SB-38, SB-39
+# and SB-42 leave irreducible after the lifting of 5e0f4bf7 (A5): lifted +3,
+# residue -2, no lifted function lost (measured against the 38956ddd tip).
+# Exactly these ten; no transferable allowance. Kappas are not pinned: they
+# are not stable until the final SDK generate. Each is removed once it
+# certifies or lifts.
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::stdlib::apply_in"
+source = "crates/uorust/src/mir/stdlib.rs:555"
+row = "SB-38"
+decision = "UE-18-SRC"
+purpose = "Applies a std model's template to its arguments, with a callback that reads the argument types"
+blocker = "residue (mir): mir::Ty: dyn for<'a> std::ops::Fn(&'a lift::Ty) -> std::option::Option<std::string::String> (the shared Defaults type)"
+necessity = "SB-38 imports source semantic models into native standard calls; the application threads the shared Defaults dyn Fn type, which the lift has no model of. Folding it into the residue stdlib::apply would only reposition it, and changing the shared Defaults signature is outside the row"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::stdlib::apply_with_types"
+source = "crates/uorust/src/mir/stdlib.rs:545"
+row = "SB-38"
+decision = "UE-18-SRC"
+purpose = "Applies a std model's template with the argument types a caller knows"
+blocker = "residue (mir): mir::Ty: dyn for<'a> std::ops::Fn(&'a lift::Ty) -> std::option::Option<std::string::String> (the shared Defaults type)"
+necessity = "SB-38 imports source semantic models into native standard calls; this entry point passes the shared Defaults dyn Fn type through to apply_in, and no existing certified or lifted function serves"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::lower::Fun<'_, '_>::function_item"
+source = "crates/uorust/src/mir/lower.rs:3753"
+row = "SB-39"
+decision = "UE-18-SRC"
+purpose = "Lowers an admitted function item to a first-class value"
+blocker = "residue (signature): takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+necessity = "SB-39 lifts admitted function items as values through the lowering state Fun, which it updates; threading Fun's &mut self through the lift is outside the row"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::lower::shared_borrow_item"
+source = "crates/uorust/src/mir/lower.rs:7481"
+row = "SB-39"
+decision = "UE-18-SRC"
+purpose = "Reads the item a shared-borrow path names"
+blocker = "residue (mir): mir::TerminatorKind::Call: core::str::<impl str>::split_once"
+necessity = "SB-39 splits the path text at its first separator; str::split_once has no LexLean model and no existing certified or lifted function splits the path"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::lift::lift_candidates"
+source = "crates/uorust/src/lift.rs:11618"
+row = "SB-42"
+decision = "UE-18-SRC"
+purpose = "The fixpoint driver that admits the source models of a library's candidates"
+blocker = "residue (mir): mir::TerminatorKind::Goto: a loop nested in a loop, whose helpers would call each other"
+necessity = "SB-42 imports source semantic models by iterating admission to a fixpoint over the candidates; the nested-loop driver has no smaller surface and no existing certified or lifted function serves"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::lift::lift_models"
+source = "crates/uorust/src/lift.rs:11609"
+row = "SB-42"
+decision = "UE-18-SRC"
+purpose = "Lifts the source models of a library through the candidate fixpoint"
+blocker = "residue (mir): mir::TerminatorKind::Call: uorust::lift::lift_candidates, whose translation is not admitted"
+necessity = "SB-42 needs the model lift; it only calls lift_candidates, so it does not lift while that function does not"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::lower::Fun<'_, '_>::model_callables"
+source = "crates/uorust/src/mir/lower.rs:5647"
+row = "SB-42"
+decision = "UE-18-SRC"
+purpose = "The source-model callables a lowering imports for its callees"
+blocker = "residue (signature): takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
+necessity = "SB-42 imports source models into the lowering state Fun, which it updates; threading Fun's &mut self through the lift is outside the row"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::source::apply"
+source = "crates/uorust/src/mir/source.rs:139"
+row = "SB-42"
+decision = "UE-18-SRC"
+purpose = "Applies a source model's definition to the arguments of a native call"
+blocker = "residue (mir): mir::Ty: core::fmt::rt::Argument<'_> (it formats with syn types)"
+necessity = "SB-42 renders the application of a source model over syn values and format arguments, which have no LexLean model; no existing certified or lifted function serves"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::source::inherent"
+source = "crates/uorust/src/mir/source.rs:29"
+row = "SB-42"
+decision = "UE-18-SRC"
+purpose = "Splits an inherent callee path into its type and method name"
+blocker = "residue (mir): mir::Ty: proc_macro2::Ident"
+necessity = "SB-42 binds an inherent method to its source model by the callee's type and name, read through proc_macro2 identifiers, which have no LexLean model"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::source::source_type"
+source = "crates/uorust/src/mir/source.rs:23"
+row = "SB-42"
+decision = "UE-18-SRC"
+purpose = "Reads a source type's text as a lift type"
+blocker = "residue (mir): mir::TerminatorKind::Call: std::str::<impl str>::replace (it also parses with syn)"
+necessity = "SB-42 reads source types by text and syn, with str::replace, none of which has a LexLean model; no existing certified or lifted function serves"
 expiry = "remove when certified"
