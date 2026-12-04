@@ -928,3 +928,9 @@ id = "SB-72"
 level = "build"
 suite = "engine"
 statement = "Pointer-sized source/native imports use the captured compilation target and its uniquely matching compiler layout, through existing width-derived kernels; incompatible target contracts remain refused"
+
+[[id]]
+id = "SB-60"
+level = "build"
+suite = "engine"
+statement = "Imported model type dependencies resolve through actual local algebraic declarations and content-bound qualified Prelude type declarations; terms, unknown names and unrelated namespaces do not establish type authority"

@@ -868,3 +868,10 @@ Feature: engine
     When the suite exercises SB-72
     Then pointer-sized source imports require a unique matching compiler layout
     But missing, ambiguous or incompatible native width contracts are refused
+
+  @SB-60 @build
+  Scenario: Imported model dependencies use declared type identities
+    Given native imports over local algebraic and fixed Prelude values
+    When the suite exercises SB-60
+    Then actual type declarations establish dependency authority
+    But terms, missing names and unrelated namespaces remain refused

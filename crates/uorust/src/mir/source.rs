@@ -526,6 +526,23 @@ pub(super) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imported_model_dependencies_require_actual_types_sb_60() {
+        let mut types = Types::default();
+        types.datas.insert("Payload".into(), vec![("Wrapped".into(), vec![(None, Ty::Bool)])]);
+        let named = |name: &str| Ty::Named(name.into());
+        let nested = Ty::List(Box::new(named("Payload")));
+        assert!(types.model_declared(&nested));
+        assert!(types.model_declared(&named("Prelude::RcCellRef")));
+        assert!(types.model_declared(&named("Prelude::JsonValue")));
+        assert!(value_interface(&named("Prelude::RcCellRef"), &types));
+        for name in ["Prelude::textCode", "Prelude::Missing", "Other::RcCellRef", "Missing"] {
+            assert!(!types.model_declared(&named(name)), "{name}");
+            assert!(!value_interface(&named(name), &types), "{name}");
+        }
+    }
+
     #[test]
     fn pointer_source_boundary_requires_matching_compiler_width_sb_72() {
         let pointer = Ty::Option(Box::new(Ty::Integer(None)));

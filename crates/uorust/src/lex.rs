@@ -1372,6 +1372,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn model_type_authority_uses_declarations_not_terms_sb_60() {
+        let text = r#"\begin{semanticmodule}
+inductive{name: Payload, constructors: [{name: Nested, fields: []}]}
+structure{name: Frame, fields: [value : Payload]}
+definition{name: Term, parameters: [], result: String, body: "inductive{name: Forged}"}
+theorem{name: Claim, parameters: [], statement: true, proof: decide{}}
+\end{semanticmodule}"#;
+        assert_eq!(
+            type_names(text).unwrap(),
+            ["Frame".into(), "Payload".into()].into_iter().collect()
+        );
+        assert!(type_names(&text.replace("name: Term,", "name: Payload,")).is_err());
+        assert!(type_names(&text.replace("structure{", "opaque{")).is_err());
+    }
+
+
+    #[test]
     fn proof_closure_keeps_transitive_types_and_mutual_groups_sb_31() {
         let text = r#"\begin{semanticmodule}
 inductive{name: Shape, constructors: [{name: Item, fields: []}]}
