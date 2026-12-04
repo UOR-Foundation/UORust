@@ -3924,6 +3924,52 @@ pub fn cell(mut n:u8,value:&Arc<Mutex<u32>>)->u32 {while n>0 {n-=1;} *value.lock
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// SB-23: transport does not inspect a hash builder or invent iteration order.
+/// Ported-from: fb742484 (`native_hash_collections_reuse_unordered_carriers_ue_45`);
+/// the source's `prove_bounded` campaign needs the pinned SDK and is not run here.
+#[test]
+fn native_hash_collections_reuse_unordered_carriers_sb_23() {
+    let dir = scratch("native-hash-carriers", &[
+        ("Cargo.toml", "[package]\nname = \"hash_carriers\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n"),
+        ("src/lib.rs", "use std::collections::{HashMap, HashSet};\npub struct Seed { pub state: u64 }\npub fn map(mut n: u8, x: HashMap<u8, u16>) -> HashMap<u8, u16> { while n > 0 { n -= 1; } x }\npub fn set(mut n: u8, x: HashSet<u8>) -> HashSet<u8> { while n > 0 { n -= 1; } x }\npub fn custom_map(mut n: u8, x: HashMap<u8, u16, Seed>) -> HashMap<u8, u16, Seed> { while n > 0 { n -= 1; } x }\npub fn custom_set(mut n: u8, x: HashSet<u8, Seed>) -> HashSet<u8, Seed> { while n > 0 { n -= 1; } x }\npub fn inspect(mut n: u8, x: HashMap<u8, u16, Seed>) -> u64 { while n > 0 { n -= 1; } x.hasher().state }\npub fn ordered(mut n: u8, x: HashSet<u8>) -> Vec<u8> { while n > 0 { n -= 1; } x.into_iter().collect() }\npub fn unread(mut n: u8, x: HashMap<u8, std::cell::UnsafeCell<u8>, Seed>) -> HashMap<u8, std::cell::UnsafeCell<u8>, Seed> { while n > 0 { n -= 1; } x }\npub mod shadow { pub struct HashSet { pub flag: bool } pub fn transport(mut n: u8, x: HashSet) -> HashSet { while n > 0 { n -= 1; } x } }\n"),
+    ]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock source");
+    assert!(lock.status.success());
+    let dumps = dumped(&dir, "native-hash-carriers");
+    let mut opts = options("hash_carriers");
+    opts.mir = Some(mir_options(
+        dumps.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).expect("collection projection");
+    let listing = text(&files, uorust::mir::CANDIDATES);
+    for name in [
+        "map",
+        "set",
+        "custom_map",
+        "custom_set",
+        "shadow::transport",
+    ] {
+        assert!(
+            listing.contains(&format!("hash_carriers::{name}\"")),
+            "missing native collection {name}: {:?}",
+            residue_detail(&files, &format!("hash_carriers::{name}"))
+        );
+    }
+    for name in ["inspect", "ordered", "unread"] {
+        assert!(
+            !listing.contains(&format!("hash_carriers::{name}\"")),
+            "unmodeled observation was admitted: {name}"
+        );
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
 #[test]
 fn native_numeric_observations_follow_locked_values_sb_27() {
     let dir = scratch("native-numeric-observations", &[

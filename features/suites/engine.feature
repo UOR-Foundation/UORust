@@ -478,3 +478,10 @@ Feature: engine
     Given a record-shaped enum variant built with its fields out of order, a tuple struct of a capitalized module, and aggregates with duplicate, missing, unknown or mixed fields
     When the suite exercises SB-68
     Then the variant is built with its fields in declared order, the module's struct is a struct, and each malformed aggregate is refused
+
+  @SB-23 @build
+  Scenario: Native hash collections reuse unordered carriers
+    Given standard maps and sets with default and explicit hasher types
+    When the suite exercises SB-23
+    Then compiler-derived countdown loops that transport them are candidates over the unordered collection models and a workspace homonym retains its own type
+    But hasher inspection, iteration order and unsupported element types stay unlifted

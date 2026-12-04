@@ -591,3 +591,9 @@ id = "SB-68"
 level = "build"
 suite = "engine"
 statement = "Compiler aggregate constructor forms resolve through admitted source algebraic declarations and preserve declared field identity and order; record-shaped enum variants and capitalized module struct paths cannot be confused, and each operand fills exactly one declared field (duplicate, missing, unknown and mixed named/positional fields are refused)"
+
+[[id]]
+id = "SB-23"
+level = "build"
+suite = "engine"
+statement = "Native standard HashMap and HashSet transport reuses the source lift's unordered collection carriers without requiring a value model for the hasher parameter; hasher inspection, iteration-order observations and unsupported element types remain refused, while workspace homonyms retain their own types"
