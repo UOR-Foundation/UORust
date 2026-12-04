@@ -5738,6 +5738,7 @@ fn outcome_dependency_closure(
     fn collect(
         model: &Lowered,
         declarations: &mut BTreeMap<String, Decl>,
+        order: &mut Vec<String>,
         types: &mut BTreeSet<Ty>,
     ) -> Option<Vec<String>> {
         let mut local = BTreeSet::new();
@@ -5749,6 +5750,7 @@ fn outcome_dependency_closure(
                     return None;
                 }
             } else {
+                order.push(name.clone());
                 declarations.insert(name, declaration.clone());
             }
         }
@@ -5757,10 +5759,11 @@ fn outcome_dependency_closure(
     }
 
     let mut declarations = BTreeMap::new();
+    let mut order = Vec::new();
     let mut types = BTreeSet::new();
     let mut active = BTreeSet::new();
     let mut reached = BTreeSet::new();
-    let mut pending: Vec<_> = collect(root, &mut declarations, &mut types)?
+    let mut pending: Vec<_> = collect(root, &mut declarations, &mut order, &mut types)?
         .into_iter().map(|name| (name, false)).collect();
     while let Some((name, exiting)) = pending.pop() {
         if exiting {
@@ -5778,11 +5781,14 @@ fn outcome_dependency_closure(
         if !provider.decls.iter().any(|d| d.name() == name.as_str()) {
             return None;
         }
-        let dependencies = collect(provider, &mut declarations, &mut types)?;
+        let dependencies = collect(provider, &mut declarations, &mut order, &mut types)?;
         pending.push((name, true));
         pending.extend(dependencies.into_iter().map(|dependency| (dependency, false)));
     }
-    Some((declarations.into_values().collect(), types, reached.len()))
+    // Preserve original declaration and mutual-member order. The shared
+    // Behavior emitter then places dependencies before their users.
+    let ordered = order.into_iter().map(|name| declarations.remove(&name)).collect::<Option<Vec<_>>>()?;
+    Some((ordered, types, reached.len()))
 }
 
 /// Assemble isolated proof inputs with the normal schema and declaration
@@ -10312,6 +10318,7 @@ mod tests {
         let (decls, types, reached) = super::outcome_dependency_closure(&root, &providers).unwrap();
         assert_eq!(reached, 3);
         assert_eq!(decls.len(), 4);
+        assert_eq!(decls.first().map(Decl::name), Some("root"));
         assert!(types.contains(&Ty::Bool));
         assert_eq!(decls.iter().filter(|d| d.name() == "shared").count(), 1);
 
