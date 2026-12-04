@@ -194,11 +194,53 @@ on any Windows machine is equivalent evidence.
   implementation.
 - CI-08 allocation: confirmed at 266ca18c.
 
+- Owner implementation-hold decisions, 2026-12-04 (session directive from the
+  accountable owner to the integration orchestrator; recorded here verbatim
+  in substance):
+  - D-1204-1 VR-01: rewrite the two SB-05 helpers so they lift; the four
+    SB-02 rows may be narrowly bounded exceptions only after irreducibility
+    is demonstrated (inventory decision VR-01-SB-02, limit 4).
+  - D-1204-2 D45-3: option A, at most three additional effect rows, with
+    deep-call-chain safety and preserved semantics demonstrated (VR-01-D45-3,
+    limit 3).
+  - D-1204-3 #45 ownership reading: in scope, under the next collision-free
+    UE ID; `admit` refuses reopening a previously closed kappa unless an
+    explicitly authorized semantic transition permits it.
+  - D-1204-4 SB-79 and SB-18: corrected test expectations accepted where
+    independent semantic evidence establishes their correctness.
+  - D-1204-5 SB-08 and SB-09: implementation and actual SDK re-proof
+    authorized; existing valid proof identities preserved wherever
+    applicable. Conflict resolution (orchestrator, applying "preserve
+    existing valid proof identities"): SB-24's retention of historical
+    verdicts across compiler-input selections (already integrated) wins;
+    SB-09 is ported without 65bbc3bb's dropping of non-live verdicts. Only
+    translations that actually collide are renamed (SB-08); unaffected
+    definition names and digests stay stable.
+  - D-1204-6 SB-40: the duplicate delivery-policy authority is retired; any
+    unique necessary control moves into the existing CI rows.
+  - D-1204-7 Windows: a dispatch-only native Windows qualification workflow
+    is authorized for the exact frozen candidate; no release or publication
+    authority (branch ci/windows-native-85).
+  - D-1204-8 UE-18: option A, narrowly bounded to the 17 additional
+    uncertified translator functions introduced by SB-57, SB-63 and SB-68
+    (inventory decision UE-18-A, limit 17, model/ratchet-exceptions.toml):
+    each function recorded with identity, source, purpose and certification
+    blocker; necessity demonstrated; no loss of previously certified
+    functions; SC-04 measured independently before any further request;
+    strict enforcement outside the inventory; certification re-attempted at
+    the final SDK qualification and certified functions removed from the
+    inventory; the ratchet is not redefined as 516 and unrestricted growth
+    is not authorized.
+
 ## 8. Owner decisions open
 
-- The UE-16 per-function own-path clause (source #11), and the Q19 detail
-  format.
-- The #85 Windows workflow on main, or access to an equivalent native Windows host before admission.
+- The Q19 detail format (UE-16 own-path clause itself is reconciled into
+  UE-16 at integration).
+- #11 PROVE rows awaiting a decision (lane PROVE, 2026-12-04): SB-30 (binding
+  the shared context into the digest changes every committed verdict digest;
+  shared-context SDK error aborting a campaign), SB-31 (an unattributed single
+  failure becoming a campaign error; new translator tokenizer under UE-18),
+  SB-46, SB-52, SB-62, SB-89, SB-94 (dependent on SB-09/30/31).
 - Removal of the unused `prismpm-native-library-facets` patch row.
 - Field erasure of Cell/RefCell (lane S proposal): +2 lifts; deferral
   recommended; would need a new ID.
