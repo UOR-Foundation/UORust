@@ -260,6 +260,23 @@ fn parameterize(ty: &Ty, bindings: &mut BTreeMap<Ty, String>) -> Ty {
     }
 }
 
+/// Only the emitted, typed, literal empty container can bypass the
+/// ordinary payload interface. An operation name is never evidence.
+fn literal_empty_kernel(decls: &[Decl], name: &str, result: &Ty) -> bool {
+    let element = match result {
+        Ty::List(element) | Ty::Set(element, _) => element.render(),
+        Ty::Map(..) => result.entry().render(),
+        _ => return false,
+    };
+    let empty = format!("(nil {element})");
+    let mut matching = decls.iter().filter(|decl| decl.name() == name);
+    let Some(Decl::Definition { parameters, result: returned, body: crate::lex::Expr::Flat(body), .. }) = matching.next() else {
+        return false;
+    };
+    matching.next().is_none() && parameters.is_empty()
+        && *returned == result.render() && *body == empty
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply(
     callee: &str,
@@ -279,12 +296,15 @@ pub(super) fn apply(
     // Preserve existing closed source imports exactly. The parametric route
     // may abstract structural leaves but cannot reinterpret a nominal schema.
     let closed = carriers().all(|t| value_interface(t, types));
-    if !closed && carriers().any(|t| {
-        !generic_environment(t, types)
-            || interface_parts(t).1.iter().any(|name| {
-                !value_interface(&Ty::Named(name.clone()), types)
-            })
-    }) {
+    let admissible = |t: &Ty| generic_environment(t, types)
+        && interface_parts(t).1.iter().all(|name| value_interface(&Ty::Named(name.clone()), types));
+    let ordinary_result = closed || admissible(result);
+    if !closed && args.iter().any(|(_, t)| !admissible(t)) {
+        return None;
+    }
+    if !ordinary_result && (!args.is_empty()
+        || !matches!(result, Ty::List(_) | Ty::Set(..) | Ty::Map(..)))
+    {
         return None;
     }
     let reading = |text: &str| {
@@ -295,6 +315,9 @@ pub(super) fn apply(
         }
     };
     let owner_type = reading(&format!("&{owner}"))?;
+    if !ordinary_result && owner_type != *result {
+        return None;
+    }
     for ((_, native), text) in args.iter().zip(texts) {
         if let Some(text) = text {
             let syntax = syn::parse_str::<syn::Type>(&text.replace("::<", "<")).ok()?;
@@ -379,6 +402,9 @@ pub(super) fn apply(
         };
         let lifted = lift::lift_models(&[candidate], types, widths, taken);
         if !lifted.failed.is_empty() || !lifted.divergences.is_empty() || lifted.decls.is_empty() {
+            return None;
+        }
+        if !ordinary_result && !literal_empty_kernel(&lifted.decls, name, &modeled_result) {
             return None;
         }
         let mut decls = crate::order::decls(&lifted.ordered, types);

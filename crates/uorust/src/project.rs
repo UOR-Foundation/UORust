@@ -7590,7 +7590,15 @@ fn in_dependency_order(decls: Vec<Decl>) -> Vec<Decl> {
         dependencies.insert(key.clone(), union_into(had, calls));
     }
     let mut out = Vec::new();
+    let mut placed = BTreeSet::new();
     for group in group_order(first_groups(&keys), &dependencies) {
+        // The existing scheduler preserves the rest of a cyclic graph.
+        // For combined declarations retain the *entire* original graph
+        // in that case, so partial ordering cannot obscure its diagnostic.
+        if !ready(&group, &dependencies, &placed) {
+            return decls;
+        }
+        placed.insert(group.clone());
         out = appended_indices(out, group_members(&keys, &group));
     }
     out.into_iter().map(|i| decls[i].clone()).collect()
