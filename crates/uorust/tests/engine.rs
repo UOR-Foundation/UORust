@@ -3979,6 +3979,92 @@ pub fn mutable(mut n:u8,x:Option<&mut u32>)->Option<u32> {while n>0 {n-=1;} x.ma
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// SB-42: callable values come from compiler bodies, with no operation recipes.
+/// Ported-from: 28cccc44 (`immutable_compiler_closures_share_model_callables_ue_64`);
+/// the source's SDK campaign (the overflow callback refused) and `lexlean
+/// verify` of the Rust vectors need the pinned SDK and are not run here.
+#[test]
+fn immutable_compiler_closures_share_model_callables_sb_42() {
+    let dir=scratch("compiler-model-callables",&[("Cargo.toml","[package]\nname=\"model_callables\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),("src/lib.rs",r#"
+pub fn flip(x:bool)->bool {!x}
+pub fn predicate(mut n:u8,x:Option<bool>,expected:bool)->bool {while n>0 {n-=1;} x.is_some_and(|v|v==expected)}
+pub fn mapped(mut n:u8,x:Option<bool>,negate:bool)->Option<bool> {while n>0 {n-=1;} x.map(|v|if negate {!v} else {v})}
+pub fn lazy(mut n:u8,x:Option<bool>,fallback:bool)->bool {while n>0 {n-=1;} x.unwrap_or_else(||fallback)}
+pub fn item(mut n:u8,x:Option<bool>)->bool {while n>0 {n-=1;} x.is_some_and(flip)}
+pub fn mutable(mut n:u8,x:Option<bool>,state:&mut bool)->Option<bool> {while n>0 {n-=1;} x.map(|v|{*state=v;v})}
+pub fn overflow(mut n:u8,x:Option<u8>)->Option<u8> {while n>0 {n-=1;} x.map(|v|v+1)}
+"#)]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock source");
+    assert!(lock.status.success());
+    let dumps = dumped(&dir, "compiler-model-callables");
+    let mut opts = options("model_callables");
+    opts.mir = Some(mir_options(
+        dumps.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let proposed = uorust::project_workspace(&dir, &opts).unwrap();
+    for f in ["predicate", "mapped", "lazy", "item"] {
+        let path = format!("model_callables::{f}");
+        assert!(
+            text(&proposed, uorust::mir::CANDIDATES).contains(&format!("{path}\"")),
+            "{path}: {:?}",
+            residue_detail(&proposed, &path)
+        );
+    }
+    assert!(residue_detail(&proposed, "model_callables::mutable").is_some());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// SB-42: one model bridge, exercised across unrelated standard receiver types.
+/// Ported-from: 87f18c4b (`native_calls_import_source_semantic_models_ue_64`);
+/// the source's `prove_bounded` campaign and `lexlean verify` of the Rust
+/// vectors need the pinned SDK and are not run here.
+#[test]
+fn native_calls_import_source_semantic_models_sb_42() {
+    let dir=scratch("source-model-import",&[("Cargo.toml","[package]\nname=\"source_models\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),("src/lib.rs",r#"
+pub fn fallback(mut n:u8,x:Option<u8>)->u8 {while n>0 {n-=1;} x.unwrap_or_default()}
+pub fn error(mut n:u8,x:Result<bool,u8>)->Option<u8> {while n>0 {n-=1;} x.err()}
+pub fn conditional(mut n:u8,x:bool,y:u8)->Option<u8> {while n>0 {n-=1;} x.then_some(y)}
+pub fn ascii(mut n:u8,x:&str)->String {while n>0 {n-=1;} x.to_ascii_lowercase()}
+pub fn panic_default(mut n:u8,x:Option<u8>)->u8 {while n>0 {n-=1;} x.unwrap()}
+pub fn unicode(mut n:u8,x:&str)->String {while n>0 {n-=1;} x.to_lowercase()}
+"#)]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("lock source");
+    assert!(lock.status.success());
+    let dumps = dumped(&dir, "source-model-import");
+    let mut opts = options("source_models");
+    opts.mir = Some(mir_options(
+        dumps.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let proposed = uorust::project_workspace(&dir, &opts).unwrap();
+    for f in ["fallback", "error", "conditional", "ascii"] {
+        let path = format!("source_models::{f}");
+        assert!(
+            text(&proposed, uorust::mir::CANDIDATES).contains(&format!("{path}\"")),
+            "{path}: {:?}",
+            residue_detail(&proposed, &path)
+        );
+    }
+    for f in ["panic_default", "unicode"] {
+        assert!(
+            residue_detail(&proposed, &format!("source_models::{f}")).is_some(),
+            "{f}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn native_numeric_observations_follow_locked_values_sb_27() {
     let dir = scratch("native-numeric-observations", &[

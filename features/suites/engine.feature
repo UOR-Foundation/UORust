@@ -473,3 +473,10 @@ Feature: engine
     When the suite exercises SB-39
     Then native Option mapping that passes those functions as values is a candidate over their admitted signatures
     But mutable signatures, custom owners and incompatible targets remain unadmitted
+
+  @SB-42 @build
+  Scenario: Compiler calls import shared source semantic models
+    Given compiler-owned standard calls with exact immutable source and native type bindings, and compiler closure bodies with immutable captured schemas
+    When the suite exercises SB-42
+    Then native lowering imports the source translator's existing semantic declarations across unrelated standard receiver families and callback values
+    But partial panic models, divergent readings, mutable inputs and captured state, and custom owners remain refused
