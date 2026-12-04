@@ -9197,9 +9197,8 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         };
         let bound = lower_with(true).expect("the trait impl's method binds");
         assert!(bound.contains("(pinsMarkFrom "), "{bound}");
-        match lower_with(false) {
-            Ok(text) => assert!(!text.contains("pinsMarkFrom"), "{text}"),
-            Err(_) => {}
+        if let Ok(text) = lower_with(false) {
+            assert!(!text.contains("pinsMarkFrom"), "{text}");
         }
     }
 
