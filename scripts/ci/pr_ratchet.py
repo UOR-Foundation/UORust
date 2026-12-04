@@ -30,8 +30,16 @@ functions or more unlifted (residue, foreign and effect) functions than the
 base; each measure is refused on its own, so an improvement in one never
 pays for a worse other, and every worse measure is named. A register that
 is absent, not TOML, without integer counts, empty, or whose counts do not
-sum or match its rows is refused, never passed. It neither builds nor
-regenerates anything.
+sum or match its rows is refused, never passed. A function the base lifts
+that the merge still has is refused when the merge does not lift it, however
+the counts move. The only functions left out of the counts are those the
+merge's exception inventory (model/ratchet-exceptions.toml,
+scripts/ci/ratchet_exceptions.py) lists for VR-01 by exact crate path under
+an owner decision, left out on both sides; an inventory that is not one is
+refused as evidence, and one whose entry is absent from the merge's register,
+lifted there or by the base, outside its decision's table, or dropped from
+the base's inventory while its function is still unlifted, is refused. It
+neither builds nor regenerates anything.
 
     python3 -I scripts/ci/pr_ratchet.py bind --base SHA --head SHA --merge SHA
     python3 -I scripts/ci/pr_ratchet.py evidence SHA
@@ -40,6 +48,7 @@ regenerates anything.
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -56,6 +65,11 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 # The image shape scripts/ci/sdk.sh accepts: a registry path pinned by digest.
 IMAGE = re.compile(r"[a-z0-9.-]+(:[0-9]{1,5})?/[a-z0-9./_-]+@sha256:[0-9a-f]{64}")
 DIAGNOSTICS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../model/ci-ratchet-diagnostics.toml")
+# The exception inventory's reader, shared with `just ratchet`'s UE-18 step.
+_EXCEPTIONS = importlib.util.spec_from_file_location(
+    "ratchet_exceptions", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ratchet_exceptions.py"))
+rx = importlib.util.module_from_spec(_EXCEPTIONS)
+_EXCEPTIONS.loader.exec_module(rx)
 BINDING = "CI_RATCHET_BINDING_REFUSED"
 BOUNDARY = "CI_RATCHET_BOUNDARY_REFUSED"
 EVIDENCE = "CI_RATCHET_EVIDENCE_REFUSED"
@@ -202,18 +216,64 @@ def totals(data, label):
         if not isinstance(rows, list) or len(rows) != counts[table]:
             held = len(rows) if isinstance(rows, list) else "no array"
             raise Refused(FRONTIER_EVIDENCE, f"{label} states {table} = {counts[table]} and its rows hold {held}")
-    return counts
+    return counts, rx.rows(doc)
 
 
 def read(repo, path, label):
-    """The SHA-256 and the counts of the register the strict ratchet
-    generated for LABEL at PATH."""
+    """The SHA-256, the counts and the rows by function of the register the
+    strict ratchet generated for LABEL at PATH."""
     try:
         with open(os.path.join(repo, path), "rb") as handle:
             data = handle.read()
     except OSError:
         raise Refused(FRONTIER_EVIDENCE, f"the {label} has no generated register at {path}; the strict ratchet writes it") from None
-    return hashlib.sha256(data).hexdigest(), totals(data, f"the {label}'s {path}")
+    counts, rows = totals(data, f"the {label}'s {path}")
+    return hashlib.sha256(data).hexdigest(), counts, rows
+
+
+def inventory(repo, rev, label):
+    """The exception inventory REV holds (empty when it holds none),
+    refused as evidence when it is not one."""
+    data = show(repo, rev, rx.PATH)
+    if data is None:
+        return rx.Inventory()
+    try:
+        return rx.parse(data.decode("utf-8"), f"the {label}'s {rx.PATH}")
+    except UnicodeDecodeError:
+        raise Refused(FRONTIER_EVIDENCE, f"the {label}'s {rx.PATH} is not UTF-8") from None
+    except rx.Refused as refused:
+        raise Refused(FRONTIER_EVIDENCE, str(refused)) from None
+
+
+def excepted(repo, binding, base_rows, merge_rows):
+    """The functions the merge's inventory lists for VR-01, held to both
+    registers, or refused."""
+    merge_inventory = inventory(repo, binding["merge"], "merge")
+    base_inventory = inventory(repo, binding["base"], "base")
+    sides = {"head": merge_rows, "base": base_rows}
+    problems, _ = rx.held(rx.VR_01, merge_rows, base_rows, merge_inventory, base_inventory,
+                          lambda side, function: sides[side][function][0] == "lifted")
+    if problems:
+        raise Refused(FRONTIER, f"the merge {binding['merge']}'s VR-01 exceptions are refused: " + "; ".join(problems))
+    return sorted(merge_inventory.listed(rx.VR_01))
+
+
+def counted(counts, rows, listed):
+    """COUNTS without the unlifted rows of the LISTED functions."""
+    out = dict(counts)
+    for function in listed:
+        table = rows.get(function, (None,))[0]
+        if table in TABLES[1:]:
+            out[table] -= 1
+            out["functions"] -= 1
+    return out
+
+
+def lost(base_rows, merge_rows):
+    """Each function the base lifts that the merge has and does not lift."""
+    return [f"{function} is lifted in the base and {merge_rows[function][0]} in the merge"
+            for function, (table, _) in sorted(base_rows.items())
+            if table == "lifted" and function in merge_rows and merge_rows[function][0] != "lifted"]
 
 
 def unlifted(counts):
@@ -236,9 +296,13 @@ def frontier(repo, base, head, merge):
     """The workspace frontier of the bound merge against the bound base, from
     the registers the strict ratchet generated, or refused."""
     binding = bind(repo, base, head, merge)
-    base_sha, base_counts = read(repo, GENERATED["base"], "base")
-    merge_sha, merge_counts = read(repo, GENERATED["merge"], "merge")
-    worse = compare(base_counts, merge_counts)
+    base_sha, base_counts, base_rows = read(repo, GENERATED["base"], "base")
+    merge_sha, merge_counts, merge_rows = read(repo, GENERATED["merge"], "merge")
+    listed = excepted(repo, binding, base_rows, merge_rows)
+    worse = compare(counted(base_counts, base_rows, listed), counted(merge_counts, merge_rows, listed))
+    if worse and listed:
+        worse.append(f"{len(listed)} listed VR-01 exceptions left out of both counts")
+    worse += lost(base_rows, merge_rows)
     if worse:
         raise Refused(FRONTIER, f"the merge {binding['merge']} against the base {binding['base']}: " + "; ".join(worse))
     return {
@@ -251,6 +315,7 @@ def frontier(repo, base, head, merge):
         "merge_register_sha256": merge_sha,
         "base_totals": base_counts,
         "merge_totals": merge_counts,
+        "exceptions": listed,
     }
 
 

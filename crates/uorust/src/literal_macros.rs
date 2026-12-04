@@ -23,6 +23,29 @@ fn numeric(e: &syn::Expr) -> bool {
     }
 }
 
+/// Whether a `macro_rules!` rule, read as its matcher's shape (an empty
+/// parenthesized group), its arrow's two characters, its transcriber's
+/// shape (a braced group) and the tokens after it (a punctuation by its
+/// character, any other token as none), is `() => { .. }` with nothing or
+/// one `;` after it. The token reading stays with the syn and proc_macro2
+/// types; this decision on plain values lifts (VR-01 reduction of SB-02).
+fn admits_rule(
+    empty_parenthesized: bool,
+    eq: char,
+    gt: char,
+    braced: bool,
+    tail: &[Option<char>],
+) -> bool {
+    empty_parenthesized && eq == '=' && gt == '>' && braced && matches!(tail, [] | [Some(';')])
+}
+
+/// The name a dependency is written by in paths: its `rename`, else its
+/// package name, with `-` as `_` (VR-01 reduction of SB-02: the reading of
+/// the Cargo metadata stays with serde_json's types).
+fn crate_alias(name: &str, rename: Option<&str>) -> String {
+    rename.unwrap_or(name).replace('-', "_")
+}
+
 fn exported_literals(file: &syn::File) -> BTreeMap<String, syn::Expr> {
     if file
         .attrs
@@ -49,16 +72,22 @@ fn exported_literals(file: &syn::File) -> BTreeMap<String, syn::Expr> {
         else {
             continue;
         };
-        if matcher.delimiter() != Delimiter::Parenthesis
-            || !matcher.stream().is_empty()
-            || eq.as_char() != '='
-            || gt.as_char() != '>'
-            || body.delimiter() != Delimiter::Brace
-            || !matches!(tail, [] | [TokenTree::Punct(_)])
-            || tail
-                .first()
-                .is_some_and(|t| !matches!(t, TokenTree::Punct(p) if p.as_char() == ';'))
-        {
+        // The tokens after the transcriber: a punctuation by its character,
+        // any other token as none.
+        let tail: Vec<Option<char>> = tail
+            .iter()
+            .map(|t| match t {
+                TokenTree::Punct(p) => Some(p.as_char()),
+                _ => None,
+            })
+            .collect();
+        if !admits_rule(
+            matcher.delimiter() == Delimiter::Parenthesis && matcher.stream().is_empty(),
+            eq.as_char(),
+            gt.as_char(),
+            body.delimiter() == Delimiter::Brace,
+            &tail,
+        ) {
             continue;
         }
         if let Ok(value) = syn::parse2::<syn::Expr>(body.stream()) {
@@ -144,11 +173,7 @@ pub(crate) fn expand(root: &Path, packages: &[Package], metadata: &Value, syntax
                 if declared != root.join(&dependency.dir).canonicalize().ok()? {
                     return None;
                 }
-                let alias = d
-                    .get("rename")
-                    .and_then(Value::as_str)
-                    .unwrap_or(name)
-                    .replace('-', "_");
+                let alias = crate_alias(name, d.get("rename").and_then(Value::as_str));
                 Some((alias, name.to_string()))
             })
             .collect();
@@ -194,5 +219,33 @@ pub(crate) fn expand(root: &Path, packages: &[Package], metadata: &Value, syntax
             }
             syntax.files.insert(file.rel.clone(), expanded);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// SB-02's rule shape, decided on plain values: `() => { .. }` with
+    /// nothing or one `;` after it, and nothing else.
+    #[test]
+    fn a_literal_rule_is_an_empty_matcher_an_arrow_and_a_braced_body_sb_02() {
+        use super::admits_rule;
+        assert!(admits_rule(true, '=', '>', true, &[]));
+        assert!(admits_rule(true, '=', '>', true, &[Some(';')]));
+        assert!(!admits_rule(false, '=', '>', true, &[]));
+        assert!(!admits_rule(true, '-', '>', true, &[]));
+        assert!(!admits_rule(true, '=', '<', true, &[]));
+        assert!(!admits_rule(true, '=', '>', false, &[]));
+        assert!(!admits_rule(true, '=', '>', true, &[Some(',')]));
+        assert!(!admits_rule(true, '=', '>', true, &[None]));
+        assert!(!admits_rule(true, '=', '>', true, &[Some(';'), Some(';')]));
+    }
+
+    /// A dependency is written by its rename, else its name, `-` as `_`.
+    #[test]
+    fn a_dependency_alias_is_its_rename_or_name_with_underscores_sb_02() {
+        use super::crate_alias;
+        assert_eq!(crate_alias("my-lib", None), "my_lib");
+        assert_eq!(crate_alias("my-lib", Some("other-name")), "other_name");
+        assert_eq!(crate_alias("plain", None), "plain");
     }
 }
