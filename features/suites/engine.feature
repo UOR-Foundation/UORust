@@ -427,3 +427,9 @@ Feature: engine
     Given native bodies that read an Option's discriminant before replacing the Option and then return the saved tag, switch on it or store it into a tuple field, and one that stores the tag into a boolean field
     When the suite exercises SC-03
     Then each lowers exactly as the body that reads the original Option directly, a read after the replacement observes the replacement, and the boolean store stays refused
+
+  @SB-88 @build
+  Scenario: Reinterpret casts share the transmute representation kernel
+    Given MIR `Transmute` casts from a word to its byte array, to a char, from a byte slice to a str, from a raw pointer to a NonNull view and from a wider word to a byte array, on one target and on targets whose byte orders differ
+    When the suite exercises SB-88
+    Then the word and its bytes relate, the char and the str carry their validity obligations, and the pointer view, the size change and the mixed byte orders stay refused
