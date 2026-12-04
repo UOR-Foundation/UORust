@@ -390,6 +390,11 @@ pub(crate) struct Dumps {
     /// The compiler-qualified identities of impl bodies, by body key, from
     /// the catalogue of the same compilation (SB-63).
     pub(crate) compiler_identities: BTreeMap<crate::embedding::Key, definitions::Definition>,
+    /// The digest of each free function's own dump file, by crate and
+    /// path, where the file's name (rustc's complete path stem) and its
+    /// header both name it; kept only with a compiler-definition catalogue
+    /// (SC-04).
+    pub(crate) free_body_hashes: BTreeMap<(String, String), String>,
     /// The constants' bodies (promoted constants and constant items), by
     /// crate and the path MIR prints for them where they are used.
     pub(crate) consts: BTreeMap<String, BTreeMap<String, IrBody>>,
@@ -477,6 +482,26 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
         for file in files {
             let text = std::fs::read_to_string(&file).map_err(|e| io(&file, e))?;
             for mut body in parse::bodies(&text) {
+                // rustc's file stem holds the body's complete path in the
+                // target: a shortened display name or an impl span cannot
+                // claim a free function's file (SC-04).
+                let stem = format!("{krate}.{}.", body.path.replace("::", "-"));
+                if body.path.contains("::")
+                    && file
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with(&stem))
+                    && text.lines().any(|line| {
+                        line.strip_prefix("fn ")
+                            .and_then(|f| f.split_once('('))
+                            .is_some_and(|(path, _)| path == body.path)
+                    })
+                {
+                    dumps.free_body_hashes.insert(
+                        (krate.clone(), body.path.clone()),
+                        crate::project::sha(text.as_bytes()),
+                    );
+                }
                 let definition_key = crate::embedding::body_key(&krate, &body.path)
                     .filter(|key| key.impl_at.is_some());
                 if body.arity == 0 && (body.path.contains("promoted[") || !body.path.contains('{'))
@@ -526,6 +551,9 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
     }
     for key in ambiguous_definitions {
         dumps.definitions.remove(&key);
+    }
+    if !dir.join(definitions::CATALOGUE).is_file() {
+        dumps.free_body_hashes.clear();
     }
     dumps.compiler_identities = definitions::load(root, dir)?;
     Ok(dumps)

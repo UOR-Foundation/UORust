@@ -5394,6 +5394,7 @@ fn mir_lift(
         // callee in its own crate and target frame, named by its content.
         let mut compiler_definitions = BTreeMap::new();
         let mut definition_frames = BTreeMap::new();
+        let mut providers = Vec::new();
         for (key, definition) in &dumps.compiler_identities {
             if definition.parametric || registered.contains(key) {
                 continue;
@@ -5415,9 +5416,6 @@ fn mir_lift(
             let [at] = targets.as_slice() else {
                 continue;
             };
-            let Some(types) = scopes.get(at) else {
-                continue;
-            };
             let Some((method_name, owner, reference)) =
                 crate::mir::identity::parts(&definition.identity)
             else {
@@ -5428,6 +5426,65 @@ fn mir_lift(
                     resolver.compiler_definition_type_identity(at.0, at.1, text)
                 })
             else {
+                continue;
+            };
+            let identity = format!(
+                "{}:{}:{}:{}",
+                key.krate, body.path, definition.identity, definition.body_sha256
+            );
+            providers.push((*at, key.krate.clone(), body, identity, Some(method)));
+        }
+        // A free function of a literal path module (SC-04), in the one
+        // target that includes it, bound to its module source and its own
+        // dump file; a registered function keeps its own provider, and a
+        // path through a sysroot or dependency crate is not one.
+        if !dumps.compiler_identities.is_empty() || !dumps.free_body_hashes.is_empty() {
+            for (pkg, package) in ctx.ws.packages.iter().enumerate() {
+                for ((target, path), source_hash) in &package.path_functions {
+                    let krate = package.targets[*target].name.replace('-', "_");
+                    let target_count = ctx
+                        .ws
+                        .packages
+                        .iter()
+                        .flat_map(|p| &p.targets)
+                        .filter(|t| t.name.replace('-', "_") == krate)
+                        .count();
+                    let head = path.split("::").next().unwrap_or_default();
+                    if target_count != 1
+                        || matches!(head, "std" | "core" | "alloc")
+                        || package
+                            .deps
+                            .iter()
+                            .any(|d| d.rename.as_ref().unwrap_or(&d.name).replace('-', "_") == head)
+                        || product.contains_key(&format!("{krate}::{path}"))
+                    {
+                        continue;
+                    }
+                    let Some(hash) = dumps.free_body_hashes.get(&(krate.clone(), path.clone()))
+                    else {
+                        continue;
+                    };
+                    let Some(body) = dumps.crates.get(&krate).and_then(|rows| rows.get(path))
+                    else {
+                        continue;
+                    };
+                    if body.path != *path {
+                        continue;
+                    }
+                    providers.push((
+                        (pkg, *target),
+                        krate.clone(),
+                        body,
+                        format!("{krate}:{path}:{source_hash}:{hash}"),
+                        None,
+                    ));
+                }
+            }
+        }
+        // Each free provider by its target and path: what a call there names.
+        let mut direct_paths: BTreeMap<((usize, usize), &str), String> = BTreeMap::new();
+        for (at, krate, body, identity, method) in providers {
+            let Some(types) = scopes.get(&at) else {
                 continue;
             };
             let signature: Result<_, Residue> = (|| {
@@ -5448,17 +5505,16 @@ fn mir_lift(
             let Ok((params, result, positions, full)) = signature else {
                 continue;
             };
-            let identity = format!(
-                "{}:{}:{}:{}",
-                key.krate, body.path, definition.identity, definition.body_sha256
-            );
             let name = format!("compilerBody{}", sha(identity.as_bytes()));
             if !names.insert(name.clone()) {
                 continue;
             }
+            if method.is_none() {
+                direct_paths.insert((at, body.path.as_str()), name.clone());
+            }
             let callee = lower::Callee {
                 name: name.clone(),
-                method: Some(method),
+                method,
                 params,
                 result,
                 threads: (!positions.is_empty()).then_some((full, positions)),
@@ -5466,14 +5522,14 @@ fn mir_lift(
             callees.insert(name.clone(), callee.clone());
             base_callees.insert(name.clone(), callee);
             base_names.insert(name.clone());
-            definition_frames.insert(name.clone(), (*at, crate::mir::identity::references(body)));
+            definition_frames.insert(name.clone(), (at, crate::mir::identity::references(body)));
             compiler_definitions.insert(
                 name,
                 lower::CompilerDefinition {
                     body,
                     types,
-                    consts: consts_of.get(&key.krate).unwrap_or(&no_consts),
-                    krate: key.krate.clone(),
+                    consts: consts_of.get(&krate).unwrap_or(&no_consts),
+                    krate,
                 },
             );
         }
@@ -5508,9 +5564,14 @@ fn mir_lift(
                 let imports = requests
                     .iter()
                     .filter_map(|request| {
-                        let callee = index.resolve(request, |text| {
-                            resolver.compiler_type_identity((r.pkg, r.file, r.idx), text)
-                        })?;
+                        let callee = direct_paths
+                            .get(&((r.pkg, ctx.file(*r).target), request.as_str()))
+                            .and_then(|n| callees.get(n))
+                            .or_else(|| {
+                                index.resolve(request, |text| {
+                                    resolver.compiler_type_identity((r.pkg, r.file, r.idx), text)
+                                })
+                            })?;
                         Some((request.clone(), callee.clone()))
                     })
                     .collect();
@@ -5521,9 +5582,14 @@ fn mir_lift(
                 let imports = requests
                     .iter()
                     .filter_map(|request| {
-                        let callee = index.resolve(request, |text| {
-                            resolver.compiler_definition_type_identity(*pkg, *target, text)
-                        })?;
+                        let callee = direct_paths
+                            .get(&((*pkg, *target), request.as_str()))
+                            .and_then(|n| callees.get(n))
+                            .or_else(|| {
+                                index.resolve(request, |text| {
+                                    resolver.compiler_definition_type_identity(*pkg, *target, text)
+                                })
+                            })?;
                         Some((request.clone(), callee.clone()))
                     })
                     .collect();

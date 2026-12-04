@@ -90,6 +90,10 @@ pub(crate) struct Package {
     /// the model's pinned package, each with why: the model of such a
     /// dependency is not read (UE-28).
     pub(crate) unbound_models: Vec<(String, String)>,
+    /// Closed, unconditional free functions of literal `#[path]` modules,
+    /// by target and Rust module path, with the digest of the module's
+    /// source: compiler dependencies outside the source register (SC-04).
+    pub(crate) path_functions: BTreeMap<(usize, String), String>,
     /// Whether `core` and `std` can name only the standard crates in every
     /// file of the package (UE-27).
     pub(crate) std_paths: bool,

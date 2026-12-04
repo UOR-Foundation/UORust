@@ -4080,3 +4080,56 @@ pub fn equal(mut n:u8,x:&Value,y:&Value)->bool {while n>0 {n-=1;} <Value as Part
     std::fs::rename(dir.join("held.toml"), &held).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// SC-04 (source UE-123 of PR #11, Alexander Flom, 4020837c): a caller
+/// imports a closed free function of a literal `#[path]` module (outside
+/// the source register) through its exact compiler body, each module's
+/// same-named function bound in the module that defines it; a changed
+/// module refuses the catalogue of other source bytes. The source test's
+/// SDK verification (lexlean) is not reproducible here; the translation is
+/// checked as the trial lists it.
+#[test]
+fn path_module_dependencies_sc_04() {
+    let dir = scratch("path-module-dependencies", &[
+        ("Cargo.toml","[package]\nname=\"module_bindings\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),
+        ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"module_bindings\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs",r#"#[path="../generated/first.rs"] mod first;
+#[path="../generated/second.rs"] mod second;
+pub fn left(a: bool, b: bool) -> bool { first::run(a,b) }
+pub fn right(a: bool, b: bool) -> bool { second::run(a,b) }
+"#),
+        ("generated/first.rs","fn inner(a:bool,b:bool)->bool {a && b}\npub fn run(a:bool,b:bool)->bool { inner(a,b) }"),
+        ("generated/second.rs","fn inner(a:bool,b:bool)->bool {a || b}\npub fn run(a:bool,b:bool)->bool { inner(a,b) }"),
+    ]);
+    let dumps = dumped(&dir, "module-bindings");
+    let mut opts = options("module_bindings");
+    opts.mir = Some(mir_options(
+        dumps.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    let candidates = text(&files, uorust::mir::CANDIDATES);
+    for path in ["module_bindings::left", "module_bindings::right"] {
+        assert!(
+            candidates.contains(&format!("{path}\"")),
+            "{path}: {:?}",
+            residue_detail(&files, path)
+        );
+    }
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    let bodies: std::collections::BTreeSet<&str> = behavior
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.starts_with("compilerBody"))
+        .collect();
+    assert!(bodies.len() >= 2, "{bodies:?}");
+    let source = dir.join("generated/first.rs");
+    let original = std::fs::read(&source).unwrap();
+    std::fs::write(&source, "pub fn run(a:bool,b:bool)->bool {a || b}").unwrap();
+    assert!(
+        uorust::project_workspace(&dir, &opts).is_err(),
+        "changed path module reused a compiler catalogue from other source bytes"
+    );
+    std::fs::write(source, original).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
