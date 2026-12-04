@@ -1784,6 +1784,9 @@ fn forwarded_call<'a>(e: &'a rs::RustExpr, calls: &'a FallibleCalls)
     let rs::RustExpr::Call(call) = e else { return None };
     let rs::RustExpr::Path(p) = &*call.func else { return None };
     let key = p.get_ident()?;
+    if &p.text != key {
+        return None;
+    }
     let (sig, positions) = calls.get(key)?;
     Some((call, sig, positions.as_slice(), key.to_string()))
 }
@@ -1802,7 +1805,7 @@ fn forwarded_states(call: &rs::ExprCall, sig: &Sig, positions: &[usize], states:
         if positions.contains(&index) {
             let rs::RustExpr::Path(p) = arg else { return Err(refused()) };
             let Some(name) = p.get_ident() else { return Err(refused()) };
-            if !states.contains(name) || actual.contains(name) {
+            if &p.text != name || !states.contains(name) || actual.contains(name) {
                 return Err(refused());
             }
             actual.push(name.clone());
@@ -14396,11 +14399,25 @@ mod tests {
         );
         assert!(failed.is_empty(), "{failed:?}");
         assert_eq!(body.matches("(inner b a x)").count(), 1, "{body}");
-        assert!(body.contains("item1 := a1, item2 := b1"), "{body}");
+        let b = body.find("let b1 : State := (project forwarded1 item1)").expect("callee first state");
+        let a = body.find("let a1 : State := (project forwarded1 item2)").expect("callee second state");
+        let outcome = body.find("(project forwarded1 item0)").expect("outcome projection");
+        assert!(b < a && a < outcome, "{body}");
+        assert_eq!(body.matches("item1 := a1, item2 := b1").count(), 2, "{body}");
         assert!(body.contains("Option.none"), "{body}");
+        let result_callee = "fn inner(a: &mut State, b: &mut State, x: Result<bool, bool>) -> Result<bool, bool> { a.flag = true; b.flag = false; let y = x?; Ok(y) }";
+        let (failed, body) = run(
+            "fn outer(a: &mut State, b: &mut State, x: Result<bool, bool>) -> Result<bool, bool> { let y = inner(b, a, x)?; Ok(y) }",
+            result_callee,
+        );
+        assert!(failed.is_empty(), "{failed:?}");
+        assert!(body.contains("Result.error"), "{body}");
+        assert_eq!(body.matches("item1 := a1, item2 := b1").count(), 2, "{body}");
         for caller in [
             "fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let y = inner(a, a, x)?; Some(y) }",
             "fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let y = missing(a, b, x)?; Some(y) }",
+            "fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let y = ::inner(a, b, x)?; Some(y) }",
+            "fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let y = outer(a, b, x)?; Some(y) }",
             "fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let inner = x; let y = inner(a, b, x)?; Some(y) }",
         ] {
             assert!(run(caller, callee).0.contains_key("outer"), "{caller}");
