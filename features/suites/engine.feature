@@ -667,3 +667,10 @@ Feature: engine
     When the compiler transports an identical resolved type between the fields
     Then the native signature and body share one specialized carrier frame
     But unrelated types and unsupported operations remain refused
+
+  @SB-67 @build
+  Scenario: Parametric source calls preserve native payload representations
+    Given compiler-qualified standard calls over native words or abstract payloads
+    When an existing source model only transports those payloads through callbacks
+    Then a shared generic kernel imports that model through exact type bindings
+    But arithmetic without a payload model and mutable schemas remain refused

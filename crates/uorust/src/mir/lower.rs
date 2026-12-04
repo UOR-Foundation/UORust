@@ -6324,10 +6324,14 @@ impl Fun<'_, '_> {
         ) {
             self.types.extend(imported.types);
             for declaration in imported.decls {
-                self.calls.insert(declaration.name().to_string());
-                self.aux
-                    .entry(declaration.name().to_string())
-                    .or_insert(declaration);
+                let name = declaration.name().to_string();
+                if self.aux.get(&name).is_some_and(|prior| {
+                    crate::lex::render_decl(prior) != crate::lex::render_decl(&declaration)
+                }) {
+                    return Err(kind(k, "conflicting imported source carrier declaration"));
+                }
+                self.calls.insert(name.clone());
+                self.aux.entry(name).or_insert(declaration);
             }
             return Ok(Called::value(imported.term));
         }

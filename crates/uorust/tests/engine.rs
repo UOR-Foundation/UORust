@@ -6320,3 +6320,139 @@ pub fn unknown(mut n:u8,x:&Pair)->bool {while n>0 {n-=1;} x.left.run()}
     assert!(residue_detail(&files, "carrier_frames::unknown").is_some());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// SB-67: a standard source combinator transports the native signed ABI.
+#[test]
+fn compiler_parametric_source_calls_preserve_native_words_sb_67() {
+    let dir=scratch("parametric-source-abi",&[
+        ("Cargo.toml","[package]\nname=\"parametric_source\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),
+        ("src/lib.rs",r#"
+pub fn negative(x:i8)->bool {let mut n=1u8;while n>0 {n-=1;} x<0}
+pub fn mapped(mut n:u8,x:Option<i8>)->Option<bool> {while n>0 {n-=1;} x.map(negative)}
+"#),
+        ("src/bin/vectors.rs",r#"
+use parametric_source::*;
+fn main(){for n in [0,2] {for x in [None,Some(-128i8),Some(-1),Some(0),Some(1),Some(127)] {
+ let raw=x.map(|v|v as u8);let out=mapped(n,x);
+ println!("{n}|{}|{}",raw.map(|v|v.to_string()).unwrap_or("none".into()),out.map(|v|v.to_string()).unwrap_or("none".into()));
+}}}
+"#),
+    ]);
+    let rust = std::process::Command::new("cargo")
+        .args(["run", "--offline", "--quiet", "--bin", "vectors"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        rust.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rust.stderr)
+    );
+    let reference = String::from_utf8(rust.stdout).unwrap();
+    assert_eq!(reference.lines().count(), 12);
+    let dumps = dumped(&dir, "parametric-source-abi");
+    let mut opts = options("parametric_source");
+    opts.mir = Some(mir_options(
+        dumps.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    assert!(
+        text(&files, uorust::mir::CANDIDATES).contains("parametric_source::mapped\""),
+        "{:?}",
+        residue_detail(&files, "parametric_source::mapped")
+    );
+    let cache = dir.join("verdicts.toml");
+    let proof = uorust::mir::prove(
+        &dir,
+        &options("parametric_source"),
+        &dumps,
+        &cache,
+        &dir.join("trial"),
+        8,
+    )
+    .unwrap();
+    assert_eq!(proof.refused, 0, "{proof:?}");
+    let decisions = verdicts(&cache);
+    opts.mir = Some(mir_options(
+        dumps,
+        decisions.clone(),
+        uorust::mir::Trial::Off,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    let rows = frontier_rows(&files, "lifted");
+    let name = rows
+        .iter()
+        .find(|r| r["function"].as_str() == Some("parametric_source::mapped"))
+        .and_then(|r| r["definition"].as_str())
+        .unwrap()
+        .strip_prefix("Behavior::")
+        .unwrap();
+    let policy = decisions
+        .rows
+        .values()
+        .find(|r| r.function == "parametric_source::mapped")
+        .and_then(|r| r.axioms.get(name))
+        .cloned()
+        .unwrap_or_default();
+    let mut vectors = String::new();
+    for (i, line) in reference.lines().enumerate() {
+        let parts: Vec<_> = line.split('|').collect();
+        let [n, input, expected] = parts.as_slice() else {
+            panic!("{line}")
+        };
+        let input = if *input == "none" {
+            "(ctor Option.none [Nat])".into()
+        } else {
+            format!("(ctor Option.some [Nat] {input})")
+        };
+        let expected = if *expected == "none" {
+            "(ctor Option.none [Bool])".into()
+        } else {
+            format!("(ctor Option.some [Bool] {expected})")
+        };
+        vectors.push_str(&format!("theorem{{name:parametricVector{i},parameters:[],statement:(({name} {n} {input}) = {expected}),proof:decide{{}},axioms:[{}]}}\n",policy.join(", ")));
+    }
+    let out = dir.join("projection");
+    uorust::write(&out, &files).unwrap();
+    let body = text(&files, "src/Behavior.lex.tex").replace(
+        "\\end{semanticmodule}",
+        &format!("{vectors}\\end{{semanticmodule}}"),
+    );
+    let file = out.join("src/Behavior.lex.tex");
+    std::fs::write(&file, &body).unwrap();
+    let verify = || {
+        std::process::Command::new("lexlean")
+            .args([
+                "verify",
+                "src/Behavior.lex.tex",
+                "--diagnostic-format",
+                "json",
+            ])
+            .current_dir(&out)
+            .output()
+            .unwrap()
+    };
+    let accepted = verify();
+    assert!(
+        accepted.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&accepted.stdout),
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+    let wrong = body.replacen(
+        "(ctor Option.some [Bool] true))",
+        "(ctor Option.some [Bool] false))",
+        1,
+    );
+    assert_ne!(wrong, body);
+    std::fs::write(&file, wrong).unwrap();
+    let rejected = verify();
+    assert!(
+        !rejected.status.success() && String::from_utf8_lossy(&rejected.stdout).contains("LLV7002"),
+        "{}",
+        String::from_utf8_lossy(&rejected.stdout)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

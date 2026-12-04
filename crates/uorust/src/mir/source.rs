@@ -1,9 +1,9 @@
 //! A typed import of source semantic models, with compiler-owned call identity.
 //!
 //! Source and native carriers must agree exactly, rather than merely rendering
-//! to the same Lean type. In particular, signed words and Unicode scalars are
-//! not source integers and characters. Mutable inputs and trait dispatch need
-//! their own state/dictionary interface and cannot enter this value interface.
+//! to the same Lean type. Signed words and Unicode scalars can be transported
+//! as abstract parameters, never interpreted as source integers or characters.
+//! Mutable inputs and trait dispatch require separate state/dictionary interfaces.
 //!
 //! Ported-from: 87f18c4b (#11, SB-42 / source UE-64). The source checks a
 //! nominal type's shared-cell fields (`Types::cells`, #11 ed44e4e2); this
@@ -217,6 +217,34 @@ fn generic_interface(ty: &Ty, types: &Types, seen: &mut BTreeSet<String>) -> boo
     }
 }
 
+/// Source semantics may transport a native word or source-bound abstract value
+/// without interpreting it as a source integer. Equal native carriers share one
+/// parameter, and the existing generic binder supplies its actual type at use.
+fn parameterize(ty: &Ty, bindings: &mut BTreeMap<Ty, String>) -> Ty {
+    let mut boxed = |t: &Ty| Box::new(parameterize(t, bindings));
+    match ty {
+        Ty::Signed(_) | Ty::Scalar | Ty::Param(_) => {
+            let index = bindings.len();
+            let parameter = bindings
+                .entry(ty.clone())
+                .or_insert_with(|| format!("NativeCarrier{index}"));
+            Ty::Param(parameter.clone())
+        }
+        Ty::Option(t) => Ty::Option(boxed(t)),
+        Ty::List(t) => Ty::List(boxed(t)),
+        Ty::Set(t, order) => Ty::Set(boxed(t), *order),
+        Ty::Outcome(a, b) => Ty::Outcome(boxed(a), boxed(b)),
+        Ty::Map(a, b, order) => Ty::Map(boxed(a), boxed(b), *order),
+        Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| parameterize(t, bindings)).collect()),
+        Ty::Pair(ts) => Ty::Pair(ts.iter().map(|t| parameterize(t, bindings)).collect()),
+        Ty::Fn(ins, out) => Ty::Fn(
+            ins.iter().map(|t| parameterize(t, bindings)).collect(),
+            Box::new(parameterize(out, bindings)),
+        ),
+        _ => ty.clone(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply(
     callee: &str,
@@ -229,31 +257,52 @@ pub(super) fn apply(
     name: &str,
 ) -> Option<Imported> {
     let (owner, method) = inherent(callee)?;
-    let owner_type = source_type(&format!("&{owner}"), types)?;
     if args.len() != texts.len() {
         return None;
     }
+    let carriers = || args.iter().map(|(_, t)| t).chain(std::iter::once(result));
+    // Preserve existing closed source imports exactly. The parametric route
+    // may abstract structural leaves but cannot reinterpret a nominal schema.
+    let closed = carriers().all(|t| value_interface(t, types));
+    if !closed && carriers().any(|t| {
+        !generic_environment(t, types)
+            || interface_parts(t).1.iter().any(|name| {
+                !value_interface(&Ty::Named(name.clone()), types)
+            })
+    }) {
+        return None;
+    }
+    let reading = |text: &str| {
+        if closed {
+            source_type(text, types)
+        } else {
+            super::lower::ty(&text.replace("::<", "<"), types).ok()
+        }
+    };
+    let owner_type = reading(&format!("&{owner}"))?;
     for ((_, native), text) in args.iter().zip(texts) {
-        if !matches!(native, Ty::Fn(..)) && source_type(text.as_deref()?, types)? != *native {
+        if let Some(text) = text {
+            let syntax = syn::parse_str::<syn::Type>(&text.replace("::<", "<")).ok()?;
+            if super::views::borrows_mutably(&crate::convert::ty(&syntax)) {
+                return None;
+            }
+        }
+        if !matches!(native, Ty::Fn(..)) && reading(text.as_deref()?)? != *native {
             return None;
         }
     }
-    if args
-        .iter()
-        .map(|(_, t)| t)
-        .chain(std::iter::once(result))
-        .any(|t| !value_interface(t, types))
-    {
-        return None;
-    }
-    let params: Vec<_> = args
-        .iter()
-        .enumerate()
-        .map(|(i, (_, t))| {
-            let name = format!("modelArg{i}");
-            (name.clone(), name, t.clone())
-        })
-        .collect();
+    let mut bindings = BTreeMap::new();
+    let modeled: Vec<Ty> = args.iter().map(|(_, t)| parameterize(t, &mut bindings)).collect();
+    let modeled_result = parameterize(result, &mut bindings);
+    let generic = (!bindings.is_empty()).then(|| lift::Generic {
+        types: bindings.values().cloned().collect(),
+        reads: BTreeMap::new(),
+        dictionary: Vec::new(),
+    });
+    let params: Vec<_> = modeled.iter().enumerate().map(|(i, t)| {
+        let name = format!("modelArg{i}");
+        (name.clone(), name, t.clone())
+    }).collect();
     let arguments: Vec<_> = params
         .iter()
         .enumerate()
@@ -300,11 +349,11 @@ pub(super) fn apply(
         let syntax: syn::Block = syn::parse_str(&format!("{{ {call} }}")).ok()?;
         let block = crate::convert::block(&syntax);
         let candidate = Candidate {
-            generic: None,
+            generic: generic.clone(),
             rust: name.into(),
             name: name.into(),
             params: params.clone(),
-            result: result.clone(),
+            result: modeled_result.clone(),
             block: &block,
             threads: None,
             imports: BTreeMap::from([(owner_name.clone(), owner.to_string())]),
@@ -319,14 +368,32 @@ pub(super) fn apply(
         }
         let mut decls = crate::order::decls(&lifted.ordered, types);
         decls.extend(lifted.decls);
-        Some(Imported {
-            term: format!(
+        let term = if generic.is_some() {
+            let signature = lift::Sig {
+                name: name.into(),
+                params: modeled.clone(),
+                result: modeled_result.clone(),
+                generic: generic.clone(),
+            };
+            let (term, bound, _, extra) =
+                lift::bind_model_call(&signature, args, types, &BTreeMap::new(), widths, taken)
+                    .ok()?;
+            if bound != *result {
+                return None;
+            }
+            decls.extend(extra);
+            term
+        } else {
+            format!(
                 "({})",
                 std::iter::once(name)
                     .chain(args.iter().map(|(v, _)| v.as_str()))
                     .collect::<Vec<_>>()
                     .join(" ")
-            ),
+            )
+        };
+        Some(Imported {
+            term,
             decls,
             types: lifted.types,
         })
@@ -529,6 +596,56 @@ mod tests {
             accepted > 300 && refused > 300,
             "{accepted} accepted, {refused} refused"
         );
+    }
+
+    #[test]
+    fn source_models_transport_native_carriers_parametrically_sb_67() {
+        let word = Ty::Signed(Some(8));
+        let imported = apply(
+            "std::option::Option::<i8>::map",
+            &[
+                ("input".into(), Ty::Option(Box::new(word.clone()))),
+                ("callback".into(), Ty::Fn(vec![word], Box::new(Ty::Bool))),
+            ],
+            &[Some("Option<i8>".into()), None],
+            &Ty::Option(Box::new(Ty::Bool)),
+            &Types::default(),
+            &[(64, vec!["test".into()])],
+            &BTreeSet::new(),
+            "transportedModel",
+        );
+        assert!(
+            imported.is_some(),
+            "a parametric source model lost the native word ABI"
+        );
+    }
+
+    #[test]
+    fn parametric_import_cannot_supply_defaults_or_discard_mutation_sb_67() {
+        let word = Ty::Signed(Some(8));
+        let option = Ty::Option(Box::new(word.clone()));
+        assert!(apply(
+            "std::option::Option::<i8>::unwrap_or_default",
+            &[("input".into(), option.clone())],
+            &[Some("Option<i8>".into())],
+            &word,
+            &Types::default(),
+            &[],
+            &BTreeSet::new(),
+            "unknownDefault"
+        )
+        .is_none());
+        assert!(apply(
+            "std::option::Option::<i8>::take",
+            &[("input".into(), option.clone())],
+            &[Some("&mut Option<i8>".into())],
+            &option,
+            &Types::default(),
+            &[],
+            &BTreeSet::new(),
+            "lostMutation"
+        )
+        .is_none());
     }
 
     #[test]
