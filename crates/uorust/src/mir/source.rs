@@ -75,6 +75,46 @@ pub(super) fn type_model(text: &str, types: &Types) -> Option<Ty> {
     compatible(&reading).then_some(reading)
 }
 
+/// The source ABI is immutable and closed. The shared native codec
+/// must independently establish the conversion at each boundary.
+pub(super) fn representation(text: &str, types: &Types) -> Option<Ty> {
+    let syntax: syn::Type = syn::parse_str(&text.replace("::<", "<")).ok()?;
+    if super::views::borrows_mutably(&crate::convert::ty(&syntax)) { return None; }
+    let reading = source_type(text, types)?;
+    (value_interface(&reading, types) && reading.parameters().is_empty()).then_some(reading)
+}
+
+fn primitive_trait(callee: &str) -> Option<(String, String)> {
+    let (q, method) = callee.strip_prefix('<')?.rsplit_once(">::")?;
+    let (owner, path) = q.split_once(" as ")?;
+    if !lift::PRIMITIVE_TYPES.contains(&owner) { return None; }
+    let allowed = match path {
+        "std::cmp::Ord" | "core::cmp::Ord" => matches!(method, "min" | "max" | "clamp"),
+        "std::clone::Clone" | "core::clone::Clone" => method == "clone",
+        _ => false,
+    };
+    allowed.then(|| (owner.into(), method.into()))
+}
+
+fn registry_operator(callee: &str, types: &Types) -> Option<(String, &'static str)> {
+    let (q, method) = callee.strip_prefix('<')?.rsplit_once(">::")?;
+    let (owner, path) = q.split_once(" as ")?;
+    let (namespace, trait_name) = path.rsplit_once("::")?;
+    if !matches!(namespace, "std::ops" | "core::ops" | "core::ops::arith") { return None; }
+    let operator = match (trait_name, method) {
+        ("Add", "add") => "+", ("Sub", "sub") => "-", ("Mul", "mul") => "*",
+        _ => return None,
+    };
+    let mut syntax: syn::Type = syn::parse_str(owner).ok()?;
+    while let syn::Type::Reference(reference) = syntax {
+        if reference.mutability.is_some() { return None; }
+        syntax = *reference.elem;
+    }
+    let owner = quote::quote!(#syntax).to_string().replace(' ', "");
+    if !matches!(types.registered(&owner)?, Ty::Unbounded | Ty::Ratio) { return None; }
+    Some((owner, operator))
+}
+
 /// A standard inherent owner, never a workspace trait or lookalike type.
 fn inherent(callee: &str) -> Option<(String, String)> {
     let parts = super::parse::split_path(callee);
@@ -288,7 +328,13 @@ pub(super) fn apply(
     taken: &BTreeSet<String>,
     name: &str,
 ) -> Option<Imported> {
-    let (owner, method) = inherent(callee)?;
+    if !types.std_paths && !types.core { return None; }
+    let registry = registry_operator(callee, types);
+    let (owner, method) = if let Some((owner, _)) = &registry {
+        (owner.clone(), String::new())
+    } else {
+        primitive_trait(callee).or_else(|| inherent(callee))?
+    };
     if args.len() != texts.len() {
         return None;
     }
@@ -373,16 +419,16 @@ pub(super) fn apply(
     }
     let owner_name = owner_path.path.segments.last()?.ident.to_string();
     let mut calls = Vec::new();
-    if args
-        .first()
-        .is_some_and(|(_, receiver)| *receiver == owner_type)
-    {
-        calls.push(format!("modelArg0.{method}({})", arguments[1..].join(", ")));
+    if let Some((_, operator)) = registry {
+        if args.len() != 2 || args.iter().any(|(_, ty)| *ty != owner_type) { return None; }
+        calls.push(format!("{} {operator} {}", arguments[0], arguments[1]));
+    } else {
+        if args.first().is_some_and(|(_, receiver)| *receiver == owner_type) {
+            calls.push(format!("modelArg0.{method}({})", arguments[1..].join(", ")));
+        }
+        // The source binder owns the operation's semantics.
+        calls.push(format!("{owner_name}::{method}({})", arguments.join(", ")));
     }
-    // The source binder owns the associated function's meaning. This bridge
-    // changes only the invocation form after checking the compiler's owner
-    // and ABI.
-    calls.push(format!("{owner_name}::{method}({})", arguments.join(", ")));
     calls.into_iter().find_map(|call| {
         let syntax: syn::Block = syn::parse_str(&format!("{{ {call} }}")).ok()?;
         let block = crate::convert::block(&syntax);

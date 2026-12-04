@@ -3185,7 +3185,7 @@ impl Fun<'_, '_> {
                 IrOperand::Copy(p) | IrOperand::Move(p) if p.projection.is_empty() => Some(p.local),
                 _ => None,
             };
-            texts.push(whole.and_then(|l| self.body.locals.get(l).cloned()));
+            texts.push(self.operand_type(a));
             lends_place.push(whole.and_then(|l| match st.env.get(&l) {
                 Some(Val::Mut(q)) => Some(q.clone()),
                 _ => st.shared.get(&l).cloned().or_else(|| {
@@ -6002,6 +6002,42 @@ impl Fun<'_, '_> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn represented_source_call(
+        &mut self, callee: &str, args: &[(String, Ty)], texts: &[Option<String>],
+        destination: &str, result: &Ty, name: &str,
+    ) -> Lift<Option<Called>> {
+        let Some(source_result) = super::source::representation(destination, self.cx.types) else { return Ok(None) };
+        if args.len() != texts.len() { return Ok(None); }
+        let mut represented = Vec::new();
+        for (i, ((_, native), text)) in args.iter().zip(texts).enumerate() {
+            let Some(text) = text.as_deref() else { return Ok(None) };
+            if ty(text, self.cx.types).ok().as_ref() != Some(native) { return Ok(None); }
+            let Some(source) = super::source::representation(text, self.cx.types) else { return Ok(None) };
+            represented.push((super::codec::binding(&format!("sourceArgument{i}"), self.cx.taken), source));
+        }
+        if source_result == *result && args.iter().zip(&represented).all(|(a,b)| a.1 == b.1) { return Ok(None); }
+        let Some(imported) = super::source::apply(callee, &represented, texts, &source_result,
+            self.cx.types, self.cx.widths, self.cx.taken, name) else { return Ok(None) };
+        let bad = || kind(spec::MirTerminatorKind::Call.path(), "source semantic import has an incompatible representation");
+        let mut term = imported.term;
+        for ((value, native), (binding, source)) in args.iter().zip(&represented).rev() {
+            let converted = self.representation(value, native, source).ok_or_else(bad)?;
+            term = format!("(let {binding} : {} := {converted}; {term})", source.render());
+        }
+        for declaration in imported.decls {
+            let name = declaration.name().to_string();
+            if self.aux.get(&name).is_some_and(|old| crate::lex::render_decl(old) != crate::lex::render_decl(&declaration)) {
+                return Err(bad());
+            }
+            self.calls.insert(name.clone());
+            self.aux.insert(name, declaration);
+        }
+        self.types.extend(imported.types);
+        let term = self.representation(&term, &source_result, result).ok_or_else(bad)?;
+        Ok(Some(Called::value(term)))
+    }
+
     /// A conversion is a single call to a closed, content-bound helper.
     /// Range obligations are emitted in that helper's own scope, not with
     /// free binders from a caller or recursive container branch.
@@ -7081,6 +7117,11 @@ impl Fun<'_, '_> {
             }
             return Ok(Called::value(imported.term));
         }
+        // The immutable source ABI may differ from the compiler's native
+        // carriers. Resolve the source operation before creating any codec.
+        if let Some(called) = self.represented_source_call(
+            callee, &model_args, &model_texts, dest, dt, &import_name,
+        )? { return Ok(called); }
         // `Arguments::new(template, args)` of `format_args!`, where the
         // table models Arguments as its pieces: the template is the
         // constant `format_args!` writes, read here in core's own encoding
