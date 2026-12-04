@@ -26,6 +26,7 @@ include UE-01 to UE-20, UE-30 (#83) and UE-31 (#87).
 | SB-01 to SB-77 | #11 | Preserve the original reservation: UE-21..UE-29 and UE-32..UE-99 |
 | SB-78 to SB-99; SC-01 to SC-16 | #11 (proposed extension, pending integration confirmation) | Reserve remaining IDs for UE-30..UE-31 and UE-100..UE-135; no change to registered IDs |
 | UE-43 to UE-45 | D45-4A / D2 / C | Native-library projects, inert dependency resources, qualified library claims and shared-name resolution; already present in staging |
+| UT-02 | Lane E45b, #45 ownership reading (4eca3790, 30bf9327), owner decision D-1204-3 | How the program holds each type (owned, shared, interior-mutable) read from the embedding and stated as `[[holding]]` rows of frontier.toml. Checked 2026-12-04 against model/ids.toml, this file, every remote branch, every local branch (lane/*) and integration/accel-1 f4ce20da: UE-01 to UE-99 are each registered in model/ids.toml on some branch (UE-34 to UE-36 on wip/agent3-e2-controls, UE-46 to UE-99 in #11's numbering), and the model refuses an ID of more than two digits (GATE-09), so no collision-free UE ID exists; UT-02 is free everywhere and joins UT-01 in the engine suite. Open owner action: D-1204-3 names "the next collision-free UE ID"; confirm UT-02, or name the UE ID to free for it |
 
 ## Rule
 
