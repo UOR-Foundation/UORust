@@ -4018,3 +4018,65 @@ pub fn updated(mut n:u8,mut value:Choice)->bool {while n>0 {n-=1;} let before=ma
     }
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// SB-63 (source UE-85 of PR #11, Alexander Flom, 6239ba7b, b42472da):
+/// compiler-generated dependencies (derived impls, whose methods have no
+/// source definition) are catalogued by their compiler-qualified identities
+/// bound to the exact dump bytes, and a caller imports the actual closed
+/// body through the ordinary lowering under a content-bound name. The
+/// source test's SDK verification (lexlean) is not reproducible here; the
+/// translation is checked as the trial lists it.
+#[test]
+fn generated_dependencies_import_compiler_bodies_sb_63() {
+    let dir = scratch("compiler-dependencies", &[
+        ("Cargo.toml", "[package]\nname=\"compiler_dependencies\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),
+        ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"compiler_dependencies\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs", r#"
+#[derive(Clone,PartialEq)] pub struct Value {pub flag:bool}
+pub mod nested {#[derive(Clone,PartialEq)] pub struct Value {pub flag:bool}}
+pub fn copied(mut n:u8,x:&Value)->bool {while n>0 {n-=1;} x.clone().flag}
+pub fn nested_copy(mut n:u8,x:&nested::Value)->bool {while n>0 {n-=1;} x.clone().flag}
+pub fn equal(mut n:u8,x:&Value,y:&Value)->bool {while n>0 {n-=1;} <Value as PartialEq>::eq(x,y)}
+"#),
+    ]);
+    let dumps = dumped(&dir, "compiler-dependencies");
+    let catalogue = std::fs::read_to_string(dumps.join("compiler-definitions.toml"))
+        .expect("the pinned compiler writes the catalogue");
+    for identity in [
+        "<Value as std::clone::Clone>::clone",
+        "<nested::Value as std::clone::Clone>::clone",
+        "<Value as std::cmp::PartialEq>::eq",
+    ] {
+        assert!(catalogue.contains(identity), "{identity}: {catalogue}");
+    }
+    let mut opts = options("compiler_dependencies");
+    opts.mir = Some(mir_options(
+        dumps.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let proposed = uorust::project_workspace(&dir, &opts).unwrap();
+    let candidates = text(&proposed, uorust::mir::CANDIDATES);
+    for function in ["copied", "nested_copy", "equal"] {
+        let path = format!("compiler_dependencies::{function}");
+        assert!(
+            candidates.contains(&format!("{path}\"")),
+            "{path}: {:?}",
+            residue_detail(&proposed, &path)
+        );
+    }
+    let behavior = text(&proposed, "src/Behavior.lex.tex");
+    assert!(behavior.contains("compilerBody"), "{behavior}");
+    // Without the catalogue no compiler body is imported.
+    let held = dumps.join("compiler-definitions.toml");
+    std::fs::rename(&held, dir.join("held.toml")).unwrap();
+    let bare = uorust::project_workspace(&dir, &opts).unwrap();
+    assert!(!text(&bare, "src/Behavior.lex.tex").contains("compilerBody"));
+    // A catalogue bound to other bytes is refused, not read.
+    let tampered = catalogue.replacen("body_sha256 = \"", "body_sha256 = \"0", 1);
+    assert_ne!(tampered, catalogue);
+    std::fs::write(&held, tampered).unwrap();
+    assert!(uorust::project_workspace(&dir, &opts).is_err());
+    std::fs::rename(dir.join("held.toml"), &held).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}

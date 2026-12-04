@@ -1348,6 +1348,36 @@ pub(crate) fn normal(path: &Path) -> PathBuf {
 /// name with another method of the file, in the same build (with tests or
 /// without), is marked as named apart.
 fn name_apart(fns: &mut [FnFact]) {
+    // A trait as the impl names it stays unqualified unless distinct trait
+    // paths would otherwise give two methods one identity in this source
+    // scope; then it carries the trait's path (SB-57).
+    type TraitSite = (usize, String, String, String, bool);
+    let site = |f: &FnFact| -> Option<TraitSite> {
+        Some((
+            f.scope,
+            f.owner.clone()?,
+            f.name.clone(),
+            f.trait_ref.clone()?,
+            f.in_test_module,
+        ))
+    };
+    let mut traits: BTreeMap<TraitSite, BTreeSet<String>> = BTreeMap::new();
+    for f in fns.iter() {
+        if let (Some(key), Some(path)) = (site(f), &f.trait_path) {
+            traits.entry(key).or_default().insert(path.clone());
+        }
+    }
+    for f in fns.iter_mut() {
+        let Some(key) = site(f) else { continue };
+        if traits.get(&key).is_some_and(|paths| paths.len() > 1) {
+            if let (Some(reference), Some((prefix, _))) = (
+                &mut f.trait_ref,
+                f.trait_path.as_ref().and_then(|p| p.rsplit_once("::")),
+            ) {
+                *reference = format!("{prefix}::{reference}");
+            }
+        }
+    }
     let mut sharing: BTreeMap<(String, String, bool), usize> = BTreeMap::new();
     for f in fns.iter().filter(|f| !f.in_trait) {
         if let Some(owner) = &f.owner {
@@ -2581,6 +2611,26 @@ mod tests {
         assert!(!method(&file, "S", Some("From<u8>"), "from").apart);
         // An inherent method is `Type::name` whatever stands beside it.
         assert!(!method(&file, "S", None, "n").apart);
+    }
+
+    /// SB-57 (source UE-79 of PR #11, Alexander Flom, 5121f0ca): two
+    /// unrelated traits of one name, implemented for one type with one
+    /// method name, keep distinct identities by their written paths; a
+    /// single trait of the name stays unqualified.
+    #[test]
+    fn same_named_traits_keep_distinct_identities_sb_57() {
+        let file = facts(
+            "struct S; struct T; \
+             mod a { pub trait Shape { fn m(&self) -> u32; } } \
+             mod b { pub trait Shape { fn m(&self) -> u32; } } \
+             impl a::Shape for S { fn m(&self) -> u32 { 1 } } \
+             impl b::Shape for S { fn m(&self) -> u32 { 2 } } \
+             impl a::Shape for T { fn m(&self) -> u32 { 3 } }",
+            false,
+        );
+        assert!(method(&file, "S", Some("a::Shape"), "m").apart);
+        assert!(method(&file, "S", Some("b::Shape"), "m").apart);
+        assert!(!method(&file, "T", Some("Shape"), "m").apart);
     }
 
     #[test]
