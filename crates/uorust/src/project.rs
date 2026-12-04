@@ -5608,8 +5608,18 @@ fn mir_lift(
                 pass.put(path, Row::Residue(span, Residue::Collision(name)), false);
                 continue;
             }
-            let base = base_scope(r);
+            let original = base_scope(r);
             // Only the exact selected compiler body supplies flow constraints.
+            let aliases = match crate::mir::flow::aliases(body, original) {
+                Ok(aliases) => aliases,
+                Err(reason) => {
+                    pass.put(path, Row::Residue(f.span.clone(), mir_residue(reason)), false);
+                    continue;
+                }
+            };
+            let specialized = (!aliases.is_empty())
+                .then(|| crate::mir::flow::specialize(original, &aliases));
+            let base = specialized.as_ref().unwrap_or(original);
             let inferred = match crate::mir::flow::infer(body, base) {
                 Ok(inferred) => inferred,
                 Err(reason) => {
@@ -5618,10 +5628,10 @@ fn mir_lift(
                 }
             };
             let bindings = crate::mir::flow::bindings(body, base, &inferred);
-            let types = if bindings == base.generic {
-                base
+            let types = if bindings == original.generic && aliases.is_empty() {
+                original
             } else {
-                let key = (r.pkg, ctx.file(r).target, bindings);
+                let key = (r.pkg, ctx.file(r).target, bindings, aliases);
                 flow_frames.insert(r, key.clone());
                 flow_environments.entry(key.clone()).or_insert_with(|| Types {
                     generic: key.2.clone(),
@@ -6029,12 +6039,21 @@ fn mir_lift(
         // A paired body may not borrow a type identity established only by
         // its primary body. Independently derive the same frame before reuse.
         let compatible_flow = |r: FnRef, alternate: &crate::mir::IrBody| {
-            if !flow_frames.contains_key(&r) {
+            let Some(key) = flow_frames.get(&r) else {
                 return true;
+            };
+            let original = base_scope(r);
+            let Ok(aliases) = crate::mir::flow::aliases(alternate, original) else {
+                return false;
+            };
+            if aliases != key.3 {
+                return false;
             }
-            let base = base_scope(r);
+            let specialized = (!aliases.is_empty())
+                .then(|| crate::mir::flow::specialize(original, &aliases));
+            let base = specialized.as_ref().unwrap_or(original);
             crate::mir::flow::infer(alternate, base).is_ok_and(|inferred| {
-                crate::mir::flow::bindings(alternate, base, &inferred) == scope(r).generic
+                crate::mir::flow::bindings(alternate, base, &inferred) == key.2
             })
         };
         for (r, name, body) in &todo {

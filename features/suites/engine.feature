@@ -654,9 +654,16 @@ Feature: engine
     Then native calls and loop helpers retain that exact typed dictionary
     But unrelated traits and unavailable dictionary interfaces cannot supply a method
 
-@SB-64 @build
+  @SB-64 @build
   Scenario: Source field identities constrain compiler value transport
     Given complete source views with abstract field carriers and actual compiler bodies
     When field projections and value transport constrain compiler locals and results
     Then signatures and lowering use the same source-bound type environment
     But conflicting identities and unknown operations or effects remain refused
+
+  @SB-65 @build
+  Scenario: Equal compiler types specialize existing source carrier frames
+    Given complete source views with independently bound opaque fields
+    When the compiler transports an identical resolved type between the fields
+    Then the native signature and body share one specialized carrier frame
+    But unrelated types and unsupported operations remain refused

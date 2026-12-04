@@ -111,9 +111,7 @@ fn transported(value: &IrRvalue) -> Option<&IrPlace> {
     }
 }
 
-/// Solve only transport constraints. An unknown operation supplies no equation
-/// and an unanchored type stays unread. No opaque sort or default is invented.
-pub(crate) fn infer(body: &IrBody, types: &Types) -> Lift<BTreeMap<String, Ty>> {
+fn reachable(body: &IrBody) -> BTreeSet<usize> {
     let mut reached = BTreeSet::new();
     let mut pending = vec![0];
     while let Some(index) = pending.pop() {
@@ -124,6 +122,100 @@ pub(crate) fn infer(body: &IrBody, types: &Types) -> Lift<BTreeMap<String, Ty>> 
             pending.extend(block.terminator.successors());
         }
     }
+    reached
+}
+
+/// Equal resolved compiler types may specialize existing source opaque slots.
+/// A conflicting identity is a refusal, never an order-dependent choice.
+pub(crate) fn aliases(body: &IrBody, types: &Types) -> Lift<BTreeMap<String, Ty>> {
+    let mut anchors = BTreeMap::<String, BTreeSet<Ty>>::new();
+    let empty = BTreeMap::new();
+    for index in reachable(body) {
+        let Some(block) = body.blocks.get(index) else {
+            continue;
+        };
+        for statement in &block.statements {
+            let IrStatement::Assign(destination, value) = statement else {
+                continue;
+            };
+            let Some(source) = transported(value) else {
+                continue;
+            };
+            let (Some(a), Some(b)) = (
+                place(body, destination, types, &empty),
+                place(body, source, types, &empty),
+            ) else {
+                continue;
+            };
+            let (Some(left), Some(right)) = (value_type(&a.0), value_type(&b.0)) else {
+                continue;
+            };
+            if left != right {
+                continue;
+            }
+            let models = anchors.entry(left).or_default();
+            models.extend(a.1);
+            models.extend(b.1);
+        }
+    }
+    let mut classes = BTreeMap::<String, String>::new();
+    let mut aliases = BTreeMap::new();
+    for (identity, models) in &anchors {
+        let opaque: Vec<_> = models
+            .iter()
+            .filter_map(|model| match model {
+                Ty::Param(parameter) if parameter.starts_with("OpaqueField") => Some(parameter),
+                _ => None,
+            })
+            .collect();
+        if opaque.is_empty() {
+            continue;
+        }
+        for parameter in &opaque {
+            if let Some(old) = classes.insert((*parameter).clone(), identity.clone()) {
+                if old != *identity {
+                    return Err(Residue::Type(
+                        "one opaque source slot has unrelated compiler type identities".into(),
+                    ));
+                }
+            }
+        }
+        let rigid: Vec<_> = models
+            .iter()
+            .filter(|model| !matches!(model, Ty::Param(p) if p.starts_with("OpaqueField")))
+            .collect();
+        let target = match rigid.as_slice() {
+            [] => Ty::Param((*opaque[0]).clone()),
+            [model] if model.parameters().is_empty() => (*model).clone(),
+            _ => {
+                return Err(Residue::Type(
+                    "incompatible compiler readings of an opaque source slot".into(),
+                ));
+            }
+        };
+        for parameter in opaque {
+            if target != Ty::Param(parameter.clone()) {
+                aliases.insert(parameter.clone(), target.clone());
+            }
+        }
+    }
+    Ok(aliases)
+}
+
+/// Specialize only the existing source view and generic frame, using the
+/// same substitution kernel as generic calls.
+pub(crate) fn specialize(types: &Types, aliases: &BTreeMap<String, Ty>) -> Types {
+    let mut frame = types.clone();
+    for ty in frame.native_views.values_mut().chain(frame.generic.values_mut()) {
+        *ty = crate::lift::instantiated(ty, aliases);
+    }
+    frame
+}
+
+/// Solve only transport constraints. An unknown operation supplies no equation
+/// and an unanchored type stays unread. No opaque sort or default is invented.
+pub(crate) fn infer(body: &IrBody, types: &Types) -> Lift<BTreeMap<String, Ty>> {
+    let reached = reachable(body);
     let mut inferred = BTreeMap::new();
     // rustc has resolved the type of every local and field. Equal normalized
     // compiler types are already one constraint node; collecting rigid source
@@ -238,6 +330,61 @@ mod tests {
             inferred,
             "constraints are not deterministic"
         );
+    }
+
+    #[test]
+    fn compiler_equalities_specialize_opaque_carriers_sb_65() {
+        let mut types = scope();
+        types.native_views.insert(
+            "Holder".into(),
+            Ty::Pair(vec![
+                Ty::Bool,
+                Ty::Param("OpaqueFieldLeft".into()),
+                Ty::Param("OpaqueFieldRight".into()),
+            ]),
+        );
+        let ir = body("fn carried(_1: &Holder, _2: bool) -> &dyn Service {\n let mut _0: &dyn Service;\n bb0: {\n switchInt(copy _2) -> [0: bb1, otherwise: bb2];\n }\n bb1: {\n _0 = copy ((*_1).1: &dyn Service);\n return;\n }\n bb2: {\n _0 = copy ((*_1).2: &dyn Service);\n return;\n }\n}\n");
+        let frame = specialize(&types, &aliases(&ir, &types).unwrap());
+        let inferred = infer(&ir, &frame).unwrap();
+        assert_eq!(inferred.len(), 1);
+        let Ty::Pair(fields) = &frame.native_views["Holder"] else {
+            panic!()
+        };
+        assert_eq!(fields[1], fields[2]);
+        assert_ne!(types.native_views["Holder"], frame.native_views["Holder"]);
+        let unrelated = body("fn carried(_1: &Holder) -> &dyn left::Service {\n let mut _0: &dyn left::Service;\n let mut _2: &dyn right::Service;\n bb0: {\n _0 = copy ((*_1).1: &dyn left::Service);\n _2 = copy ((*_1).2: &dyn right::Service);\n return;\n }\n}\n");
+        assert!(aliases(&unrelated, &types).unwrap().is_empty());
+    }
+
+    #[test]
+    fn compiler_known_types_refine_existing_opaque_slots_sb_65() {
+        let mut types = Types::default();
+        types.native_views.insert(
+            "Holder".into(),
+            Ty::Pair(vec![Ty::Param("OpaqueFieldValue".into())]),
+        );
+        let ir = body("fn carried(_1: &Holder) -> u8 {\n let mut _0: u8;\n bb0: {\n _0 = copy ((*_1).0: u8);\n return;\n }\n}\n");
+        let bindings = aliases(&ir, &types).unwrap();
+        assert_eq!(bindings["OpaqueFieldValue"], Ty::Nat(Some(8)));
+        let frame = specialize(&types, &bindings);
+        assert_eq!(
+            frame.native_views["Holder"],
+            Ty::Pair(vec![Ty::Nat(Some(8))])
+        );
+        assert!(infer(&ir, &frame).unwrap().is_empty());
+    }
+
+    #[test]
+    fn specialization_ignores_unreachable_and_refuses_incompatible_identities_sb_65() {
+        let mut types = Types::default();
+        types.native_views.insert(
+            "Holder".into(),
+            Ty::Pair(vec![Ty::Param("OpaqueFieldValue".into())]),
+        );
+        let unreachable = body("fn carried(_1: &Holder) -> u8 {\n let mut _0: u8;\n bb0: {\n _0 = const 0_u8;\n return;\n }\n bb1: {\n _0 = copy ((*_1).0: u8);\n return;\n }\n}\n");
+        assert!(aliases(&unreachable, &types).unwrap().is_empty());
+        let incompatible = body("fn carried(_1: &Holder) -> u8 {\n let mut _0: u8;\n let mut _2: bool;\n bb0: {\n _0 = copy ((*_1).0: u8);\n _2 = copy ((*_1).0: bool);\n return;\n }\n}\n");
+        assert!(aliases(&incompatible, &types).is_err());
     }
 
     #[test]
