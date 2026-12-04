@@ -963,6 +963,154 @@ fn lower_outcomes(cx: &Cx<'_>, body: &IrBody, name: &str) -> Lift<Lowered> {
     lower_mode(cx, body, name, true)
 }
 
+/// Build an isolated conversion candidate from the same compiler body and
+/// original question. A panic cannot produce a value of the old ABI.
+/// The SDK must establish the total-success equivalence before this could
+/// stand in for the original normal-return model (D-1204-11).
+#[cfg(test)]
+fn lower_outcome_bridge(
+    cx: &Cx<'_>,
+    body: &IrBody,
+    original: &str,
+    source_kappa: &str,
+) -> Lift<Lowered> {
+    let refuse = |reason: &str| kind("TerminatorKind::Return", reason);
+    if !super::verdict::valid_sha256(source_kappa) {
+        return Err(refuse("outcome conversion needs an exact source question identity"));
+    }
+    let normal = lower(cx, body, original)?;
+    // Only closed, direct interfaces are convertible at this stage.
+    let Some(Decl::Definition { parameters, result, type_parameters, .. }) =
+        normal.decls.iter().find(|d| d.name() == original)
+    else {
+        return Err(refuse("missing original interface"));
+    };
+    if !type_parameters.is_empty() || !cx.types.generic.is_empty()
+        || parameters.len() != body.arity
+        || super::closure_type(body).is_some()
+        || parameters.iter().any(|(_, t)| t.contains('\''))
+    {
+        return Err(refuse("outcome conversion needs a closed direct interface"));
+    }
+    let returned = ty(body.locals.first().ok_or_else(|| refuse("missing original result"))?, cx.types)?;
+    let threads: Vec<Ty> = threaded(&body.locals, body.arity, false, cx.types)
+        .into_iter().map(|i| ty(&body.locals[i], cx.types)).collect::<Lift<_>>()?;
+    let original_result = threaded_result(&returned, &threads, cx.types);
+    let outcome_ty = Ty::Outcome(Box::new(returned.clone()), Box::new(Ty::Str));
+    let outcome_result = threaded_result(&outcome_ty, &threads, cx.types);
+    if *result != original_result.render() {
+        return Err(refuse("original result does not match the typed conversion"));
+    }
+    let normal_bytes: Vec<String> = normal.aux.values().chain(&normal.decls)
+        .map(crate::lex::render_decl).collect();
+    let identity = crate::project::sha(serde_json::json!([
+        "uorust/native-outcome-bridge/1", source_kappa, &body.path, original, normal_bytes
+    ]).to_string().as_bytes());
+    let outcome_name = format!("nativeOutcome{identity}");
+    let conversion_name = format!("nativeSuccess{identity}");
+    let proof_name = format!("nativeEquivalent{identity}");
+    let reserved = [&outcome_name, &conversion_name, &proof_name];
+    if reserved.iter().any(|n| cx.taken.contains(*n)
+        || normal.decls.iter().chain(normal.aux.values()).any(|d| d.name() == n.as_str()))
+    {
+        return Err(refuse("outcome conversion identity collides"));
+    }
+    let mut outcome = lower_outcomes(cx, body, &outcome_name)?;
+    let Some(Decl::Definition { parameters: outcome_parameters, result: outcome_type, type_parameters, .. }) =
+        outcome.decls.iter().find(|d| d.name() == outcome_name)
+    else {
+        return Err(refuse("missing computed outcome interface"));
+    };
+    if outcome_parameters != parameters || *outcome_type != outcome_result.render()
+        || !type_parameters.is_empty()
+        || outcome.decls.iter().chain(outcome.aux.values()).any(|d| {
+            d.name() == conversion_name || d.name() == proof_name
+        })
+    {
+        return Err(refuse("computed outcome interface differs from its original binding"));
+    }
+    let argument = |base: &str| {
+        let mut name = base.to_string();
+        while parameters.iter().any(|(p, _)| p == &name) {
+            name.push('V');
+        }
+        name
+    };
+    let value = argument("outcomeValue");
+    let held = argument("normalValue");
+    let failed = argument("panicReason");
+    let call = |name: &str| {
+        if parameters.is_empty() {
+            name.to_string()
+        } else {
+            format!("({name} {})", parameters.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>().join(" "))
+        }
+    };
+    let success = if threads.is_empty() {
+        held.clone()
+    } else {
+        let mut fields = vec![held.clone()];
+        fields.extend((1..=threads.len()).map(|i| lift::tuple_item(&outcome_result, &value, i)));
+        lift::tuple_value(&original_result, &fields)
+    };
+    let scrutinee = if threads.is_empty() { value.clone() }
+        else { lift::tuple_item(&outcome_result, &value, 0) };
+    let optional = Ty::Option(Box::new(original_result.clone()));
+    outcome.decls.push(Decl::Definition {
+        name: conversion_name.clone(),
+        type_parameters: Vec::new(),
+        parameters: parameters.clone(),
+        result: optional.render(),
+        body: Expr::Let {
+            name: value,
+            ty: outcome_result.render(),
+            value: Box::new(Expr::Flat(call(&outcome_name))),
+            body: Box::new(Expr::Match {
+                scrutinee,
+                arms: vec![
+                    Arm { pattern: format!("Result.ok {held}"), body: Expr::Flat(format!(
+                        "(ctor Option.some [{}] {success})", original_result.render()
+                    )) },
+                    Arm { pattern: format!("Result.error {failed}"), body: Expr::Flat(format!(
+                        "(ctor Option.none [{}])", original_result.render()
+                    )) },
+                ],
+            }),
+        },
+        axioms: Vec::new(),
+        recursive: None, termination: None, mutual: None,
+    });
+    // This is an obligation, not a receipt. In particular the equality
+    // cannot hold for an input whose computed outcome is a panic.
+    outcome.decls.push(Decl::Theorem {
+        name: proof_name,
+        type_parameters: Vec::new(),
+        parameters: parameters.clone(),
+        statement: format!("({} = (ctor Option.some [{}] {}))",
+            call(&conversion_name), original_result.render(), call(original)),
+        proof: format!("simplify{{definitions: [{conversion_name}, {outcome_name}, {original}]}}"),
+        axioms: Vec::new(),
+    });
+    for d in normal.decls.iter().chain(normal.aux.values()) {
+        if outcome.decls.iter().chain(outcome.aux.values()).any(|o| o.name() == d.name() && o != d) {
+            return Err(refuse("original and outcome declaration collision"));
+        }
+    }
+    for d in normal.decls {
+        if !outcome.decls.iter().any(|o| o.name() == d.name()) {
+            outcome.decls.push(d);
+        }
+    }
+    for (name, d) in normal.aux {
+        outcome.aux.entry(name).or_insert(d);
+    }
+    outcome.calls.extend(normal.calls);
+    outcome.types.extend(normal.types);
+    outcome.types.extend(optional.mentions());
+    outcome.types.insert(optional);
+    Ok(outcome)
+}
+
 fn lower_mode(cx: &Cx<'_>, body: &IrBody, name: &str, outcomes: bool) -> Lift<Lowered> {
     if !cx.types.generic.is_empty()
         || body.locals.iter().any(|t| super::views::touches(t, cx.types))
@@ -10704,6 +10852,16 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         core: Option<&super::super::link::CoreLink>,
         outcomes: bool,
     ) -> Lift<String> {
+        lowered_test_candidate(text, krate, core, outcomes, None)
+    }
+
+    fn lowered_test_candidate(
+        text: &str,
+        krate: &str,
+        core: Option<&super::super::link::CoreLink>,
+        outcomes: bool,
+        bridge: Option<&str>,
+    ) -> Lift<String> {
         let mut read = super::super::parse::bodies(text);
         assert_eq!(read.len(), 1, "one body");
         let body = read.remove(0);
@@ -10738,7 +10896,9 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             layouts: &[],
             backward: false,
         };
-        let lowered = if outcomes {
+        let lowered = if let Some(kappa) = bridge {
+            lower_outcome_bridge(&cx, &body, &name, kappa)
+        } else if outcomes {
             lower_outcomes(&cx, &body, &name)
         } else {
             lower(&cx, &body, &name)
@@ -10750,6 +10910,20 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 .map(crate::lex::render_decl)
                 .collect()
         })
+    }
+
+    #[test]
+    fn outcome_conversion_is_partial_and_identity_bound_sb_73() {
+        let text = "fn guard(_1: bool, _2: &mut u8) -> u8 {\n let mut _0: u8;\n bb0: {\n (*_2) = const 7_u8;\n assert(copy _1, \"attempt to add with overflow\") -> [success: bb1, unwind continue];\n }\n bb1: {\n _0 = const 9_u8;\n return;\n }\n}\n";
+        let key = "a".repeat(64);
+        let bridge = lowered_test_candidate(text, "pins", None, true, Some(&key)).unwrap();
+        assert!(bridge.contains("nativeOutcome") && bridge.contains("nativeSuccess"));
+        assert!(bridge.contains("nativeEquivalent") && bridge.contains("theorem{"));
+        assert!(bridge.contains("Result.error") && bridge.contains("Option.none"));
+        assert!(bridge.contains("Option.some") && bridge.contains("item1"));
+        let changed = lowered_test_candidate(text, "pins", None, true, Some(&"b".repeat(64))).unwrap();
+        assert_ne!(bridge, changed, "distinct original questions never share an outcome identity");
+        assert!(lowered_test_candidate(text, "pins", None, true, Some("bad")).is_err());
     }
 
     #[test]

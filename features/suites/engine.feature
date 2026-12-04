@@ -721,3 +721,10 @@ Feature: engine
     When the suite exercises SB-46
     Then unrelated changes preserve the original decision only for the same rooted proof identity
     But reached changes, missing or malformed identities and incompatible digest schemes cannot admit a stale proof
+
+  @SB-73 @build
+  Scenario: Computed compiler assertion outcomes preserve the original contract
+    Given an exact original native question and a compiler body with arithmetic or bounds assertions
+    When the suite exercises SB-73
+    Then computed success and panic retain their tracked state and the alternate identity is separate
+    But panic cannot fabricate an original return value or admit an incompatible replacement from a stored refusal

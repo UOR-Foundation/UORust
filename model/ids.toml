@@ -802,3 +802,9 @@ id = "SB-46"
 level = "build"
 suite = "engine"
 statement = "Native proof reuse binds the emitted dependency closure and pinned SDK assets, preserving intact original decisions across unrelated source-context changes while invalidating reached body or schema changes; decision metadata is learned only under its exact original compatible binding, and no proof status is fabricated"
+
+[[id]]
+id = "SB-73"
+level = "build"
+suite = "engine"
+statement = "Native compiler assertion outcomes preserve computed success and panic state under a distinct identity bound to the original question; an alternate representation can replace the original normal-return interface only through verified conversion and equivalence, never from a stored refusal alone; unsupported cleanup, returned borrows and heap-state effects remain open"
