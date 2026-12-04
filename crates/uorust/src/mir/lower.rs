@@ -964,8 +964,12 @@ fn lower_outcomes(cx: &Cx<'_>, body: &IrBody, name: &str) -> Lift<Lowered> {
     {
         return Err(kind("TerminatorKind::Return", "a panic outcome needs an admitted returned-borrow interface"));
     }
-    if !body.blocks.iter().any(|b| matches!(b.terminator, IrTerminator::Assert { .. })) {
-        return Err(kind("TerminatorKind::Assert", "no compiler assertion exit"));
+    if !body.blocks.iter().any(|b| match &b.terminator {
+        IrTerminator::Assert { .. } => true,
+        IrTerminator::Call { callee, .. } => cx.callee(callee).is_some_and(|c| c.outcomes),
+        _ => false,
+    }) {
+        return Err(kind("TerminatorKind::Assert", "no compiler assertion or outcome dependency exit"));
     }
     lower_mode(cx, body, name, true)
 }
@@ -1629,10 +1633,15 @@ impl Fun<'_, '_> {
                     }
                 }
                 IrTerminator::Call {
-                    destination, args, ..
+                    destination, args, callee, ..
                 } => {
                     for o in args {
                         for l in operand_reads(o) {
+                            read(l, &d);
+                        }
+                    }
+                    if self.outcomes && self.cx.callee(callee).is_some_and(|c| c.outcomes) {
+                        for &l in &threads {
                             read(l, &d);
                         }
                     }
@@ -3200,7 +3209,7 @@ impl Fun<'_, '_> {
             let Some(new) = updates.get(&i) else {
                 // A borrowed value no one reads again needs no new value,
                 // unless it holds a borrow of a place that lives on.
-                if !self.live_at(target).contains(&place.local)
+                if !outcomes && !self.live_at(target).contains(&place.local)
                     && !st.lends.contains_key(&place.local)
                 {
                     continue;
@@ -10938,12 +10947,22 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         outcomes: bool,
         bridge: Option<&str>,
     ) -> Lift<String> {
+        lowered_test_with_callees(text, krate, core, outcomes, bridge, &BTreeMap::new())
+    }
+
+    fn lowered_test_with_callees(
+        text: &str,
+        krate: &str,
+        core: Option<&super::super::link::CoreLink>,
+        outcomes: bool,
+        bridge: Option<&str>,
+        callees: &BTreeMap<String, Callee>,
+    ) -> Lift<String> {
         let mut read = super::super::parse::bodies(text);
         assert_eq!(read.len(), 1, "one body");
         let body = read.remove(0);
         let types = Types::default();
         let widths = vec![(64, vec!["x86_64-unknown-linux-gnu".to_string()])];
-        let callees = BTreeMap::new();
         let none = BTreeSet::new();
         let consts = BTreeMap::new();
         let closures = BTreeMap::new();
@@ -10953,7 +10972,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             types: &types,
             source_sigs: &BTreeMap::new(),
             widths: &widths,
-            callees: &callees,
+            callees,
             constants: &BTreeMap::new(),
             compiler_scope: "",
             compiler_bindings: &BTreeMap::new(),
@@ -10986,6 +11005,26 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 .map(crate::lex::render_decl)
                 .collect()
         })
+    }
+
+    #[test]
+    fn direct_outcome_calls_bind_once_and_do_not_continue_after_panic_sb_74() {
+        let text = "fn caller(_1: u8, _2: &mut u8) -> u8 {\n let mut _0: u8;\n bb0: {\n _0 = partial(copy _1, copy _2) -> [return: bb1, unwind continue];\n }\n bb1: {\n (*_2) = const 19_u8;\n return;\n }\n}\n";
+        let byte = Ty::Nat(Some(8));
+        let result = Ty::Outcome(Box::new(byte.clone()), Box::new(Ty::Str));
+        let full = threaded_result(&result, std::slice::from_ref(&byte), &Types::default());
+        let callees = BTreeMap::from([("pins::partial".into(), Callee {
+            name: "partialOutcome".into(), outcomes: true, method: None,
+            params: vec![byte.clone(), byte.clone()], generic: None,
+            result: byte, threads: Some((full, vec![1])),
+        })]);
+        let lowered = lowered_test_with_callees(text, "pins", None, true, None, &callees).unwrap();
+        assert!(lowered.contains("Result.ok") && lowered.contains("Result.error"), "{lowered}");
+        assert!(lowered.contains("panicReason") && lowered.contains("item1"), "{lowered}");
+        assert!(lowered_test_with_callees(text, "pins", None, false, None, &callees).is_err());
+        let mut wrong = callees.clone();
+        wrong.get_mut("pins::partial").unwrap().result = Ty::Bool;
+        assert!(lowered_test_with_callees(text, "pins", None, true, None, &wrong).is_err());
     }
 
     #[test]

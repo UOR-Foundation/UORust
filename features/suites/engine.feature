@@ -728,3 +728,10 @@ Feature: engine
     When the suite exercises SB-73
     Then computed success and panic retain their tracked state and the alternate identity is separate
     But panic cannot fabricate an original return value or admit an incompatible replacement from a stored refusal
+
+  @SB-74 @build
+  Scenario: Native call outcomes preserve tracked state and control flow
+    Given an exact native outcome callee interface and a caller that tracks mutable state
+    When the suite exercises SB-74
+    Then the call binds once, updates state on both exits, and continues only on success
+    But normal-only callers and mismatched result interfaces cannot consume the alternate ABI

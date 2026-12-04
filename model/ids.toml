@@ -808,3 +808,9 @@ id = "SB-73"
 level = "build"
 suite = "engine"
 statement = "Native compiler assertion outcomes preserve computed success and panic state under a distinct identity bound to the original question; an alternate representation can replace the original normal-return interface only through verified conversion and equivalence, never from a stored refusal alone; unsupported cleanup, returned borrows and heap-state effects remain open"
+
+[[id]]
+id = "SB-74"
+level = "build"
+suite = "engine"
+statement = "Computed native call outcomes propagate through exact direct dependency interfaces with tracked mutable state on success and panic; a normal-only caller cannot consume an outcome ABI and a failed call cannot execute its normal successor; alternate outcome evidence cannot substitute for original-interface proof"

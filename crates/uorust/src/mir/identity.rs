@@ -238,6 +238,7 @@ mod tests {
                     name.clone(),
                     Callee {
                         name,
+                        outcomes: false,
                         method,
                         params: Vec::new(),
                         generic: None,
