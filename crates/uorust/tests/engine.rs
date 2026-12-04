@@ -5279,6 +5279,8 @@ pub fn write(mut n:u8,x:Rc<RefCell<u32>>,v:u32) {while n>0 {n-=1;} *x.borrow_mut
 pub fn locked(mut n:u8,x:Arc<Mutex<u32>>)->u32 {while n>0 {n-=1;} *x.lock().unwrap()}
 pub fn counts(mut n:u8,x:Rc<RefCell<u32>>)->usize {while n>0 {n-=1;} Rc::strong_count(&x)}
 pub fn pointer_equal(mut n:u8,x:Rc<RefCell<u32>>,y:Rc<RefCell<u32>>)->bool {while n>0 {n-=1;} Rc::ptr_eq(&x,&y)}
+pub fn value_equal(mut n:u8,x:Rc<RefCell<u32>>,y:Rc<RefCell<u32>>)->bool {while n>0 {n-=1;} x==y}
+pub fn allocate(mut n:u8,x:u32)->Rc<RefCell<u32>> {while n>0 {n-=1;} Rc::new(RefCell::new(x))}
 "#),("src/bin/vectors.rs",r#"
 use type_readings::*;use std::rc::Rc;use std::sync::Arc;use std::cell::{RefCell,Cell};
 fn main(){let cell=Rc::new(RefCell::new(19));let _borrow=cell.borrow_mut();let atomic=Arc::new(Cell::new(23));for n in [0,2] {assert!(Rc::ptr_eq(&rc(n,cell.clone()),&cell));assert!(Arc::ptr_eq(&arc(n,atomic.clone()),&atomic));assert!(!some(n,None));assert!(some(n,Some(cell.clone())));assert_eq!(length(n,&[]),0);assert_eq!(length(n,&[cell.clone(),cell.clone()]),2);}}
@@ -5309,10 +5311,26 @@ fn main(){let cell=Rc::new(RefCell::new(19));let _borrow=cell.borrow_mut();let a
             residue_detail(&files, &path)
         );
     }
-    for f in ["read", "write", "locked", "counts", "pointer_equal"] {
+    for f in [
+        "read",
+        "write",
+        "locked",
+        "counts",
+        "pointer_equal",
+        "value_equal",
+        "allocate",
+    ] {
+        let path = format!("type_readings::{f}");
+        // Pending SDK verification is also residue. Merely finding a
+        // residue row does not prove the unsupported operation was refused
+        // at lowering: it must not have become a native proof candidate.
         assert!(
-            residue_detail(&files, &format!("type_readings::{f}")).is_some(),
-            "{f}"
+            !text(&files, uorust::mir::CANDIDATES).contains(&format!("{path}\x22")),
+            "unsupported operation entered native proof trials: {path}"
+        );
+        assert!(
+            residue_detail(&files, &path).is_some(),
+            "missing typed refusal: {path}"
         );
     }
     std::fs::remove_dir_all(dir).unwrap();

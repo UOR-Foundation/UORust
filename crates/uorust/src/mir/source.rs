@@ -39,7 +39,17 @@ pub(super) fn type_model(text: &str, types: &Types) -> Option<Ty> {
             Ty::Option(t) | Ty::List(t) | Ty::Set(t, _) => compatible(t),
             Ty::Map(a, b, _) | Ty::Outcome(a, b) => compatible(a) && compatible(b),
             Ty::Pair(ts) | Ty::Tuple(ts) => ts.iter().all(compatible),
-            _ => true,
+            // Explicitly enumerate the remaining current carrier variants.
+            // New source types require a deliberate ABI-boundary decision.
+            Ty::Unit
+            | Ty::Bool
+            | Ty::Nat(_)
+            | Ty::Float(_)
+            | Ty::Unbounded
+            | Ty::Ratio
+            | Ty::Str
+            | Ty::ParseError
+            | Ty::Path => true,
         }
     }
     let reading = source_type(text, types)?;
@@ -323,9 +333,6 @@ mod tests {
         }
     }
 
-    /// The round-based check decides as 38956ddd's recursive one on
-    /// pseudo-random schemas with recursion, signed words, scalars, unknown
-    /// names, data variants and enums.
     /// SB-43. Ported-from: 4391afe6
     /// (`source_type_readings_keep_native_abi_and_state_boundaries_ue_65`).
     #[test]
@@ -354,6 +361,9 @@ mod tests {
             "std::sync::Arc<std::sync::Mutex<u32>>",
             "dyn Fn(bool) -> bool",
             "custom::Rc<std::cell::RefCell<u32>>",
+            "Option<i8>",
+            "Vec<char>",
+            "(bool, i128)",
         ] {
             assert!(type_model(text, &types).is_none(), "{text}");
         }
@@ -363,6 +373,9 @@ mod tests {
         assert!(type_model("Local", &types).is_none());
     }
 
+    /// The round-based check decides as 38956ddd's recursive one on
+    /// pseudo-random schemas with recursion, signed words, scalars, unknown
+    /// names, data variants and enums.
     #[test]
     fn value_interface_agrees_with_the_recursive_reference_sb_42() {
         let mut state: u64 = 0x2545_f491_4f6c_dd1d;
