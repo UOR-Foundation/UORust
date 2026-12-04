@@ -1775,12 +1775,67 @@ pub(crate) fn fallible_params(sig: &rs::Signature) -> Vec<String> {
     states
 }
 
-/// Limit this source candidate to explicit top-level propagation and direct
-/// state writes. Nested exits, forwarding and aliasing require separate ABI
-/// qualification; no ordinary call interface is published for these models.
-fn fallible_body(stmts: &[rs::Stmt], states: &[String]) -> Lift<Vec<rs::Stmt>> {
-    for name in states {
-        lent_alone(stmts, name)?;
+/// A separately scoped source-only ABI, never an ordinary value signature.
+type FallibleCalls = BTreeMap<String, (Sig, Vec<usize>)>;
+
+fn forwarded_call<'a>(e: &'a rs::RustExpr, calls: &'a FallibleCalls)
+    -> Option<(&'a rs::ExprCall, &'a Sig, &'a [usize], String)>
+{
+    let rs::RustExpr::Call(call) = e else { return None };
+    let rs::RustExpr::Path(p) = &*call.func else { return None };
+    let key = p.get_ident()?;
+    let (sig, positions) = calls.get(key)?;
+    Some((call, sig, positions.as_slice(), key.to_string()))
+}
+
+/// Only distinct whole caller states may occupy mutable parameter slots.
+/// Other arguments must not read or borrow any of those states.
+fn forwarded_states(call: &rs::ExprCall, sig: &Sig, positions: &[usize], states: &[String])
+    -> Lift<Vec<String>>
+{
+    let refused = || Residue::Form("unsupported fallible state forwarding".into());
+    if call.args.len() != sig.params.len() {
+        return Err(refused());
+    }
+    let mut actual = Vec::new();
+    for (index, arg) in call.args.iter().enumerate() {
+        if positions.contains(&index) {
+            let rs::RustExpr::Path(p) = arg else { return Err(refused()) };
+            let Some(name) = p.get_ident() else { return Err(refused()) };
+            if !states.contains(name) || actual.contains(name) {
+                return Err(refused());
+            }
+            actual.push(name.clone());
+        } else if states.iter().any(|name| mentions_lent(arg, name)) {
+            return Err(refused());
+        }
+    }
+    if actual.len() != positions.len() {
+        return Err(refused());
+    }
+    Ok(actual)
+}
+
+/// Direct top-level propagation, state writes and checked forwarding only.
+fn fallible_body(stmts: &[rs::Stmt], ctx: &Ctx) -> Lift<Vec<rs::Stmt>> {
+    let states = &ctx.return_states;
+    for stmt in stmts {
+        if let rs::Stmt::Local(l) = stmt {
+            if let Some(init) = &l.init {
+                if let rs::RustExpr::Try(inner) = &*init.expr {
+                    if let Some((call, sig, positions, _)) = forwarded_call(inner, &ctx.fallible_calls) {
+                        forwarded_states(call, sig, positions, states)?;
+                        if states.iter().any(|name| pat_binds(&l.pat, name)) {
+                            return Err(Residue::Form("forwarded state shadow".into()));
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
+        for name in states {
+            lent_alone(std::slice::from_ref(stmt), name)?;
+        }
     }
     let Some((tail, prefix)) = stmts.split_last() else {
         return Err(Residue::Statements);
@@ -2241,6 +2296,8 @@ struct Ctx {
     result: Ty,
     /// Mutable states returned after a direct fallible result.
     return_states: Vec<String>,
+    /// Direct fallible source calls under the current lexical resolution.
+    fallible_calls: FallibleCalls,
     /// The LexLean name of the function being lifted, which its helpers extend.
     own: String,
     /// Rust local -> (LexLean name, type).
@@ -5391,6 +5448,7 @@ pub(crate) fn bind_model_call(
         params: Vec::new(),
         result: sig.result.clone(),
         return_states: Vec::new(),
+        fallible_calls: BTreeMap::new(),
         own: "compilerDependency".into(),
         locals,
         tails: BTreeMap::new(),
@@ -12325,7 +12383,71 @@ fn question(
     acc: Acc,
     want: Option<&Ty>,
 ) -> Lift<((Expr, Ty), Acc)> {
-    let ((s, st), mut acc) = flat_of(e, env, &ctx.below(), acc, None)?;
+    if !ctx.return_states.is_empty() {
+        if let Some((call, sig, positions, key)) = forwarded_call(e, &ctx.fallible_calls) {
+            if ctx.locals.contains_key(&key) || ctx.closures.contains_key(&key) || sig.name == ctx.own {
+                return Err(Residue::Form("shadowed or recursive fallible call".into()));
+            }
+            let actual = forwarded_states(call, sig, positions, &ctx.return_states)?;
+            let mut acc = acc;
+            let mut args = vec![sig.name.clone()];
+            for (arg, ty) in call.args.iter().zip(&sig.params) {
+                let ((value, vt), next) = flat_of(arg, env, &ctx.below(), acc, Some(ty))?;
+                if !vt.same(ty) {
+                    return Err(Residue::Form("fallible call argument type".into()));
+                }
+                args.push(value);
+                acc = next;
+            }
+            let items = match &sig.result {
+                Ty::Tuple(items) | Ty::Pair(items) if items.len() == actual.len() + 1 => items,
+                _ => return Err(Residue::Form("fallible call result shape".into())),
+            };
+            let (whole, acc) = ctx.fresh(env, acc.called(key).saw(&sig.result), "forwarded");
+            let mut scope = ctx.clone();
+            let mut acc = acc;
+            let mut lets = Vec::new();
+            for (index, state) in actual.iter().enumerate() {
+                let ty = &items[index + 1];
+                if !scope.locals.get(state).is_some_and(|(_, t)| t.same(ty)) {
+                    return Err(Residue::Form("fallible call state type".into()));
+                }
+                let (next, name, after) = scope.bind(env, acc, state, ty.clone());
+                scope = next;
+                acc = after;
+                lets.push((name, ty.render(), tuple_item(&sig.result, &whole, index + 1)));
+            }
+            let ((body, rt), acc) = question_value(
+                tuple_item(&sig.result, &whole, 0), items[0].clone(),
+                ident, declared, rest, env, &scope, acc, want,
+            )?;
+            let body = lets.into_iter().rev().fold(body, |body, (name, ty, value)| Expr::Let {
+                name, ty, value: Box::new(Expr::Flat(value)), body: Box::new(body),
+            });
+            return Ok(((Expr::Let {
+                name: whole, ty: sig.result.render(),
+                value: Box::new(Expr::Flat(format!("({})", args.join(" ")))),
+                body: Box::new(body),
+            }, rt), acc));
+        }
+    }
+    let ((s, st), acc) = flat_of(e, env, &ctx.below(), acc, None)?;
+    question_value(s, st, ident, declared, rest, env, ctx, acc, want)
+}
+
+/// Match only after the caller's returned states have been installed.
+#[allow(clippy::too_many_arguments)]
+fn question_value(
+    s: String,
+    st: Ty,
+    ident: &str,
+    declared: Option<Ty>,
+    rest: &[rs::Stmt],
+    env: &Env,
+    ctx: &Ctx,
+    mut acc: Acc,
+    want: Option<&Ty>,
+) -> Lift<((Expr, Ty), Acc)> {
     let result = if ctx.return_states.is_empty() {
         &ctx.result
     } else {
@@ -12443,7 +12565,7 @@ pub(crate) struct Candidate<'a> {
     /// `&mut` parameter (UE-40) and returns nothing: its body ends in the
     /// value it threads.
     pub(crate) threads: Option<String>,
-    /// Direct fallible state exits, in parameter order. Not a callable ABI.
+    /// Direct fallible state exits, in parameter order. Source-only forwarding.
     pub(crate) fallible_states: Vec<String>,
     /// The `use` imports of its file: name -> the path it names.
     pub(crate) imports: BTreeMap<String, String>,
@@ -12572,6 +12694,22 @@ fn lift_candidates(
                 )
             })
             .collect();
+        let fallible_calls: FallibleCalls = candidates.iter()
+            .filter(|c| !failed.contains_key(&c.rust) && !c.fallible_states.is_empty()
+                && c.generic.is_none() && c.threads.is_none())
+            .filter_map(|c| {
+                let positions = c.fallible_states.iter().map(|state| {
+                    c.params.iter().position(|(rust, _, _)| rust == state)
+                }).collect::<Option<Vec<_>>>()?;
+                if !positions.windows(2).all(|p| p[0] < p[1]) {
+                    return None;
+                }
+                Some((c.rust.clone(), (Sig {
+                    name: c.name.clone(),
+                    params: c.params.iter().map(|(_, _, t)| t.clone()).collect(),
+                    result: c.result.clone(), generic: None,
+                }, positions)))
+            }).collect();
         let mut env = Env {
             total,
             types: types.clone(),
@@ -12592,11 +12730,19 @@ fn lift_candidates(
                 continue;
             }
             let names: Vec<String> = c.params.iter().map(|(_, n, _)| n.clone()).collect();
+            let mut scoped_calls = fallible_calls.clone();
+            for (key, meant) in &c.homonyms {
+                match meant.as_ref().and_then(|m| fallible_calls.get(m)) {
+                    Some(call) => { scoped_calls.insert(key.clone(), call.clone()); }
+                    None => { scoped_calls.remove(key); }
+                }
+            }
             let ctx = Ctx {
                 current: c.called.clone(),
                 params: names.clone(),
                 result: c.result.clone(),
                 return_states: c.fallible_states.clone(),
+                fallible_calls: scoped_calls,
                 locals: c
                     .params
                     .iter()
@@ -12661,7 +12807,7 @@ fn lift_candidates(
                 } else if c.generic.is_some() || c.threads.is_some() {
                     Err(Residue::Form("unsupported generic or mixed fallible state ABI".into()))
                 } else {
-                    let body = fallible_body(stmts, &c.fallible_states)?;
+                    let body = fallible_body(stmts, &ctx)?;
                     block(&body, &env, &ctx, Acc::default(), Some(&c.result))
                 }
             });
@@ -13835,6 +13981,7 @@ mod tests {
             params: vec!["first".into(), "second".into()],
             result: Ty::Bool,
             return_states: Vec::new(),
+            fallible_calls: BTreeMap::new(),
             locals: BTreeMap::new(),
             tails: BTreeMap::new(),
             top: true,
