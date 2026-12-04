@@ -1330,6 +1330,27 @@ theorem{name: obligation, statement: (root = root), proof: reflexivity}
     }
 
     #[test]
+    fn immutable_proof_graph_indexes_references_once_sb_89() {
+        let text = r#"\begin{semanticmodule}
+definition{name: leaf, result: Nat, body: 0, mutual: pair}
+definition{name: sibling, result: Nat, body: 1, mutual: pair}
+definition{name: root, result: Nat, body: (let note := "é🦀 hidden"; leaf)}
+definition{name: hidden, result: Nat, body: 2}
+\end{semanticmodule}"#;
+        let index = ProofModule::parse(text).unwrap();
+        assert_eq!(index.dependencies.len(), 4);
+        for _ in 0..4 {
+            let root = index.closure(&["root".into()]).unwrap();
+            assert_eq!(root.names, std::collections::BTreeSet::from(["root".into(), "leaf".into(), "sibling".into()]));
+            assert!(root.text.contains("é🦀 hidden"));
+            assert!(!root.text.contains("definition{name: hidden,"));
+            assert_eq!(index.closure(&["hidden".into()]).unwrap().names.len(), 1);
+        }
+        assert!(index.closure(&[]).is_err());
+        assert!(index.closure(&["unknown".into()]).is_err());
+    }
+
+    #[test]
     fn rooted_membership_is_exact_and_preserves_trial_bytes_sb_46() {
         let text = r#"\begin{semanticmodule}
 definition{name: αβ, result: Nat, body: 0, mutual: pair}

@@ -497,6 +497,27 @@ pub(crate) fn intrinsic(name: &str, a: &[&str], int: Int) -> Option<Applied> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn primitive_unary_methods_preserve_width_and_owner_sb_36() {
+        let widths = [(64, Vec::new())];
+        for bits in [8, 16, 32, 64, 128] {
+            let signed = Ty::Signed(Some(bits));
+            let unsigned = Ty::Nat(Some(bits));
+            let prefix = format!("core::num::<impl i{bits}>::");
+            let option = Ty::Option(Box::new(signed.clone()));
+            let (term, guard) = unary_method(&format!("{prefix}checked_neg"), "x", &signed, &option, &widths).unwrap();
+            assert!(term.contains(&pow2(bits)));
+            assert!(guard.unwrap().contains(&pow2(bits - 1)));
+            assert!(unary_method(&format!("{prefix}wrapping_neg"), "x", &signed, &signed, &widths).is_some());
+            assert!(unary_method(&format!("{prefix}unsigned_abs"), "x", &signed, &unsigned, &widths).is_some());
+            assert!(unary_method(&format!("{prefix}signum"), "x", &signed, &signed, &widths).is_some());
+            assert!(unary_method(&format!("{prefix}checked_neg"), "x", &unsigned, &option, &widths).is_none());
+            assert!(unary_method(&format!("{prefix}checked_neg"), "x", &signed, &Ty::Bool, &widths).is_none());
+        }
+        assert!(unary_method("other::num::<impl i8>::wrapping_neg", "x", &Ty::Signed(Some(8)), &Ty::Signed(Some(8)), &widths).is_none());
+        assert!(unary_method("core::num::<impl isize>::signum", "x", &Ty::Signed(None), &Ty::Signed(None), &[(32, vec![]), (64, vec![])]).is_none());
+    }
+
     /// The integer intrinsics whose rule is `intrinsic`'s, by name.
     const INTRINSICS: &[&str] = &[
         "wrapping_add",

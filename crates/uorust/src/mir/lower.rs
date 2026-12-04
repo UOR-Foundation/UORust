@@ -11167,6 +11167,18 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
     }
 
     #[test]
+    fn compiler_primitive_namespace_keeps_builtin_identity_sb_80() {
+        let mut types = Types::default();
+        types.generic.insert("i32".into(), Ty::Bool);
+        assert_eq!(ty("i32", &types), Ok(Ty::Bool));
+        assert_eq!(ty("core::num::<impl i32>", &types), Ok(Ty::Signed(Some(32))));
+        assert_eq!(ty("std::num::<impl usize>", &types), Ok(Ty::Nat(None)));
+        for path in ["workspace::num::<impl i32>", "core::num::<impl Workspace>", "core::f32::<impl f64>"] {
+            assert!(ty(path, &Types::default()).is_err(), "{path}");
+        }
+    }
+
+    #[test]
     fn closure_memory_abi_threads_exact_state_once_sb_76() {
         let types = Types::default();
         let byte = Ty::Nat(Some(8));

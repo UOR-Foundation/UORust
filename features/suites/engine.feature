@@ -749,3 +749,24 @@ Feature: engine
     When the suite exercises SB-52
     Then matching prior decisions retain their original status and observed axiom policy without rewriting history
     But incompatible, ambiguous or unverified contexts cannot admit a historical decision
+
+  @SB-36 @build
+  Scenario: Primitive unary integer operations preserve exact widths
+    Given an exact primitive owner and signed or unsigned carrier
+    When the suite exercises SB-36
+    Then checked and wrapping negation, unsigned magnitude and signum use the width-derived model
+    But mismatched owners, carriers and ambiguous target widths remain refused
+
+  @SB-80 @build
+  Scenario: Compiler primitive namespace identity remains exact
+    Given a compiler-owned primitive path and a conflicting workspace reading
+    When the suite exercises SB-80
+    Then the builtin carrier and existing primitive kernels retain their identity
+    But workspace lookalikes and inconsistent namespace owners cannot select the primitive kernel
+
+  @SB-89 @build
+  Scenario: Native proof roots reuse immutable indexed dependencies
+    Given one complete lexical model with mutual groups and quoted Unicode
+    When the suite exercises SB-89
+    Then independent roots reuse the same dependency graph with exact retained bytes
+    But missing roots and unrelated declarations cannot enter the proof closure
