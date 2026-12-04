@@ -11320,6 +11320,21 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
     }
 
     #[test]
+    fn singleton_projection_requires_closed_exact_variant_sb_66() {
+        let mut types = Types::default();
+        let owner = Ty::Named("Packet".into());
+        let fields = vec![(None, Ty::Int(8)), (None, Ty::Bool)];
+        types.datas.insert("Packet".into(), vec![("Only".into(), fields)]);
+        assert_eq!(singleton_schema(&owner, "Only", &types), Some(vec![Ty::Int(8), Ty::Bool]));
+        assert!(singleton_schema(&owner, "Other", &types).is_none());
+        types.datas.get_mut("Packet").unwrap().push(("Other".into(), vec![]));
+        assert!(singleton_schema(&owner, "Only", &types).is_none());
+        types.datas.insert("Packet".into(), vec![("Only".into(), vec![(None, Ty::Param("T".into()))])]);
+        assert!(singleton_schema(&owner, "Only", &types).is_none());
+        assert!(singleton_schema(&Ty::Bool, "Only", &types).is_none());
+    }
+
+    #[test]
     fn storage_carriers_require_exact_leaf_identity_sb_48() {
         assert!(storage_carrier(&Ty::Nat(Some(8)), &Ty::Nat(Some(8))));
         assert!(!storage_carrier(&Ty::Nat(Some(8)), &Ty::Signed(Some(8))));

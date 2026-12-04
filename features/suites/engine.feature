@@ -833,3 +833,10 @@ Feature: engine
     When the suite exercises SB-54
     Then the admitted representation boundary preserves values and type identity
     But incompatible widths or container shapes are refused
+
+  @SB-66 @build
+  Scenario: Native singleton data fields use exact projection proofs
+    Given a closed admitted data schema with exactly one constructor
+    When the suite exercises SB-66
+    Then compiler downcasts reuse typed projection kernels and constructor identity proofs
+    But mismatched variants, open types and ambiguous schemas are refused
