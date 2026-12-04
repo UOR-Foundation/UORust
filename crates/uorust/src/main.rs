@@ -79,8 +79,10 @@ enum Command {
     /// Admit a lift register against its parent's (a register file or a
     /// `frontier.toml` each), by the register's law per function: a lifted
     /// function stays lifted, and an unchanged one stays under its construct
-    /// until the candidate shows that construct gone for it; refused, naming
-    /// each function re-decided.
+    /// until the candidate shows that construct gone for it; and, apart from
+    /// the lift, a function the parent's closure measure states
+    /// embedded-closed stays closed unless `--reopen` names its κ; refused,
+    /// naming each function re-decided.
     Admit(AdmitArgs),
     /// Give every numeric literal of a workspace a home in the model: the
     /// figure register, the generated package, the rewrite and the gate.
@@ -556,6 +558,12 @@ struct AdmitArgs {
     parent: PathBuf,
     /// The candidate lift register.
     candidate: PathBuf,
+    /// The κ of one function the parent's closure measure states
+    /// embedded-closed whose reopening this run authorizes, an explicit
+    /// semantic transition of that one κ; once per κ, and refused where it
+    /// authorizes nothing.
+    #[arg(long, value_name = "KAPPA")]
+    reopen: Vec<String>,
 }
 
 #[derive(clap::Args)]
@@ -1230,10 +1238,21 @@ fn run(cli: Cli) -> Result<(), UorustError> {
                     reason: e.to_string(),
                 })
             };
-            let parent = uorust::register::Register::parse(&args.parent, &text(&args.parent)?)?;
-            let candidate =
-                uorust::register::Register::read(&args.candidate, &text(&args.candidate)?)?;
-            let regressed = uorust::register::admit(&parent, &candidate, true);
+            let parent_text = text(&args.parent)?;
+            let candidate_text = text(&args.candidate)?;
+            let parent = uorust::register::Register::parse(&args.parent, &parent_text)?;
+            let candidate = uorust::register::Register::read(&args.candidate, &candidate_text)?;
+            let was = uorust::register::Closure::read(&args.parent, &parent_text, &parent)?;
+            let now =
+                uorust::register::Closure::read(&args.candidate, &candidate_text, &candidate)?;
+            let mut regressed = uorust::register::admit(&parent, &candidate, true);
+            regressed.extend(uorust::register::admit_closure(
+                &parent,
+                &was,
+                &candidate,
+                &now,
+                &args.reopen,
+            ));
             if !regressed.is_empty() {
                 return Err(UorustError::Regressed(regressed));
             }

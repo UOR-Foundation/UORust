@@ -782,6 +782,75 @@ pub fn admit(incumbent: &Register, candidate: &Register, per_function: bool) -> 
         .collect()
 }
 
+/// The closure measure's admission law (`uorust admit --parent`), apart
+/// from the lift's ([`admit`]) and counted neither a lift nor a proof: a κ
+/// the parent's measure `was` states closed, that the candidate still holds
+/// and does not lift, is stated closed by the candidate's measure `now` in
+/// every configuration `was` states it closed in, or it is reopened. A
+/// candidate with no measure states none. A reopening is admitted only for
+/// a κ `reopen` names, an explicitly authorized semantic transition of that
+/// one κ; an entry of `reopen` that is not a κ, that `was` does not state
+/// closed, or that the candidate does not reopen authorizes nothing and is
+/// refused, so no authorization is blanket or stale. Each refusal names the
+/// function and its κ, and a reopening the configurations it drops.
+///
+/// Ported from PR #45 (f404f27b and d662bd3c, `admit` of a register whose
+/// `embedded` status held the closed κ, author Claude): here the closed κs
+/// are the separate measure of D45-6, and the transition is the owner's
+/// exact per-κ authorization.
+pub fn admit_closure(
+    parent: &Register,
+    was: &Closure,
+    candidate: &Register,
+    now: &Closure,
+    reopen: &[String],
+) -> Vec<String> {
+    let mut refused = Vec::new();
+    let mut reopened = std::collections::BTreeSet::new();
+    for (kappa, at) in &was.closed {
+        let Some(row) = candidate.rows.get(kappa) else {
+            continue;
+        };
+        if matches!(row.status, Status::Lifted(_)) {
+            continue;
+        }
+        let kept = now.closed.get(kappa);
+        let dropped: Vec<&str> = at
+            .iter()
+            .map(|w| w.configuration.as_str())
+            .filter(|c| !kept.is_some_and(|k| k.iter().any(|a| a.configuration == *c)))
+            .collect();
+        if dropped.is_empty() {
+            continue;
+        }
+        reopened.insert(kappa.as_str());
+        if !reopen.iter().any(|r| r == kappa) {
+            let function = parent
+                .rows
+                .get(kappa)
+                .map_or(&row.function, |r| &r.function);
+            refused.push(format!(
+                "{function} (κ {kappa}) was embedded-closed and is reopened in {}, \
+                 which no --reopen of its κ authorizes",
+                dropped.join(", ")
+            ));
+        }
+    }
+    for entry in reopen {
+        let why = if entry.len() != 64 || !entry.bytes().all(|b| b.is_ascii_hexdigit()) {
+            "is not a κ"
+        } else if !was.closed.contains_key(entry) {
+            "names a κ the parent's measure states not closed"
+        } else if !reopened.contains(entry.as_str()) {
+            "names a κ the candidate does not reopen"
+        } else {
+            continue;
+        };
+        refused.push(format!("--reopen {entry} {why}"));
+    }
+    refused
+}
+
 fn describe(status: &Status) -> String {
     match status {
         Status::Lifted(d) => format!("lifted to {d}"),
@@ -1761,6 +1830,111 @@ mod tests {
         assert_eq!(
             Closure::read(path, &register.to_text(), &register),
             Ok(Closure::default())
+        );
+    }
+
+    /// The admission law of the closure measure (PR #45 f404f27b and
+    /// d662bd3c, as the owner authorized it apart from the lift): a κ the
+    /// parent states closed, still held and not lifted, stays closed in
+    /// every configuration it was closed in, unless exactly that κ's
+    /// reopening is authorized; an authorization that authorizes nothing is
+    /// refused.
+    #[test]
+    fn closure_admit_holds_a_closed_kappa_and_reopens_it_only_by_name_ue_42() {
+        let (register, was, _) = closure_fixture();
+        let h = kappa("c::h", "fn f () {}");
+        let g = kappa("c::g", "fn f () {}");
+        let keep = |at: &[&str]| {
+            let mut c = was.clone();
+            c.closed
+                .insert(h.clone(), at.iter().map(|a| closed_at(a)).collect());
+            c
+        };
+        let none: &[String] = &[];
+        // Unchanged: admitted. Closed in a configuration more: admitted.
+        assert!(admit_closure(&register, &was, &register, &was, none).is_empty());
+        let wider = keep(&["default features", "all features", "no features"]);
+        assert!(admit_closure(&register, &was, &register, &wider, none).is_empty());
+        // One configuration dropped: refused, naming the function, the κ and
+        // the configuration.
+        let narrower = keep(&["default features"]);
+        let refused = admit_closure(&register, &was, &register, &narrower, none);
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(
+            refused[0].starts_with("c::h ")
+                && refused[0].contains(&h)
+                && refused[0].contains("all features")
+                && !refused[0].contains("default features,"),
+            "{refused:?}"
+        );
+        // Reopened in every configuration, or a candidate with no measure:
+        // refused for h; g lifted stays admitted whatever its closure.
+        let mut reopened = was.clone();
+        reopened.closed.remove(&h);
+        assert_eq!(
+            admit_closure(&register, &was, &register, &reopened, none).len(),
+            1
+        );
+        let refused = admit_closure(&register, &was, &register, &Closure::default(), none);
+        assert!(
+            refused.len() == 1 && refused[0].starts_with("c::h "),
+            "{refused:?}"
+        );
+        // h lifted in the candidate: admitted, closed or not.
+        let mut lifted = register.clone();
+        lifted.rows.get_mut(&h).expect("h").status = Status::Lifted("Behavior::h".into());
+        assert!(admit_closure(&register, &was, &lifted, &Closure::default(), none).is_empty());
+        // h's κ gone (its function changed): a new question, admitted.
+        let mut changed = register.clone();
+        changed.rows.remove(&h);
+        let mut gone = Closure::default();
+        gone.closed
+            .insert(g.clone(), vec![closed_at("default features")]);
+        assert!(admit_closure(&register, &was, &changed, &gone, none).is_empty());
+        // The explicit transition: exactly h authorized, admitted.
+        assert!(admit_closure(
+            &register,
+            &was,
+            &register,
+            &reopened,
+            std::slice::from_ref(&h)
+        )
+        .is_empty());
+        // Planted: an authorization of another κ leaves h refused and is
+        // itself refused; so is a κ the parent does not state closed, one
+        // the candidate does not reopen, and a text that is not a κ.
+        let e = kappa("c::e", "fn f () {}");
+        let refused = admit_closure(
+            &register,
+            &was,
+            &register,
+            &reopened,
+            std::slice::from_ref(&e),
+        );
+        assert_eq!(refused.len(), 2, "{refused:?}");
+        assert!(
+            refused.iter().any(|r| r.starts_with("c::h ")),
+            "{refused:?}"
+        );
+        assert!(
+            refused
+                .iter()
+                .any(|r| r.contains(&e) && r.contains("not closed")),
+            "{refused:?}"
+        );
+        let refused = admit_closure(&register, &was, &register, &was, std::slice::from_ref(&h));
+        assert!(
+            refused.len() == 1 && refused[0].contains("does not reopen"),
+            "{refused:?}"
+        );
+        let refused = admit_closure(&register, &was, &register, &was, &["*".to_string()]);
+        assert!(
+            refused.len() == 1 && refused[0].contains("not a κ"),
+            "{refused:?}"
+        );
+        // A parent without a measure holds nothing.
+        assert!(
+            admit_closure(&register, &Closure::default(), &register, &reopened, none).is_empty()
         );
     }
 
