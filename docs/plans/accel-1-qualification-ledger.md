@@ -309,6 +309,24 @@ on any Windows machine is equivalent evidence.
   held tip 498. Not covered by D-1204-8. Held pending a lifting rewrite or a
   bounded exception decision.
 - SB-73: decided (D-1204-11).
+- SOURCE foundation UE-18 (lane VIEWS, held on lane/views-held 38956ddd):
+  SB-38 +2 (`mir::stdlib::apply_in`, `apply_with_types`), SB-39 +2
+  (`lower::Fun::function_item`, `lower::shared_borrow_item`), SB-42 +8
+  (`lift::lift_candidates`, `lift::lift_models`, `lower::Fun::model_callables`,
+  `mir::source::{apply, callable_environment, inherent, source_type,
+  value_interface}`); base fadc1e5c 498 -> 510, all residue, no lifted row
+  lost. Every SOURCE row behind SB-42 inherits this hold. Lifting rewrite or
+  bounded exception?
+- Inventory gap: SB-45 (UE-67), and through it SB-47, SB-64 and SB-73/74/76/98,
+  needs #11's pre-UE trait-dictionary source lift (c6279af8, 0e8700ae,
+  fbccaa65, d4f33b31; over 2,600 lines; `Ty::Param`, `lift::Generic`,
+  `Candidate.generic`, `Callee.generic`) that has no reconcile-11 row and is
+  absent from staging. Scope it as a prerequisite of SB-45 (no new ID), or
+  defer SB-45 and its dependants?
+- SB-43 blocking hunk: 4391afe6 turns `Rc<RefCell<u32>>` from an expected error
+  into `Prelude::RcCellRef`, changing the accepted
+  `readonly_owner_paths_and_registered_contents_stay_scoped_sb_35`
+  expectation; part of the SB-12 decision.
 - VR-01 coverage for SB-57/63/68 (integrated e072eb73 under D-1204-8, which is
   UE-18 only): +21 unlifted rows (residue +18, effect +3; base 7dd8a0a5 1426
   -> 1447), 14 translator functions plus names::Resolver::{calculate_sysroot_
