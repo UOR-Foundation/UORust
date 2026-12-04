@@ -33,16 +33,17 @@ inventory and workstream record; it grants no admission, scope waiver or ratchet
 | --- | ---: |
 | admitted-equivalent | 0 |
 | staging-equivalent | 3 |
-| implemented in lane E11 | 6 |
-| partial | 3 |
-| missing | 96 |
+| implemented in lane E11 | 7 |
+| partial | 4 |
+| missing | 94 |
 | externally blocked | 6 |
-| superseded/conflicting | 1 |
+| retired | 1 |
 | total | 115 |
 
 `admitted-equivalent` is 0: no source row beyond UE-20 is equivalent to an admitted (main)
 ID alone; the three equivalents are staging rows (UE-21, UE-44, UE-45). Rows implemented in
-this lane were `missing` at `29401555`.
+this lane were `missing` at `29401555`. Round 2 (base `7dd8a0a5`): SB-79 implemented, SB-18
+partial (moved from missing), SB-40 retired (was superseded/conflicting).
 
 ### UE-16 clause
 
@@ -104,7 +105,7 @@ older aggregate wording
 | UE-59 | SB-37 | A partial compiler selection whose caller is blocked by a missing transitive callee cannot invalidate the caller's reusable SDK verdict; cached ... | missing | #11: 9881ceeb (tests/engine.rs:5269). Staging: extends `uorust prove` campaign/verdict reuse; staging `crates/uorust/src/mir/prove.rs` (374 lines) has no batch planner, catalogue, rooted bindings or policy-hint reuse | PROVE workstream (translator scope; SDK-decided acceptance) |
 | UE-60 | SB-38 | Native HashMap get, contains_key, len and is_empty read the existing unordered logical carrier through shared standard-library models, using ... | missing | #11: 51d4bb61 (tests/engine.rs:5054). Staging: needs the registry carrier register `crates/uorust/src/registered.rs` and its lift/names readings (source 5522629b, +395/+1260/+1077 lines); staging has no registered.rs, no BigInt/BitVec/JSON carrier in `assets/project/src/Prelude.lex.tex` | REG workstream first; then native carriers |
 | UE-61 | SB-39 | Native first-class calls reuse admitted immutable workspace signatures and exact standard Rc/Arc AsRef, Borrow and Deref content adapters; mutable ... | missing | #11: 9db161fd (src/mir/lower.rs:11888; tests/engine.rs:4886). Staging: imports source semantics into native bodies through `crates/uorust/src/mir/source.rs` (954 lines, absent on staging) | SOURCE workstream after LOWER |
-| UE-62 | SB-40 | Delivery automation rejects leaf-fix plans, partial registry scopes, unbound model authorities, unchanged failed work, and unsupported completion ... | superseded/conflicting | #11: 13889497 (tests/engine.rs:4864). Staging: source adds model/delivery-policy.json and crates/uorust/delivery/guard.py (agent delivery plans/receipts); staging governs delivery through CI-06/CI-08 producer contracts and GOVERNANCE.md, so a second delivery-policy authority conflicts | owner decision: adopt (as CI-xx) or retire; not ported |
+| UE-62 | SB-40 | Delivery automation rejects leaf-fix plans, partial registry scopes, unbound model authorities, unchanged failed work, and unsupported completion ... | superseded/conflicting | #11: 13889497 (tests/engine.rs:4864). Staging: source adds model/delivery-policy.json and crates/uorust/delivery/guard.py (agent delivery plans/receipts); staging governs delivery through CI-06/CI-08 producer contracts and GOVERNANCE.md, so a second delivery-policy authority conflicts | retired (D-1204-6, 2026-12-04): no unique necessary control; see "Round 2 evidence", SB-40. Reservation retired, not reused; nothing ported |
 | UE-63 | SB-41 | Compiler-derived natural control-flow regions compose through explicit exit-state packets and retained immutable frames, supporting nested loops, ... | missing | #11: f818e5e5 (src/mir/lower.rs:11809; tests/engine.rs:4703). Staging: extends native MIR lowering kernels (`mir/lower.rs`, `mir/int.rs`, and new `mir/codec.rs`, `mir/flow.rs`, `mir/views.rs`, all absent on staging) | LOWER workstream (translator scope) |
 | UE-64 | SB-42 | Native standard inherent calls import the existing source translator's semantic models through compiler-owned paths and exact source/native type ... | missing | #11: 87f18c4b, 28cccc44, b965befb (src/mir/source.rs:835; src/mir/source.rs:877; tests/engine.rs:4231; tests/engine.rs:4509). Staging: imports source semantics into native bodies through `crates/uorust/src/mir/source.rs` (954 lines, absent on staging) | SOURCE workstream after LOWER |
 | UE-65 | SB-43 | Native type lowering imports closed source semantic type readings when its own reading is absent, preserving native primitive ABI priority and ... | missing | #11: 4391afe6 (src/mir/source.rs:798; tests/engine.rs:4062). Staging: imports source semantics into native bodies through `crates/uorust/src/mir/source.rs` (954 lines, absent on staging) | SOURCE workstream after LOWER |
@@ -311,6 +312,31 @@ Implementation on staging: a scope's overlay maps each `use .. as` local name wh
 to a type of the crate. A function's own type parameters and its impl block's parameters are
 removed from its scope's names. Outside UE-18 translator scope.
 
+### SB-40 (UE-62): delivery-policy authority retired
+
+Source 13889497 adds `model/delivery-policy.json`, `crates/uorust/delivery/guard.py` (a
+preflight over agent delivery plans, bindings and receipts) and a test that runs it. Each guard
+control, compared with staging's authoritative framework:
+
+| Guard control | Existing control | Disposition |
+| --- | --- | --- |
+| DG_SCHEMA, DG_STRATEGY (plan schema, registered work classes) | none; these classify agent campaign plans, which no staging artifact carries | not a delivery control; nothing to bind to |
+| DG_LEAF_PLAN (no per-function repair queues) | none | planning methodology, not delivery integrity; a new rule of this kind would be new owner policy, not part of retiring a duplicate |
+| DG_PARTIAL_SCOPE (whole registry, unchanged function population and source) | VR-01 (the base-bound PR ratchet refuses fewer lifted, more residue or more unlifted functions); UE-18 (the translator count) | covered |
+| DG_AUTHORITY (authority pinned to local bytes) | CI-08 (manifest bound to an authenticated digest, bytes bound to the diff); CI-09 (artifact identity and digest) | covered |
+| DG_MANUAL_SEMANTICS (frozen manual semantic registry) | none; the registry it guards (#11's native model TOML) does not exist on staging | no subject on staging |
+| DG_INPUT_BINDING (source, tool, MIR, SDK, verdict bindings) | CI-06 (land-register.sh states its measured commit, head and MIR key); VR-01/CI-07 (binding verified again in pr-ratchet) | covered |
+| DG_UNCHANGED_FAILURE (no rerun of unchanged failed work) | CI-06 (FAILED/REFUSED outcomes stated with the exit status unchanged; deferrals left to the next run) | not necessary: a rerun gets a new typed outcome and changes no evidence |
+| DG_RECEIPT (reuse only intact receipts) | CI-08/CI-09 (mismatched claims, bytes or digests are refused) | covered |
+| DG_EVIDENCE, DG_BASELINE_LOSS (SDK-verified, no lost lifted) | VR-01 (no fewer lifted); UE-18 (certified) | covered |
+| DG_FALSE_COMPLETION (completion needs every function, release gate, adoption) | CI-06 (every outcome is a producer claim, not evidence; consumers verify main) | covered |
+
+GOVERNANCE.md names the accountable owners and grants no tool authority, so a second policy
+file would be a parallel authority beside it. No guard control is both unique and necessary
+for staging's delivery path, so no CI row is amended and no file of 13889497 is ported. SB-40
+is retired, not reused. If the owner wants DG_LEAF_PLAN or DG_MANUAL_SEMANTICS as policy, that
+is a new decision, recorded under "Owner decisions needed" below.
+
 ## Owner decisions needed
 
 1. VR-01: admit +2 residue/+4 foreign-or-effect from WS1/WS2, or require WS1's helpers to be
@@ -319,9 +345,10 @@ removed from its scope's names. Outside UE-18 translator scope.
    evidence; see Round 2 evidence).
 3. SB-08 (UE-28) and SB-09 (UE-29): renaming colliding MIR translations and the bounded
    prove loop change SDK verdict digests and `uorust prove` refusal semantics.
-4. SB-40 (UE-62): a second delivery-policy authority (model/delivery-policy.json) beside
-   CI-06/CI-08 and GOVERNANCE.md.
-5. SB-01/SB-06/SB-07: confirm equivalence to staging UE-21/UE-44/UE-45 so the reservations
+4. SB-40 (UE-62): decided 2026-12-04 (D-1204-6): retired; see Round 2 evidence.
+5. Optional, new policy (not required by D-1204-6): whether planning rules such as #11's
+   DG_LEAF_PLAN or a manual-semantics freeze should become CI rows.
+6. SB-01/SB-06/SB-07: confirm equivalence to staging UE-21/UE-44/UE-45 so the reservations
    can be released or retired (Q18 keeps them reserved).
 
 ## External blockers
@@ -345,11 +372,12 @@ removed from its scope's names. Outside UE-18 translator scope.
 5. RESID: residual recovery (9 rows), after LINK.
 6. PROVE: campaign/verdict reuse (14 rows, plus SB-09), SDK-validated.
 7. Surface rows awaiting decisions: SB-08, SB-09, SB-13 (UE-35, SDK formatter), SB-17
-   (UE-39, SDK evidence only), SB-18, SB-26 (UE-48, fixture regeneration), SB-79.
+   (UE-39, SDK evidence only), SB-26 (UE-48, fixture regeneration). SB-79 is built and SB-18
+   partially built (round 2); SB-08/SB-09 are assigned to lane PROVE (D-1204-5).
 
 Unregistered reservations stay reserved: every SB/SC target in the table above that is not
-listed as implemented (SB-01, SB-06..SB-09, SB-11..SB-99 except SB-10, SC-01..SC-16 except
-SC-14).
+listed as implemented (SB-01, SB-06..SB-09, SB-11..SB-99 except SB-10, SB-18 and SB-79,
+SC-01..SC-16 except SC-14). SB-40 is retired (D-1204-6) and is not reallocated.
 
 ## Generated outputs owed to the final SDK generate
 

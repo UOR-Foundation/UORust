@@ -72,6 +72,10 @@ before any new ID is registered:
   Retain SB-07 reservation pending equivalent behavior and test review.
 - Source UE-30/31 are distinct from admitted UE-30/31; use their reserved
   SB-78/79 rather than overwriting existing IDs.
+- Source UE-62 (SB-40): retired 2026-12-04 under owner decision D-1204-6. Its
+  delivery-policy authority duplicated CI-06, CI-08, CI-09, VR-01 and GOVERNANCE.md, and none
+  of its controls is both unique and necessary (comparison: docs/plans/reconcile-11.md,
+  "Round 2 evidence"). SB-40 stays retired and is not reallocated.
 
 For every source row, record admitted-equivalent, staging-equivalent,
 new implementation, or blocked with exact evidence. A row already
