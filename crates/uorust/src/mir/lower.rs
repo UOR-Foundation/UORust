@@ -305,6 +305,8 @@ struct Loop {
     /// borrow's new value, last.
     new: Option<String>,
     boundary: Option<RegionBoundary>,
+    /// Multiple live values share one changing recursion argument.
+    packet: Option<Ty>,
 }
 
 /// A nested region returns only state it changes; its caller owns continuation.
@@ -1455,13 +1457,16 @@ impl Fun<'_, '_> {
         if let (Some(_), Some((n, _))) = (&lp.new, &self.backward) {
             args.push(n.clone());
         }
-        let call = if args.is_empty() {
+        let packet = lp.packet.as_ref().map(|ty| lift::tuple_value(ty, &args));
+        let call = if let Some(packet) = &packet {
+            format!("({} {packet})", lp.name)
+        } else if args.is_empty() {
             lp.name.clone()
         } else {
             format!("({} {})", lp.name, args.join(" "))
         };
         if st.inside == Some(b) {
-            self.decreases(b, &lp, &st)?;
+            self.decreases(b, &lp, &st, packet.as_deref())?;
         } else {
             self.calls.insert(lp.name.clone());
         }
@@ -1730,7 +1735,7 @@ impl Fun<'_, '_> {
         // entered under, and keeps, hold (`exp != 0` before `loop { ..
         // exp /= 2 }`): the helper's invariants.
         let mut invariants: Vec<(String, bool)> = Vec::new();
-        let measure = match self.derive_measure(h, &st) {
+        let mut measure = match self.derive_measure(h, &st) {
             Ok(m) => m,
             Err(none) => {
                 let region = self.regions.get(&h).cloned().unwrap_or_default();
@@ -1840,6 +1845,32 @@ impl Fun<'_, '_> {
         let boundary = self.region_boundary(h, &name, entry)?;
         let parent_boundary = self.boundary.clone();
         self.boundary = boundary.clone();
+        // A single changing state argument keeps invariant payloads in the
+        // termination context. Separate fixed arguments may be erased by Lean.
+        let packet = if params.len() > 1
+            && carried.is_empty()
+            && memory.is_none()
+            && new.is_none()
+            && invariants.is_empty()
+            && measure.1.is_empty()
+            && boundary.is_none()
+        {
+            let ty = Ty::Tuple(params.iter().map(|(_, _, t)| t.clone()).collect());
+            let state = self.fresh(Some("loopState"), 0);
+            for (i, (local, old, t)) in params.iter().enumerate() {
+                let value = lift::tuple_item(&ty, &state, i);
+                self.ranged.remove(old);
+                if let Some(bits) = fixed(t) {
+                    self.ranged.insert(value.clone(), bits);
+                }
+                st.env.insert(*local, Val::V(value, t.clone()));
+            }
+            self.scope = vec![(state, ty.clone())];
+            measure = self.derive_measure(h, &st)?;
+            Some(ty)
+        } else {
+            None
+        };
         let lp = Loop {
             name: name.clone(),
             live: params.clone(),
@@ -1848,6 +1879,7 @@ impl Fun<'_, '_> {
             invariants: invariants.clone(),
             new: new.as_ref().map(|(n, _)| n.clone()),
             boundary: boundary.clone(),
+            packet,
         };
         self.loops.insert(h, Some(lp.clone()));
         self.measure = Some(measure.clone());
@@ -2009,10 +2041,35 @@ impl Fun<'_, '_> {
     /// The theorem that a recursive call of the loop at `h` decreases its
     /// measure: the header's condition, evaluated at the call's arguments,
     /// against the same condition at the parameters.
-    fn decreases(&mut self, h: IrBlockId, lp: &Loop, st: &State) -> Lift<()> {
+    fn decreases(&mut self, h: IrBlockId, lp: &Loop, st: &State, packet: Option<&str>) -> Lift<()> {
         let Some((measure, _)) = self.measure.clone() else {
             return Err(kind("TerminatorKind::Goto", "a loop without a measure"));
         };
+        if let Some(packet) = packet {
+            let state = self
+                .scope
+                .first()
+                .ok_or_else(|| kind("TerminatorKind::Goto", "a loop state without a parameter"))?;
+            // The measure applied to the recursive argument, unreduced.
+            let after = stdlib::substitute(
+                &measure,
+                &BTreeMap::from([(state.0.clone(), packet.to_string())]),
+            );
+            let mut parameters: Vec<(String, String)> = self
+                .scope
+                .iter()
+                .map(|(n, t)| (n.clone(), t.render()))
+                .collect();
+            parameters.extend(st.binders.iter().map(|(n, t)| (n.clone(), t.render())));
+            self.evidence.push(Decl::Theorem {
+                name: format!("decreases_{}_{}", lp.name, self.evidence.len()),
+                parameters,
+                statement: implication(&hypotheses(&st.path), &format!("({after} < {measure})")),
+                proof: "linear_arithmetic{}".into(),
+                axioms: vec!["Quot.sound".into(), "propext".into()],
+            });
+            return Ok(());
+        }
         // A measure the loop's writes make smaller: its value on the way
         // back, below its value on the way in.
         let shrinking = self

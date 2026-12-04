@@ -421,6 +421,13 @@ Feature: engine
     When the suite exercises SB-19
     Then the incompatible reads and constructions are typed field representation residue and the compatible tuple is a translation candidate
 
+  @SB-22 @build
+  Scenario: Native loop evidence keeps its live values in one changing state
+    Given a native countdown loop transporting an invariant Boolean and a loop over two live naturals
+    When the suite exercises SB-22
+    Then its live values share one loop-state parameter and the decrease evidence has no Boolean fixed argument
+    And the packed measure is the unpacked measure read through that state
+
   @SB-33 @build
   Scenario: Native enum matches keep their evidence across reference copies
     Given native functions matching a tuple of enum references, a gate with an optional reference, and an enum rebuilt between two matches
