@@ -205,6 +205,37 @@ impl<'a> Cx<'a> {
     }
 }
 
+/// Read the callable's emitted interface rather than inferring purity from
+/// its Rust signature. A memory argument is additional to the Rust arguments,
+/// and its returned state is last in the same tuple as the mutable values.
+fn closure_call_abi(
+    parameters: &[(String, String)],
+    result: &str,
+    arguments: &[Ty],
+    returned: &Ty,
+    threaded_values: &[Ty],
+    types: &Types,
+) -> Lift<(bool, Ty)> {
+    let bad = || kind("TerminatorKind::Call", "a closure whose emitted state interface differs from the call");
+    let memory = super::memory::memory_ty();
+    let takes_memory = parameters.len() == arguments.len() + 1
+        && parameters.last().is_some_and(|(_, t)| *t == memory.render());
+    if parameters.len() != arguments.len() + usize::from(takes_memory)
+        || parameters.iter().zip(arguments).any(|((_, p), a)| *p != a.render())
+    {
+        return Err(bad());
+    }
+    let mut rest = threaded_values.to_vec();
+    if takes_memory {
+        rest.push(memory);
+    }
+    let full = threaded_result(returned, &rest, types);
+    if result != full.render() {
+        return Err(bad());
+    }
+    Ok((takes_memory, full))
+}
+
 /// A translated function: its declarations, in dependency order, the
 /// functions it calls, the types it names and the auxiliary definitions it
 /// needs.
@@ -6411,12 +6442,17 @@ impl Fun<'_, '_> {
             };
             let _ = captured;
             let mut items: Vec<String> = vec![env.clone()];
+            let mut argument_types = vec![et.clone()];
             let inputs = self.cx.closures[&closure].arity.saturating_sub(1);
             match (inputs, at) {
-                (0, _) => {}
-                (1, _) => items.push(a.clone()),
+                (0, Ty::Unit) => {}
+                (1, _) => {
+                    items.push(a.clone());
+                    argument_types.push(at.clone());
+                }
                 (n, Ty::Tuple(ts) | Ty::Pair(ts)) if ts.len() == n => {
                     items.extend((0..n).map(|j| lift::tuple_item(at, a, j)));
+                    argument_types.extend(ts.iter().cloned());
                 }
                 _ => return Err(kind(k, "a closure applied to another arity")),
             }
@@ -6434,19 +6470,37 @@ impl Fun<'_, '_> {
                     "a closure that writes through a `&mut` argument, passed in the arguments' tuple",
                 ));
             }
+            let positions: Vec<usize> = threads.iter().map(|l| l - 1).collect();
+            let rest: Vec<Ty> = threads.iter()
+                .map(|l| if *l == 1 { et.clone() } else { at.clone() })
+                .collect();
+            let Some(Decl::Definition { parameters, result, type_parameters, .. }) =
+                self.aux.get(&name)
+            else {
+                return Err(kind(k, "a closure whose emitted definition is missing"));
+            };
+            if !type_parameters.is_empty() {
+                return Err(kind(k, "a closure with an unbound callable type parameter"));
+            }
+            let (takes_memory, full) = closure_call_abi(
+                parameters, result, &argument_types, dt, &rest, self.cx.types,
+            )?;
+            let returns_borrow = cb.locals.first().is_some_and(|t| {
+                threaded(&[String::new(), t.clone()], 1, false, self.cx.types).len() == 1
+            });
+            if takes_memory {
+                // The existing call_into path binds this tuple once and
+                // restores memory before writing any returned mutable values.
+                // Do not encode an effectful call inside a pure outcome ABI.
+                if self.outcomes || returns_borrow {
+                    return Err(kind(MEMORY_KIND, "a closure memory call needs a compatible outcome and returned-borrow interface"));
+                }
+                items.push(st.memory.clone().ok_or_else(needs_memory)?);
+            }
             let term = format!("({name} {})", items.join(" "));
-            if !threads.is_empty() {
-                let positions: Vec<usize> = threads.iter().map(|l| l - 1).collect();
-                let rest: Vec<Ty> = threads
-                    .iter()
-                    .map(|l| if *l == 1 { et.clone() } else { at.clone() })
-                    .collect();
-                let full = threaded_result(dt, &rest, self.cx.types);
+            if !threads.is_empty() || takes_memory {
                 // A closure that returns a borrow into what it threads: its
                 // backward function, lowered from the same body.
-                let returns_borrow = cb.locals.first().is_some_and(|t| {
-                    threaded(&[String::new(), t.clone()], 1, false, self.cx.types).len() == 1
-                });
                 let back = format!("{name}Back");
                 if returns_borrow && !self.aux.contains_key(&back) {
                     let mut active = self.cx.active.to_vec();
@@ -6480,8 +6534,15 @@ impl Fun<'_, '_> {
                         (rest.len() > 1).then(|| self.cx.types.tuple(rest.clone())),
                     )
                 });
+                let updates = if takes_memory && !positions.contains(&0) {
+                    BTreeMap::from([(0, env.clone())])
+                } else {
+                    BTreeMap::new()
+                };
                 return Ok(Called {
                     threads: Some((full, positions)),
+                    memory: takes_memory,
+                    updates,
                     backward,
                     ..Called::value(term)
                 });
