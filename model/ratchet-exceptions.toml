@@ -462,3 +462,86 @@ purpose = "Reads a source type's text as a lift type"
 blocker = "residue (mir): mir::TerminatorKind::Call: std::str::<impl str>::replace (it also parses with syn)"
 necessity = "SB-42 reads source types by text and syn, with str::replace, none of which has a LexLean model; no existing certified or lifted function serves"
 expiry = "remove when certified"
+
+# UE-18-RESID (D-1204-27): the six irreducible functions of the paired-body
+# recovery (SC-05, SC-10), an exact named inventory, authorized subject to
+# demonstrated necessity and separately applicable ratchet enforcement.
+# Kappas are not pinned: they are not stable until the final SDK generate.
+# Each is removed once it certifies. SC-04's added VR-01 unlifted function
+# (ingest::path_module_items) is not listed: the owner has not authorized it.
+
+[[decision]]
+id = "UE-18-RESID"
+ratchet = "UE-18"
+owner = "owner"
+date = "2026-12-04"
+source = "D-1204-27 (docs/plans/accel-1-qualification-ledger.md): the six irreducible RESID functions"
+rows = ["SC-05", "SC-10"]
+limit = 6
+statement = "An exact named inventory of the six irreducible RESID functions, subject to demonstrated necessity and separately applicable ratchet enforcement; no other function and no count"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::residual::collect"
+source = "crates/uorust/src/mir/residual.rs:40"
+row = "SC-05"
+decision = "UE-18-RESID"
+purpose = "Pairs each primary dump of a target with the runtime-optimized dump of the same item and stores each runtime body by its digest"
+blocker = "effect: Fs effect: std::fs::read_dir (it also reads and writes the pair files)"
+necessity = "SC-05 reads the compiler's runtime-optimized dumps from disk to retry a lowering residue on its paired body; the pairs exist only as files the compiler wrote, and no existing certified or lifted function reads a dump directory"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::residual::index"
+source = "crates/uorust/src/mir/residual.rs:88"
+row = "SC-05"
+decision = "UE-18-RESID"
+purpose = "Reads the pair index of a target: primary digest to runtime digest"
+blocker = "effect: Fs effect: std::fs::read"
+necessity = "SC-05 binds each paired body to its primary dump through the index file the compiler run wrote; only the file holds it"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::residual::read"
+source = "crates/uorust/src/mir/residual.rs:105"
+row = "SC-05"
+decision = "UE-18-RESID"
+purpose = "Reads one runtime body by its digest and checks it against the index"
+blocker = "effect: Fs effect: std::fs::read_to_string"
+necessity = "SC-05 must read the runtime body only after its bytes match the indexed digest; the body is a file of the dump directory, and no existing certified or lifted function reads one"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::Dumps::alternate"
+source = "crates/uorust/src/mir/mod.rs:425"
+row = "SC-05"
+decision = "UE-18-RESID"
+purpose = "The paired runtime body of a body that is the dump's own body of its path"
+blocker = "residue (mir): mir::Memory: a value of IrBody, which the memory holds no cells of (pointer identity of the body)"
+necessity = "SC-05 accepts a paired body only for the dump's own body of the path, decided by pointer identity (std::ptr::eq), which a pure value cannot express; a value comparison would accept a copy"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::Dumps::definition_alternate"
+source = "crates/uorust/src/mir/mod.rs:440"
+row = "SC-10"
+decision = "UE-18-RESID"
+purpose = "The paired runtime body of an impl body of one source identity, where the catalogue binds the same primary dump"
+blocker = "residue (mir): mir::TerminatorKind::Call: std::collections::BTreeMap::get (and pointer identity of the body)"
+necessity = "SC-10 accepts a paired body only for the identity's own body, decided by pointer identity (std::ptr::eq) and the catalogue's bound digest; a value comparison would accept a copy"
+expiry = "remove when certified"
+
+[[exception]]
+ratchet = "UE-18"
+function = "uorust::mir::lower::lower_paired"
+source = "crates/uorust/src/mir/lower.rs:884"
+row = "SC-05"
+decision = "UE-18-RESID"
+purpose = "Lowers a body, or its paired runtime body where the primary body leaves a lowering residue"
+blocker = "residue (mir): mir::AggregateKind::Closure: mir::lower::lower_paired::{closure#0}: mir::TerminatorKind::Call: std::result::Result::map_err (it calls the residue lowering)"
+necessity = "SC-05 and SC-06 retry the lowering on the paired body through the one shared lowering entry, which is residue; it only chooses between two calls of that lowering"
+expiry = "remove when certified"
