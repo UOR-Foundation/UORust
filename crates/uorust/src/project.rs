@@ -5887,6 +5887,40 @@ fn mir_lift(
             }
             bindings
         };
+        let mut dictionary_frames = BTreeMap::new();
+        for (frame_key, (r, references)) in &requests {
+            let Some(generic) = generics.get(r) else { continue };
+            if generic.dictionary.is_empty() {
+                continue;
+            }
+            let mut dictionary = lower::DictionaryFrame {
+                entries: generic.dictionary.clone(),
+                calls: BTreeMap::new(),
+            };
+            for request in references {
+                let Some((method, owner, reference)) = crate::mir::identity::parts(request) else {
+                    continue;
+                };
+                let Ok(Ty::Param(parameter)) = lower::ty(&owner, scope(*r)) else {
+                    continue;
+                };
+                let Some(trait_identity) = resolver.compiler_type_identity((r.pkg, r.file, r.idx), &reference) else {
+                    continue;
+                };
+                let matching: Vec<_> = dictionary.entries.iter().enumerate()
+                    .filter(|(_, entry)| {
+                        entry.param == parameter && entry.method == method
+                            && resolver.source_type_identity((r.pkg, r.file, r.idx), &entry.declarer)
+                                .is_some_and(|source| source.matches(&trait_identity))
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                if let [entry] = matching.as_slice() {
+                    dictionary.calls.insert(request.clone(), *entry);
+                }
+            }
+            dictionary_frames.insert(frame_key.clone(), dictionary);
+        }
         let compiler_bindings = bind(&callees);
         let base_bindings = bind(&base_callees);
         // The functions the MIR path translates, by LexLean name.
@@ -5916,6 +5950,7 @@ fn mir_lift(
                 } else {
                     &compiler_bindings
                 },
+                dictionary_frames: &dictionary_frames,
                 closure_scopes: &closure_scopes,
                 compiler_definitions: &compiler_definitions,
                 krate: ctx.crate_ident(r),

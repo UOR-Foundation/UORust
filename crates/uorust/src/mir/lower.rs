@@ -67,6 +67,13 @@ pub(crate) struct CompilerDefinition<'a> {
     pub(crate) krate: String,
 }
 
+/// Source-admitted dictionary slots and exact compiler call bindings (SB-82).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DictionaryFrame {
+    pub(crate) entries: Vec<lift::Entry>,
+    pub(crate) calls: BTreeMap<String, usize>,
+}
+
 /// What every function of a crate is translated against.
 pub(crate) struct Cx<'a> {
     pub(crate) types: &'a Types,
@@ -81,6 +88,7 @@ pub(crate) struct Cx<'a> {
     pub(crate) compiler_scope: &'a str,
     /// Each source question's compiler-qualified calls, bound by identity.
     pub(crate) compiler_bindings: &'a super::identity::Bindings,
+    pub(crate) dictionary_frames: &'a BTreeMap<String, DictionaryFrame>,
     /// The frame each closure's body belongs to, by the closure's type.
     pub(crate) closure_scopes: &'a BTreeMap<String, String>,
     /// The content-bound compiler bodies a bound callee imports, by the
@@ -129,6 +137,7 @@ impl<'a> Cx<'a> {
             callees: self.callees,
             compiler_scope: self.compiler_scope,
             compiler_bindings: self.compiler_bindings,
+            dictionary_frames: self.dictionary_frames,
             closure_scopes: self.closure_scopes,
             compiler_definitions: self.compiler_definitions,
             krate: self.krate.clone(),
@@ -271,6 +280,8 @@ enum MirStep {
 #[derive(Clone, Debug, Default)]
 struct State {
     env: BTreeMap<IrLocal, Val>,
+    /// Immutable dictionary slots in the current callable frame.
+    dictionaries: BTreeMap<String, (String, Ty)>,
     path: Vec<MirStep>,
     /// Match binders in scope, with their types.
     binders: Vec<(String, Ty)>,
@@ -310,6 +321,7 @@ type Transform = (String, Option<(Ty, usize)>);
 struct Loop {
     name: String,
     live: Vec<(IrLocal, String, Ty)>,
+    dictionaries: Vec<String>,
     /// The locals whose values live in memory, by their pointers'
     /// parameters, and the memory's parameter, after the live locals.
     carried: Vec<(IrLocal, String)>,
@@ -992,6 +1004,24 @@ fn lower_in(cx: &Cx<'_>, body: &IrBody, name: &str, memory: bool) -> Lift<Lowere
     f.mut_params.extend(threads.iter().copied());
     f.ret = f.local_ty(0, &[])?;
     let mut st = State::default();
+    if super::closure_type(body).is_none() {
+        if let Some(frame) = cx.dictionary_frames.get(cx.compiler_scope) {
+            if !frame.entries.is_empty() && (memory || cx.backward || !threads.is_empty()) {
+                return Err(kind(
+                    spec::MirTerminatorKind::Call.path(),
+                    "a source dictionary needs its immutable native interface",
+                ));
+            }
+            for entry in &frame.entries {
+                let name = f.fresh(Some(&entry.name), usize::MAX);
+                f.params.push((name.clone(), entry.ty.clone()));
+                if st.dictionaries.insert(entry.name.clone(), (name, entry.ty.clone())).is_some() {
+                    return Err(kind(spec::MirTerminatorKind::Call.path(), "duplicate dictionary slot"));
+                }
+                f.mention(&entry.ty);
+            }
+        }
+    }
     // A closure's definition takes its environment first (the struct of its
     // captures), then its arguments.
     let closure = super::closure_type(body);
@@ -1508,6 +1538,12 @@ impl Fun<'_, '_> {
         if let (Some(_), Some((n, _))) = (&lp.new, &self.backward) {
             args.push(n.clone());
         }
+        for slot in &lp.dictionaries {
+            let (value, _) = st.dictionaries.get(slot).ok_or_else(|| {
+                kind("TerminatorKind::Goto", "a loop dictionary slot is unavailable")
+            })?;
+            args.push(value.clone());
+        }
         let call = if args.is_empty() {
             lp.name.clone()
         } else {
@@ -1726,6 +1762,12 @@ impl Fun<'_, '_> {
             inside: Some(h),
             ..State::default()
         };
+        let mut dictionaries = Vec::new();
+        for (slot, (_, ty)) in &entry.dictionaries {
+            let name = self.fresh(Some(slot), usize::MAX);
+            st.dictionaries.insert(slot.clone(), (name.clone(), ty.clone()));
+            dictionaries.push((slot.clone(), name, ty.clone()));
+        }
         for l in live {
             let t = self.local_ty(l, &[]).map_err(|_| {
                 kind(
@@ -1777,6 +1819,7 @@ impl Fun<'_, '_> {
                     .map(|m| (m.clone(), super::memory::memory_ty())),
             )
             .chain(new.iter().cloned())
+            .chain(dictionaries.iter().map(|(_, name, ty)| (name.clone(), ty.clone())))
             .collect();
         // A loop whose header does not exit on an order of naturals: its
         // measure a natural every write in the loop makes smaller (`x / c`,
@@ -1897,6 +1940,7 @@ impl Fun<'_, '_> {
         let lp = Loop {
             name: name.clone(),
             live: params.clone(),
+            dictionaries: dictionaries.iter().map(|(slot, _, _)| slot.clone()).collect(),
             carried: carried.clone(),
             memory: memory.clone(),
             invariants: invariants.clone(),
@@ -2108,6 +2152,7 @@ impl Fun<'_, '_> {
                 next.env.insert(*l, v.clone());
             }
         }
+        next.dictionaries = st.dictionaries.clone();
         next.placed = st.placed.clone();
         next.memory = st.memory.clone();
         let after = self
@@ -5966,6 +6011,26 @@ impl Fun<'_, '_> {
             if super::views::touches(owner, self.cx.types)
                 || ty(owner, self.cx.types).is_ok_and(|t| !t.parameters().is_empty())
             {
+                if let Some(frame) = self.cx.dictionary_frames.get(self.cx.compiler_scope) {
+                    if let Some(entry) = frame.calls.get(callee).and_then(|i| frame.entries.get(*i)) {
+                        let (dictionary, actual_ty) = st.dictionaries.get(&entry.name)
+                            .ok_or_else(|| kind(k, "the admitted dictionary is unavailable in this callable interface"))?;
+                        let Ty::Fn(inputs, output) = &entry.ty else {
+                            return Err(kind(k, "an admitted dictionary entry is not callable"));
+                        };
+                        if actual_ty != &entry.ty || inputs.len() != args.len() || **output != *dt {
+                            return Err(kind(k, "native dictionary arity or result carrier differs from its admitted interface"));
+                        }
+                        let mut values = Vec::new();
+                        for ((value, actual), expected) in args.iter().zip(inputs) {
+                            if actual != expected {
+                                return Err(kind(k, "native dictionary argument carrier differs from its admitted interface"));
+                            }
+                            values.push(value.clone());
+                        }
+                        return Ok(Called::value(format!("(apply {dictionary} {})", values.join(" "))));
+                    }
+                }
                 return Err(kind(
                     k,
                     "parametric trait dispatch needs an admitted dictionary",
@@ -10302,6 +10367,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             callees: &callees,
             compiler_scope: "",
             compiler_bindings: &BTreeMap::new(),
+            dictionary_frames: &BTreeMap::new(),
             closure_scopes: &BTreeMap::new(),
             compiler_definitions: &BTreeMap::new(),
             krate: krate.to_string(),
@@ -10404,6 +10470,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             callees: &callees,
             compiler_scope: "",
             compiler_bindings: &BTreeMap::new(),
+            dictionary_frames: &BTreeMap::new(),
             closure_scopes: &BTreeMap::new(),
             compiler_definitions: &BTreeMap::new(),
             krate: "test".into(),
@@ -10488,6 +10555,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             callees: &callees,
             compiler_scope: "",
             compiler_bindings: &BTreeMap::new(),
+            dictionary_frames: &BTreeMap::new(),
             closure_scopes: &BTreeMap::new(),
             compiler_definitions: &BTreeMap::new(),
             krate: "core".into(),
@@ -10580,6 +10648,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 callees: &callees,
                 compiler_scope: "scope",
                 compiler_bindings: bindings,
+                dictionary_frames: &BTreeMap::new(),
                 closure_scopes: &BTreeMap::new(),
                 compiler_definitions: &BTreeMap::new(),
                 krate: "pins".into(),
@@ -10691,6 +10760,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 callees: &callees,
                 compiler_scope: "",
                 compiler_bindings: &BTreeMap::new(),
+                dictionary_frames: &BTreeMap::new(),
                 closure_scopes: &BTreeMap::new(),
                 compiler_definitions: &BTreeMap::new(),
                 krate: "pins".into(),
@@ -11314,6 +11384,7 @@ fn unit() -> () {
             callees: &callees,
             compiler_scope: "",
             compiler_bindings: &BTreeMap::new(),
+            dictionary_frames: &BTreeMap::new(),
             closure_scopes: &BTreeMap::new(),
             compiler_definitions: &BTreeMap::new(),
             krate: "probe".to_string(),

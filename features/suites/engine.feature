@@ -646,3 +646,10 @@ Feature: engine
     When lowering binds their entry representation and dependency declarations
     Then actual SDK models elaborate and agree with executable Rust at distinct instantiations
     But unavailable key comparison evidence remains a typed refusal
+
+  @SB-82 @build
+  Scenario: Native generic bodies reuse source trait dictionaries
+    Given an admitted source trait dictionary and compiler-qualified dispatch in a native body
+    When the existing generic binder supplies each concrete implementation
+    Then native calls and loop helpers retain that exact typed dictionary
+    But unrelated traits and unavailable dictionary interfaces cannot supply a method
