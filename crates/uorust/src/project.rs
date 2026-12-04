@@ -444,9 +444,10 @@ pub(crate) fn project(
         let Some(mir) = current.mir.as_mut() else {
             return result;
         };
-        let previous = mir.verdicts.rows.len();
+        let previous = mir.verdicts.rows.len() + mir.verdicts.history.len();
         mir.verdicts.rows.retain(|k, _| !rejected.contains(k));
-        if mir.verdicts.rows.len() == previous {
+        mir.verdicts.history.retain(|(k, _)| !rejected.contains(k));
+        if mir.verdicts.rows.len() + mir.verdicts.history.len() == previous {
             return result;
         }
     }
@@ -5902,10 +5903,10 @@ fn native_declarations(
             .filter(|v| v.function == t.path);
         // Planning may replay old policies as hints only. Final emission
         // uses them as a decision's evidence only after the rooted match.
-        let matched = row.filter(|v| v.matches_rooted(
-            &t.digest,
+        let matched = options.verdicts.matching(
+            &t.kappa, &t.path, &t.digest,
             planned.and_then(|m| m.get(n)).map(|(model, _)| model.as_str()),
-        ));
+        );
         let learned = matched.map(|v| v.axioms.clone())
             .or_else(|| options.learned.get(&t.kappa).cloned())
             .or_else(|| {
@@ -7007,6 +7008,7 @@ fn mir_lift(
             }).collect();
         let planned = if options.trial != crate::mir::Trial::Off
             || options.verdicts.rows.values().any(|v| v.model_context_sha256.is_some())
+            || options.verdicts.history.iter().any(|(_, v)| v.model_context_sha256.is_some())
         {
             planned_proof_contexts(
                 proof_inputs, &done, &blocked, &enums, options, &ctx.limits, &ctx.name,
@@ -7023,14 +7025,10 @@ fn mir_lift(
                 admitted.insert(t.name.clone(), false);
                 continue;
             }
-            let verdict = options
-                .verdicts
-                .rows
-                .get(&t.kappa)
-                .filter(|v| v.function == t.path && v.matches_rooted(
-                    &t.digest,
-                    planned.get(&t.name).map(|(model, _)| model.as_str()),
-                ));
+            let verdict = options.verdicts.matching(
+                &t.kappa, &t.path, &t.digest,
+                planned.get(&t.name).map(|(model, _)| model.as_str()),
+            );
             let ok = match verdict.map(|v| &v.status) {
                 Some(Decision::Proved) => true,
                 Some(Decision::Refused(cause)) => {
@@ -7098,11 +7096,9 @@ fn mir_lift(
         for n in &order {
             let t = &done[n];
             if let Some((model, closure)) = planned.get(n) {
-                if options.verdicts.rows.get(&t.kappa).is_some_and(|v| {
-                    v.function == t.path && v.status == Decision::Proved
-                        && v.model_context_sha256.is_some()
-                        && v.matches_rooted(&t.digest, Some(model))
-                }) {
+                if options.verdicts.matching(&t.kappa, &t.path, &t.digest, Some(model))
+                    .is_some_and(|v| v.status == Decision::Proved
+                        && v.model_context_sha256.is_some()) {
                     let roots = t.lowered.aux.keys().cloned()
                         .chain(t.lowered.decls.iter().map(|d| d.name().to_string()))
                         .collect();

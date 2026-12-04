@@ -128,12 +128,30 @@ pub struct Verdicts {
     pub rows: BTreeMap<String, Verdict>,
     /// Decisions a later digest of the same function replaced, by κ, kept
     /// as written under their own digest and scheme: history for the
-    /// reader, never an admission. A row of the legacy scheme is kept here,
+    /// reader, reusable only at the original compatible binding (SB-52). A row of the legacy scheme is kept here,
     /// not reinterpreted, when its function is decided again.
     pub history: Vec<(String, Verdict)>,
 }
 
 impl Verdicts {
+    /// Resolve an original verifier observation at its exact question and
+    /// compatible current-scheme binding. An active exact decision takes
+    /// precedence; disagreeing historical observations require redecision.
+    pub(crate) fn matching(
+        &self, kappa: &str, function: &str, digest: &str, context: Option<&str>,
+    ) -> Option<&Verdict> {
+        let matches = |v: &Verdict| v.function == function && v.matches_rooted(digest, context);
+        if let Some(active) = self.rows.get(kappa).filter(|v| matches(v)) {
+            return Some(active);
+        }
+        let mut prior = self.history.iter()
+            .filter(|(key, v)| key == kappa && matches(v))
+            .map(|(_, v)| v);
+        let first = prior.next()?;
+        prior.all(|v| v.status == first.status && v.axioms == first.axioms)
+            .then_some(first)
+    }
+
     /// Read the register at `path`; an absent file is an empty register.
     pub fn read(path: &Path) -> Result<Verdicts, UorustError> {
         if !path.is_file() {
@@ -167,7 +185,7 @@ impl Verdicts {
 
     /// Preserve any replaced decision, including one whose full digest is
     /// unchanged but whose rooted binding differs. Only actual verifier
-    /// results may be passed here; history never admits a translation.
+    /// results may be passed here; history preserves exact original observations.
     pub fn record(&mut self, kappa: String, verdict: Verdict) {
         if let Some(old) = self.rows.insert(kappa.clone(), verdict.clone()) {
             if old != verdict {

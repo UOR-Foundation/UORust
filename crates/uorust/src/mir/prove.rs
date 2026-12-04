@@ -544,11 +544,10 @@ pub fn prove(
                             entry.insert(decl.clone(), axioms);
                             progress = true;
                         }
-                    } else if register.rows.get(&c.kappa).is_none_or(|v| {
-                        v.function != c.function || !v.matches_rooted(
-                            &c.digest, bindings.get(&c.kappa).map(String::as_str),
-                        )
-                    }) {
+                    } else if register.matching(
+                        &c.kappa, &c.function, &c.digest,
+                        bindings.get(&c.kappa).map(String::as_str),
+                    ).is_none() {
                         let first = d.message.lines().next().unwrap_or_default();
                         register.record(
                             c.kappa.clone(),
