@@ -536,7 +536,7 @@ pub(crate) fn project(
     }
     let security = security(&ctx, options);
     let mir = dumps.zip(options.mir.as_ref());
-    let (behavior, candidates) = behavior(&ctx, syntax, &resolver, &mut notes, mir)?;
+    let (behavior, candidates, rooted_admissions) = behavior(&ctx, syntax, &resolver, &mut notes, mir);
     let supply = supply(&ctx);
     // What a library package offers by Rust's own rule: its `pub` functions.
     let public: BTreeSet<String> = ctx
@@ -638,6 +638,7 @@ pub(crate) fn project(
     // Each module within the limit the project file below states, in parts
     // where it is beyond it and its declarations can be written apart.
     let (written, mut parted) = sized(&modules, part);
+    validate_rooted_admissions(&written, &rooted_admissions)?;
     // The files that cite a record by its ID name the part it moved to: the
     // feature register names each feature, call and acceptance row, and the
     // frontier names the record a refused collision would have been.
@@ -3658,7 +3659,7 @@ fn behavior(
     resolver: &crate::names::Resolver<'_>,
     notes: &mut Notes,
     mir: Option<(&crate::mir::Dumps, &crate::mir::MirOptions)>,
-) -> Result<(Module, Option<String>), UorustError> {
+) -> (Module, Option<String>, Vec<RootedAdmission>) {
     let ws = &ctx.ws;
     let mut decls = Vec::new();
     // Each crate's type names that two of its modules declare (an inline
@@ -5418,20 +5419,36 @@ fn behavior(
             }
         }
     }
-    let module = behavior_module(decls);
-    if !rooted_admissions.is_empty() {
-        let rendered = module.render();
-        let indexed = crate::lex::ProofModule::parse(&rendered)?;
-        for (roots, expected) in &rooted_admissions {
-            let closure = indexed.closure(roots)?;
-            if sha(closure.text.as_bytes()) != *expected {
-                return Err(UorustError::Tool(
-                    "rooted proof admission: emitted closure differs from its binding".into(),
-                ));
-            }
+    (behavior_module(decls), listing, rooted_admissions)
+}
+
+/// A cached proved decision must describe the actual serialized module,
+/// including any effect of acceptance-root emission and module sizing.
+struct RootedAdmission {
+    roots: Vec<String>,
+    closure_sha256: String,
+}
+
+fn validate_rooted_admissions(
+    written: &[(String, String)],
+    admissions: &[RootedAdmission],
+) -> Result<(), UorustError> {
+    if admissions.is_empty() {
+        return Ok(());
+    }
+    let (_, rendered) = written.iter()
+        .find(|(path, _)| path == "src/Behavior.lex.tex")
+        .ok_or_else(|| UorustError::Tool("rooted proof admission: missing Behavior module".into()))?;
+    let indexed = crate::lex::ProofModule::parse(rendered)?;
+    for admission in admissions {
+        let closure = indexed.closure(&admission.roots)?;
+        if sha(closure.text.as_bytes()) != admission.closure_sha256 {
+            return Err(UorustError::Tool(
+                "rooted proof admission: emitted closure differs from its binding".into(),
+            ));
         }
     }
-    Ok((module, listing))
+    Ok(())
 }
 
 /// The common emitter for source, schema, comparison and native declarations.
@@ -5733,7 +5750,7 @@ struct MirOut {
     /// The trial run's listing of the translations it admitted on trial.
     listing: Option<String>,
     /// Rooted admissions must also match the final emitted Behavior module.
-    rooted_admissions: Vec<(Vec<String>, String)>,
+    rooted_admissions: Vec<RootedAdmission>,
 }
 
 /// One function's translation.
@@ -6880,7 +6897,10 @@ fn mir_lift(
                     let roots = t.lowered.aux.keys().cloned()
                         .chain(t.lowered.decls.iter().map(|d| d.name().to_string()))
                         .collect();
-                    out.rooted_admissions.push((roots, closure.clone()));
+                    out.rooted_admissions.push(RootedAdmission {
+                        roots,
+                        closure_sha256: closure.clone(),
+                    });
                 }
             }
         }

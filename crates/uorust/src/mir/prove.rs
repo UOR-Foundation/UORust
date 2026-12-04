@@ -621,6 +621,55 @@ fn write_scratch(scratch: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<()
 mod tests {
     use super::*;
 
+    #[test]
+    fn planned_binding_requires_exact_actual_trial_bytes_sb_46() {
+        let source = r"\begin{semanticmodule}
+definition{name: helper, result: Nat, body: 1}
+definition{name: root, result: Nat, body: helper}
+definition{name: unrelated, result: Nat, body: 2}
+\end{semanticmodule}";
+        let roots = vec!["root".into()];
+        let closure = crate::lex::ProofModule::parse(source).unwrap()
+            .closure(&roots).unwrap();
+        let model = "a".repeat(64);
+        let mut candidate = Trialled {
+            kappa: "key".into(),
+            function: "c::root".into(),
+            digest: "digest".into(),
+            planned_binding: Some((model.clone(), crate::project::sha(closure.text.as_bytes()))),
+            trial: true,
+            decls: roots,
+            dependencies: BTreeSet::new(),
+        };
+        let actual = crate::lex::ProofModule::parse(&closure.text).unwrap();
+        assert_eq!(verified_trial_binding(&candidate, &actual), Some(model.clone()));
+        let unrelated = source.replace("body: 2", "body: 3");
+        let actual = crate::lex::ProofModule::parse(&unrelated).unwrap();
+        assert_eq!(verified_trial_binding(&candidate, &actual), Some(model));
+        let changed = source.replace("body: 1", "body: 4");
+        let actual = crate::lex::ProofModule::parse(&changed).unwrap();
+        assert!(verified_trial_binding(&candidate, &actual).is_none());
+        candidate.planned_binding = None;
+        assert!(verified_trial_binding(&candidate, &actual).is_none());
+    }
+
+    #[test]
+    fn candidate_bindings_reject_missing_or_malformed_pairs_sb_46() {
+        let base = "spec = \"uorust/mir-candidates/1\"\n[[candidate]]\nkappa = \"key\"\nfunction = \"f\"\ndigest = \"d\"\ntrial = true\ndecls = [\"root\"]\ndependencies = []\n";
+        let read = |suffix: &str| {
+            candidates(&BTreeMap::from([(CANDIDATES.into(), format!("{base}{suffix}").into_bytes())]))
+        };
+        assert!(read("").unwrap()[0].planned_binding.is_none());
+        let model = "a".repeat(64);
+        let closure = "b".repeat(64);
+        assert!(read(&format!("planned_model_context_sha256 = \"{model}\"\n")).is_err());
+        assert!(read(&format!("planned_model_context_sha256 = 7\nplanned_proof_closure_sha256 = \"{closure}\"\n")).is_err());
+        assert!(read(&format!("planned_model_context_sha256 = \"{model}\"\nplanned_proof_closure_sha256 = \"bad\"\n")).is_err());
+        let rows = read(&format!("planned_model_context_sha256 = \"{model}\"\nplanned_proof_closure_sha256 = \"{closure}\"\n")).unwrap();
+        assert_eq!(rows[0].planned_binding, Some((model, closure)));
+    }
+
+
     /// The planner as fd45a3e5 wrote it: the oracle for the rewrite.
     fn reference_batches(
         graph: &BTreeMap<String, BTreeSet<String>>,

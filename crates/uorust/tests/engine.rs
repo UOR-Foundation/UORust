@@ -7131,3 +7131,59 @@ fn native_trials_keep_only_reachable_obligations_sb_31() {
     assert!(!full.status.success() && String::from_utf8_lossy(&full.stdout).contains("unrelated"));
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// SB-46: actual SDK decisions retain their original evidence across
+/// unrelated source changes, but not a changed reachable definition.
+#[test]
+fn native_rooted_proof_reuses_only_the_reached_model_sb_46() {
+    let source = "pub fn helper(x: bool) -> bool { x }\npub fn caller(mut n: u8, x: bool) -> bool { while n > 0 { n -= 1; } helper(x) }\n";
+    let dir = scratch("rooted-reuse-actual", &[
+        ("Cargo.toml", "[package]\nname = \"rooted_reuse\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n"),
+        ("src/lib.rs", source),
+    ]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir).output().expect("lock");
+    assert!(lock.status.success());
+    let register = dir.join("verdicts.toml");
+    let trial = dir.join("trial");
+    let opts = options("rooted_reuse");
+    let dumps = dumped(&dir, "rooted-reuse-actual");
+    let first = uorust::mir::prove(&dir, &opts, &dumps, &register, &trial, 2)
+        .expect("first SDK proof");
+    assert_eq!(first.proved, 1);
+    assert!(first.runs > 0);
+    let before = verdicts(&register);
+    let (key, original) = before.rows.iter()
+        .find(|(_, v)| v.function == "rooted_reuse::caller")
+        .expect("caller verdict");
+    assert!(original.model_context_sha256.is_some(), "actual rooted binding");
+    let replay = uorust::mir::prove(&dir, &opts, &dumps, &register, &trial, 2)
+        .expect("unchanged replay");
+    assert_eq!(replay.runs, 0);
+    assert_eq!(verdicts(&register), before);
+    std::fs::write(dir.join("src/lib.rs"),
+        format!("{source}pub fn unrelated(x: bool) -> bool {{ !x }}\n")).unwrap();
+    let dumps = dumped(&dir, "rooted-reuse-unrelated");
+    let replay = uorust::mir::prove(&dir, &opts, &dumps, &register, &trial, 2)
+        .expect("unrelated replay");
+    assert_eq!(replay.runs, 0, "unrelated source is not new proof work");
+    assert_eq!(verdicts(&register), before);
+    // A wrong binding cannot admit even when the original full digest agrees.
+    let mut planted = before.clone();
+    planted.rows.get_mut(key).unwrap().model_context_sha256 = Some("f".repeat(64));
+    let mut projection = opts.clone();
+    projection.mir = Some(mir_options(dumps, planted, uorust::mir::Trial::Off));
+    let files = uorust::project_workspace(&dir, &projection).expect("refused planted decision");
+    assert!(!lifted_functions(&files).contains(&"rooted_reuse::caller".to_string()));
+    std::fs::write(dir.join("src/lib.rs"),
+        source.replace("helper(x: bool) -> bool { x }", "helper(x: bool) -> bool { !x }")).unwrap();
+    let dumps = dumped(&dir, "rooted-reuse-reached");
+    let changed = uorust::mir::prove(&dir, &opts, &dumps, &register, &trial, 2)
+        .expect("changed reached proof");
+    assert!(changed.runs > 0);
+    let after = verdicts(&register);
+    assert!(after.history.iter().any(|(k, v)| k == key && v == original));
+    assert_ne!(after.rows[key].model_context_sha256, original.model_context_sha256);
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
