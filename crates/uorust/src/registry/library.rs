@@ -97,6 +97,7 @@ const CODE: [(&str, &str); 62] = [
         include_str!("../mir/definitions.rs"),
     ),
     ("src/mir/float.rs", include_str!("../mir/float.rs")),
+    ("src/mir/flow.rs", include_str!("../mir/flow.rs")),
     ("src/mir/generate.rs", include_str!("../mir/generate.rs")),
     ("src/mir/identity.rs", include_str!("../mir/identity.rs")),
     ("src/mir/int.rs", include_str!("../mir/int.rs")),

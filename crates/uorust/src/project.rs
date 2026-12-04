@@ -4672,6 +4672,9 @@ fn behavior(
     // compiles out): neither is the constant, so neither lifts, and a
     // reader of the name binds none.
     let mut declared: BTreeMap<FnSite, usize> = BTreeMap::new();
+    // Record only constant candidates actually admitted to the source lift.
+    // A skipped constant must not reuse an unrelated zero-arity function.
+    let mut constant_candidates = Vec::new();
     for (pkg, package) in ws.packages.iter().enumerate() {
         for file in &package.files {
             for (rust, _, _, scope, _, _) in syntax
@@ -4734,6 +4737,7 @@ fn behavior(
                 {
                     continue;
                 }
+                constant_candidates.push((site, fi, *scope, key.clone(), ty.text.clone()));
                 candidates.push(Candidate {
                     generic: None,
                     rust: key,
@@ -5014,6 +5018,40 @@ fn behavior(
             },
         );
     }
+    // Exact emitted source definitions supply constants. Ambiguous targets
+    // and module spellings cannot supply one native binding.
+    let mut constant_bindings = BTreeMap::new();
+    let mut crate_targets = BTreeMap::new();
+    for package in &ws.packages {
+        for target in &package.targets {
+            if matches!(target.kind, TargetKind::Lib | TargetKind::Bin) {
+                *crate_targets.entry(target.name.replace('-', "_")).or_insert(0usize) += 1;
+            }
+        }
+    }
+    for ((pkg, target, module, rust), fi, scope, key, written) in constant_candidates {
+        let krate = ws.packages[pkg].targets[target].name.replace('-', "_");
+        if crate_targets.get(&krate) != Some(&1) {
+            continue;
+        }
+        let path = if module.is_empty() {
+            format!("{krate}::{rust}")
+        } else {
+            format!("{krate}::{module}::{rust}")
+        };
+        let binding = model_sigs[pkg].get(&key).filter(|sig| {
+            sig.params.is_empty() && sig.generic.is_none()
+                && crate::mir::lower::constant_interface(
+                    &written, &sig.result, &file_scopes[&(pkg, fi, scope)],
+                )
+        }).map(|sig| crate::mir::lower::Constant {
+            name: sig.name.clone(),
+            result: sig.result.clone(),
+        });
+        constant_bindings.entry(path).and_modify(|value| *value = None).or_insert(binding);
+    }
+    let constants = constant_bindings.into_iter()
+        .filter_map(|(path, value)| Some((path, value?))).collect();
     // The MIR path, for every function the surface lift left as residue.
     let mut listing = None;
     let mut translated = Vec::new();
@@ -5039,6 +5077,7 @@ fn behavior(
             &model_sigs,
             &native_generics,
             &callees,
+            &constants,
             &taken,
             &homonyms,
             syntax,
@@ -5312,6 +5351,7 @@ fn mir_lift(
     source_sigs: &[Sigs],
     generics: &BTreeMap<FnRef, lift::Generic>,
     lifted: &BTreeMap<String, crate::mir::lower::Callee>,
+    constants: &BTreeMap<String, crate::mir::lower::Constant>,
     taken: &BTreeSet<String>,
     homonyms: &BTreeMap<FnSite, (String, String)>,
     syntax: &Syntax,
@@ -5982,6 +6022,7 @@ fn mir_lift(
                 source_sigs: &source_sigs[r.pkg],
                 widths: &widths,
                 callees: if isolate { &base_callees } else { &callees },
+                constants,
                 compiler_scope: &questions[&r],
                 compiler_bindings: if isolate {
                     &base_bindings

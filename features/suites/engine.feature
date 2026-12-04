@@ -681,3 +681,10 @@ Feature: engine
     When a native dependency passes them to an existing higher-order model
     Then shared callable kernels construct those exact variants through the established aggregate lowering
     But unavailable schemas and incompatible carriers cannot acquire a callable meaning
+
+  @SB-50 @build
+  Scenario: Compiler constant operands reuse admitted source meanings
+    Given source constant models with distinct target and module identities
+    When native bodies read the constants through the shared dependency interface
+    Then actual SDK results agree with executable Rust and bind the reached initializers
+    But unavailable initializers and incompatible carriers remain typed refusals

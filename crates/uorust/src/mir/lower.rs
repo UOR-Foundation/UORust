@@ -67,6 +67,20 @@ pub(crate) struct CompilerDefinition<'a> {
     pub(crate) krate: String,
 }
 
+/// A source constant's exact admitted value model, distinct from a function item.
+#[derive(Clone, Debug)]
+pub(crate) struct Constant {
+    pub(crate) name: String,
+    pub(crate) result: Ty,
+}
+
+/// Both translators must read this immutable value through the same ABI.
+pub(crate) fn constant_interface(written: &str, result: &Ty, types: &Types) -> bool {
+    super::source::type_model(written, types).as_ref() == Some(result)
+        && ty(written, types).as_ref() == Ok(result)
+        && super::source::callable_environment(result, types)
+}
+
 /// Source-admitted dictionary slots and exact compiler call bindings (SB-82).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DictionaryFrame {
@@ -83,6 +97,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) widths: &'a [(u32, Vec<String>)],
     /// Functions by the path MIR prints for them, with the crate prefixed.
     pub(crate) callees: &'a BTreeMap<String, Callee>,
+    /// Exact source constant declarations, separate from callable names (SB-50).
+    pub(crate) constants: &'a BTreeMap<String, Constant>,
     /// The frame of the source question being translated: the key of its
     /// compiler-qualified calls' bindings.
     pub(crate) compiler_scope: &'a str,
@@ -135,6 +151,7 @@ impl<'a> Cx<'a> {
             source_sigs: self.source_sigs,
             widths: self.widths,
             callees: self.callees,
+            constants: self.constants,
             compiler_scope: self.compiler_scope,
             compiler_bindings: self.compiler_bindings,
             dictionary_frames: self.dictionary_frames,
@@ -3708,6 +3725,18 @@ impl Fun<'_, '_> {
                     ))
                 }
                 Some(body) => self.const_body(p, body),
+                // Source fallback only for a compiler constant operand in its
+                // own crate. A zero-argument function is never a constant.
+                None if matches!(c, IrConstant::Path(_))
+                    && self.source_constant(p).is_some() =>
+                {
+                    let constant = self.source_constant(p).expect("checked");
+                    let name = constant.name.clone();
+                    let result = constant.result.clone();
+                    self.calls.insert(name.clone());
+                    self.mention(&result);
+                    Ok((format!("({name})"), result))
+                }
                 // In core's scope, a constant a trait of core provides.
                 None if self.cx.core.and_then(|l| l.constant(p)).is_some() => {
                     let inst = self.cx.core.and_then(|l| l.constant(p)).expect("checked");
@@ -3848,6 +3877,19 @@ impl Fun<'_, '_> {
                     _ => Err(kind(k, p)),
                 },
             },
+        }
+    }
+
+    /// Bind only the compiler's own crate namespace. If the spelling can
+    /// refer to two declarations, neither is selected.
+    fn source_constant(&self, path: &str) -> Option<&Constant> {
+        let relative = format!("{}::{path}", self.cx.krate);
+        let prefix = format!("{}::", self.cx.krate);
+        let explicit = path.starts_with(&prefix).then(|| self.cx.constants.get(path)).flatten();
+        match (self.cx.constants.get(&relative), explicit) {
+            (Some(_), Some(_)) => None,
+            (Some(value), None) | (None, Some(value)) => Some(value),
+            (None, None) => None,
         }
     }
 
@@ -10535,6 +10577,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             source_sigs: &BTreeMap::new(),
             widths: &widths,
             callees: &callees,
+            constants: &BTreeMap::new(),
             compiler_scope: "",
             compiler_bindings: &BTreeMap::new(),
             dictionary_frames: &BTreeMap::new(),
@@ -10638,6 +10681,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             source_sigs: &BTreeMap::new(),
             widths: &widths,
             callees: &callees,
+            constants: &BTreeMap::new(),
             compiler_scope: "",
             compiler_bindings: &BTreeMap::new(),
             dictionary_frames: &BTreeMap::new(),
@@ -10723,6 +10767,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             source_sigs: &BTreeMap::new(),
             widths: &wide,
             callees: &callees,
+            constants: &BTreeMap::new(),
             compiler_scope: "",
             compiler_bindings: &BTreeMap::new(),
             dictionary_frames: &BTreeMap::new(),
@@ -10816,6 +10861,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 source_sigs: &BTreeMap::new(),
                 widths: &widths,
                 callees: &callees,
+                constants: &BTreeMap::new(),
                 compiler_scope: "scope",
                 compiler_bindings: bindings,
                 dictionary_frames: &BTreeMap::new(),
@@ -10928,6 +10974,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 source_sigs: &BTreeMap::new(),
                 widths: &widths,
                 callees: &callees,
+                constants: &BTreeMap::new(),
                 compiler_scope: "",
                 compiler_bindings: &BTreeMap::new(),
                 dictionary_frames: &BTreeMap::new(),
@@ -11552,6 +11599,7 @@ fn unit() -> () {
             source_sigs: &BTreeMap::new(),
             widths: &widths,
             callees: &callees,
+            constants: &BTreeMap::new(),
             compiler_scope: "",
             compiler_bindings: &BTreeMap::new(),
             dictionary_frames: &BTreeMap::new(),

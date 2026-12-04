@@ -766,3 +766,9 @@ id = "SB-81"
 level = "build"
 suite = "engine"
 statement = "First-class tuple-variant constructors reuse admitted enum schemas and native aggregate kernels through shared typed callable bindings; unavailable schemas, named-field variants and incompatible scalar carriers remain refused"
+
+[[id]]
+id = "SB-50"
+level = "build"
+suite = "engine"
+statement = "Compiler constant operands reuse exact admitted source constant definitions through target and module identities, retaining their semantic dependency closure; ambiguous declarations, function items, unavailable initializers and incompatible or mutable carriers remain typed residue"
