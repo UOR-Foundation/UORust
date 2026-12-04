@@ -63,11 +63,13 @@ status = "effect"
 statement = "D45-3: at most three additional effect rows"
 
 # SB-02 (D-1204-1): the four rows left after the reductions of 415ef75c;
-# irreducibility per row in docs/plans/vr01-exceptions.md section 3.
+# irreducibility per row in docs/plans/vr01-exceptions.md section 3. Kappas
+# and blockers from the host measurement of 415ef75c.
 
 [[exception]]
 ratchet = "VR-01"
 function = "uorust::literal_macros::numeric"
+kappa = "494f6e185c1d4007959811a07db7e8aadf2135444d14f469a4fcf2a62a58f6b5"
 source = "crates/uorust/src/literal_macros.rs:16"
 row = "SB-02"
 decision = "VR-01-SB-02"
@@ -79,6 +81,7 @@ expiry = "remove when lifted"
 [[exception]]
 ratchet = "VR-01"
 function = "uorust::literal_macros::exported_literals"
+kappa = "f8c9cdbf91fefae78b00f0abe6b9ce435864513d69e4f41a06a6ea71ff297d24"
 source = "crates/uorust/src/literal_macros.rs:49"
 row = "SB-02"
 decision = "VR-01-SB-02"
@@ -90,6 +93,7 @@ expiry = "remove when lifted"
 [[exception]]
 ratchet = "VR-01"
 function = "uorust::literal_macros::Expand<'_>::visit_expr_mut"
+kappa = "4d1db886065b830747210d0929aa72b65555eb2187a768d42a994f835634f8fd"
 source = "crates/uorust/src/literal_macros.rs:109"
 row = "SB-02"
 decision = "VR-01-SB-02"
@@ -101,11 +105,12 @@ expiry = "remove when lifted"
 [[exception]]
 ratchet = "VR-01"
 function = "uorust::literal_macros::expand"
+kappa = "5ce2bc946202032f6562d31420c4526c10b85d70585fd1f23bac4b951459edbb"
 source = "crates/uorust/src/literal_macros.rs:142"
 row = "SB-02"
 decision = "VR-01-SB-02"
 purpose = "Reads each workspace library's exported literal macros and expands their absolute invocations in the syntax the lift reads"
-blocker = "effect: Fs effect std::fs::read_to_string (and Path::canonicalize of declared dependency paths)"
+blocker = "effect: Fs effect: std::fs::read_to_string (it also canonicalizes declared dependency paths)"
 necessity = "SB-02 resolves invocations through Cargo's declared path dependencies and the libraries' sources on disk; its pure parts are on syn and serde_json values (foreign), its one plain-value decision is already the lifting crate_alias, and hoisting the reads into ingest would be flattening"
 expiry = "remove when lifted"
 
@@ -116,21 +121,23 @@ expiry = "remove when lifted"
 [[exception]]
 ratchet = "VR-01"
 function = "uorust::embed::bodies_under"
+kappa = "47a9506f12f5398233f5d3d85652da98e7d8e78646f4c65818b3d3f2a4e18393"
 source = "crates/uorust/src/embed.rs:4832"
 row = "D45-3"
 decision = "VR-01-D45-3"
 purpose = "Counts the MIR bodies the dumps under a directory hold, to size the embedding's stack"
-blocker = "effect: Fs effect std::fs::read_dir and std::fs::read_to_string"
+blocker = "effect: Fs effect: std::fs::read_dir (and std::fs::read_to_string)"
 necessity = "the embedding's call-path recursion is bounded by the program's bodies, which only the dumps on disk give before the embedding reads them; no existing function counts them"
 expiry = "remove when lifted"
 
 [[exception]]
 ratchet = "VR-01"
 function = "uorust::embed::on_embedding_stack"
+kappa = "a7606f622238306e0d6d2f72edb6dc3bf467b65314bfdb352ab2fa5a40486227"
 source = "crates/uorust/src/embed.rs:4890"
 row = "D45-3"
 decision = "VR-01-D45-3"
 purpose = "Runs embed_with's and embed_each's linking and embedding on a thread whose stack is sized for the program"
-blocker = "effect: Process effect std::thread::Builder::spawn_scoped; calls uorust::embed::bodies_under"
+blocker = "effect: calls uorust::embed::bodies_under, which performs a Fs effect: std::fs::read_dir; it also spawns the sized thread (std::thread::Builder::spawn_scoped)"
 necessity = "a deep call chain overflowed the caller's thread (lift_a_deep_call_chain_embeds_on_a_stack_sized_for_it aborts on the base); only a thread of its own size bounds the stack by the input, and project_workspace's thread spawn is not reusable without changing it"
 expiry = "remove when lifted"

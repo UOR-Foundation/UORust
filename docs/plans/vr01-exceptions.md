@@ -22,7 +22,29 @@ Host measurement (pinned toolchain 1.97.1), each under
 These are host measurements, not the pinned-SDK generate; no generated file
 is edited.
 
-Measured figures are added when the serialized lane and held measurements finish.
+| Tree | functions | lifted | residue | foreign | effect | total unlifted | translator rows | uncertified (UE-18) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| base `7dd8a0a5` | 1901 | 475 | 955 | 220 | 251 | 1426 | 676 | 495 |
+| lane `415ef75c` (D45-3 + SB-02 reductions) | 1906 | 478 | 955 | 220 | 253 | 1428 | 676 | 495 |
+| delta | +5 | +3 | 0 | 0 | +2 | +2 | 0 | 0 |
+
+- New rows: `embed::bodies_under` (effect, `Fs effect: std::fs::read_dir`),
+  `embed::on_embedding_stack` (effect, `calls uorust::embed::bodies_under,
+  which performs a Fs effect: std::fs::read_dir`), `embed::embedding_stack`
+  (lifted, `Behavior::embeddingStack`), `literal_macros::admits_rule` and
+  `literal_macros::crate_alias` (lifted). No other row changed table; no
+  function lifted at base is unlifted at the lane (VR-01/UE-16); no
+  translator function was added or changed (UE-18 delta 0).
+- VR-01 with the inventory applied (the six entries of section 5, held to
+  both registers by `scripts/ci/ratchet_exceptions.py`'s `held` as
+  `pr_ratchet.py frontier` applies it: no problem): 1422 unlifted at base,
+  1422 at the lane, delta 0. Without the inventory: +2 (the two D45-3
+  effect rows), within VR-01-D45-3's limit of 3.
+- SB-05 (held branch `b4096507`): host probe only (a probe crate holding
+  `lex.rs` and the helpers, measured with the base binary): the committed
+  helpers reproduce their base residue cause, and all sixteen rewritten
+  functions lift. Expected workspace delta if integrated: -2 residue, +14
+  lifted.
 
 ## 2. SB-05: held for an owner question (not on this lane)
 
@@ -108,12 +130,12 @@ Ported from `d434b4e6` (lane/e45-stack-held), itself the port of PR #45's
 | Function | file:line | Table | Purpose | Blocker |
 |---|---|---|---|---|
 | `uorust::embed::bodies_under` | `crates/uorust/src/embed.rs:4832` | effect | counts the `// MIR for` headers of the dumps under a directory | Fs effect: `std::fs::read_dir`, `std::fs::read_to_string`, `Path::is_dir` |
-| `uorust::embed::on_embedding_stack` | `crates/uorust/src/embed.rs:4890` | effect | runs the linking and embedding of `embed_with`/`embed_each` on a thread whose stack is sized for the program | Process effect: `std::thread::Builder::spawn_scoped`; calls `bodies_under` |
+| `uorust::embed::on_embedding_stack` | `crates/uorust/src/embed.rs:4890` | effect | runs the linking and embedding of `embed_with`/`embed_each` on a thread whose stack is sized for the program | measured: calls `bodies_under` (Fs effect); also spawns the sized thread (`std::thread::Builder::spawn_scoped`) |
 
 `uorust::embed::embedding_stack` (`crates/uorust/src/embed.rs:4857`), which
 #45 wrote as an effect function (it counted the bodies itself), is now pure
 (`bodies: u64, floor: u64 -> u64`, #45's saturating formula unchanged) and
-lifts (host probe; measured in section 1). Merging the two effect rows into
+lifts (measured: `Behavior::embeddingStack`). Merging the two effect rows into
 one would pack a directory walk and a thread spawn into one function and is
 not done. `embed_with` and `embed_each` were effect at base and stay effect.
 
