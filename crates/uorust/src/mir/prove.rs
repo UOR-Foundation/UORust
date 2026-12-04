@@ -307,6 +307,54 @@ struct PolicyRetry {
     candidates: Vec<Trialled>,
 }
 
+/// Select only undecided candidates whose native dependencies are either
+/// selected in the same batch or proved at their own original binding.
+fn catalogue_selection(rows: &[Trialled], trial: &Trial, register: &Verdicts) -> Vec<Trialled> {
+    let decision = |c: &Trialled| register.matching(
+        &c.kappa, &c.function, &c.digest, c.planned_binding.as_ref().map(|(model, _)| model.as_str()),
+    );
+    let proved: BTreeSet<_> = rows.iter().filter(|c| decision(c).is_some_and(|v| v.status == Decision::Proved))
+        .map(|c| c.kappa.clone()).collect();
+    let mut selected: BTreeSet<_> = rows.iter().filter(|c| c.trial && trial.admits(&c.kappa) && decision(c).is_none())
+        .map(|c| c.kappa.clone()).collect();
+    loop {
+        let blocked: Vec<_> = rows.iter().filter(|c| selected.contains(&c.kappa)
+            && c.dependencies.iter().any(|d| !selected.contains(d) && !proved.contains(d)))
+            .map(|c| c.kappa.clone()).collect();
+        if blocked.is_empty() { break; }
+        for key in blocked { selected.remove(&key); }
+    }
+    rows.iter().cloned().map(|mut c| { c.trial = selected.contains(&c.kappa); c }).collect()
+}
+
+/// The initial model is immutable. A cache slice can propose verifier work,
+/// not admit it. A changed projection, refusal or ambiguous policy falls
+/// back to the ordinary fresh-projection path.
+fn catalogue_trial(
+    catalogue: &BTreeMap<String, Vec<u8>>, rows: &[Trialled], trial: &Trial,
+    register: &Verdicts, learned: &BTreeMap<String, BTreeMap<String, Vec<String>>>,
+) -> Option<(BTreeMap<String, Vec<u8>>, Vec<Trialled>)> {
+    let selected = catalogue_selection(rows, trial, register);
+    let roots: Vec<_> = selected.iter().filter(|c| c.trial).flat_map(|c| c.decls.clone()).collect();
+    if roots.is_empty() { return None; }
+    let text = std::str::from_utf8(catalogue.get("src/Behavior.lex.tex")?).ok()?;
+    let closure = crate::lex::rooted_proof_closure(text, &roots).ok()?;
+    let mut policies = BTreeMap::new();
+    for observations in learned.values() {
+        for (name, policy) in observations {
+            if closure.names.contains(name) {
+                if policies.get(name).is_some_and(|prior| prior != policy) { return None; }
+                policies.insert(name.clone(), policy.clone());
+            }
+        }
+    }
+    let edited = crate::lex::with_axiom_policies(&closure.text, &policies).ok()?;
+    let mut files = catalogue.clone();
+    files.remove(CANDIDATES);
+    files.insert("src/Behavior.lex.tex".into(), edited.into_bytes());
+    Some((files, selected))
+}
+
 /// Scope a fresh projection once and keep its exact candidate identities.
 fn scoped_trial(mut files: BTreeMap<String, Vec<u8>>) -> Result<(BTreeMap<String, Vec<u8>>, Vec<Trialled>), UorustError> {
     let all = candidates(&files)?;
@@ -503,6 +551,8 @@ pub fn prove(
         .collect();
     let mut retry: Option<PolicyRetry> = None;
     let mut seen_retries = BTreeSet::new();
+    let mut catalogue_valid = true;
+    let mut force_fresh = false;
     while let Some(trial) = groups.pop_front() {
         let current = register.clone();
         let opts = Options {
@@ -521,7 +571,13 @@ pub fn prove(
             }
             summary.projection_reuses += 1;
             (cached.files, cached.candidates, true)
+        } else if let Some((files, all)) = (!force_fresh && catalogue_valid)
+            .then(|| catalogue_trial(&catalogue, &listed, &trial, &register, &learned)).flatten()
+        {
+            summary.projection_reuses += 1;
+            (files, all, true)
         } else {
+            force_fresh = false;
             summary.projections += 1;
             let (files, all) = scoped_trial(crate::project_workspace(root, &opts)?)?;
             (files, all, false)
@@ -558,6 +614,7 @@ pub fn prove(
                 summary.projections += 1;
                 let (fresh, listed) = scoped_trial(crate::project_workspace(root, &opts)?)?;
                 if fresh != files {
+                    force_fresh = true;
                     groups.push_front(trial);
                     continue;
                 }
@@ -608,6 +665,7 @@ pub fn prove(
         // but it cannot establish a refusal against a stale catalogue.
         // Reproject before attributing a non-policy failure.
         if reused && corrections.is_none() {
+            force_fresh = true;
             groups.push_front(trial);
             continue;
         }
@@ -642,6 +700,7 @@ pub fn prove(
                             },
                         );
                         summary.refused += 1;
+                        catalogue_valid = false;
                         progress = true;
                     }
                 }

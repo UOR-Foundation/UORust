@@ -205,6 +205,12 @@ impl<'a> Cx<'a> {
     }
 }
 
+/// The storage leaf must retain its semantic carrier, not merely its
+/// printed SDK representation. Wider conversions require a separate codec.
+fn storage_carrier(incoming: &Ty, stored: &Ty) -> bool {
+    incoming == stored
+}
+
 /// Read the callable's emitted interface rather than inferring purity from
 /// its Rust signature. A memory argument is additional to the Rust arguments,
 /// and its returned state is last in the same tuple as the mutable values.
@@ -2902,7 +2908,7 @@ impl Fun<'_, '_> {
         if steps.is_empty() {
             st.env.insert(p.local, v);
         } else {
-            let Val::V(new, _) = v else {
+            let Val::V(new, new_type) = v else {
                 return Err(kind(k, "a pair or a borrow written into a part of a value"));
             };
             let (whole, wt, env) = match st.env.get(&p.local).cloned() {
@@ -2922,7 +2928,7 @@ impl Fun<'_, '_> {
                     ))
                 }
             };
-            let updated = self.replace(&whole, &wt, &steps, &new, st)?;
+            let updated = self.replace(&whole, &wt, &steps, &new, &new_type, st)?;
             self.grow(&updated)?;
             st.env.insert(
                 p.local,
@@ -2995,11 +3001,14 @@ impl Fun<'_, '_> {
         t: &Ty,
         steps: &[IrProjection],
         new: &str,
+        new_type: &Ty,
         st: &State,
     ) -> Lift<String> {
         let k = spec::MirStatementKind::Assign.path();
         let Some((step, rest)) = steps.split_first() else {
-            return Ok(new.to_string());
+            return if storage_carrier(new_type, t) { Ok(new.to_string()) } else {
+                Err(kind(k, &format!("a write of {new_type:?} into stored {t:?} needs an admitted representation codec")))
+            };
         };
         // An item of a list: the list with that item replaced, which an
         // `assert` (or a slice pattern's length check) before the write
@@ -3023,7 +3032,7 @@ impl Fun<'_, '_> {
         if let (Some(i), Ty::List(elem)) = (at, t) {
             let read = self.index_aux(elem, false)?;
             let part = format!("({read} {whole} {i})");
-            let inner = self.replace(&part, elem, rest, new, st)?;
+            let inner = self.replace(&part, elem, rest, new, new_type, st)?;
             let update = self.index_aux(elem, true)?;
             return Ok(format!("({update} {whole} {i} {inner})"));
         }
@@ -3037,7 +3046,7 @@ impl Fun<'_, '_> {
         {
             if v == "Some" {
                 let held = self.fresh(Some("held"), 0);
-                let inner = self.replace(&held, item, after, new, st)?;
+                let inner = self.replace(&held, item, after, new, new_type, st)?;
                 let i = item.render();
                 return Ok(format!(
                     "(match {whole} | Option.none => (ctor Option.none [{i}]) | Option.some {held} => (ctor Option.some [{i}] {inner}))"
@@ -3058,7 +3067,7 @@ impl Fun<'_, '_> {
                     .ok_or_else(|| kind(MEMORY_KIND, "a MaybeUninit of a type with no value"))?;
                 let part =
                     format!("(match {whole} | Option.none => {d} | Option.some held => held)");
-                let inner_new = self.replace(&part, inner, rest, new, st)?;
+                let inner_new = self.replace(&part, inner, rest, new, new_type, st)?;
                 return Ok(format!(
                     "(ctor Option.some [{}] {inner_new})",
                     inner.render()
@@ -3069,7 +3078,7 @@ impl Fun<'_, '_> {
             if (is_pointer(t) || !matches!(t, Ty::Named(_) | Ty::Tuple(_) | Ty::Pair(_)))
                 && ty(fty, self.cx.types).ok().as_ref() == Some(t)
             {
-                return self.replace(whole, t, rest, new, st);
+                return self.replace(whole, t, rest, new, new_type, st);
             }
         }
         let IrProjection::Field(i, _) = step else {
@@ -3085,7 +3094,7 @@ impl Fun<'_, '_> {
         };
         let part = self.field(whole, t, *i)?;
         let pt = self.field_ty(t, *i)?;
-        let inner = self.replace(&part, &pt, rest, new, st)?;
+        let inner = self.replace(&part, &pt, rest, new, new_type, st)?;
         match t {
             Ty::Tuple(ts) | Ty::Pair(ts) => {
                 let items: Vec<String> = (0..ts.len())
