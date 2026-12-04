@@ -691,3 +691,21 @@ source]. They move from "prerequisite not built" to "externally blocked
   depending on which register is used [V: frontier-m2/sb19-tip].
 - Recommendation: A, together with A2. 5e0f4bf7 is integrated with the
   stack when the decision is made.
+
+### A6. SB-25 held at +1 residue; SB-26 needs an uninventoried prerequisite
+- SB-25 (lane/lower2-held ec68bd7d, tree identical to c448d179) is built
+  and its targeted gates are green. Measured base 782d5adb against the
+  tip: translator rows 679 -> 680, non-lifted 476 -> 477. The added
+  residue is `lift::Types::float` (refused at `std::mem::size_of`; it also
+  calls residue `Format::from_core`). No lifted function is lost
+  [V: lower2m/frontier-{base,tip}.toml].
+  - Alternatives: A. a one-function bounded UE-18 exception; B. a lifting
+    rewrite, blocked while `Format::from_core` is residue; C. keep it held.
+  - Recommendation: A. SB-80 builds on SB-25.
+- SB-26 (UE-48) needs #11 29de5756, "Thread &mut receivers and parameters
+  as state" (+1132 lines in lift.rs). It has no reconcile row and is not on
+  staging. Staging threads only a single `&mut` parameter, and only in
+  functions that return nothing, so the case SB-26 fixes cannot arise.
+  - Owner action: decide whether to inventory 29de5756 as its own row.
+  - Porting it later also changes one lift.rs unit-test expectation from
+    residue to lifted, which needs the owner.
