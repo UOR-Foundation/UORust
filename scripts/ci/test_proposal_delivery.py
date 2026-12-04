@@ -2,6 +2,7 @@
 import importlib.util
 import io
 import json
+import os
 import sqlite3
 import subprocess
 import zipfile
@@ -63,6 +64,28 @@ class Delivery(unittest.TestCase):
         for r, w in (('', 'b'), ('a', ''), ('a', 'a')):
             with self.assertRaises(ValueError):
                 d.Provider(r, w)
+
+    def test_validation_environment_isolates_all_writer_credentials(self):
+        names = d.CREDENTIALS + ('GIT_DIR', 'GIT_INDEX_FILE')
+        sentinel = {key: 'fixture-secret' for key in names}
+        with patch.dict(os.environ, sentinel):
+            with self.assertRaisesRegex(RuntimeError, 'fixture'):
+                with d.isolated_environment():
+                    self.assertTrue(all(key not in os.environ for key in names))
+                    raise RuntimeError('fixture')
+            self.assertTrue(all(os.environ[key] == value for key, value in sentinel.items()))
+            self.assertTrue(all(key not in d.clean_env() for key in names))
+
+    def test_writer_authority_refuses_cross_scope_before_network(self):
+        for writer, kwargs in (
+                ('release-bump', {}), ('translator-pin', {}), ('upstream', {}),
+                ('release-formula', {}), ('ordinary', dict(formula_authority=True))):
+            provider = d.Provider('read', 'write', **kwargs)
+            with self.subTest(writer=writer), self.assertRaisesRegex(ValueError, 'authority'):
+                provider.publish('.', 'b'*40, 'c'*40, 'generated/c47-'+'c'*40,
+                                 identity=dict(writer=writer, producer_conclusion='success'))
+        with self.assertRaisesRegex(ValueError, 'mixed'):
+            d.Provider('read', 'write', pin_authority=True, formula_authority=True)
 
     def test_write_endpoint_refused(self):
         p = d.Provider('read', 'write')
@@ -142,7 +165,9 @@ class IntegratedDelivery(unittest.TestCase):
         self.assertEqual(self.events[-1], 'verify')
         self.git(repo, 'fetch', '-q', str(self.source), base)
 
-    def publish(self, repo, base, candidate, branch):
+    def publish(self, repo, base, candidate, branch, identity=None):
+        self.assertEqual(identity['writer'], 'ordinary')
+        self.assertEqual(identity['producer_conclusion'], 'success')
         self.assertEqual((base, candidate, branch),
                          (self.base, self.candidate, 'generated/c47-' + self.candidate))
         self.assertEqual(self.git(repo, 'cat-file', '-t', candidate), 'commit')

@@ -23,6 +23,10 @@ import urllib.request
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from proposal_custody import bind, LIMIT, require
 from proposal_validation import validate
+from proposal_policy import WORKFLOWS, policy as writer_policy
+from proposal_release import check_green, observation_shape
+from proposal_upstream import verify_upstream
+from proposal_formula import verify_published
 
 REPO = 'UOR-Foundation/UORust'
 POLICY = dict(repository=REPO, repository_id=1454313193,
@@ -36,13 +40,12 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-CREDENTIALS = ('C47_READ_TOKEN', 'C47_APP_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN',
-               'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN')
+CREDENTIALS = ('C47_READ_TOKEN', 'C47_APP_TOKEN', 'C47_RELEASE_PR_TOKEN', 'C47_PIN_PR_TOKEN', 'C47_UPSTREAM_PR_TOKEN', 'C47_FORMULA_PR_TOKEN',
+               'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN',
+               'GITHUB_ENTERPRISE_TOKEN')
 
 
 def clean_env():
-    # Do not pass either credential or inherited Git/GH authentication into
-    # subprocesses; explicitly install only the credential for the operation.
     return {k: v for k, v in os.environ.items()
             if k not in CREDENTIALS and not k.startswith('GIT_')}
 
@@ -64,10 +67,15 @@ def isolated_environment():
 
 
 class Provider:
-    def __init__(self, read_token, app_token):
+    def __init__(self, read_token, app_token, release_authority=False, pin_authority=False, upstream_authority=False, formula_authority=False):
         require(bool(read_token) and bool(app_token) and read_token != app_token,
                 'separate protected credentials required')
         self.read_token, self.app_token = read_token, app_token
+        require(sum((release_authority, pin_authority, upstream_authority, formula_authority)) <= 1, 'mixed PR authority')
+        self.release_authority = release_authority
+        self.pin_authority = pin_authority
+        self.upstream_authority = upstream_authority
+        self.formula_authority = formula_authority
         self.opener = urllib.request.build_opener(NoRedirect())
 
     def request(self, path, body=None, limit=2 * 1024 * 1024):
@@ -105,6 +113,22 @@ class Provider:
     def get(self, path):
         return json.loads(self.request(path))
 
+    def attempt_jobs(self, run_id, attempt):
+        jobs, expected = [], None
+        for page in range(1, 65):
+            result = self.get(f'/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100&page={page}')
+            total, rows = result.get('total_count'), result.get('jobs')
+            require(type(total) is int and 0 < total <= 4096 and isinstance(rows, list)
+                    and len(rows) <= 100 and (expected is None or expected == total),
+                    'invalid exact attempt job census')
+            expected = total
+            jobs.extend(rows)
+            require(len(jobs) <= expected, 'job census overrun')
+            if len(jobs) == expected:
+                return jobs
+            require(len(rows) == 100, 'incomplete exact attempt job census')
+        raise ValueError('job census page ceiling')
+
     def main(self):
         result = self.get('/git/ref/heads/main')
         require(result.get('ref') == 'refs/heads/main'
@@ -128,7 +152,7 @@ class Provider:
         self.git(repo, self.read_token, 'fetch', '--no-tags', '--no-write-fetch-head',
                  REMOTE, base)
 
-    def verify(self, manifest, base, run_id, attempt):
+    def verify(self, manifest, base, run_id, attempt, policy=POLICY):
         with tempfile.TemporaryDirectory(prefix='uorust-attestation-') as tmp:
             path = Path(tmp) / 'manifest.json'
             path.write_bytes(manifest)
@@ -136,16 +160,61 @@ class Provider:
                        GH_CONFIG_DIR=tmp, GH_PROMPT_DISABLED='1')
             result = subprocess.run(
                 ['gh', 'attestation', 'verify', str(path), '--repo', REPO,
-                 '--signer-workflow', REPO + '/' + POLICY['path'],
+                 '--signer-workflow', REPO + '/' + policy['path'],
                  '--signer-digest', base, '--source-digest', base,
                  '--source-ref', 'refs/heads/main', '--deny-self-hosted-runners',
                  '--format', 'json'], env=env, capture_output=True,
                 timeout=120, check=True)
             verify_attempt(json.loads(result.stdout), run_id, attempt)
 
-    def publish(self, repo, base, candidate, branch):
+    def verify_release_observation(self, manifest):
+        require(self.release_authority, 'separate release proposal authority required')
+        observation = observation_shape(json.loads(manifest)['releaseObservation'])
+        run, attempt = observation['run'], observation['attempt']
+        check_green(observation, self.get(f'/actions/runs/{run}'),
+                    self.get(f'/actions/runs/{run}/attempts/{attempt}'))
+
+    def verify_upstream_frame(self, evidence):
+        require(self.upstream_authority, 'separate upstream PR authority required')
+        def get(path):
+            request = urllib.request.Request('https://api.github.com/repos/UOR-Foundation/template' + path,
+                        headers={'Authorization': 'Bearer ' + self.read_token,
+                                 'Accept': 'application/vnd.github+json',
+                                 'X-GitHub-Api-Version': '2022-11-28'})
+            with self.opener.open(request, timeout=30) as response:
+                body = response.read(2 * 1024 * 1024 + 1)
+            require(len(body) <= 2 * 1024 * 1024, 'upstream metadata byte ceiling')
+            return json.loads(body)
+        def read_lock(commit):
+            row = get('/contents/frame.lock?ref=' + commit)
+            require(row.get('type') == 'file' and row.get('path') == 'frame.lock'
+                    and row.get('encoding') == 'base64' and type(row.get('size')) is int
+                    and 0 < row['size'] <= 65536, 'upstream frame lock refused')
+            data = base64.b64decode(row['content'].replace('\n', ''), validate=True)
+            require(len(data) == row['size'], 'upstream frame lock size mismatch')
+            return data
+        verify_upstream(evidence, get, read_lock)
+
+    def verify_release_formula(self, evidence):
+        require(self.formula_authority, 'separate formula PR authority required')
+        verify_published(evidence, self.get)
+
+    def publish(self, repo, base, candidate, branch, identity=None):
         require(re.fullmatch(r'generated/c47-[0-9a-f]{40}', branch)
                 and branch == 'generated/c47-' + candidate, 'invalid proposal branch')
+        identity = identity or dict(writer='ordinary', producer_conclusion='success')
+        writer = identity['writer']
+        conclusion = identity['producer_conclusion']
+        require((writer == 'release-bump') == getattr(self, 'release_authority', False),
+                'wrong PR authority for writer')
+        require((writer == 'translator-pin') == getattr(self, 'pin_authority', False),
+                'wrong translator pin PR authority')
+        require((writer == 'upstream') == getattr(self, 'upstream_authority', False),
+                'wrong upstream PR authority')
+        require((writer == 'release-formula') == getattr(self, 'formula_authority', False),
+                'wrong formula PR authority')
+        require(writer in WORKFLOWS and conclusion in ('success', 'failure')
+                and (writer == 'crates' or conclusion == 'success'), 'invalid publication identity')
         require(self.main() == base, 'main moved before branch write')
         ref = 'refs/heads/' + branch
         # The empty lease means the ref must not exist. Never update a ref.
@@ -153,8 +222,11 @@ class Provider:
                  REMOTE, candidate + ':' + ref)
         require(self.main() == base, 'main moved before PR creation')
         result = json.loads(self.request('/pulls', dict(
-            title='Regenerate ordinary generated outputs', head=branch, base='main',
-            body='C47 ordinary proposal; requires normal protected admission.\n'
+            title=f'C47 {writer} generated-output proposal', head=branch, base='main',
+            body=f'C47 {writer} proposal; requires normal protected admission.\n'
+                 f'Producer conclusion: {conclusion}. This is not acceptance.\n'
+                 f'Run: {identity.get("run_id")} attempt: {identity.get("attempt")}\n'
+                 f'Artifact: {identity.get("artifact_id")}\n'
                  f'Base: {base}\nCandidate: {candidate}\n')))
         number = result.get('number')
         require(type(number) is int and number > 0, 'PR identity missing')
@@ -213,7 +285,13 @@ class Replay:
             require(cursor.rowcount == 1, 'reservation missing or already completed')
 
 
-def deliver(provider, replay, repo, run_id, attempt, artifact_id):
+def deliver(provider, replay, repo, run_id, attempt, artifact_id, writer='ordinary'):
+    policy = writer_policy(writer)
+    if writer == 'release-formula':
+        row = provider.get('/actions/workflows/release-formula.yml')
+        require(row.get('path') == policy['path'] and row.get('state') == 'active'
+                and type(row.get('id')) is int and row['id'] > 0, 'unregistered formula workflow')
+        policy['workflow_id'] = row['id']
     for n in (run_id, attempt, artifact_id):
         require(type(n) is int and n > 0, 'invalid provider ID')
     base = provider.main()
@@ -225,20 +303,33 @@ def deliver(provider, replay, repo, run_id, attempt, artifact_id):
             and type(artifact.get('size_in_bytes')) is int
             and 0 < artifact['size_in_bytes'] <= LIMIT, 'requested identity or size mismatch')
     archive = provider.request(f'/actions/artifacts/{artifact_id}/zip', limit=LIMIT)
-    identity, files = bind(POLICY, latest, exact, artifact, archive, base)
-    provider.verify(files['manifest.json'], base, run_id, attempt)
+    jobs = provider.attempt_jobs(run_id, attempt) if writer == 'crates' else None
+    identity, files = bind(policy, latest, exact, artifact, archive, base, jobs=jobs)
+    if writer == 'ordinary':
+        provider.verify(files['manifest.json'], base, run_id, attempt)
+    else:
+        provider.verify(files['manifest.json'], base, run_id, attempt, policy=policy)
+    if writer == 'release-bump':
+        provider.verify_release_observation(files['manifest.json'])
     provider.fetch_base(repo, base)
     with isolated_environment():
         proposal = validate(repo, base, files['manifest.json'], files['payload.zip'],
-                            identity['manifest_digest'])
+                            identity['manifest_digest'], writer=writer)
     require(provider.main() == base, 'main moved during validation')
     require(provider.get(f'/actions/runs/{run_id}').get('run_attempt') == attempt,
             'producer attempt superseded')
+    proposal = dict(proposal, writer=writer, producer_conclusion=identity['producer_conclusion'])
+    if writer == 'release-formula':
+        provider.verify_release_formula(proposal['formulaEvidence'])
     if proposal['outcome'] == 'NO_CHANGE':
         return dict(proposal, delivery='NO_CHANGE')
+    if writer == 'release-bump':
+        provider.verify_release_observation(files['manifest.json'])
+    if writer == 'upstream':
+        provider.verify_upstream_frame(proposal['upstreamFrame'])
     replay.reserve(identity, proposal)
     number = provider.publish(repo, base, proposal['candidate'],
-                              'generated/c47-' + proposal['candidate'])
+                              'generated/c47-' + proposal['candidate'], identity=identity)
     replay.record(identity, number)
     return dict(proposal, delivery='PR_CREATED', pr=number)
 
@@ -249,10 +340,23 @@ def main():
     p.add_argument('state_db', type=Path)
     for arg in ('run_id', 'attempt', 'artifact_id'):
         p.add_argument(arg, type=int)
+    p.add_argument('--writer', choices=tuple(WORKFLOWS), default='ordinary')
     args = p.parse_args()
-    provider = Provider(os.environ['C47_READ_TOKEN'], os.environ['C47_APP_TOKEN'])
+    release = args.writer == 'release-bump'
+    pin = args.writer == 'translator-pin'
+    upstream = args.writer == 'upstream'
+    formula = args.writer == 'release-formula'
+    key = {'release-bump': 'C47_RELEASE_PR_TOKEN',
+           'translator-pin': 'C47_PIN_PR_TOKEN', 'upstream': 'C47_UPSTREAM_PR_TOKEN',
+           'release-formula': 'C47_FORMULA_PR_TOKEN'}.get(args.writer, 'C47_APP_TOKEN')
+    token = os.environ[key]
+    require(all(token != os.environ.get(other) for other in
+                ('C47_APP_TOKEN', 'C47_RELEASE_PR_TOKEN', 'C47_PIN_PR_TOKEN', 'C47_UPSTREAM_PR_TOKEN', 'C47_FORMULA_PR_TOKEN')
+                if other != key), 'PR authority credentials must differ')
+    provider = Provider(os.environ['C47_READ_TOKEN'], token,
+                        release_authority=release, pin_authority=pin, upstream_authority=upstream, formula_authority=formula)
     print(json.dumps(deliver(provider, Replay(args.state_db), args.repo,
-                             args.run_id, args.attempt, args.artifact_id), sort_keys=True))
+                             args.run_id, args.attempt, args.artifact_id, writer=args.writer), sort_keys=True))
 
 
 if __name__ == '__main__':
