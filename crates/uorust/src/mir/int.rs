@@ -62,6 +62,50 @@ impl Int {
     }
 }
 
+/// Resolve the exact namespace rustc prints for a primitive inherent owner.
+pub(super) fn primitive_owner(owner: &str) -> Option<&str> {
+    let owner = owner.strip_prefix("core::").or_else(|| owner.strip_prefix("std::")).unwrap_or(owner);
+    let (namespace, implementation) = owner.split_once("::")?;
+    let primitive = implementation.strip_prefix("<impl ")?.strip_suffix('>')?;
+    ((namespace == "num" || namespace == primitive)
+        && matches!(primitive, "i8" | "i16" | "i32" | "i64" | "i128" | "isize"
+            | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f16" | "f32" | "f64" | "f128"))
+        .then_some(primitive)
+}
+
+/// Unary integer methods use the same word carrier and target width as casts.
+pub(crate) fn unary_method(
+    path: &str, value: &str, from: &Ty, result: &Ty, widths: &[(u32, Vec<String>)],
+) -> Option<(String, Option<String>)> {
+    let (owner, method) = path.rsplit_once("::")?;
+    let primitive = match from {
+        Ty::Signed(Some(bits)) => format!("i{bits}"),
+        Ty::Signed(None) => "isize".into(),
+        Ty::Nat(Some(bits)) => format!("u{bits}"),
+        Ty::Nat(None) => "usize".into(),
+        _ => return None,
+    };
+    if primitive_owner(owner)? != primitive { return None; }
+    let int = Int::of(from, widths)?;
+    let bits = int.width?;
+    if !matches!(bits, 8 | 16 | 32 | 64 | 128) { return None; }
+    let (modulus, sign) = (pow2(bits), pow2(bits - 1));
+    let negated = format!("(prim remainder (prim subtract {modulus} {value} : Nat) {modulus} 0 : Nat)");
+    match method {
+        "checked_neg" if *result == Ty::Option(Box::new(from.clone())) => {
+            let guard = if int.signed { format!("(not ({value} =? {sign}))") }
+                else { format!("({value} =? 0)") };
+            Some((negated, Some(guard)))
+        }
+        "wrapping_neg" if result == from => Some((negated, None)),
+        "unsigned_abs" if matches!(from, Ty::Signed(width) if *result == Ty::Nat(*width)) =>
+            Some((format!("(if ({sign} <=? {value}) then {negated} else {value})"), None)),
+        "signum" if int.signed && result == from =>
+            Some((format!("(if ({value} =? 0) then 0 else (if ({sign} <=? {value}) then (prim subtract {modulus} 1 : Nat) else 1))"), None)),
+        _ => None,
+    }
+}
+
 /// `2^e` in decimal, for any `e`.
 pub(crate) fn pow2(e: u32) -> String {
     if e < 128 {

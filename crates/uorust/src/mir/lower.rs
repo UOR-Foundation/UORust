@@ -2644,7 +2644,7 @@ impl Fun<'_, '_> {
                 }
                 let v = match st.env.get(&0) {
                     // A returned borrow is the value of the place it borrows.
-                    Some(Val::V(..) | Val::Mut(_) | Val::Disc(_)) => self.read(&whole, &st)?.0,
+                    Some(Val::V(..) | Val::Mut(_) | Val::Disc(_) | Val::Guarded { .. }) => self.read(&whole, &st)?.0,
                     _ if self.ret == Ty::Unit => "()".into(),
                     _ => {
                         return Err(kind(
@@ -4079,7 +4079,9 @@ impl Fun<'_, '_> {
                     let lit = p
                         .strip_suffix(t.as_str())
                         .map(|l| l.strip_suffix('_').unwrap_or(l));
-                    let named = p.strip_prefix(&format!("{t}::<impl {t}>::"));
+                    let named = p.rsplit_once("::")
+                            .filter(|(owner, _)| super::int::primitive_owner(owner) == Some(t.as_str()))
+                            .map(|(_, literal)| literal);
                     lit.or(named).and_then(|l| float::literal(*f, l)).is_some()
                 }) =>
             {
@@ -4090,7 +4092,9 @@ impl Fun<'_, '_> {
                         let lit = p
                             .strip_suffix(t.as_str())
                             .map(|l| l.strip_suffix('_').unwrap_or(l));
-                        let named = p.strip_prefix(&format!("{t}::<impl {t}>::"));
+                        let named = p.rsplit_once("::")
+                            .filter(|(owner, _)| super::int::primitive_owner(owner) == Some(t.as_str()))
+                            .map(|(_, literal)| literal);
                         let term = lit.or(named).and_then(|l| float::literal(*f, l))?;
                         Some((term, Ty::Float(*f)))
                     })
@@ -4100,20 +4104,16 @@ impl Fun<'_, '_> {
                 // A primitive integer's `BITS`, `MAX` or `MIN`: `num::<impl
                 // u32>::MAX`, or a module's `i8::MIN`, from its own rule.
                 None if p.rsplit_once("::").is_some_and(|(o, _)| {
-                    let o = o.strip_prefix("core::").unwrap_or(o);
-                    let o = o
-                        .strip_prefix("num::<impl ")
-                        .and_then(|o| o.strip_suffix('>'))
-                        .unwrap_or(o);
+                    let o = if super::int::primitive_owner(o).is_some() { o } else {
+                        o.strip_prefix("core::").unwrap_or(o)
+                    };
                     ty(o, self.cx.types).is_ok_and(|t| Int::of(&t, self.cx.widths).is_some())
                 }) =>
                 {
                     let (o, name) = p.rsplit_once("::").unwrap_or_default();
-                    let o = o.strip_prefix("core::").unwrap_or(o);
-                    let o = o
-                        .strip_prefix("num::<impl ")
-                        .and_then(|o| o.strip_suffix('>'))
-                        .unwrap_or(o);
+                    let o = if super::int::primitive_owner(o).is_some() { o } else {
+                        o.strip_prefix("core::").unwrap_or(o)
+                    };
                     let t = ty(o, self.cx.types)?;
                     let int = Int::of(&t, self.cx.widths).ok_or_else(|| kind(k, p))?;
                     match super::int::assoc(name, &t, int) {
@@ -6728,6 +6728,7 @@ impl Fun<'_, '_> {
                     "num_traits::Signed" | "num_traits::sign::Signed" => {
                         matches!(method, "abs" | "signum" | "is_positive" | "is_negative")
                     }
+                    "std::ops::Neg" | "core::ops::Neg" | "core::ops::arith::Neg" => method == "neg",
                     _ => false,
                 };
                 allowed.then_some((on, method))
@@ -6739,6 +6740,7 @@ impl Fun<'_, '_> {
                     .map(|m| ("num_rational::Ratio", m))
             });
         if let Some((owner, method)) = numeric {
+            let owner = owner.strip_prefix('&').map(str::trim).unwrap_or(owner);
             let carrier = match owner {
                 "num_bigint::BigInt" => self.cx.types.registered(owner),
                 "num_rational::Ratio" => self.cx.types.registered("num_rational::BigRational"),
@@ -6805,12 +6807,17 @@ impl Fun<'_, '_> {
                         m.to_string(),
                     ))
                 }),
-                None => match segs.as_slice() {
+                None => match erased.rsplit_once("::").and_then(|(owner, method)| {
+                    super::int::primitive_owner(owner).map(|primitive| (primitive, method))
+                }) {
+                    Some((on, m)) => Some((on.to_string(), String::new(), m.to_string())),
+                    None => match segs.as_slice() {
                     [on, m] => Some((on.to_string(), String::new(), m.to_string())),
                     [on, imp, m] if *imp == format!("<impl {on}>") => {
                         Some((on.to_string(), String::new(), m.to_string()))
                     }
                     _ => None,
+                    },
                 },
             };
             parts.and_then(|(on, tr, m)| {
@@ -6850,6 +6857,11 @@ impl Fun<'_, '_> {
                     return Ok(Called::value(args[0].0.clone()))
                 }
                 _ => {}
+            }
+        }
+        if let [(value, input)] = args.as_slice() {
+            if let Some((term, guard)) = super::int::unary_method(&erased, value, input, dt, self.cx.widths) {
+                return Ok(Called { guard, ..Called::value(term) });
             }
         }
         if let Some(v) = std_call(callee, &args, dt, self, st) {
@@ -8936,7 +8948,21 @@ pub(crate) fn ty(text: &str, types: &Types) -> Lift<Ty> {
 }
 
 fn native_type(text: &str, types: &Types) -> Lift<Ty> {
-    let t = text.trim();
+    let original = text.trim();
+    if let Some(primitive) = super::int::primitive_owner(original) {
+        // The compiler-owned identity is not a workspace alias.
+        return match primitive {
+            "isize" => Ok(Ty::Signed(None)),
+            "usize" => Ok(Ty::Nat(None)),
+            p if p.starts_with('i') => Ok(Ty::Signed(Some(p[1..].parse().map_err(|_| Residue::Type(original.into()))?))),
+            p if p.starts_with('u') => Ok(Ty::Nat(Some(p[1..].parse().map_err(|_| Residue::Type(original.into()))?))),
+            p => types.floats.get(p).copied().map(Ty::Float).ok_or_else(|| Residue::Type(original.into())),
+        };
+    }
+    if original.contains("::<impl ") {
+        return Err(Residue::Type(original.into()));
+    }
+    let t = original;
     if let Some(reading) = types.generic.get(t) {
         return Ok(reading.clone());
     }

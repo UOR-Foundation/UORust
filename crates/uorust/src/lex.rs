@@ -213,17 +213,25 @@ pub(crate) fn rooted_proof_closure(
 pub(crate) struct ProofModule<'a> {
     text: &'a str,
     syntax: ModuleSyntax<'a>,
+    dependencies: Vec<Vec<usize>>,
 }
 
 impl<'a> ProofModule<'a> {
     pub(crate) fn parse(text: &'a str) -> Result<Self, crate::UorustError> {
-        Ok(Self { text, syntax: module_syntax(text)? })
+        let syntax = module_syntax(text)?;
+        let dependencies = syntax.blocks.iter().map(|(first, last, group)| {
+            let mut reached: std::collections::BTreeSet<usize> = syntax.tokens[*first..*last]
+                .iter().filter_map(|(_, _, token)| syntax.names.get(token).copied()).collect();
+            if let Some(group) = group { reached.extend(&syntax.groups[group]); }
+            reached.into_iter().collect()
+        }).collect();
+        Ok(Self { text, syntax, dependencies })
     }
 
     pub(crate) fn closure(&self, roots: &[String]) -> Result<ProofClosure, crate::UorustError> {
         use std::collections::BTreeSet;
         let bad = |reason: &str| crate::UorustError::Tool(format!("proof closure: {reason}"));
-        let ModuleSyntax { start, finish, tokens, blocks, names, groups } = &self.syntax;
+        let ModuleSyntax { start, finish, tokens, blocks, names, .. } = &self.syntax;
         let text = self.text;
         let mut pending = Vec::new();
         for root in roots {
@@ -241,15 +249,7 @@ impl<'a> ProofModule<'a> {
             if !kept.insert(index) {
                 continue;
             }
-            let (first, last, group) = blocks[index];
-            for (_, _, token) in &tokens[first..last] {
-                if let Some(dependency) = names.get(token) {
-                    pending.push(*dependency);
-                }
-            }
-            if let Some(group) = group {
-                pending.extend(&groups[group]);
-            }
+            pending.extend(&self.dependencies[index]);
         }
         let retained = names
             .iter()
