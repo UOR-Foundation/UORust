@@ -167,3 +167,13 @@ The new workflow ID is resolved by exact canonical path from the protected
 provider (not from a manifest). Separate PR-only formula credential, no tag
 or release permission, no direct main push. New workflow registration and
 all live release/provider tests remain pending; do not claim publication.
+
+Formula offline tests: exact helper blob 19b70f2ae2a8a6294fbde73236338534b0b1a758
+and test blob 98c2454a93c6e48c73ff87f4c9b764c1689b9b9d; six tests passed,
+log SHA256 dc845bfd240d3c5e026f8e96bc3eeeec612d689ac57bd279eb25abd7454e65a0.
+Provider readback: latest v0.4.0 has four Unix archives and no platforms.json.
+Only that historical version lacking its platform manifest is explicitly
+DEFERRED; no formula or acceptance is emitted. New release evidence is not
+weakened. Trigger restricts workflow_run to release.yml ID 415213708 and
+same-repository source. Added cross-writer authority and environment isolation
+controls (not yet executed at consolidated head).
