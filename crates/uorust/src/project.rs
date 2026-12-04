@@ -4767,6 +4767,7 @@ fn behavior(
     // The MIR path, for every function the surface lift left as residue.
     let mut listing = None;
     let mut translated = Vec::new();
+    let mut path_enum_schemas = BTreeMap::new();
     if let Some((dumps, options)) = mir {
         let mut taken = every_name.clone();
         taken.extend(lifted.iter().map(|d| d.name().to_string()));
@@ -4786,6 +4787,7 @@ fn behavior(
             syntax,
         );
         mentioned.extend(out.types);
+        path_enum_schemas = out.enums;
         translated = out.decls;
         listing = out.listing;
     }
@@ -4806,6 +4808,12 @@ fn behavior(
     // The raw pointer and the memory, where a translation reaches memory:
     // the MIR path's own structures (see `mir_lift`'s scopes).
     let mut with_memory = types.clone();
+    // A literal path module's enum a translation names (SC-16).
+    for (name, variants) in path_enum_schemas {
+        if mentioned.contains(&Ty::Named(name.clone())) {
+            with_memory.enums.entry(name).or_insert(variants);
+        }
+    }
     for (name, fields) in [
         (
             crate::mir::lower::POINTER.to_string(),
@@ -4924,6 +4932,9 @@ fn behavior(
 struct MirOut {
     decls: Vec<Decl>,
     types: BTreeSet<Ty>,
+    /// The literal path modules' unit enums the scopes declare, by their
+    /// content-bound names (SC-16).
+    enums: BTreeMap<String, Vec<String>>,
     /// The trial run's listing of the translations it admitted on trial.
     listing: Option<String>,
 }
@@ -4950,6 +4961,66 @@ fn compiler_method(
     crate::mir::identity::Method::new(f.owner.as_ref()?, f.trait_ref.as_ref()?, &f.name, |text| {
         resolver.source_type_identity((r.pkg, r.file, r.idx), text)
     })
+}
+
+/// Declare in the scope of target `at` the unit enums of its literal path
+/// modules (SC-16): only in a crate of one target, for a module whose free
+/// function's own dump binds the same module source digest, never under a
+/// sysroot or dependency crate's name or a type the scope already names;
+/// each under a name bound to its crate, path and digest, read by its
+/// exact rustc-qualified path.
+fn path_enums(ctx: &Model, dumps: &crate::mir::Dumps, at: (usize, usize), scope: &mut Types) {
+    let package = &ctx.ws.packages[at.0];
+    let krate = package.targets[at.1].name.replace('-', "_");
+    let unique_target = ctx
+        .ws
+        .packages
+        .iter()
+        .flat_map(|p| &p.targets)
+        .filter(|t| t.name.replace('-', "_") == krate)
+        .count()
+        == 1;
+    if !unique_target {
+        return;
+    }
+    let modules: BTreeSet<(&str, &String)> = package
+        .path_functions
+        .iter()
+        .filter(|((target, path), _)| {
+            *target == at.1
+                && dumps
+                    .free_body_hashes
+                    .contains_key(&(krate.clone(), path.clone()))
+        })
+        .filter_map(|((_, path), digest)| Some((path.rsplit_once("::")?.0, digest)))
+        .collect();
+    for ((target, path), schema) in &package.path_enums {
+        let digest = &schema.source_sha256;
+        let Some((module, _)) = path.rsplit_once("::") else {
+            continue;
+        };
+        let head = module.split("::").next().unwrap_or_default();
+        let named = scope.resolve(path);
+        if *target != at.1
+            || !modules.contains(&(module, digest))
+            || matches!(head, "std" | "core" | "alloc")
+            || package
+                .deps
+                .iter()
+                .any(|d| d.rename.as_ref().unwrap_or(&d.name).replace('-', "_") == head)
+            || scope.enums.contains_key(&named)
+            || scope.structs.contains_key(&named)
+            || scope.datas.contains_key(&named)
+        {
+            continue;
+        }
+        let name = format!(
+            "PathEnum{}",
+            sha(format!("{krate}\0{path}\0{digest}").as_bytes())
+        );
+        scope.enums.insert(name.clone(), schema.variants.clone());
+        scope.path_enum_types.insert(path.clone(), name);
+    }
 }
 
 /// The MIR path: every function the surface lift left as residue, whose
@@ -5025,6 +5096,7 @@ fn mir_lift(
                     .entry(crate::mir::memory::MEMORY.to_string())
                     .or_insert_with(crate::mir::memory::memory_fields);
             }
+            path_enums(ctx, dumps, at, &mut scope);
             (at, scope)
         })
         .collect();
@@ -5787,6 +5859,15 @@ fn mir_lift(
             decls: Vec::new(),
             types: BTreeSet::new(),
             listing: None,
+            enums: scopes
+                .values()
+                .flat_map(|scope| {
+                    scope
+                        .path_enum_types
+                        .values()
+                        .filter_map(|name| Some((name.clone(), scope.enums.get(name)?.clone())))
+                })
+                .collect(),
         };
         let mut aux: BTreeMap<String, Decl> = BTreeMap::new();
         let mut body_decls = Vec::new();

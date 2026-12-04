@@ -7400,6 +7400,10 @@ pub(crate) fn ty(text: &str, types: &Types) -> Lift<Ty> {
     if t == "!" {
         return Ok(Ty::Unit);
     }
+    // A literal path module's unit enum, by its exact path (SC-16).
+    if let Some(name) = types.path_enum_types.get(t) {
+        return Ok(Ty::Named(name.clone()));
+    }
     // A pointee's metadata (`core::ptr::Pointee`): a slice's or a `str`'s
     // is its length, a `usize`; a sized type's is the unit. A trait
     // object's, a vtable, is residue.

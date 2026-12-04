@@ -375,3 +375,10 @@ Feature: engine
     When only the dependency's catalogue-bound pair is kept
     Then the dependency is imported from its runtime body in its own frame and the caller lifts from its primary body
     But without the pair the caller stays unlifted
+
+  @SC-16 @build
+  Scenario: Literal path modules carry their unit enums across the compiler ABI
+    Given two literal path modules that each return their own enum of the same variants in opposite orders
+    When native callers match on each module's result
+    Then each enum is declared under its own content-bound name in its declared order and both callers lift
+    But conditional variants, data variants and explicit discriminants supply no enum

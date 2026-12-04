@@ -501,3 +501,9 @@ id = "SC-11"
 level = "build"
 suite = "engine"
 statement = "A caller may recover a locally refused compiler-generated dependency from its catalogue-bound paired implementation in the dependency's own target frame, while the caller keeps its primary body: an imported compiler body (a catalogued implementation or a literal path module's free function) carries its pair, a primary body that lowers takes precedence, the pair's calls are bound in the dependency's frame, and without the pair the dependency stays refused"
+
+[[id]]
+id = "SC-16"
+level = "build"
+suite = "engine"
+statement = "Native dependencies from literal path modules can carry their source-bound fieldless enums across the compiler ABI. Qualified module identity and source digest select the enum: a literal path module's enum of unconditional unit variants with implicit discriminants is read in declaration order under a name bound to its crate, path and module digest, only where a free function's own dump of that module binds the same digest in a crate of one target, read by its exact rustc-qualified path, and declared where a translation names it; conditional variants, data variants and explicit discriminants remain outside"

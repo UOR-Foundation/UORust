@@ -14,8 +14,8 @@ use syn::visit::Visit;
 use crate::error::{io, UorustError};
 use crate::facts::{
     Advisories, Advisory, Capability, Dep, EnumFact, FileSyntax, FnFact, FnSyntax, LockedPackage,
-    Package, ScopeFact, SourceFile, Span, StructFact, Syntax, Target, TargetKind, Variant,
-    Workspace,
+    Package, PathEnum, ScopeFact, SourceFile, Span, StructFact, Syntax, Target, TargetKind,
+    Variant, Workspace,
 };
 
 /// `Foreign::foreignModel` of the model (`app/src/Foreign.lex.tex`), as
@@ -968,7 +968,7 @@ fn package(
         .filter_map(|(path, _, _, _, parsed)| Some((path.as_path(), parsed.as_ref().ok()?)))
         .collect();
     let tests = test_files(&roots, &trees);
-    let path_functions = path_module_functions(root, &roots, &trees);
+    let path_items = path_module_items(root, &roots, &trees);
     for (path, rel_path, target, module, parsed) in &read {
         let (file, file_syntax) = match parsed {
             Ok(tree) => source(
@@ -1011,7 +1011,13 @@ fn package(
         lints,
         files,
         unbound_models: Vec::new(),
-        path_functions: path_functions
+        path_enums: path_items
+            .enums
+            .into_iter()
+            .filter_map(|(key, value)| Some((key, value?)))
+            .collect(),
+        path_functions: path_items
+            .functions
             .into_iter()
             .filter_map(|(key, value)| Some((key, value?)))
             .collect(),
@@ -1178,6 +1184,14 @@ pub(crate) struct ModFile {
     pub(crate) test: bool,
 }
 
+/// The closed free functions and unit enums of the literal path modules
+/// (SC-04, SC-16); `None` where two items share a key.
+#[derive(Default)]
+struct PathModuleItems {
+    functions: BTreeMap<(usize, String), Option<String>>,
+    enums: BTreeMap<(usize, String), Option<PathEnum>>,
+}
+
 /// The closed free functions of the literal `#[path]` modules a package's
 /// target roots reach (SC-04): a direct path module has a source-owned
 /// namespace even when its file lies outside Cargo's conventional source
@@ -1186,12 +1200,14 @@ pub(crate) struct ModFile {
 /// outside `target` and hidden directories, counts; of its items only the
 /// unconditional, non-generic, safe, non-async, non-extern free functions,
 /// each keyed by target and Rust path with the digest of the module's
-/// source, and none where two share a key.
-fn path_module_functions(
+/// source, and none where two share a key. The same modules' enums of
+/// unconditional unit variants with implicit discriminants (derives
+/// allowed) are kept beside them, in declaration order (SC-16).
+fn path_module_items(
     root: &Path,
     roots: &[PathBuf],
     trees: &BTreeMap<&Path, &syn::File>,
-) -> BTreeMap<(usize, String), Option<String>> {
+) -> PathModuleItems {
     fn inert(attributes: &[syn::Attribute]) -> bool {
         attributes.iter().all(|a| {
             let path = a.path();
@@ -1228,7 +1244,7 @@ fn path_module_functions(
         };
         negates(&a, &b) || negates(&b, &a)
     }
-    let mut out = BTreeMap::new();
+    let mut out = PathModuleItems::default();
     let mut pending: Vec<_> = roots
         .iter()
         .enumerate()
@@ -1330,6 +1346,32 @@ fn path_module_functions(
             }
             let hash = crate::project::sha(module_source.as_bytes());
             for i in generated.items {
+                if let syn::Item::Enum(e) = &i {
+                    let ordinary = e.generics.params.is_empty()
+                        && e.generics.where_clause.is_none()
+                        && e.attrs
+                            .iter()
+                            .all(|a| a.path().is_ident("derive") || inert(std::slice::from_ref(a)))
+                        && !e.variants.is_empty()
+                        && e.variants.iter().all(|v| {
+                            matches!(v.fields, syn::Fields::Unit)
+                                && v.discriminant.is_none()
+                                && inert(&v.attrs)
+                        });
+                    let key = (target, format!("{prefix}::{}", e.ident.unraw()));
+                    let schema = ordinary.then(|| PathEnum {
+                        source_sha256: hash.clone(),
+                        variants: e
+                            .variants
+                            .iter()
+                            .map(|v| v.ident.unraw().to_string())
+                            .collect(),
+                    });
+                    out.enums
+                        .entry(key)
+                        .and_modify(|old| *old = None)
+                        .or_insert(schema);
+                }
                 let syn::Item::Fn(f) = i else { continue };
                 if !inert(&f.attrs)
                     || !f.sig.generics.params.is_empty()
@@ -1342,7 +1384,8 @@ fn path_module_functions(
                     continue;
                 }
                 let key = (target, format!("{prefix}::{}", f.sig.ident.unraw()));
-                out.entry(key)
+                out.functions
+                    .entry(key)
                     .and_modify(|v| *v = None)
                     .or_insert_with(|| Some(hash.clone()));
             }
@@ -2772,7 +2815,7 @@ mod tests {
             (child.as_path(), &imported),
             (orphan.as_path(), &imported),
         ]);
-        let index = super::path_module_functions(&root, std::slice::from_ref(&lib), &source);
+        let index = super::path_module_items(&root, std::slice::from_ref(&lib), &source).functions;
         assert_eq!(
             index.keys().collect::<Vec<_>>(),
             [&(0, "child::generated::read".to_string())]
@@ -2783,8 +2826,46 @@ mod tests {
             "pub fn read(n:u8)->u8{n.wrapping_add(1)}",
         )
         .unwrap();
-        let changed = super::path_module_functions(&root, std::slice::from_ref(&lib), &source);
+        let changed =
+            super::path_module_items(&root, std::slice::from_ref(&lib), &source).functions;
         assert_ne!(changed.values().next().unwrap().as_ref().unwrap(), original);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    /// A literal path module's enum of unconditional unit variants with
+    /// implicit discriminants is kept in declaration order with the module
+    /// source's digest; conditional variants, explicit discriminants and
+    /// data variants keep none (SC-16; source UE-135 of PR #11, Alexander
+    /// Flom, e7d21759).
+    #[test]
+    fn path_modules_keep_ordinal_unit_enums_sc_16() {
+        let temp = std::env::temp_dir().join(format!("uorust-module-enums-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        let root = temp.join("workspace");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let lib = root.join("src/lib.rs");
+        std::fs::write(
+            root.join("model.rs"),
+            "pub fn read(n:u8)->u8{n} #[derive(Clone)] enum Allowed { B, A } \
+             enum Conditional { A, #[cfg(unix)] B } enum Tagged { A=2, B } enum Data { A(u8) }",
+        )
+        .unwrap();
+        let main = syn::parse_file(r#"#[path="../model.rs"] mod generated;"#).unwrap();
+        let source = BTreeMap::from([(lib.as_path(), &main)]);
+        let items = super::path_module_items(&root, std::slice::from_ref(&lib), &source);
+        let available: Vec<_> = items
+            .enums
+            .iter()
+            .filter_map(|(k, v)| Some((k, v.as_ref()?)))
+            .collect();
+        assert_eq!(available.len(), 1, "{:?}", items.enums.keys());
+        assert_eq!(available[0].0, &(0, "generated::Allowed".to_string()));
+        assert_eq!(available[0].1.variants, ["B", "A"]);
+        assert_eq!(
+            Some(&available[0].1.source_sha256),
+            items.functions.values().next().unwrap().as_ref()
+        );
         std::fs::remove_dir_all(temp).unwrap();
     }
 

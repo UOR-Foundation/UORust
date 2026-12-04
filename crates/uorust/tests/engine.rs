@@ -3644,3 +3644,58 @@ pub fn read(mut countdown:u8,x:u32)->u32 {
     assert!(!lifted(&uorust::project_workspace(&dir, &opts).unwrap()));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Two literal path modules each return their own `State` enum, declaring
+/// the same variants in opposite orders: each native caller reads its own
+/// module's enum under a content-bound name, so both callers lift and the
+/// two enums keep their declared orders (SC-16; source UE-135 of PR #11,
+/// Alexander Flom, e7d21759). The source compares the SDK's results with
+/// Rust execution, which needs the pinned SDK and is not run here.
+#[test]
+fn module_enum_providers_retain_nominal_results_sc_16() {
+    let dir = scratch("module-enums", &[
+        ("Cargo.toml", "[package]\nname=\"module_enums\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),
+        ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"module_enums\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs", "#[path=\"../external/left.rs\"] mod left;\n#[path=\"../external/right.rs\"] mod right;\npub fn first(flag:bool)->u8 {match left::select(flag){left::State::Accept=>7,left::State::Reject=>4}}\npub fn second(flag:bool)->u8 {match right::select(flag){right::State::Reject=>2,right::State::Accept=>9}}"),
+        ("external/left.rs", "#[derive(Clone)] pub enum State{Accept,Reject} pub fn select(v:bool)->State{if v{State::Accept}else{State::Reject}}"),
+        ("external/right.rs", "pub enum State{Reject,Accept} pub fn select(v:bool)->State{if v{State::Reject}else{State::Accept}}"),
+    ]);
+    let mut opts = options("module_enums");
+    opts.mir = Some(mir_options(
+        dumped(&dir, "module-enums"),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    for caller in ["module_enums::first", "module_enums::second"] {
+        assert!(
+            frontier_rows(&files, "lifted")
+                .iter()
+                .any(|r| r["function"].as_str() == Some(caller)),
+            "{caller}: {:?}",
+            residue_detail(&files, caller)
+        );
+    }
+    // Each module's enum is declared under its own name in its own order.
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    let mut orders: Vec<&str> = behavior
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("constructors:") && l.contains("Accept"))
+        .collect();
+    orders.sort_unstable();
+    assert_eq!(
+        orders,
+        [
+            "constructors: [{name: Accept, fields: []}, {name: Reject, fields: []}]",
+            "constructors: [{name: Reject, fields: []}, {name: Accept, fields: []}]",
+        ],
+        "{behavior}"
+    );
+    let names: std::collections::BTreeSet<&str> = behavior
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.starts_with("PathEnum"))
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
