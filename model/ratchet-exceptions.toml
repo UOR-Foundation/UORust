@@ -1,0 +1,63 @@
+# The owner-authorized exception inventory of the UE-18 and VR-01 ratchets.
+#
+# Read by scripts/ci/ratchet_exceptions.py, which `just ratchet`, the
+# pre-commit ratchet (scripts/hooks/ratchet-staged.sh), the UE-18 conformance
+# test (crates/conformance/tests/ratchet.rs) and the pull-request frontier
+# (scripts/ci/pr_ratchet.py `frontier`, VR-01) apply. Outside the functions
+# listed here, by exact crate path, both ratchets are strict.
+#
+# A [[decision]] states one owner authorization: its ratchet, owner, date,
+# source, the plan rows it covers, the most entries it allows (`limit`) and,
+# optionally, the register table its functions must be in (`status`). No
+# decision authorizes a count or a pattern: every exception is one
+# [[exception]] entry naming one function, with
+#   ratchet    UE-18 or VR-01
+#   function   the exact crate path (no glob, pattern, range or count)
+#   kappa      optional: its register κ, where stable (then held to it)
+#   source     file:line of its declaration
+#   row        the plan row (SB-NN/SC-NN/D45-N) that introduced it
+#   decision   the [[decision]] id authorizing it
+#   purpose    what the function does
+#   blocker    why it does not certify (UE-18) or lift (VR-01)
+#   necessity  which requirement fails without it, and why no existing
+#              certified or lifted function serves
+#   expiry     "remove when certified" (UE-18) / "remove when lifted" (VR-01)
+# An entry whose function is absent from the register, certified (UE-18) or
+# lifted (VR-01), or certified or lifted by the base, is refused; so is one
+# dropped while its function still does not certify or lift. A function
+# certified or lifted before never turns uncertified or unlifted, listed or
+# not. Certification is reattempted at the final SDK qualification, and each
+# entry whose function certifies is removed then.
+
+schema = "uorust/ratchet-exceptions/1"
+
+[[decision]]
+id = "UE-18-A"
+ratchet = "UE-18"
+owner = "owner"
+date = "2026-12-04"
+source = "PR #11 port, owner decision UE-18 option A"
+rows = ["SB-57", "SB-63", "SB-68"]
+limit = 17
+statement = "Option A, narrowly bounded to the 17 additional uncertified translator functions SB-57, SB-63 and SB-68 introduced; SC-04 measured on its own and not covered; certification reattempted at the final SDK qualification, each function that certifies removed; the ratchet is not redefined as a count"
+
+[[decision]]
+id = "VR-01-SB-02"
+ratchet = "VR-01"
+owner = "owner"
+date = "2026-12-04"
+source = "PR #11 port, owner decision VR-01"
+rows = ["SB-02"]
+limit = 4
+statement = "The four SB-02 rows, as narrowly bounded exceptions, only after their irreducibility is demonstrated"
+
+[[decision]]
+id = "VR-01-D45-3"
+ratchet = "VR-01"
+owner = "owner"
+date = "2026-12-04"
+source = "PR #11 port, owner decision VR-01"
+rows = ["D45-3"]
+limit = 3
+status = "effect"
+statement = "D45-3: at most three additional effect rows"
