@@ -13,6 +13,27 @@ const WIDTH: usize = 100;
 /// Strings are opaque and mutual groups are indivisible. The retained bytes
 /// are unchanged; this only scopes native trials, never full-project output.
 pub(crate) fn proof_closure(text: &str, roots: &[String]) -> Result<String, crate::UorustError> {
+    let closure = rooted_proof_closure(text, roots)?;
+    if !roots.iter().all(|root| closure.names.contains(root)) {
+        return Err(crate::UorustError::Tool(
+            "proof closure: omitted root declaration".into(),
+        ));
+    }
+    Ok(closure.text)
+}
+
+/// The exact emitted proof bytes and their parsed declaration membership.
+/// Membership is not inferred from substrings in terms or string literals.
+pub(crate) struct ProofClosure {
+    pub(crate) text: String,
+    pub(crate) names: std::collections::BTreeSet<String>,
+}
+
+/// Compute both closure evidence values from the same parsed declarations.
+pub(crate) fn rooted_proof_closure(
+    text: &str,
+    roots: &[String],
+) -> Result<ProofClosure, crate::UorustError> {
     use std::collections::{BTreeMap, BTreeSet};
     let bad = |reason: &str| crate::UorustError::Tool(format!("proof closure: {reason}"));
     let begin = "\\begin{semanticmodule}";
@@ -107,8 +128,10 @@ pub(crate) fn proof_closure(text: &str, roots: &[String]) -> Result<String, crat
                     .get(pos + 2)
                     .ok_or_else(|| bad("missing field value"))?
                     .2;
-                if value.is_empty() {
-                    return Err(bad("quoted declaration identity"));
+                if value.is_empty()
+                    || !value.chars().all(|c| c.is_alphanumeric() || c == '_')
+                {
+                    return Err(bad("invalid declaration identity"));
                 }
                 let field = if token == "name" {
                     &mut name
@@ -141,7 +164,7 @@ pub(crate) fn proof_closure(text: &str, roots: &[String]) -> Result<String, crat
         if let Some(group) = group {
             groups.entry(group).or_default().push(index);
         }
-        blocks.push((first, pos, group));
+        blocks.push((first, pos, group, name));
     }
     let mut pending = Vec::new();
     for root in roots {
@@ -159,7 +182,7 @@ pub(crate) fn proof_closure(text: &str, roots: &[String]) -> Result<String, crat
         if !kept.insert(index) {
             continue;
         }
-        let (first, last, group) = blocks[index];
+        let (first, last, group, _) = blocks[index];
         for (_, _, token) in &tokens[first..last] {
             if let Some(dependency) = names.get(token) {
                 pending.push(*dependency);
@@ -171,13 +194,15 @@ pub(crate) fn proof_closure(text: &str, roots: &[String]) -> Result<String, crat
     }
     let mut out = text[..start].to_string();
     out.push('\n');
+    let mut retained = BTreeSet::new();
     for index in kept {
-        let (first, last, _) = blocks[index];
+        let (first, last, _, name) = blocks[index];
+        retained.insert(name.to_string());
         out.push_str(&text[tokens[first].0..tokens[last - 1].1]);
         out.push_str("\n\n");
     }
     out.push_str(&text[finish..]);
-    Ok(out)
+    Ok(ProofClosure { text: out, names: retained })
 }
 
 /// An expression: a flat term, or a form whose `match` may break its arms
@@ -920,6 +945,27 @@ theorem{name: obligation, statement: (root = root), proof: reflexivity}
         assert!(proof_closure(text, &["missing".into()]).is_err());
         assert!(proof_closure(&text.replace("inductive{", "opaque{"), &["root".into()]).is_err());
         assert!(proof_closure(text, &[]).is_err());
+    }
+
+    #[test]
+    fn rooted_membership_ignores_quoted_declaration_identities_sb_46() {
+        let text = r#"\begin{semanticmodule}
+definition{name: root, result: String, body: "name: unrelated,"}
+definition{name: unrelated, result: Nat, body: 0}
+\end{semanticmodule}"#;
+        let closure = rooted_proof_closure(text, &["root".into()]).expect("closure");
+        assert!(closure.text.contains("name: unrelated,"));
+        assert_eq!(closure.names, std::collections::BTreeSet::from(["root".into()]));
+        let edited = text.replace("body: 0", "body: 1");
+        assert_eq!(
+            closure.text,
+            rooted_proof_closure(&edited, &["root".into()]).expect("closure").text
+        );
+        let edited = text.replace("name: unrelated,", "name: changed,");
+        assert_ne!(
+            closure.text,
+            rooted_proof_closure(&edited, &["root".into()]).expect("closure").text
+        );
     }
 
     #[test]
