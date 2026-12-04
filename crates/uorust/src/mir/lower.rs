@@ -1096,11 +1096,13 @@ fn lower_outcome_bridge(
             return Err(refuse("original and outcome declaration collision"));
         }
     }
-    for d in normal.decls {
-        if !outcome.decls.iter().any(|o| o.name() == d.name()) {
-            outcome.decls.push(d);
-        }
-    }
+    // The equivalence obligation references the original definition:
+    // emit original definitions first, then the outcome and its bridge.
+    let mut original_decls: Vec<_> = normal.decls.into_iter()
+        .filter(|d| !outcome.decls.iter().any(|o| o.name() == d.name()))
+        .collect();
+    original_decls.append(&mut outcome.decls);
+    outcome.decls = original_decls;
     for (name, d) in normal.aux {
         outcome.aux.entry(name).or_insert(d);
     }
@@ -10924,6 +10926,51 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         let changed = lowered_test_candidate(text, "pins", None, true, Some(&"b".repeat(64))).unwrap();
         assert_ne!(bridge, changed, "distinct original questions never share an outcome identity");
         assert!(lowered_test_candidate(text, "pins", None, true, Some("bad")).is_err());
+    }
+
+    /// Requires the pinned SDK. The controlled negative selects just the
+    /// equivalence obligation and its definitions, not the original
+    /// normal-mode assertion theorem. Thus a panic cannot be hidden by
+    /// the separate failure of that original theorem.
+    #[test]
+    fn sdk_checks_total_success_and_rejects_panic_conversion_sb_73() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let opts = crate::Options {
+            name: "outcome_bridge".into(),
+            last_modified: "2026-11-11T00:00:00Z".into(),
+            advisories: None, mir: None, limits: None, embedding: None,
+        };
+        let base = crate::project_workspace(&root.join("tests/fixtures/thermostat"), &opts)
+            .expect("SDK scaffold");
+        for condition in ["true", "false"] {
+            let text = format!("fn guard() -> u8 {{\n let mut _0: u8;\n bb0: {{\n assert(const {condition}, \"attempt to add with overflow\") -> [success: bb1, unwind continue];\n }}\n bb1: {{\n _0 = const 9_u8;\n return;\n }}\n}}\n");
+            let bridge = lowered_test_candidate(&text, "pins", None, true, Some(&"a".repeat(64))).unwrap();
+            let theorem = bridge.lines().find_map(|line| {
+                let name = line.trim().strip_prefix("name: nativeEquivalent")?.strip_suffix(',')?;
+                Some(format!("nativeEquivalent{name}"))
+            }).expect("equivalence theorem identity");
+            let mut files = base.clone();
+            let original = std::str::from_utf8(&files["src/Behavior.lex.tex"]).unwrap();
+            let (header, _) = original.split_once("\\begin{semanticmodule}").unwrap();
+            let model = format!("{header}\\begin{{semanticmodule}}\n{bridge}\n\\end{{semanticmodule}}\n\\end{{lexlean}}\n");
+            let scoped = crate::lex::proof_closure(&model, &[theorem]).expect("isolated proof obligation");
+            files.insert("src/Behavior.lex.tex".into(), scoped.into_bytes());
+            let dir = std::env::temp_dir().join(format!("uorust-outcome-bridge-{}-{condition}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            crate::write(&dir, &files).expect("SDK project");
+            let run = std::process::Command::new("lexlean")
+                .args(["verify", "src/Behavior.lex.tex", "--diagnostic-format", "json"])
+                .current_dir(&dir).output().expect("pinned SDK");
+            let receipt: serde_json::Value = serde_json::from_slice(&run.stdout).expect("SDK JSON");
+            let _ = std::fs::remove_dir_all(&dir);
+            if condition == "true" {
+                assert!(run.status.success(), "{receipt}");
+                assert_eq!(receipt["success"], true);
+            } else {
+                assert_eq!(receipt["success"], false);
+                assert!(receipt.to_string().contains("LLV700"), "{receipt}");
+            }
+        }
     }
 
     #[test]
