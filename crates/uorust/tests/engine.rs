@@ -3458,6 +3458,87 @@ fn locked_bit_vectors_retain_logical_bits_without_raw_storage_sb_15() {
 /// the source's `lexlean check` and `prove_bounded` steps need the pinned
 /// SDK and are not run here.
 #[test]
+fn native_numeric_observations_follow_locked_values_sb_27() {
+    let dir = scratch("native-numeric-observations", &[
+        ("Cargo.toml", "[package]\nname = \"numeric_observations\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n[dependencies]\nnum-bigint = \"=0.4.8\"\nnum-rational = \"=0.4.2\"\nnum-traits = \"=0.2.19\"\n"),
+        ("src/lib.rs", r#"
+use num_bigint::BigInt;
+use num_rational::BigRational;
+use num_traits::{Zero, One, Signed};
+pub fn iz(mut n:u8,x:&BigInt)->bool { while n>0 {n-=1;} x.is_zero() }
+pub fn io(mut n:u8,x:&BigInt)->bool { while n>0 {n-=1;} x.is_one() }
+pub fn ip(mut n:u8,x:&BigInt)->bool { while n>0 {n-=1;} x.is_positive() }
+pub fn ine(mut n:u8,x:&BigInt)->bool { while n>0 {n-=1;} x.is_negative() }
+pub fn ia(mut n:u8,x:&BigInt)->BigInt { while n>0 {n-=1;} x.abs() }
+pub fn isig(mut n:u8,x:&BigInt)->BigInt { while n>0 {n-=1;} x.signum() }
+pub fn rz(mut n:u8,x:&BigRational)->bool { while n>0 {n-=1;} x.is_zero() }
+pub fn ro(mut n:u8,x:&BigRational)->bool { while n>0 {n-=1;} x.is_one() }
+pub fn rp(mut n:u8,x:&BigRational)->bool { while n>0 {n-=1;} x.is_positive() }
+pub fn rn(mut n:u8,x:&BigRational)->bool { while n>0 {n-=1;} x.is_negative() }
+pub fn ra(mut n:u8,x:&BigRational)->BigRational { while n>0 {n-=1;} x.abs() }
+pub fn ri(mut n:u8,x:&BigRational)->bool { while n>0 {n-=1;} x.is_integer() }
+pub fn numer(mut n:u8,x:&BigRational)->&BigInt { while n>0 {n-=1;} x.numer() }
+pub fn denom(mut n:u8,x:&BigRational)->&BigInt { while n>0 {n-=1;} x.denom() }
+pub fn izero(mut n:u8)->BigInt { while n>0 {n-=1;} BigInt::zero() }
+pub fn ione(mut n:u8)->BigInt { while n>0 {n-=1;} BigInt::one() }
+pub fn rzero(mut n:u8)->BigRational { while n>0 {n-=1;} BigRational::zero() }
+pub fn rone(mut n:u8)->BigRational { while n>0 {n-=1;} BigRational::one() }
+pub fn unsupported(mut n:u8,x:&BigInt)->u64 { while n>0 {n-=1;} x.bits() }
+#[test] fn reference_raw_ratios() {
+    let raw=BigRational::new_raw(BigInt::zero(),BigInt::zero()); assert!(raw.is_zero() && raw.is_one());
+    let q=BigRational::new_raw(BigInt::from(2),BigInt::from(-2)); assert!(q.is_negative());
+    assert_eq!((q.abs().numer().clone(),q.abs().denom().clone()),(BigInt::from(-2),BigInt::from(-2)));
+}
+"#),
+    ]);
+    let reference = std::process::Command::new("cargo")
+        .args(["test", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .expect("locked Rust numeric vectors");
+    assert!(
+        reference.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reference.stderr)
+    );
+    let dumps = dumped(&dir, "native-numeric-observations");
+    let mut opts = options("numeric_observations");
+    opts.mir = Some(mir_options(
+        dumps.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).expect("numeric observations");
+    let listing = text(&files, uorust::mir::CANDIDATES);
+    let names = [
+        "iz", "io", "ip", "ine", "ia", "isig", "rz", "ro", "rp", "rn", "ra", "ri", "numer",
+        "denom", "izero", "ione", "rzero", "rone",
+    ];
+    for name in names {
+        assert!(
+            listing.contains(&format!("numeric_observations::{name}\"")),
+            "missing numeric observation {name}: {listing}\n{}",
+            text(&files, "frontier.toml")
+        );
+    }
+    assert!(!listing.contains("numeric_observations::unsupported\""));
+    let lock_path = dir.join("Cargo.lock");
+    let original = std::fs::read_to_string(&lock_path).expect("actual lock");
+    let checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367";
+    assert!(original.contains(checksum));
+    std::fs::write(&lock_path, original.replace(checksum, &"0".repeat(64)))
+        .expect("wrong checksum");
+    let wrong = uorust::project_workspace(&dir, &opts).expect("refused observations");
+    assert!(
+        !text(&wrong, uorust::mir::CANDIDATES).contains("numeric_observations::iz\""),
+        "wrong checksum admitted a native BigInt observation"
+    );
+    // The SDK proof campaign and closed vectors of the source test need the
+    // pinned SDK, which this environment does not provide.
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+#[test]
 fn native_registry_carriers_require_locked_readings_sb_20() {
     let dir = scratch("native-registry-carriers", &[
         ("Cargo.toml", "[package]\nname = \"native_carriers\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n[dependencies]\nnum-bigint = \"=0.4.8\"\nnum-rational = \"=0.4.2\"\nserde_json = \"=1.0.114\"\nbitvec = \"=1.0.1\"\n"),
