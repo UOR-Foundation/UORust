@@ -4713,3 +4713,439 @@ pub fn empty_text(mut n:u8)->String {while n>0 {n-=1;} String::new()}
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// SC-04 (source UE-123 of PR #11, Alexander Flom, 4020837c): a caller
+/// imports a closed free function of a literal `#[path]` module (outside
+/// the source register) through its exact compiler body, each module's
+/// same-named function bound in the module that defines it; a changed
+/// module refuses the catalogue of other source bytes. The source test's
+/// SDK verification (lexlean) is not reproducible here; the translation is
+/// checked as the trial lists it.
+#[test]
+fn path_module_dependencies_sc_04() {
+    let dir = scratch("path-module-dependencies", &[
+        ("Cargo.toml","[package]\nname=\"module_bindings\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),
+        ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"module_bindings\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs",r#"#[path="../generated/first.rs"] mod first;
+#[path="../generated/second.rs"] mod second;
+pub fn left(a: bool, b: bool) -> bool { first::run(a,b) }
+pub fn right(a: bool, b: bool) -> bool { second::run(a,b) }
+"#),
+        ("generated/first.rs","fn inner(a:bool,b:bool)->bool {a && b}\npub fn run(a:bool,b:bool)->bool { inner(a,b) }"),
+        ("generated/second.rs","fn inner(a:bool,b:bool)->bool {a || b}\npub fn run(a:bool,b:bool)->bool { inner(a,b) }"),
+    ]);
+    let dumps = dumped(&dir, "module-bindings");
+    let mut opts = options("module_bindings");
+    opts.mir = Some(mir_options(
+        dumps.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    let candidates = text(&files, uorust::mir::CANDIDATES);
+    for path in ["module_bindings::left", "module_bindings::right"] {
+        assert!(
+            candidates.contains(&format!("{path}\"")),
+            "{path}: {:?}",
+            residue_detail(&files, path)
+        );
+    }
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    let bodies: std::collections::BTreeSet<&str> = behavior
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.starts_with("compilerBody"))
+        .collect();
+    assert!(bodies.len() >= 2, "{bodies:?}");
+    let source = dir.join("generated/first.rs");
+    let original = std::fs::read(&source).unwrap();
+    std::fs::write(&source, "pub fn run(a:bool,b:bool)->bool {a || b}").unwrap();
+    assert!(
+        uorust::project_workspace(&dir, &opts).is_err(),
+        "changed path module reused a compiler catalogue from other source bytes"
+    );
+    std::fs::write(source, original).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A function whose primary MIR leaves a lowering residue is translated
+/// from its paired runtime-optimized body of the same compiler invocation,
+/// and the candidate listing binds the recovery to both dump digests;
+/// without the pair index the residue stands (SC-05; source UE-124 of PR
+/// #11, Alexander Flom, 4c0964e0). The source's SDK proof of the recovered
+/// translation (`prove_bounded`) needs the pinned SDK and is not run here.
+#[test]
+fn residue_recovery_from_paired_compiler_mir_sc_05() {
+    let dir = scratch("compiler-residue-recovery", &[
+        ("Cargo.toml", "[package]\nname=\"pass_pair\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n[profile.dev]\nopt-level=3\n"),
+        ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"pass_pair\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs", "extern \"C\" { fn opaque(x:u32)->u32; }\npub fn identity(x:u32)->u32 { if std::mem::size_of::<u32>() == 0 {unsafe {opaque(x)}} else {x} }\n")
+    ]);
+    let dump = dumped(&dir, "pass-pair");
+    let mut opts = options("pass_pair");
+    opts.mir = Some(mir_options(
+        dump.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let name = "pass_pair::identity";
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    let candidates = text(&files, uorust::mir::CANDIDATES)
+        .parse::<toml::Table>()
+        .unwrap();
+    let row = candidates["candidate"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["function"].as_str() == Some(name))
+        .expect("a candidate of the recovered function");
+    assert!(row["primary_residue"]
+        .as_str()
+        .is_some_and(|r| !r.is_empty()));
+    assert_ne!(row["primary_mir_sha256"], row["runtime_mir_sha256"]);
+    assert!(frontier_rows(&files, "lifted")
+        .iter()
+        .any(|r| r["function"].as_str() == Some(name)));
+    let index = dump.join("lib-pass_pair/residue-mir/pairs.json");
+    std::fs::remove_file(index).unwrap();
+    let original = uorust::project_workspace(&dir, &opts).unwrap();
+    assert!(!frontier_rows(&original, "lifted")
+        .iter()
+        .any(|r| r["function"].as_str() == Some(name)));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A caller whose own body translates but calls a native function that
+/// leaves a residue takes its paired runtime body, whose native calls
+/// close, and records the blocked call as its primary residue; without the
+/// pair index the caller stays unlifted (SC-06; source UE-125 of PR #11,
+/// Alexander Flom, d848395e). The source's SDK proof (`prove_bounded`)
+/// needs the pinned SDK and is not run here.
+#[test]
+fn dependency_residue_routes_a_closed_runtime_provider_sc_06() {
+    let dir = scratch("paired-compiler-dependencies", &[
+        ("Cargo.toml", "[package]\nname=\"pass_graph\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n[profile.dev]\nopt-level=3\n"),
+        ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"pass_graph\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs", "extern \"C\" { fn external_value(x:u32)->u32; }\n#[inline(never)] pub fn conditional(x:u32)->u32 { if x==3 {unsafe {external_value(x)}} else {x} }\npub fn caller(x:u32)->u32 {if x!=x {conditional(x)} else {x}}\n"),
+    ]);
+    let dump = dumped(&dir, "dependency-pair");
+    let mut opts = options("pass_graph");
+    opts.mir = Some(mir_options(
+        dump.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let caller = "pass_graph::caller";
+    let lifted = |files: &BTreeMap<String, Vec<u8>>| {
+        frontier_rows(files, "lifted")
+            .iter()
+            .any(|r| r["function"].as_str() == Some(caller))
+    };
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    let candidates = text(&files, uorust::mir::CANDIDATES)
+        .parse::<toml::Table>()
+        .unwrap();
+    let row = candidates["candidate"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["function"].as_str() == Some(caller))
+        .expect("native caller");
+    assert!(
+        row.get("primary_residue")
+            .and_then(|v| v.as_str())
+            .is_some_and(
+                |s| s.contains("pass_graph::conditional, whose translation is not admitted")
+            ),
+        "{row:?}"
+    );
+    assert!(lifted(&files));
+    std::fs::remove_file(dump.join("lib-pass_graph/residue-mir/pairs.json")).unwrap();
+    assert!(!lifted(&uorust::project_workspace(&dir, &opts).unwrap()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A full trial lists each native function's providers by their native
+/// calls with the selected witness: the caller's primary body needs the
+/// unavailable callee and its selected runtime body needs nothing (SC-15;
+/// source UE-134 of PR #11, Alexander Flom, 3a47d42d). The source's Prism
+/// model of the domain is checked by the pinned SDK and is not ported.
+#[test]
+fn provider_listing_records_the_native_relation_sc_15() {
+    let dir = scratch("provider-domain-listing", &[
+        ("Cargo.toml", "[package]\nname=\"pass_domain\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n[profile.dev]\nopt-level=3\n"),
+        ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"pass_domain\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs", "extern \"C\" { fn external_value(x:u32)->u32; }\n#[inline(never)] pub fn conditional(x:u32)->u32 { if x==3 {unsafe {external_value(x)}} else {x} }\npub fn caller(x:u32)->u32 {if x!=x {conditional(x)} else {x}}\n"),
+    ]);
+    let mut opts = options("pass_domain");
+    opts.mir = Some(mir_options(
+        dumped(&dir, "provider-domain"),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    let listing = text(&files, uorust::mir::CANDIDATES)
+        .parse::<toml::Table>()
+        .unwrap();
+    let providers = listing["provider"].as_array().expect("provider rows");
+    let caller = providers
+        .iter()
+        .find(|r| {
+            r["name"]
+                .as_str()
+                .is_some_and(|n| n.to_lowercase().contains("caller"))
+        })
+        .unwrap_or_else(|| panic!("no provider row of the caller: {providers:?}"));
+    let needs = caller["needs"].as_array().unwrap();
+    assert_eq!(needs.len(), 2, "{caller:?}");
+    assert_eq!(needs[0].as_array().unwrap().len(), 1, "{caller:?}");
+    assert!(needs[1].as_array().unwrap().is_empty(), "{caller:?}");
+    assert_eq!(caller["selected"].as_integer(), Some(1));
+    let mut closed = opts.clone();
+    closed.mir.as_mut().unwrap().trial = uorust::mir::Trial::Off;
+    let off = uorust::project_workspace(&dir, &closed).unwrap();
+    assert!(!text(&off, uorust::mir::CANDIDATES).contains("[[provider]]"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A closure whose primary body leaves a residue takes its paired runtime
+/// body, which reads the same capture environment, and so discharges its
+/// caller's residue; the caller keeps its own primary body (SC-09; source
+/// UE-128 of PR #11, Alexander Flom, 464c22f3). The source's SDK proof
+/// (`prove_bounded`) needs the pinned SDK and is not run here.
+#[test]
+fn closure_residue_uses_the_same_compiler_environment_sc_09() {
+    let dir = scratch("paired-closure-environment", &[
+        ("Cargo.toml", "[package]\nname=\"closure_pair\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n[profile.dev]\nopt-level=3\n"),
+        ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"closure_pair\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs", r#"
+extern "C" { fn opaque(value: bool) -> bool; }
+pub fn evaluate(mut n:u8, input:bool, expected:bool)->bool {
+    while n>0 {n-=1;}
+    let check = |v:bool| if std::mem::size_of::<u32>()==0 {unsafe {opaque(v)}} else {v==expected};
+    check(input)
+}
+"#),
+    ]);
+    let dump = dumped(&dir, "closure-pair");
+    // Keep only the closure's pair: its caller must keep its primary MIR.
+    let index = dump.join("lib-closure_pair/residue-mir/pairs.json");
+    let mut pairs: BTreeMap<String, String> =
+        serde_json::from_slice(&std::fs::read(&index).unwrap()).unwrap();
+    pairs.retain(|_, hash| {
+        std::fs::read_to_string(index.parent().unwrap().join(hash))
+            .unwrap()
+            .lines()
+            .next()
+            .is_some_and(|line| line.contains("evaluate::{closure#0}"))
+    });
+    assert_eq!(pairs.len(), 1);
+    let mut opts = options("closure_pair");
+    opts.mir = Some(mir_options(
+        dump.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let lifted = |files: &BTreeMap<String, Vec<u8>>| {
+        frontier_rows(files, "lifted")
+            .iter()
+            .any(|r| r["function"].as_str() == Some("closure_pair::evaluate"))
+    };
+    std::fs::write(&index, b"{}").unwrap();
+    assert!(!lifted(&uorust::project_workspace(&dir, &opts).unwrap()));
+    std::fs::write(&index, serde_json::to_vec(&pairs).unwrap()).unwrap();
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    assert!(
+        lifted(&files),
+        "paired closure must discharge its caller's residue: {:?}",
+        residue_detail(&files, "closure_pair::evaluate")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Two trait implementations of one owner and method name keep separate
+/// compiler pairs by their compiler source identities; dropping one pair
+/// leaves that implementation unlifted and the other lifted (SC-10; source
+/// UE-129 of PR #11, Alexander Flom, f9c3ad03). The source's SDK proof
+/// (`prove_bounded`) needs the pinned SDK and is not run here.
+#[test]
+fn source_identified_implementations_keep_separate_compiler_pairs_sc_10() {
+    let dir = scratch("paired-trait-implementations", &[
+        ("Cargo.toml", "[package]\nname=\"pair_slots\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n[profile.dev]\nopt-level=3\n"),
+        ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"pair_slots\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs", "pub struct Mark;\npub trait First { fn apply(x:u32)->u32; }\npub trait Second { fn apply(x:u32)->u32; }\nextern \"C\" { fn external(x:u32)->u32; }\nimpl First for Mark { fn apply(x:u32)->u32 { if std::mem::size_of::<u32>()==0 {unsafe{external(x)}} else {x} } }\nimpl Second for Mark { fn apply(x:u32)->u32 { if std::mem::size_of::<u32>()==0 {unsafe{external(x)}} else {0} } }\n"),
+    ]);
+    let dump = dumped(&dir, "source-identified-pair");
+    let mut opts = options("pair_slots");
+    opts.mir = Some(mir_options(
+        dump.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let project = || uorust::project_workspace(&dir, &opts).unwrap();
+    let files = project();
+    let candidates = text(&files, uorust::mir::CANDIDATES)
+        .parse::<toml::Table>()
+        .unwrap();
+    let mut pairs = BTreeMap::new();
+    for row in candidates
+        .get("candidate")
+        .and_then(|r| r.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let path = row["function"].as_str().unwrap();
+        if path.ends_with("::apply") {
+            pairs.insert(
+                path.to_owned(),
+                (
+                    row["primary_mir_sha256"].as_str().unwrap().to_owned(),
+                    row["runtime_mir_sha256"].as_str().unwrap().to_owned(),
+                ),
+            );
+        }
+    }
+    assert_eq!(
+        pairs.len(),
+        2,
+        "each implementation needs its own compiler pair: {candidates:?}"
+    );
+    let mut rows = pairs.iter();
+    let (first_path, first) = rows.next().unwrap();
+    let (second_path, second) = rows.next().unwrap();
+    assert_ne!(first.0, second.0);
+    assert_ne!(first.1, second.1);
+    let index = dump.join("lib-pair_slots/residue-mir/pairs.json");
+    let mut mapping: BTreeMap<String, String> =
+        serde_json::from_slice(&std::fs::read(&index).unwrap()).unwrap();
+    assert!(mapping.remove(&first.0).is_some());
+    std::fs::write(&index, serde_json::to_vec(&mapping).unwrap()).unwrap();
+    let lifted = frontier_rows(&project(), "lifted");
+    let has = |path: &str| lifted.iter().any(|r| r["function"].as_str() == Some(path));
+    assert!(has(second_path), "{second_path} must keep its own pair");
+    assert!(!has(first_path), "{first_path} lost its pair");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A caller of a compiler-generated (macro-expanded) implementation whose
+/// primary body leaves a residue imports that dependency through its
+/// catalogue-bound paired runtime body, in the dependency's own frame,
+/// while the caller keeps its primary body; without the pair the caller
+/// stays unlifted (SC-11; source UE-130 of PR #11, Alexander Flom,
+/// 2cc50b5e). The source's SDK proof (`prove_bounded`) needs the pinned
+/// SDK and is not run here.
+#[test]
+fn compiler_generated_dependencies_recover_their_own_pair_sc_11() {
+    let dir = scratch("paired-generated-dependency", &[
+        ("Cargo.toml", "[package]\nname=\"pair_import\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n[profile.dev]\nopt-level=3\n"),
+        ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"pair_import\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs", r#"
+pub struct Mark;
+pub trait Inspect { fn observed(x:u32)->u32; }
+extern "C" { fn external(x:u32)->u32; }
+macro_rules! implement { () => { impl Inspect for Mark {
+    #[inline(never)] fn observed(x:u32)->u32 {
+        if std::mem::size_of::<u32>() == 0 { unsafe { external(x) } } else { x }
+    }
+}}}
+implement!();
+pub fn read(mut countdown:u8,x:u32)->u32 {
+    while countdown>0 {countdown-=1;}
+    <Mark as Inspect>::observed(x)
+}
+"#),
+    ]);
+    let dump = dumped(&dir, "paired-generated-dependency");
+    let catalogue = std::fs::read_to_string(dump.join("compiler-definitions.toml"))
+        .unwrap()
+        .parse::<toml::Table>()
+        .unwrap();
+    let row = catalogue["definition"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["identity"].as_str() == Some("<Mark as Inspect>::observed"))
+        .expect("one generated compiler method");
+    let index = dump.join("lib-pair_import/residue-mir/pairs.json");
+    let all: BTreeMap<String, String> =
+        serde_json::from_slice(&std::fs::read(&index).unwrap()).unwrap();
+    let primary = row["body_sha256"].as_str().unwrap();
+    let selected = BTreeMap::from([(primary, all.get(primary).expect("runtime body"))]);
+    // Keep only the dependency's pair: the caller keeps its primary body.
+    std::fs::write(&index, serde_json::to_vec(&selected).unwrap()).unwrap();
+    let mut opts = options("pair_import");
+    opts.mir = Some(mir_options(
+        dump.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let caller = "pair_import::read";
+    let lifted = |files: &BTreeMap<String, Vec<u8>>| {
+        frontier_rows(files, "lifted")
+            .iter()
+            .any(|r| r["function"].as_str() == Some(caller))
+    };
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    assert!(
+        lifted(&files),
+        "generated dependency did not close: {:?}",
+        residue_detail(&files, caller)
+    );
+    std::fs::write(&index, b"{}").unwrap();
+    assert!(!lifted(&uorust::project_workspace(&dir, &opts).unwrap()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Two literal path modules each return their own `State` enum, declaring
+/// the same variants in opposite orders: each native caller reads its own
+/// module's enum under a content-bound name, so both callers lift and the
+/// two enums keep their declared orders (SC-16; source UE-135 of PR #11,
+/// Alexander Flom, e7d21759). The source compares the SDK's results with
+/// Rust execution, which needs the pinned SDK and is not run here.
+#[test]
+fn module_enum_providers_retain_nominal_results_sc_16() {
+    let dir = scratch("module-enums", &[
+        ("Cargo.toml", "[package]\nname=\"module_enums\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),
+        ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"module_enums\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs", "#[path=\"../external/left.rs\"] mod left;\n#[path=\"../external/right.rs\"] mod right;\npub fn first(flag:bool)->u8 {match left::select(flag){left::State::Accept=>7,left::State::Reject=>4}}\npub fn second(flag:bool)->u8 {match right::select(flag){right::State::Reject=>2,right::State::Accept=>9}}"),
+        ("external/left.rs", "#[derive(Clone)] pub enum State{Accept,Reject} pub fn select(v:bool)->State{if v{State::Accept}else{State::Reject}}"),
+        ("external/right.rs", "pub enum State{Reject,Accept} pub fn select(v:bool)->State{if v{State::Reject}else{State::Accept}}"),
+    ]);
+    let mut opts = options("module_enums");
+    opts.mir = Some(mir_options(
+        dumped(&dir, "module-enums"),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    for caller in ["module_enums::first", "module_enums::second"] {
+        assert!(
+            frontier_rows(&files, "lifted")
+                .iter()
+                .any(|r| r["function"].as_str() == Some(caller)),
+            "{caller}: {:?}",
+            residue_detail(&files, caller)
+        );
+    }
+    // Each module's enum is declared under its own name in its own order.
+    let behavior = text(&files, "src/Behavior.lex.tex");
+    let mut orders: Vec<&str> = behavior
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("constructors:") && l.contains("Accept"))
+        .collect();
+    orders.sort_unstable();
+    assert_eq!(
+        orders,
+        [
+            "constructors: [{name: Accept, fields: []}, {name: Reject, fields: []}]",
+            "constructors: [{name: Reject, fields: []}, {name: Accept, fields: []}]",
+        ],
+        "{behavior}"
+    );
+    let names: std::collections::BTreeSet<&str> = behavior
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.starts_with("PathEnum"))
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

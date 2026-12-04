@@ -534,3 +534,58 @@ Feature: engine
     When the suite exercises SB-59
     Then native lowering imports the existing source meaning for associated factories as well as receiver calls
     But unrelated namespaces and incompatible state interfaces remain refused
+
+  @SC-04 @build
+  Scenario: Callers import closed free functions of literal path modules
+    Given two literal path modules outside the source directories, each with a free function of one name, and a module declared under complementary cfgs
+    When the suite exercises SC-04
+    Then each caller imports its own module's function through its compiler body, generic, conditional and outside modules contribute none, and a changed module is refused
+
+  @SC-05 @build
+  Scenario: A native residue selects another compiler representation of the same function
+    Given paired compiler bodies with a common source identity and interface
+    When normal lowering of the primary body leaves a residue
+    Then the runtime body can enter the same dependency and SDK proof gates
+    But a changed compiler body cannot supply another function's implementation
+
+  @SC-06 @build
+  Scenario: A blocked transitive call selects a closed compiler provider
+    Given a caller whose primary body calls a native function that leaves a residue
+    When its paired runtime body calls only provided functions
+    Then the runtime body is selected and records the blocked call as its primary residue
+    But a provider that still reaches an unavailable function is pruned and the primary body is kept wherever it closes
+
+  @SC-15 @build
+  Scenario: The native provider domain keeps its greatest closed set
+    Given native functions with ordered alternative providers, some reaching an unavailable function
+    When the provider domain is solved
+    Then every function of the greatest dependency-closed set takes its earliest viable provider and each incidence is visited at most twice
+    And a full trial lists the provider relation with the selected witness
+
+  @SC-09 @build
+  Scenario: A refused closure uses its paired runtime body
+    Given a closure whose primary body leaves a residue and its paired runtime body with the same capture layout
+    When its caller is translated from the caller's own primary body
+    Then the closure is translated from its runtime body and the caller lifts
+    But a runtime body with changed capture types, names or fields supplies nothing, and one naming another closure is refused
+
+  @SC-10 @build
+  Scenario: Implementations of one method path keep their own compiler pairs
+    Given two trait implementations of one owner and method name, each with a residue and a paired runtime body
+    When each is translated by its compiler source identity
+    Then each recovers from its own pair, recorded with its own digests
+    But removing one pair leaves that implementation unrecovered and the other recovered
+
+  @SC-11 @build
+  Scenario: A refused generated dependency is imported from its paired body
+    Given a caller of a macro-generated implementation whose primary body leaves a residue
+    When only the dependency's catalogue-bound pair is kept
+    Then the dependency is imported from its runtime body in its own frame and the caller lifts from its primary body
+    But without the pair the caller stays unlifted
+
+  @SC-16 @build
+  Scenario: Literal path modules carry their unit enums across the compiler ABI
+    Given two literal path modules that each return their own enum of the same variants in opposite orders
+    When native callers match on each module's result
+    Then each enum is declared under its own content-bound name in its declared order and both callers lift
+    But conditional variants, data variants and explicit discriminants supply no enum

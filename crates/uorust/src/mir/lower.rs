@@ -57,6 +57,8 @@ pub(crate) struct Callee {
 /// crate's type environment and constants.
 pub(crate) struct CompilerDefinition<'a> {
     pub(crate) body: &'a IrBody,
+    /// The body's paired runtime body, where its dump has one (SC-11).
+    pub(crate) runtime: Option<&'a IrBody>,
     pub(crate) types: &'a Types,
     pub(crate) consts: &'a BTreeMap<String, IrBody>,
     pub(crate) krate: String,
@@ -92,6 +94,9 @@ pub(crate) struct Cx<'a> {
     pub(crate) consts: &'a BTreeMap<String, IrBody>,
     /// The closures' bodies, by the closure's type as MIR prints it.
     pub(crate) closures: &'a BTreeMap<String, IrBody>,
+    /// A closure's paired runtime body, by the closure's type, where its
+    /// compiler environment is unique (SC-09).
+    pub(crate) residual_closures: &'a BTreeMap<String, IrBody>,
     /// The std instances being translated, outermost first: one that would
     /// translate itself again is residue.
     pub(crate) active: &'a [String],
@@ -126,6 +131,7 @@ impl<'a> Cx<'a> {
             limit: self.limit,
             consts: self.consts,
             closures: self.closures,
+            residual_closures: self.residual_closures,
             active,
             core: self.core,
             layouts: self.layouts,
@@ -138,8 +144,14 @@ impl<'a> Cx<'a> {
     /// name supplies no provider), any other path by the path MIR prints,
     /// with the crate prefixed or as printed.
     fn callee(&self, path: &str) -> Option<&Callee> {
-        if super::identity::qualified(path) {
-            return self.compiler_bindings.get(self.compiler_scope)?.get(path);
+        // A path the question's bindings name (a qualified trait call, or a
+        // free function of a literal path module, SC-04) binds that.
+        let bound = self
+            .compiler_bindings
+            .get(self.compiler_scope)
+            .and_then(|frame| frame.get(path));
+        if bound.is_some() || super::identity::qualified(path) {
+            return bound;
         }
         self.callees
             .get(&format!("{}::{path}", self.krate))
@@ -863,6 +875,17 @@ fn through_pointer(what: &str) -> Residue {
         spec::MirProjectionElem::Deref.path(),
         &format!("a {what} through a raw pointer, into memory the value model does not hold"),
     )
+}
+
+/// `body` lowered, or else its paired runtime body `runtime` in the same
+/// frame, the primary residue kept where both fail: a closure's
+/// environment and an imported dependency keep their owner's frame, and a
+/// primary body that lowers always takes precedence (SC-09, SC-11).
+fn lower_paired(cx: &Cx<'_>, body: &IrBody, runtime: Option<&IrBody>, name: &str) -> Lift<Lowered> {
+    lower(cx, body, name).or_else(|reason| match runtime {
+        Some(alternate) => lower(cx, alternate, name).map_err(|_| reason),
+        None => Err(reason),
+    })
 }
 
 /// Translate one body to the definition `name`.
@@ -5592,7 +5615,9 @@ impl Fun<'_, '_> {
                 .closure_scopes
                 .get(closure)
                 .map_or("", String::as_str);
-            let lowered = lower(&cx, body, &name)
+            // A closure whose primary body leaves a residue may take its
+            // paired runtime body, which reads the same environment.
+            let lowered = lower_paired(&cx, body, cx.residual_closures.get(closure), &name)
                 .map_err(|r| kind(k, &format!("{}: {}", body.path, r.detail())))?;
             for d in lowered.decls {
                 self.aux.insert(d.name().to_string(), d);
@@ -7167,7 +7192,15 @@ impl Fun<'_, '_> {
         cx.consts = definition.consts;
         cx.krate.clone_from(&definition.krate);
         cx.compiler_scope = &callee.name;
-        let lowered = lower(&cx, definition.body, &callee.name)?;
+        let lowered = lower_paired(&cx, definition.body, definition.runtime, &callee.name)?;
+        // A free function's body is its whole interface: one that threads
+        // a `&mut` parameter back is not a closed native dependency (SC-04).
+        if callee.method.is_none() && callee.threads.is_some() {
+            return Err(kind(
+                k,
+                "compiler free function differs from its closed native ABI",
+            ));
+        }
         let expected_result = callee
             .threads
             .as_ref()
@@ -8069,6 +8102,10 @@ pub(crate) fn ty(text: &str, types: &Types) -> Lift<Ty> {
     // return, and the path to it is proved unreachable).
     if t == "!" {
         return Ok(Ty::Unit);
+    }
+    // A literal path module's unit enum, by its exact path (SC-16).
+    if let Some(name) = types.path_enum_types.get(t) {
+        return Ok(Ty::Named(name.clone()));
     }
     // A pointee's metadata (`core::ptr::Pointee`): a slice's or a `str`'s
     // is its length, a `usize`; a sized type's is the unit. A trait
@@ -10123,6 +10160,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             limit: crate::project::MAX_FILE_BYTES,
             consts: &consts,
             closures: &closures,
+            residual_closures: &BTreeMap::new(),
             active: &active,
             core,
             layouts: &[],
@@ -10223,6 +10261,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             limit: 1_000_000,
             consts: &consts,
             closures: &closures,
+            residual_closures: &BTreeMap::new(),
             active: &[],
             core: None,
             layouts: &layouts,
@@ -10305,6 +10344,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             limit: 1_000_000,
             consts: &consts,
             closures: &closures,
+            residual_closures: &BTreeMap::new(),
             active: &[],
             core: Some(&link),
             layouts: &[],
@@ -10394,6 +10434,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 limit: crate::project::MAX_FILE_BYTES,
                 consts: &consts,
                 closures: &closures,
+                residual_closures: &BTreeMap::new(),
                 active: &active,
                 core: None,
                 layouts: &[],
@@ -10503,6 +10544,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 limit: crate::project::MAX_FILE_BYTES,
                 consts: &consts,
                 closures: &closures,
+                residual_closures: &BTreeMap::new(),
                 active: &active,
                 core: None,
                 layouts: &[],
@@ -11124,6 +11166,7 @@ fn unit() -> () {
             limit: crate::project::MAX_FILE_BYTES,
             consts: &consts,
             closures: &closures,
+            residual_closures: &BTreeMap::new(),
             active: &[],
             core: None,
             layouts: &[],

@@ -38,6 +38,7 @@ mod int;
 mod intrinsic;
 pub(crate) mod ir;
 mod prove;
+pub(crate) mod residual;
 mod source;
 // Generated: its layout is the generator's, which the std test compares.
 #[cfg(test)]
@@ -107,7 +108,9 @@ impl Trial {
 pub const FLAGS: &[&str] = &[
     "--cfg=uorust_lift",
     "-Ztrim-diagnostic-paths=no",
-    "-Zdump-mir=ElaborateBoxDerefs",
+    // The runtime-optimized body of each function is kept as its paired
+    // alternative (SC-05).
+    "-Zdump-mir=ElaborateBoxDerefs|runtime-optimized",
     "-Coverflow-checks=on",
     "-Cdebug-assertions=off",
     "--emit=metadata",
@@ -255,6 +258,7 @@ pub fn dump(
                 ));
             }
             definitions::collect(&dir, out, &mut compiler_definitions)?;
+            residual::collect(&dir)?;
             // Only the bodies the translator reads are kept.
             for entry in std::fs::read_dir(&dir).map_err(|e| io(&dir, e))? {
                 let path = entry.map_err(|e| io(&dir, e))?.path();
@@ -262,7 +266,7 @@ pub fn dump(
                     .file_name()
                     .and_then(|n| n.to_str())
                     .is_some_and(|n| n.ends_with(DUMPED));
-                if !keep {
+                if path.is_file() && !keep {
                     std::fs::remove_file(&path).map_err(|e| io(&path, e))?;
                 }
             }
@@ -391,6 +395,21 @@ pub(crate) struct Dumps {
     /// The compiler-qualified identities of impl bodies, by body key, from
     /// the catalogue of the same compilation (SB-63).
     pub(crate) compiler_identities: BTreeMap<crate::embedding::Key, definitions::Definition>,
+    /// The digest of each free function's own dump file, by crate and
+    /// path, where the file's name (rustc's complete path stem) and its
+    /// header both name it; kept only with a compiler-definition catalogue
+    /// (SC-04).
+    pub(crate) free_body_hashes: BTreeMap<(String, String), String>,
+    /// A function's paired runtime body from the same compiler invocation,
+    /// by crate and path, with the primary and runtime dump digests (SC-05).
+    pub(crate) residual_bodies: BTreeMap<(String, String), (IrBody, String, String)>,
+    /// An impl body's paired runtime body by its compiler source identity,
+    /// so implementations whose owner paths collide keep their own pairs;
+    /// read only while the catalogue binds the same primary dump (SC-10).
+    pub(crate) residual_definitions: BTreeMap<crate::embedding::Key, (IrBody, String, String)>,
+    /// A closure's paired runtime body, by the closure's type, where no
+    /// other body has that environment (SC-09).
+    pub(crate) residual_closures: BTreeMap<String, IrBody>,
     /// The constants' bodies (promoted constants and constant items), by
     /// crate and the path MIR prints for them where they are used.
     pub(crate) consts: BTreeMap<String, BTreeMap<String, IrBody>>,
@@ -399,6 +418,41 @@ pub(crate) struct Dumps {
     pub(crate) closures: BTreeMap<String, BTreeMap<String, IrBody>>,
     /// The declared targets' data layouts, as [`LAYOUTS`] records them.
     pub(crate) layouts: Vec<layout::DataLayout>,
+}
+
+impl Dumps {
+    /// The paired runtime body of `body` where it is the dump's own body
+    /// of its path in `krate` (SC-05).
+    pub(crate) fn alternate(
+        &self,
+        krate: String,
+        body: &IrBody,
+    ) -> Option<&(IrBody, String, String)> {
+        let original = self.crates.get(&krate)?.get(&body.path)?;
+        if !std::ptr::eq(original, body) {
+            return None;
+        }
+        self.residual_bodies.get(&(krate, body.path.clone()))
+    }
+
+    /// The paired runtime body of the impl body `body` of source identity
+    /// `key`, where it is that identity's own body and the catalogue binds
+    /// the same primary dump (SC-10).
+    pub(crate) fn definition_alternate(
+        &self,
+        key: &crate::embedding::Key,
+        body: &IrBody,
+    ) -> Option<&(IrBody, String, String)> {
+        let pair = self.residual_definitions.get(key)?;
+        let authority = self.compiler_identities.get(key)?;
+        (std::ptr::eq(self.definitions.get(key)?, body) && authority.body_sha256 == pair.1)
+            .then_some(pair)
+    }
+
+    /// Whether any paired runtime body was read.
+    pub(crate) fn has_alternates(&self) -> bool {
+        !self.residual_bodies.is_empty() || !self.residual_definitions.is_empty()
+    }
 }
 
 /// The type of the closure whose body this is: its environment `_1`'s type,
@@ -419,6 +473,7 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
     let mut dumps = Dumps::default();
     let mut ambiguous: Vec<(String, String)> = Vec::new();
     let mut ambiguous_definitions = std::collections::BTreeSet::new();
+    let mut seen_closures = BTreeSet::new();
     if !dir.is_dir() {
         return Ok(dumps);
     }
@@ -474,10 +529,31 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
             })
             .collect();
         files.sort();
+        let pairs = residual::index(&target)?;
         let entry = dumps.crates.entry(krate.clone()).or_default();
         for file in files {
             let text = std::fs::read_to_string(&file).map_err(|e| io(&file, e))?;
             for mut body in parse::bodies(&text) {
+                // rustc's file stem holds the body's complete path in the
+                // target: a shortened display name or an impl span cannot
+                // claim a free function's file (SC-04).
+                let stem = format!("{krate}.{}.", body.path.replace("::", "-"));
+                if body.path.contains("::")
+                    && file
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with(&stem))
+                    && text.lines().any(|line| {
+                        line.strip_prefix("fn ")
+                            .and_then(|f| f.split_once('('))
+                            .is_some_and(|(path, _)| path == body.path)
+                    })
+                {
+                    dumps.free_body_hashes.insert(
+                        (krate.clone(), body.path.clone()),
+                        crate::project::sha(text.as_bytes()),
+                    );
+                }
                 let definition_key = crate::embedding::body_key(&krate, &body.path)
                     .filter(|key| key.impl_at.is_some());
                 if body.arity == 0 && (body.path.contains("promoted[") || !body.path.contains('{'))
@@ -488,7 +564,18 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
                         .or_default()
                         .insert(body.path.clone(), body.clone());
                 }
+                let alternative = if pairs.is_empty() {
+                    None
+                } else {
+                    residual::read(&target, &pairs, &text, &body)?
+                };
                 if let Some(t) = closure_type(&body) {
+                    // A closure environment two bodies share pairs neither.
+                    if !seen_closures.insert(t.clone()) {
+                        dumps.residual_closures.remove(&t);
+                    } else if let Some(runtime) = &alternative {
+                        dumps.residual_closures.insert(t.clone(), runtime.clone());
+                    }
                     dumps
                         .closures
                         .entry(krate.clone())
@@ -501,7 +588,16 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
                 if let Some(path) = &resolved {
                     body.path.clone_from(path);
                 }
+                let pair = alternative.map(|mut runtime| {
+                    runtime.path.clone_from(&body.path);
+                    let primary = crate::project::sha(text.as_bytes());
+                    let digest = pairs[&primary].clone();
+                    (runtime, primary, digest)
+                });
                 if let Some(key) = definition_key {
+                    if let Some(pair) = &pair {
+                        dumps.residual_definitions.insert(key.clone(), pair.clone());
+                    }
                     if dumps
                         .definitions
                         .insert(key.clone(), body.clone())
@@ -513,6 +609,11 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
                 let Some(path) = resolved else {
                     continue;
                 };
+                if let Some(pair) = pair {
+                    dumps
+                        .residual_bodies
+                        .insert((krate.clone(), path.clone()), pair);
+                }
                 if entry.insert(path.clone(), body).is_some() {
                     ambiguous.push((krate.clone(), path));
                 }
@@ -526,7 +627,11 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
         }
     }
     for key in ambiguous_definitions {
+        dumps.residual_definitions.remove(&key);
         dumps.definitions.remove(&key);
+    }
+    if !dir.join(definitions::CATALOGUE).is_file() {
+        dumps.free_body_hashes.clear();
     }
     dumps.compiler_identities = definitions::load(root, dir)?;
     Ok(dumps)
@@ -742,6 +847,8 @@ mod tests {
             .collect();
         let mut linked = common.clone();
         linked.push("--emit=link");
+        let mut linked_encoded = linked.clone();
+        linked_encoded.push("-Zalways-encode-mir");
         let omitted: Vec<&str> = FLAGS
             .iter()
             .copied()
@@ -750,6 +857,7 @@ mod tests {
         let mut inventories = BTreeMap::new();
         for (name, flags) in [
             ("linked", linked),
+            ("linked_encoded", linked_encoded),
             ("production", FLAGS.to_vec()),
             ("omitted", omitted),
         ] {
@@ -797,9 +905,22 @@ mod tests {
             inventories.insert(name, files);
         }
         assert!(!inventories["linked"].is_empty());
-        assert_eq!(inventories["linked"], inventories["production"]);
+        // Metadata encoding also asks for the runtime-optimized bodies of
+        // private functions that a native link never generates (SC-05): with
+        // encoding both outputs agree at every pass, and the pass the
+        // translator reads agrees with a plain link's.
+        assert_eq!(inventories["linked_encoded"], inventories["production"]);
+        let pre_llvm = |mode| {
+            inventories[mode]
+                .iter()
+                .filter(|(name, _)| name.to_string_lossy().contains(".ElaborateBoxDerefs."))
+                .collect::<BTreeMap<_, _>>()
+        };
+        assert!(!pre_llvm("linked").is_empty());
+        assert_eq!(pre_llvm("linked"), pre_llvm("production"));
         assert_ne!(
-            inventories["linked"], inventories["omitted"],
+            pre_llvm("linked"),
+            pre_llvm("omitted"),
             "missing encoding must be detected"
         );
         std::fs::remove_dir_all(&dir).expect("cleanup");

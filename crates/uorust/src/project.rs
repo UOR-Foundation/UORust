@@ -4886,6 +4886,7 @@ fn behavior(
     // The MIR path, for every function the surface lift left as residue.
     let mut listing = None;
     let mut translated = Vec::new();
+    let mut path_enum_schemas = BTreeMap::new();
     if let Some((dumps, options)) = mir {
         let mut taken = every_name.clone();
         taken.extend(lifted.iter().map(|d| d.name().to_string()));
@@ -4905,6 +4906,7 @@ fn behavior(
             syntax,
         );
         mentioned.extend(out.types);
+        path_enum_schemas = out.enums;
         translated = out.decls;
         listing = out.listing;
     }
@@ -4927,6 +4929,12 @@ fn behavior(
     // The raw pointer and the memory, where a translation reaches memory:
     // the MIR path's own structures (see `mir_lift`'s scopes).
     let mut with_memory = types.clone();
+    // A literal path module's enum a translation names (SC-16).
+    for (name, variants) in path_enum_schemas {
+        if mentioned.contains(&Ty::Named(name.clone())) {
+            with_memory.enums.entry(name).or_insert(variants);
+        }
+    }
     for (name, fields) in [
         (
             crate::mir::lower::POINTER.to_string(),
@@ -5055,6 +5063,9 @@ fn behavior(
 struct MirOut {
     decls: Vec<Decl>,
     types: BTreeSet<Ty>,
+    /// The literal path modules' unit enums the scopes declare, by their
+    /// content-bound names (SC-16).
+    enums: BTreeMap<String, Vec<String>>,
     /// The trial run's listing of the translations it admitted on trial.
     listing: Option<String>,
 }
@@ -5081,6 +5092,66 @@ fn compiler_method(
     crate::mir::identity::Method::new(f.owner.as_ref()?, f.trait_ref.as_ref()?, &f.name, |text| {
         resolver.source_type_identity((r.pkg, r.file, r.idx), text)
     })
+}
+
+/// Declare in the scope of target `at` the unit enums of its literal path
+/// modules (SC-16): only in a crate of one target, for a module whose free
+/// function's own dump binds the same module source digest, never under a
+/// sysroot or dependency crate's name or a type the scope already names;
+/// each under a name bound to its crate, path and digest, read by its
+/// exact rustc-qualified path.
+fn path_enums(ctx: &Model, dumps: &crate::mir::Dumps, at: (usize, usize), scope: &mut Types) {
+    let package = &ctx.ws.packages[at.0];
+    let krate = package.targets[at.1].name.replace('-', "_");
+    let unique_target = ctx
+        .ws
+        .packages
+        .iter()
+        .flat_map(|p| &p.targets)
+        .filter(|t| t.name.replace('-', "_") == krate)
+        .count()
+        == 1;
+    if !unique_target {
+        return;
+    }
+    let modules: BTreeSet<(&str, &String)> = package
+        .path_functions
+        .iter()
+        .filter(|((target, path), _)| {
+            *target == at.1
+                && dumps
+                    .free_body_hashes
+                    .contains_key(&(krate.clone(), path.clone()))
+        })
+        .filter_map(|((_, path), digest)| Some((path.rsplit_once("::")?.0, digest)))
+        .collect();
+    for ((target, path), schema) in &package.path_enums {
+        let digest = &schema.source_sha256;
+        let Some((module, _)) = path.rsplit_once("::") else {
+            continue;
+        };
+        let head = module.split("::").next().unwrap_or_default();
+        let named = scope.resolve(path);
+        if *target != at.1
+            || !modules.contains(&(module, digest))
+            || matches!(head, "std" | "core" | "alloc")
+            || package
+                .deps
+                .iter()
+                .any(|d| d.rename.as_ref().unwrap_or(&d.name).replace('-', "_") == head)
+            || scope.enums.contains_key(&named)
+            || scope.structs.contains_key(&named)
+            || scope.datas.contains_key(&named)
+        {
+            continue;
+        }
+        let name = format!(
+            "PathEnum{}",
+            sha(format!("{krate}\0{path}\0{digest}").as_bytes())
+        );
+        scope.enums.insert(name.clone(), schema.variants.clone());
+        scope.path_enum_types.insert(path.clone(), name);
+    }
 }
 
 /// The MIR path: every function the surface lift left as residue, whose
@@ -5156,6 +5227,7 @@ fn mir_lift(
                     .entry(crate::mir::memory::MEMORY.to_string())
                     .or_insert_with(crate::mir::memory::memory_fields);
             }
+            path_enums(ctx, dumps, at, &mut scope);
             (at, scope)
         })
         .collect();
@@ -5241,6 +5313,15 @@ fn mir_lift(
     );
     let consts_of = with_literal_consts(ctx, syntax, &dumps.consts);
     let definition_keys = embedding_keys(ctx);
+    // A registered function's compiler source identity, its impl's file
+    // read as the function's own.
+    let definition_key = |r: FnRef| {
+        let mut key = definition_keys.get(&ctx.path(r))?.clone();
+        if let Some((file, _, _)) = &mut key.impl_at {
+            file.clone_from(&ctx.file(r).rel);
+        }
+        Some(key)
+    };
     // The source question owns its Rust generic scope: compiler spellings
     // from another function never supply it implicitly.
     let frame = |r: FnRef| crate::register::kappa(&ctx.path(r), &ctx.func(r).tokens);
@@ -5350,13 +5431,7 @@ fn mir_lift(
                 .crates
                 .get(&krate)
                 .and_then(|c| c.get(&local))
-                .or_else(|| {
-                    let mut key = definition_keys.get(&path)?.clone();
-                    if let Some((file, _, _)) = &mut key.impl_at {
-                        file.clone_from(&ctx.file(r).rel);
-                    }
-                    dumps.definitions.get(&key)
-                });
+                .or_else(|| dumps.definitions.get(&definition_key(r)?));
             let Some(body) = body else {
                 continue;
             };
@@ -5426,6 +5501,7 @@ fn mir_lift(
         // callee in its own crate and target frame, named by its content.
         let mut compiler_definitions = BTreeMap::new();
         let mut definition_frames = BTreeMap::new();
+        let mut providers = Vec::new();
         for (key, definition) in &dumps.compiler_identities {
             if definition.parametric || registered.contains(key) {
                 continue;
@@ -5447,9 +5523,6 @@ fn mir_lift(
             let [at] = targets.as_slice() else {
                 continue;
             };
-            let Some(types) = scopes.get(at) else {
-                continue;
-            };
             let Some((method_name, owner, reference)) =
                 crate::mir::identity::parts(&definition.identity)
             else {
@@ -5460,6 +5533,74 @@ fn mir_lift(
                     resolver.compiler_definition_type_identity(at.0, at.1, text)
                 })
             else {
+                continue;
+            };
+            let identity = format!(
+                "{}:{}:{}:{}",
+                key.krate, body.path, definition.identity, definition.body_sha256
+            );
+            let runtime = dumps.definition_alternate(key, body).map(|pair| &pair.0);
+            providers.push((
+                *at,
+                key.krate.clone(),
+                body,
+                runtime,
+                identity,
+                Some(method),
+            ));
+        }
+        // A free function of a literal path module (SC-04), in the one
+        // target that includes it, bound to its module source and its own
+        // dump file; a registered function keeps its own provider, and a
+        // path through a sysroot or dependency crate is not one.
+        if !dumps.compiler_identities.is_empty() || !dumps.free_body_hashes.is_empty() {
+            for (pkg, package) in ctx.ws.packages.iter().enumerate() {
+                for ((target, path), source_hash) in &package.path_functions {
+                    let krate = package.targets[*target].name.replace('-', "_");
+                    let target_count = ctx
+                        .ws
+                        .packages
+                        .iter()
+                        .flat_map(|p| &p.targets)
+                        .filter(|t| t.name.replace('-', "_") == krate)
+                        .count();
+                    let head = path.split("::").next().unwrap_or_default();
+                    if target_count != 1
+                        || matches!(head, "std" | "core" | "alloc")
+                        || package
+                            .deps
+                            .iter()
+                            .any(|d| d.rename.as_ref().unwrap_or(&d.name).replace('-', "_") == head)
+                        || product.contains_key(&format!("{krate}::{path}"))
+                    {
+                        continue;
+                    }
+                    let Some(hash) = dumps.free_body_hashes.get(&(krate.clone(), path.clone()))
+                    else {
+                        continue;
+                    };
+                    let Some(body) = dumps.crates.get(&krate).and_then(|rows| rows.get(path))
+                    else {
+                        continue;
+                    };
+                    if body.path != *path {
+                        continue;
+                    }
+                    providers.push((
+                        (pkg, *target),
+                        krate.clone(),
+                        body,
+                        dumps.alternate(krate.clone(), body).map(|pair| &pair.0),
+                        format!("{krate}:{path}:{source_hash}:{hash}"),
+                        None,
+                    ));
+                }
+            }
+        }
+        // Each free provider by its target and path: what a call there names.
+        let mut direct_paths: BTreeMap<((usize, usize), &str), String> = BTreeMap::new();
+        for (at, krate, body, runtime, identity, method) in providers {
+            let Some(types) = scopes.get(&at) else {
                 continue;
             };
             let signature: Result<_, Residue> = (|| {
@@ -5480,17 +5621,16 @@ fn mir_lift(
             let Ok((params, result, positions, full)) = signature else {
                 continue;
             };
-            let identity = format!(
-                "{}:{}:{}:{}",
-                key.krate, body.path, definition.identity, definition.body_sha256
-            );
             let name = format!("compilerBody{}", sha(identity.as_bytes()));
             if !names.insert(name.clone()) {
                 continue;
             }
+            if method.is_none() {
+                direct_paths.insert((at, body.path.as_str()), name.clone());
+            }
             let callee = lower::Callee {
                 name: name.clone(),
-                method: Some(method),
+                method,
                 params,
                 result,
                 threads: (!positions.is_empty()).then_some((full, positions)),
@@ -5498,14 +5638,20 @@ fn mir_lift(
             callees.insert(name.clone(), callee.clone());
             base_callees.insert(name.clone(), callee);
             base_names.insert(name.clone());
-            definition_frames.insert(name.clone(), (*at, crate::mir::identity::references(body)));
+            // A paired runtime body's calls are bound in the same frame.
+            let mut references = crate::mir::identity::references(body);
+            if let Some(alternate) = runtime {
+                references.extend(crate::mir::identity::references(alternate));
+            }
+            definition_frames.insert(name.clone(), (at, references));
             compiler_definitions.insert(
                 name,
                 lower::CompilerDefinition {
                     body,
+                    runtime,
                     types,
-                    consts: consts_of.get(&key.krate).unwrap_or(&no_consts),
-                    krate: key.krate.clone(),
+                    consts: consts_of.get(&krate).unwrap_or(&no_consts),
+                    krate,
                 },
             );
         }
@@ -5540,9 +5686,14 @@ fn mir_lift(
                 let imports = requests
                     .iter()
                     .filter_map(|request| {
-                        let callee = index.resolve(request, |text| {
-                            resolver.compiler_type_identity((r.pkg, r.file, r.idx), text)
-                        })?;
+                        let callee = direct_paths
+                            .get(&((r.pkg, ctx.file(*r).target), request.as_str()))
+                            .and_then(|n| callees.get(n))
+                            .or_else(|| {
+                                index.resolve(request, |text| {
+                                    resolver.compiler_type_identity((r.pkg, r.file, r.idx), text)
+                                })
+                            })?;
                         Some((request.clone(), callee.clone()))
                     })
                     .collect();
@@ -5553,9 +5704,14 @@ fn mir_lift(
                 let imports = requests
                     .iter()
                     .filter_map(|request| {
-                        let callee = index.resolve(request, |text| {
-                            resolver.compiler_definition_type_identity(*pkg, *target, text)
-                        })?;
+                        let callee = direct_paths
+                            .get(&((*pkg, *target), request.as_str()))
+                            .and_then(|n| callees.get(n))
+                            .or_else(|| {
+                                index.resolve(request, |text| {
+                                    resolver.compiler_definition_type_identity(*pkg, *target, text)
+                                })
+                            })?;
                         Some((request.clone(), callee.clone()))
                     })
                     .collect();
@@ -5572,17 +5728,20 @@ fn mir_lift(
             .collect();
         // Translate each.
         let mut done: BTreeMap<String, Translation> = BTreeMap::new();
-        for (r, name, body) in todo {
-            let path = ctx.path(r);
-            // An isolated function is translated as it was before any function
-            // was reached: with the callees and names of the others alone.
-            let isolate = isolated.contains(&path);
-            let question = frame(r);
-            let cx = lower::Cx {
+        // A function translated from its paired runtime body: the primary
+        // body's residue and both dump digests (SC-05).
+        let mut recoveries: BTreeMap<FnRef, (String, String, String)> = BTreeMap::new();
+        let questions: BTreeMap<FnRef, String> =
+            todo.iter().map(|(r, _, _)| (*r, frame(*r))).collect();
+        // An isolated function is translated as it was before any function
+        // was reached: with the callees and names of the others alone.
+        let context = |r: FnRef| {
+            let isolate = isolated.contains(&ctx.path(r));
+            lower::Cx {
                 types: scope(r),
                 widths: &widths,
                 callees: if isolate { &base_callees } else { &callees },
-                compiler_scope: &question,
+                compiler_scope: &questions[&r],
                 compiler_bindings: if isolate {
                     &base_bindings
                 } else {
@@ -5596,37 +5755,156 @@ fn mir_lift(
                 limit: ctx.limits.max_file_bytes,
                 consts: consts_of.get(&ctx.crate_ident(r)).unwrap_or(&no_consts),
                 closures: &closures,
+                residual_closures: &dumps.residual_closures,
                 active: &[],
                 core: None,
                 layouts: &layouts,
                 backward: false,
-            };
-            match lower::lower(&cx, body, &name) {
-                Ok(lowered) => {
-                    let text: String = lowered
-                        .aux
-                        .values()
-                        .chain(&lowered.decls)
-                        .map(crate::lex::render_decl)
-                        .collect();
-                    let digest = sha(text.as_bytes());
-                    let kappa = crate::register::kappa(&path, &ctx.func(r).tokens);
-                    done.insert(
-                        name.clone(),
-                        Translation {
+            }
+        };
+        let translation = |r: FnRef, name: &str, lowered: lower::Lowered| {
+            let text: String = lowered
+                .aux
+                .values()
+                .chain(&lowered.decls)
+                .map(crate::lex::render_decl)
+                .collect();
+            let path = ctx.path(r);
+            Translation {
+                r,
+                kappa: crate::register::kappa(&path, &ctx.func(r).tokens),
+                path,
+                name: name.to_string(),
+                lowered,
+                digest: sha(text.as_bytes()),
+            }
+        };
+        // A body's pair by its path, or by its compiler source identity
+        // where implementations share an owner path (SC-10).
+        let pair_of = |r: FnRef, body: &crate::mir::IrBody| {
+            dumps
+                .alternate(ctx.crate_ident(r), body)
+                .or_else(|| dumps.definition_alternate(&definition_key(r)?, body))
+        };
+        for (r, name, body) in &todo {
+            let (r, body) = (*r, *body);
+            let cx = context(r);
+            // Only a lowering residue of the dump's own body for this path
+            // asks for its paired runtime body, under the same context.
+            let lowered = lower::lower(&cx, body, name).or_else(|reason| {
+                if let Some((alternate, primary, runtime)) = pair_of(r, body) {
+                    if let Ok(recovered) = lower::lower(&cx, alternate, name) {
+                        recoveries.insert(
                             r,
-                            path,
-                            kappa,
-                            name,
-                            lowered,
-                            digest,
-                        },
-                    );
+                            (
+                                mir_residue(reason).detail(),
+                                primary.clone(),
+                                runtime.clone(),
+                            ),
+                        );
+                        return Ok(recovered);
+                    }
+                }
+                Err(reason)
+            });
+            match lowered {
+                Ok(lowered) => {
+                    done.insert(name.clone(), translation(r, name, lowered));
                 }
                 Err(reason) => {
                     let span = ctx.func(r).span.clone();
-                    pass.put(path, Row::Residue(span, mir_residue(reason)), false);
+                    pass.put(ctx.path(r), Row::Residue(span, mir_residue(reason)), false);
                 }
+            }
+        }
+        // A function whose own body translates can still call a native
+        // function that did not. Its paired runtime body is taken where the
+        // native calls of the providers then close, the primary body kept
+        // wherever it closes on its own (SC-06).
+        let mut provider_listing = String::new();
+        if dumps.has_alternates() {
+            let native: BTreeSet<&str> = translations.keys().map(String::as_str).collect();
+            let mut graph: BTreeMap<&str, Vec<Vec<&str>>> = done
+                .iter()
+                .map(|(name, t)| {
+                    (
+                        name.as_str(),
+                        vec![t.lowered.calls.iter().map(String::as_str).collect()],
+                    )
+                })
+                .collect();
+            let closed = crate::mir::residual::closed_providers(&native, &graph);
+            let mut alternatives = BTreeMap::new();
+            for (r, name, body) in &todo {
+                let Some(t) = done.get(name) else { continue };
+                if closed.contains_key(name.as_str()) || recoveries.contains_key(r) {
+                    continue;
+                }
+                let Some(pair) = pair_of(*r, body) else {
+                    continue;
+                };
+                let Ok(other) = lower::lower(&context(*r), &pair.0, name) else {
+                    continue;
+                };
+                let Some(missing) = t
+                    .lowered
+                    .calls
+                    .iter()
+                    .find(|c| native.contains(c.as_str()) && !closed.contains_key(c.as_str()))
+                else {
+                    continue;
+                };
+                alternatives.insert(
+                    name.clone(),
+                    (*r, other, pair, translations[missing].clone()),
+                );
+            }
+            for (name, (_, other, _, _)) in &alternatives {
+                graph
+                    .get_mut(name.as_str())
+                    .expect("a translated function")
+                    .push(other.calls.iter().map(String::as_str).collect());
+            }
+            let choices = crate::mir::residual::closed_providers(&native, &graph);
+            if options.trial == crate::mir::Trial::All {
+                // A full trial lists the provider relation over native calls
+                // with the selected witness, for an independent check of the
+                // choice; the SDK verdict of each body stays separate (SC-15).
+                for (name, providers) in &graph {
+                    let needs: Vec<Vec<&str>> = providers
+                        .iter()
+                        .map(|provider| {
+                            provider
+                                .iter()
+                                .copied()
+                                .filter(|need| native.contains(need))
+                                .collect()
+                        })
+                        .collect();
+                    provider_listing.push_str(&format!(
+                        "\n[[provider]]\nname = {}\nneeds = {}\n",
+                        toml_string(name),
+                        serde_json::to_string(&needs).expect("a list of names serializes")
+                    ));
+                    if let Some(choice) = choices.get(name) {
+                        provider_listing.push_str(&format!("selected = {choice}\n"));
+                    }
+                }
+            }
+            let selected: BTreeSet<String> = choices
+                .into_iter()
+                .filter(|(_, provider)| *provider == 1)
+                .map(|(name, _)| name.to_owned())
+                .collect();
+            for (name, (r, other, (_, primary, runtime), missing)) in alternatives {
+                if !selected.contains(&name) {
+                    continue;
+                }
+                let cause = Residue::Mir(format!(
+                    "TerminatorKind::Call: {missing}, whose translation is not admitted"
+                ));
+                recoveries.insert(r, (cause.detail(), primary.clone(), runtime.clone()));
+                done.insert(name.clone(), translation(r, &name, other));
             }
         }
         // Admission: a verdict of the digest, or the trial; then every
@@ -5731,6 +6009,15 @@ fn mir_lift(
             decls: Vec::new(),
             types: BTreeSet::new(),
             listing: None,
+            enums: scopes
+                .values()
+                .flat_map(|scope| {
+                    scope
+                        .path_enum_types
+                        .values()
+                        .filter_map(|name| Some((name.clone(), scope.enums.get(name)?.clone())))
+                })
+                .collect(),
         };
         // A kernel several translations share is declared once, yet any of
         // its owners may carry the verifier's observation of it (SB-58).
@@ -5753,6 +6040,7 @@ fn mir_lift(
         let mut aux: BTreeMap<String, Decl> = BTreeMap::new();
         let mut body_decls = Vec::new();
         let mut listing = String::from("spec = \"uorust/mir-candidates/1\"\n");
+        listing.push_str(&provider_listing);
         for n in &order {
             let t = &done[n];
             let learned = options
@@ -5821,6 +6109,14 @@ fn mir_lift(
                 decls.join(", "),
                 dependencies.into_iter().collect::<Vec<_>>().join(", ")
             ));
+            if let Some((residue, primary, runtime)) = recoveries.get(&t.r) {
+                listing.push_str(&format!(
+                    "primary_residue = {}\nprimary_mir_sha256 = {}\nruntime_mir_sha256 = {}\n",
+                    toml_string(residue),
+                    toml_string(primary),
+                    toml_string(runtime)
+                ));
+            }
             if let Some(cause) = causes.get(&t.name) {
                 let span = ctx.func(t.r).span.clone();
                 let row = Row::Residue(span, Residue::Mir(cause.clone()));
