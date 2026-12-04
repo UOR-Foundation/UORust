@@ -19,6 +19,24 @@ use crate::UorustError;
 /// The register's schema.
 pub const SCHEMA: &str = "uorust/verdicts/1";
 
+/// The digest scheme native translations are bound under now (SB-30): the
+/// digest is `<scheme>:<SHA-256>` of a canonical document of the shared
+/// proof context (source, type schemas, bundled assets, the pinned SDK lock
+/// and limits, and the proof strategy) and of the translation's native
+/// dependency closure. A digest without the prefix is the legacy scheme, the
+/// bare SHA-256 of the translation's own text.
+pub const DIGEST_SCHEME: &str = "uorust/native-proof-digest/2";
+
+/// The version of the scheme a digest was made under: 2 for a digest of
+/// [`DIGEST_SCHEME`], 1 for the legacy bare digest. A digest is never read
+/// as another version's.
+pub fn digest_version(digest: &str) -> u32 {
+    match digest.strip_prefix(DIGEST_SCHEME) {
+        Some(rest) if rest.starts_with(':') => 2,
+        _ => 1,
+    }
+}
+
 /// What the verifier decided.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Decision {
@@ -42,6 +60,16 @@ pub struct Verdict {
     pub axioms: BTreeMap<String, Vec<String>>,
 }
 
+impl Verdict {
+    /// Whether this decision answers the translation of `digest`: the same
+    /// scheme version and the same digest. A decision made under another
+    /// digest scheme or proof context is evidence of its own time, never a
+    /// decision of this translation.
+    pub fn binds(&self, digest: &str) -> bool {
+        digest_version(&self.digest) == digest_version(digest) && self.digest == digest
+    }
+}
+
 /// Every verdict, by the κ of its function.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Verdicts {
@@ -50,6 +78,11 @@ pub struct Verdicts {
     /// digest; the frontier, not this record's row count, states which
     /// functions are lifted now.
     pub rows: BTreeMap<String, Verdict>,
+    /// Decisions a later digest of the same function replaced, by κ, kept
+    /// as written under their own digest and scheme: history for the
+    /// reader, never an admission. A row of the legacy scheme is kept here,
+    /// not reinterpreted, when its function is decided again.
+    pub history: Vec<(String, Verdict)>,
 }
 
 impl Verdicts {
@@ -62,6 +95,28 @@ impl Verdicts {
         Self::parse(path, &text)
     }
 
+    /// Move to the history every decision of a function that is decided
+    /// again under another digest: `live` gives each such function's current
+    /// digest by κ. A decision of the digest stays a decision, and one of
+    /// no function in `live` stays where it is. Nothing is dropped, so the
+    /// evidence of an earlier digest scheme stays readable (SB-30).
+    pub fn retire(&mut self, live: &BTreeMap<&str, &str>) {
+        let stale: Vec<String> = self
+            .rows
+            .iter()
+            .filter(|(k, v)| live.get(k.as_str()).is_some_and(|digest| !v.binds(digest)))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for kappa in stale {
+            if let Some(old) = self.rows.remove(&kappa) {
+                let entry = (kappa, old);
+                if !self.history.contains(&entry) {
+                    self.history.push(entry);
+                }
+            }
+        }
+    }
+
     /// Parse a register's text.
     pub fn parse(path: &Path, text: &str) -> Result<Verdicts, UorustError> {
         let bad = |reason: String| UorustError::Malformed {
@@ -70,12 +125,7 @@ impl Verdicts {
         };
         let doc: toml::Value = toml::from_str(text).map_err(|e| bad(format!("{e}")))?;
         let mut out = Verdicts::default();
-        for row in doc
-            .get("verdict")
-            .and_then(toml::Value::as_array)
-            .into_iter()
-            .flatten()
-        {
+        let read = |row: &toml::Value| -> Result<(String, Verdict), UorustError> {
             let field = |name: &str| {
                 row.get(name)
                     .and_then(toml::Value::as_str)
@@ -102,7 +152,7 @@ impl Verdicts {
                     );
                 }
             }
-            out.rows.insert(
+            Ok((
                 field("kappa")?,
                 Verdict {
                     function: field("function")?,
@@ -110,7 +160,26 @@ impl Verdicts {
                     status,
                     axioms,
                 },
-            );
+            ))
+        };
+        for row in doc
+            .get("verdict")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let (kappa, verdict) = read(row)?;
+            if out.rows.insert(kappa.clone(), verdict).is_some() {
+                return Err(bad(format!("duplicate active verdict for {kappa}")));
+            }
+        }
+        if let Some(history) = doc.get("superseded") {
+            let rows = history
+                .as_array()
+                .ok_or_else(|| bad("superseded verdicts are not an array".into()))?;
+            for row in rows {
+                out.history.push(read(row)?);
+            }
         }
         Ok(out)
     }
@@ -126,34 +195,42 @@ impl Verdicts {
              spec = \"{SCHEMA}\"\n"
         );
         for (kappa, v) in &self.rows {
-            out.push_str(&format!(
-                "\n[[verdict]]\nkappa = {}\nfunction = {}\ndigest = {}\n",
-                verdict_quoted(kappa),
-                verdict_quoted(&v.function),
-                verdict_quoted(&v.digest)
-            ));
-            match &v.status {
-                Decision::Proved => out.push_str("status = \"proved\"\n"),
-                Decision::Refused(cause) => {
-                    out.push_str(&format!(
-                        "status = \"refused\"\ncause = {}\n",
-                        verdict_quoted(cause)
-                    ));
-                }
-            }
-            if !v.axioms.is_empty() {
-                let parts: Vec<String> = v
-                    .axioms
-                    .iter()
-                    .map(|(d, list)| {
-                        let items: Vec<String> = list.iter().map(|a| verdict_quoted(a)).collect();
-                        format!("{d} = [{}]", items.join(", "))
-                    })
-                    .collect();
-                out.push_str(&format!("axioms = {{ {} }}\n", parts.join(", ")));
-            }
+            row_text(&mut out, "verdict", kappa, v);
+        }
+        for (kappa, v) in &self.history {
+            row_text(&mut out, "superseded", kappa, v);
         }
         out
+    }
+}
+
+/// One decision as a table of `table`: the same bytes for the same row.
+fn row_text(out: &mut String, table: &str, kappa: &str, v: &Verdict) {
+    out.push_str(&format!(
+        "\n[[{table}]]\nkappa = {}\nfunction = {}\ndigest = {}\n",
+        verdict_quoted(kappa),
+        verdict_quoted(&v.function),
+        verdict_quoted(&v.digest)
+    ));
+    match &v.status {
+        Decision::Proved => out.push_str("status = \"proved\"\n"),
+        Decision::Refused(cause) => {
+            out.push_str(&format!(
+                "status = \"refused\"\ncause = {}\n",
+                verdict_quoted(cause)
+            ));
+        }
+    }
+    if !v.axioms.is_empty() {
+        let parts: Vec<String> = v
+            .axioms
+            .iter()
+            .map(|(d, list)| {
+                let items: Vec<String> = list.iter().map(|a| verdict_quoted(a)).collect();
+                format!("{d} = [{}]", items.join(", "))
+            })
+            .collect();
+        out.push_str(&format!("axioms = {{ {} }}\n", parts.join(", ")));
     }
 }
 
@@ -201,5 +278,91 @@ mod tests {
         );
         let text = v.to_text();
         assert_eq!(Verdicts::parse(Path::new("v.toml"), &text).unwrap(), v);
+    }
+
+    fn row(digest: &str, status: Decision) -> Verdict {
+        Verdict {
+            function: "c::f".into(),
+            digest: digest.into(),
+            status,
+            axioms: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn malformed_history_and_duplicate_active_rows_are_refused_sb_30() {
+        let mut register = Verdicts::default();
+        register.rows.insert("k".into(), row("d", Decision::Proved));
+        let text = register.to_text();
+        let active = text.split_once("[[verdict]]").expect("active table").1;
+        assert!(Verdicts::parse(
+            Path::new("v.toml"),
+            &format!("{text}\n[[verdict]]{active}")
+        )
+        .is_err());
+        assert!(Verdicts::parse(
+            Path::new("v.toml"),
+            "spec = \"uorust/verdicts/1\"\nsuperseded = true\n"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn a_legacy_digest_is_version_one_and_never_binds_a_current_one_sb_30() {
+        let legacy = "ab".repeat(32);
+        let current = format!("{DIGEST_SCHEME}:{}", "ab".repeat(32));
+        assert_eq!(digest_version(&legacy), 1);
+        assert_eq!(digest_version(&current), 2);
+        assert_eq!(digest_version(&format!("{DIGEST_SCHEME}x")), 1);
+        let old = row(&legacy, Decision::Proved);
+        // The same hex under another scheme is another digest.
+        assert!(old.binds(&legacy));
+        assert!(!old.binds(&current));
+        assert!(!row(&current, Decision::Proved).binds(&legacy));
+        // Reading and writing a legacy register changes no byte.
+        let mut v = Verdicts::default();
+        v.rows.insert("k".into(), old);
+        let text = v.to_text();
+        assert!(!text.contains("superseded"));
+        let read = Verdicts::parse(Path::new("v.toml"), &text).unwrap();
+        assert_eq!(read.to_text(), text);
+        assert_eq!(digest_version(&read.rows["k"].digest), 1);
+    }
+
+    #[test]
+    fn a_redecided_function_keeps_its_earlier_decision_as_history_sb_30() {
+        let legacy = "cd".repeat(32);
+        let current = format!("{DIGEST_SCHEME}:{}", "cd".repeat(32));
+        let mut v = Verdicts::default();
+        v.rows.insert("k1".into(), row(&legacy, Decision::Proved));
+        v.rows.insert("k2".into(), row(&legacy, Decision::Proved));
+        v.rows.insert("k3".into(), row(&current, Decision::Proved));
+        let live = BTreeMap::from([("k1", current.as_str()), ("k3", current.as_str())]);
+        v.retire(&live);
+        // k1 is decided again under the current scheme: its legacy decision
+        // moves to the history; k2 is not in the selection and stays; k3
+        // already binds its digest.
+        assert!(!v.rows.contains_key("k1"));
+        assert!(v.rows.contains_key("k2") && v.rows.contains_key("k3"));
+        assert_eq!(
+            v.history,
+            [("k1".to_string(), row(&legacy, Decision::Proved))]
+        );
+        v.retire(&live);
+        assert_eq!(v.history.len(), 1, "retiring twice records once");
+        v.rows.insert(
+            "k1".into(),
+            row(&current, Decision::Refused("LLV7001: no".into())),
+        );
+        let text = v.to_text();
+        assert!(text.contains("[[superseded]]"));
+        let read = Verdicts::parse(Path::new("v.toml"), &text).unwrap();
+        assert_eq!(read, v);
+        assert_eq!(read.to_text(), text);
+        // A superseded row is history, never a decision of any digest.
+        assert!(!read
+            .rows
+            .values()
+            .any(|r| r.digest == legacy && r.binds(&current)));
     }
 }

@@ -449,10 +449,9 @@ pub fn prove(
             .filter(|c| c.trial)
             .map(|c| (c.kappa.as_str(), c.digest.as_str()))
             .collect();
-        register.rows.retain(|k, v| {
-            live.get(k.as_str())
-                .is_none_or(|digest| *digest == v.digest.as_str())
-        });
+        // Preserve superseded evidence rather than deleting it. The current
+        // digest is unchanged by this migration-preparation step (SB-30).
+        register.retire(&live);
         let on_trial: Vec<&Trialled> = all.iter().filter(|c| c.trial).collect();
         if on_trial.is_empty() {
             continue;
