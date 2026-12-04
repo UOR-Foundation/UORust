@@ -83,7 +83,7 @@ fn inherent(callee: &str) -> Option<(String, String)> {
 /// holds no signed word or Unicode scalar, and the named types it mentions.
 fn interface_parts(ty: &Ty) -> (bool, BTreeSet<String>) {
     match ty {
-        Ty::Signed(_) | Ty::Scalar => (false, BTreeSet::new()),
+        Ty::Signed(_) | Ty::Scalar | Ty::Param(_) => (false, BTreeSet::new()),
         Ty::Named(name) => (true, BTreeSet::from([name.clone()])),
         Ty::Option(t) | Ty::List(t) | Ty::Set(t, _) => interface_parts(t),
         Ty::Outcome(a, b) | Ty::Map(a, b, _) => {
@@ -170,6 +170,49 @@ pub(super) fn callable_environment(ty: &Ty, types: &Types) -> bool {
     value_interface(ty, types)
 }
 
+/// A generic type parameter can transport a native word without
+/// interpreting it as a source integer, so a generic dependency's
+/// interface admits signed words, scalars and type parameters; its schema
+/// must still expose no mutable contents (SB-44). Kept apart from
+/// `value_interface`, whose stricter reading the source model import uses.
+pub(super) fn generic_environment(ty: &Ty, types: &Types) -> bool {
+    generic_interface(ty, types, &mut BTreeSet::new())
+}
+
+fn generic_interface(ty: &Ty, types: &Types, seen: &mut BTreeSet<String>) -> bool {
+    match ty {
+        Ty::Signed(_) | Ty::Scalar | Ty::Param(_) => true,
+        Ty::Named(name) => {
+            if !seen.insert(name.clone()) {
+                return true;
+            }
+            if let Some(fields) = types.structs.get(name) {
+                fields
+                    .iter()
+                    .all(|(_, t)| generic_interface(t, types, seen))
+            } else if let Some(variants) = types.datas.get(name) {
+                variants.iter().all(|(_, fields)| {
+                    fields
+                        .iter()
+                        .all(|(_, t)| generic_interface(t, types, seen))
+                })
+            } else {
+                types.enums.contains_key(name)
+            }
+        }
+        Ty::Option(t) | Ty::List(t) | Ty::Set(t, _) => generic_interface(t, types, seen),
+        Ty::Outcome(a, b) | Ty::Map(a, b, _) => {
+            generic_interface(a, types, seen) && generic_interface(b, types, seen)
+        }
+        Ty::Tuple(ts) | Ty::Pair(ts) => ts.iter().all(|t| generic_interface(t, types, seen)),
+        Ty::Fn(ins, out) => {
+            ins.iter().all(|t| generic_interface(t, types, seen))
+                && generic_interface(out, types, seen)
+        }
+        _ => true,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply(
     callee: &str,
@@ -253,6 +296,7 @@ pub(super) fn apply(
         let syntax: syn::Block = syn::parse_str(&format!("{{ {call} }}")).ok()?;
         let block = crate::convert::block(&syntax);
         let candidate = Candidate {
+            generic: None,
             rust: name.into(),
             name: name.into(),
             params: params.clone(),

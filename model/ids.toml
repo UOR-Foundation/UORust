@@ -694,6 +694,12 @@ level = "build"
 suite = "engine"
 statement = "Native dependencies from literal path modules can carry their source-bound fieldless enums across the compiler ABI. Qualified module identity and source digest select the enum: a literal path module's enum of unconditional unit variants with implicit discriminants is read in declaration order under a name bound to its crate, path and module digest, only where a free function's own dump of that module binds the same digest in a crate of one target, read by its exact rustc-qualified path, and declared where a translation names it; conditional variants, data variants and explicit discriminants remain outside"
 
+[[id]]
+id = "SB-44"
+level = "build"
+suite = "engine"
+statement = "Compiler calls compose source-lifted generic dependencies through the existing source generic-call binder, retaining exact type-parameter identities, coherent trait dictionary methods and dependency evidence; missing implementations, incompatible dictionary signatures, mutable interfaces and native ABI mismatches remain typed refusals"
+
 
 [[id]]
 id = "SB-12"
