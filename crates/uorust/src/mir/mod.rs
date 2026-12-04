@@ -392,6 +392,8 @@ fn record_layouts(root: &Path, out: &Path) -> Result<(), UorustError> {
 /// path with the impl it sits in named by its type: `ast::Path::ident`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Dumps {
+    /// Target named by the configuration of this exact dump capture.
+    pub(crate) target: Option<String>,
     pub(crate) crates: BTreeMap<String, BTreeMap<String, IrBody>>,
     /// The impl methods' bodies by their compiler source identity (crate,
     /// module, impl span and name), so a method whose erased owner path
@@ -427,6 +429,13 @@ pub(crate) struct Dumps {
 }
 
 impl Dumps {
+    pub(crate) fn source_width(&self) -> Option<u32> {
+        let target = self.target.as_ref()?;
+        let mut matches = self.layouts.iter().filter(|layout| &layout.target == target);
+        let width = matches.next()?.pointer.0;
+        (matches.next().is_none() && matches!(width, 16 | 32 | 64)).then_some(width)
+    }
+
     /// The paired runtime body of `body` where it is the dump's own body
     /// of its path in `krate` (SC-05).
     pub(crate) fn alternate(
@@ -482,6 +491,15 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
     let mut seen_closures = BTreeSet::new();
     if !dir.is_dir() {
         return Ok(dumps);
+    }
+    let configuration = dir.join(crate::shard::CONFIGURATION);
+    if configuration.is_file() {
+        let text = std::fs::read_to_string(&configuration).map_err(|e| io(&configuration, e))?;
+        let doc: toml::Table = toml::from_str(&text).map_err(|e: toml::de::Error| UorustError::Malformed {
+            path: configuration.clone(), reason: e.to_string(),
+        })?;
+        dumps.target = doc.get("target").and_then(toml::Value::as_str)
+            .filter(|target| !target.is_empty()).map(str::to_string);
     }
     let recorded = dir.join(LAYOUTS);
     if recorded.is_file() {

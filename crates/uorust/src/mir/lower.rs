@@ -109,6 +109,7 @@ pub(crate) struct Cx<'a> {
     pub(crate) source_sigs: &'a BTreeMap<String, lift::Sig>,
     /// `usize`'s widths on the declared targets, narrowest first.
     pub(crate) widths: &'a [(u32, Vec<String>)],
+    pub(crate) captured_source_width: Option<u32>,
     /// Functions by the path MIR prints for them, with the crate prefixed.
     pub(crate) callees: &'a BTreeMap<String, Callee>,
     /// Exact source constant declarations, separate from callable names (SB-50).
@@ -164,6 +165,7 @@ impl<'a> Cx<'a> {
             types: self.types,
             source_sigs: self.source_sigs,
             widths: self.widths,
+            captured_source_width: self.captured_source_width,
             callees: self.callees,
             constants: self.constants,
             compiler_scope: self.compiler_scope,
@@ -6017,8 +6019,15 @@ impl Fun<'_, '_> {
             represented.push((self.fresh(Some(&format!("sourceArgument{i}")), usize::MAX), source));
         }
         if source_result == *result && args.iter().zip(&represented).all(|(a,b)| a.1 == b.1) { return Ok(None); }
+        let pointer = super::source::pointer_sized(&source_result, self.cx.types)
+            || represented.iter().any(|(_, t)| super::source::pointer_sized(t, self.cx.types));
+        let captured = if pointer {
+            let Some(widths) = super::source::source_widths(self.cx.captured_source_width, self.cx.widths) else { return Ok(None) };
+            Some(widths)
+        } else { None };
+        let widths = captured.as_deref().unwrap_or(self.cx.widths);
         let Some(imported) = super::source::apply(callee, &represented, texts, &source_result,
-            self.cx.types, self.cx.widths, self.cx.taken, name) else { return Ok(None) };
+            self.cx.types, widths, self.cx.taken, name) else { return Ok(None) };
         let bad = || kind(spec::MirTerminatorKind::Call.path(), "source semantic import has an incompatible representation");
         let mut term = imported.term;
         for ((value, native), (binding, source)) in args.iter().zip(&represented).rev() {
@@ -7094,16 +7103,21 @@ impl Fun<'_, '_> {
         // exact immutable carrier bindings have been established. No operation
         // name acquires a second, handwritten model here.
         let import_name = self.fresh(Some(&format!("{}SourceModel", self.name)), usize::MAX);
-        if let Some(imported) = super::source::apply(
+        let pointer_source = super::source::pointer_sized(dt, self.cx.types)
+            || model_args.iter().any(|(_, t)| super::source::pointer_sized(t, self.cx.types));
+        let captured_widths = if pointer_source {
+            super::source::source_widths(self.cx.captured_source_width, self.cx.widths)
+        } else { None };
+        if let Some(imported) = (!pointer_source || captured_widths.is_some()).then(|| super::source::apply(
             callee,
             &model_args,
             &model_texts,
             dt,
             self.cx.types,
-            self.cx.widths,
+            captured_widths.as_deref().unwrap_or(self.cx.widths),
             self.cx.taken,
             &import_name,
-        ) {
+        )).flatten() {
             self.types.extend(imported.types);
             for declaration in imported.decls {
                 let name = declaration.name().to_string();
@@ -11338,6 +11352,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             types: &types,
             source_sigs: &BTreeMap::new(),
             widths: &widths,
+            captured_source_width: None,
             callees,
             constants: &BTreeMap::new(),
             compiler_scope: "",
@@ -11667,6 +11682,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             types: &types,
             source_sigs: &BTreeMap::new(),
             widths: &widths,
+            captured_source_width: None,
             callees: &callees,
             constants: &BTreeMap::new(),
             compiler_scope: "",
@@ -11753,6 +11769,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             types: &types,
             source_sigs: &BTreeMap::new(),
             widths: &wide,
+            captured_source_width: None,
             callees: &callees,
             constants: &BTreeMap::new(),
             compiler_scope: "",
@@ -11848,6 +11865,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 types: &types,
                 source_sigs: &BTreeMap::new(),
                 widths: &widths,
+            captured_source_width: None,
                 callees: &callees,
                 constants: &BTreeMap::new(),
                 compiler_scope: "scope",
@@ -11961,6 +11979,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 types: &types,
                 source_sigs: &BTreeMap::new(),
                 widths: &widths,
+            captured_source_width: None,
                 callees: &callees,
                 constants: &BTreeMap::new(),
                 compiler_scope: "",
@@ -12586,6 +12605,7 @@ fn unit() -> () {
             types,
             source_sigs: &BTreeMap::new(),
             widths: &widths,
+            captured_source_width: None,
             callees: &callees,
             constants: &BTreeMap::new(),
             compiler_scope: "",

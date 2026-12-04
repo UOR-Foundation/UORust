@@ -272,6 +272,42 @@ fn generic_interface(ty: &Ty, types: &Types, seen: &mut BTreeSet<String>) -> boo
     }
 }
 
+/// Check the entire reachable value schema, including nested nominal fields.
+pub(super) fn pointer_sized(ty: &Ty, types: &Types) -> bool {
+    let mut pending = vec![ty.clone()];
+    let mut seen = BTreeSet::new();
+    while let Some(ty) = pending.pop() {
+        if !seen.insert(ty.clone()) { continue; }
+        match ty {
+            Ty::Nat(None) | Ty::Signed(None) | Ty::Integer(None) => return true,
+            Ty::Option(t) | Ty::List(t) | Ty::Set(t, _) => pending.push(*t),
+            Ty::Outcome(a,b) | Ty::Map(a,b,_) => { pending.push(*a); pending.push(*b); }
+            Ty::Tuple(ts) | Ty::Pair(ts) => pending.extend(ts),
+            Ty::Fn(ins,out) => { pending.extend(ins); pending.push(*out); }
+            Ty::Named(name) => {
+                if let Some(fields) = types.structs.get(&name) {
+                    pending.extend(fields.iter().map(|(_,t)| t.clone()));
+                }
+                if let Some(variants) = types.datas.get(&name) {
+                    pending.extend(variants.iter().flat_map(|(_,fields)| fields.iter().map(|(_,t)| t.clone())));
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Do not reinterpret a captured narrow word as a wider portable word.
+/// The active capture must agree with the entire native width contract.
+pub(super) fn source_widths(target: Option<u32>, native: &[(u32, Vec<String>)]) -> Option<Vec<(u32, Vec<String>)>> {
+    let width = target?;
+    if !matches!(width, 16 | 32 | 64) || native.is_empty() || native.iter().any(|(bits,_)| *bits != width) {
+        return None;
+    }
+    Some(vec![(width, native.iter().flat_map(|(_, targets)| targets.iter().cloned()).collect())])
+}
+
 /// Source semantics may transport a native word or source-bound abstract value
 /// without interpreting it as a source integer. Equal native carriers share one
 /// parameter, and the existing generic binder supplies its actual type at use.

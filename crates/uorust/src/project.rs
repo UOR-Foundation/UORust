@@ -6737,6 +6737,7 @@ fn mir_lift(
                 types: scope(r),
                 source_sigs: &source_sigs[r.pkg],
                 widths: &widths,
+                captured_source_width: dumps.source_width(),
                 callees: if isolate { &base_callees } else { &callees },
                 constants,
                 compiler_scope: &questions[&r],
