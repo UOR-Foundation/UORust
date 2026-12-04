@@ -14221,6 +14221,47 @@ mod tests {
         }
     }
 
+    #[test]
+    fn forwarded_fallible_source_rebinds_before_propagation_sb_26() {
+        let types = types_of("struct State { flag: bool }");
+        let run = |caller: &str, callee: &str| {
+            let parsed = [callee, caller].map(|src| {
+                let f: syn::ItemFn = syn::parse_str(src).expect("parses");
+                (crate::convert::signature_of(&f.sig, Some(&f.block)), crate::convert::block(&f.block))
+            });
+            let candidates: Vec<_> = parsed.iter().map(|(sig, block)| {
+                let (params, result) = types.fallible_signature(sig).expect("fallible").expect("signature");
+                Candidate {
+                    generic: None, rust: sig.ident.clone(), name: camel(&[&sig.ident]),
+                    params, result, block, threads: None, fallible_states: fallible_params(sig),
+                    imports: BTreeMap::new(), aliases: BTreeMap::new(), homonyms: BTreeMap::new(),
+                    called: sig.ident.clone(), formatter: None,
+                }
+            }).collect();
+            let out = lift_all(&candidates, &types, &pointer_widths(&[]), &BTreeSet::new());
+            (out.failed, out.decls.iter().filter(|d| d.name() == "outer")
+                .map(crate::lex::render_decl).collect::<Vec<_>>().join("\n"))
+        };
+        let callee = "fn inner(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { a.flag = true; b.flag = false; let y = x?; Some(y) }";
+        let (failed, body) = run(
+            "fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let y = inner(b, a, x)?; Some(y) }",
+            callee,
+        );
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!(body.matches("(inner b a x)").count(), 1, "{body}");
+        assert!(body.contains("item1 := a1, item2 := b1"), "{body}");
+        assert!(body.contains("Option.none"), "{body}");
+        for caller in [
+            "fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let y = inner(a, a, x)?; Some(y) }",
+            "fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let y = missing(a, b, x)?; Some(y) }",
+            "fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let inner = x; let y = inner(a, b, x)?; Some(y) }",
+        ] {
+            assert!(run(caller, callee).0.contains_key("outer"), "{caller}");
+        }
+        let bad = "fn inner(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let other = a; other.flag = true; Some(true) }";
+        assert!(run("fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let y = inner(a, b, x)?; Some(y) }", bad).0.contains_key("outer"));
+    }
+
     /// A function that returns nothing and writes through its one `&mut`
     /// parameter lifts as the function to that parameter's new value, its
     /// writes threaded as a local's are (UE-40): SPL Token packs its state

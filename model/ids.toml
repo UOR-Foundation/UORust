@@ -957,4 +957,4 @@ statement = "Ordinary workspace native scopes bind language-fixed binary32 and b
 id = "SB-26"
 level = "build"
 suite = "engine"
-statement = "Source Option and Result propagation preserves the current values of threaded mutable parameters on early failure and normal success; caller-side state forwarding and unsupported aliasing remain subject to exact ABI and state-flow checks"
+statement = "Source Option and Result propagation preserves the current values of threaded mutable parameters on early failure and normal success; direct caller forwarding rebinds distinct whole mutable states in callee parameter order before propagation; unsupported aliasing remains refused"

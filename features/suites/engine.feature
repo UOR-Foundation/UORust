@@ -902,4 +902,5 @@ Feature: engine
     Given direct writes through independent mutable parameters before an Option or Result propagation
     When the suite exercises SB-26
     Then failure and success return the states current on their respective paths
+    And a direct named call with distinct whole mutable arguments rebinds both states before inspecting failure or success
     But unqualified mutable forwarding and escaping aliases remain refused
