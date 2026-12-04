@@ -53,6 +53,8 @@ pub struct Verdict {
     pub function: String,
     /// The SHA-256 of the translation's text.
     pub digest: String,
+    /// Producer identity of the reached proof model (SB-46), not an SDK verdict.
+    pub model_context_sha256: Option<String>,
     /// The decision.
     pub status: Decision,
     /// The axioms each declaration elaborated with, where the verifier
@@ -68,6 +70,48 @@ impl Verdict {
     pub fn binds(&self, digest: &str) -> bool {
         digest_version(&self.digest) == digest_version(digest) && self.digest == digest
     }
+
+    /// Match current-scheme observations only. Missing context must not
+    /// bypass a recorded rooted binding. The caller supplies an identity
+    /// derived from the actual reachable proof input.
+    pub fn matches_rooted(&self, digest: &str, model: Option<&str>) -> bool {
+        if !current_digest(&self.digest) || !current_digest(digest) {
+            return false;
+        }
+        match (self.model_context_sha256.as_deref(), model) {
+            (Some(original), Some(current)) => {
+                valid_sha256(original) && valid_sha256(current) && original == current
+            }
+            (None, _) => self.binds(digest),
+            (Some(_), None) => false,
+        }
+    }
+
+    /// Observe an identity only under the original exact current digest.
+    /// Never rewrite a proof decision or its existing observation.
+    pub fn observe_rooted(&mut self, digest: &str, model: &str) -> bool {
+        if self.model_context_sha256.is_some()
+            || !current_digest(digest)
+            || !self.binds(digest)
+            || !valid_sha256(model)
+        {
+            return false;
+        }
+        self.model_context_sha256 = Some(model.to_string());
+        true
+    }
+}
+
+fn valid_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn current_digest(value: &str) -> bool {
+    value
+        .strip_prefix(DIGEST_SCHEME)
+        .and_then(|rest| rest.strip_prefix(':'))
+        .is_some_and(valid_sha256)
 }
 
 /// Every verdict, by the κ of its function.
@@ -137,6 +181,18 @@ impl Verdicts {
                 "refused" => Decision::Refused(field("cause")?),
                 other => return Err(bad(format!("a verdict of status {other}"))),
             };
+            let digest = field("digest")?;
+            let model_context_sha256 = row
+                .get("model_context_sha256")
+                .map(|value| {
+                    let value = value.as_str()
+                        .ok_or_else(|| bad("a model context binding is not a string".into()))?;
+                    if !valid_sha256(value) || !current_digest(&digest) {
+                        return Err(bad("invalid rooted model binding or digest scheme".into()));
+                    }
+                    Ok(value.to_string())
+                })
+                .transpose()?;
             let mut axioms = BTreeMap::new();
             if let Some(value) = row.get("axioms") {
                 let table = value.as_table()
@@ -158,7 +214,8 @@ impl Verdicts {
                 field("kappa")?,
                 Verdict {
                     function: field("function")?,
-                    digest: field("digest")?,
+                    digest,
+                    model_context_sha256,
                     status,
                     axioms,
                 },
@@ -212,6 +269,9 @@ fn row_text(out: &mut String, table: &str, kappa: &str, v: &Verdict) {
         verdict_quoted(&v.function),
         verdict_quoted(&v.digest)
     ));
+    if let Some(model) = &v.model_context_sha256 {
+        out.push_str(&format!("model_context_sha256 = {}\n", verdict_quoted(model)));
+    }
     match &v.status {
         Decision::Proved => out.push_str("status = \"proved\"\n"),
         Decision::Refused(cause) => {
@@ -254,11 +314,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rooted_observation_cannot_rebind_or_migrate_an_older_scheme_sb_46() {
+        let original = format!("{DIGEST_SCHEME}:{}", "a".repeat(64));
+        let changed = format!("{DIGEST_SCHEME}:{}", "b".repeat(64));
+        let rooted = "c".repeat(64);
+        let mut verdict = row(&original, Decision::Refused("original diagnostic".into()));
+        let unchanged = verdict.clone();
+        assert!(!verdict.observe_rooted(&changed, &rooted));
+        assert!(!verdict.observe_rooted(&original, "bad"));
+        assert_eq!(verdict, unchanged);
+        assert!(verdict.observe_rooted(&original, &rooted));
+        assert!(!verdict.observe_rooted(&original, &"d".repeat(64)));
+        assert_eq!(verdict.digest, unchanged.digest);
+        assert_eq!(verdict.status, unchanged.status);
+        assert_eq!(verdict.axioms, unchanged.axioms);
+        assert!(verdict.matches_rooted(&changed, Some(&rooted)));
+        assert!(!verdict.matches_rooted(&original, Some(&"d".repeat(64))));
+        assert!(!verdict.matches_rooted(&original, None));
+        let mut legacy = row(&"a".repeat(64), Decision::Proved);
+        assert!(!legacy.observe_rooted(&"a".repeat(64), &rooted));
+        assert!(!legacy.matches_rooted(&changed, Some(&rooted)));
+        let mut register = Verdicts::default();
+        register.rows.insert("key".into(), verdict.clone());
+        register.history.push(("old".into(), verdict));
+        let text = register.to_text();
+        assert_eq!(Verdicts::parse(Path::new("v.toml"), &text).unwrap(), register);
+        assert!(Verdicts::parse(Path::new("v.toml"), &text.replace(&rooted, "invalid")).is_err());
+    }
+
+    #[test]
     fn verdicts_round_trip() {
         let mut v = Verdicts::default();
         v.rows.insert(
             "k1".into(),
             Verdict {
+                model_context_sha256: None,
                 function: "c::f".into(),
                 digest: "d".into(),
                 status: Decision::Proved,
@@ -270,6 +360,7 @@ mod tests {
         v.rows.insert(
             "k2".into(),
             Verdict {
+                model_context_sha256: None,
                 function: "c::g".into(),
                 digest: "e".into(),
                 status: Decision::Refused("LLV7001: \"omega\" failed".into()),
@@ -282,6 +373,7 @@ mod tests {
 
     fn row(digest: &str, status: Decision) -> Verdict {
         Verdict {
+            model_context_sha256: None,
             function: "c::f".into(),
             digest: digest.into(),
             status,

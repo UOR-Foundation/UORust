@@ -515,6 +515,7 @@ pub fn prove(
                 register.rows.insert(
                     c.kappa.clone(),
                     Verdict {
+                        model_context_sha256: None,
                         function: c.function.clone(),
                         digest: c.digest.clone(),
                         status: Decision::Proved,
@@ -556,6 +557,7 @@ pub fn prove(
                         register.rows.insert(
                             c.kappa.clone(),
                             Verdict {
+                                model_context_sha256: None,
                                 function: c.function.clone(),
                                 digest: c.digest.clone(),
                                 status: Decision::Refused(format!("{}: {first}", d.code)),
