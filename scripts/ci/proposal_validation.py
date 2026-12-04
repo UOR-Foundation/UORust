@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from proposal_policy import allows, change_allowed, max_rows
 from proposal_release import verify_release, observation_shape
 from proposal_upstream import verify_frame
+from proposal_formula import verify_formula, evidence_shape
 
 # Ordinary regeneration only. Brand authority, release versions, SDK and
 # translator export have separate authorization; never accept directory globs.
@@ -148,6 +149,8 @@ def validate(repo, current_main, manifest_bytes, archive, expected_digest, write
     keys = {'schema', 'base', 'candidate', 'files', 'archiveDigest', 'archiveBytes', 'claim', 'acceptance'}
     if writer == 'release-bump':
         keys.add('releaseObservation')
+    if writer == 'release-formula':
+        keys.add('formulaEvidence')
     require(isinstance(m, dict) and set(m) == keys, 'manifest shape')
     require(m['schema'] == 'uor/research-producer/1' and m['claim'] == 'producer'
             and m['acceptance'] is False, 'producer claim is not acceptance')
@@ -220,6 +223,17 @@ def validate(repo, current_main, manifest_bytes, archive, expected_digest, write
             require(prior.splitlines()[1] != pin.splitlines()[1],
                     'translator pin unchanged fingerprint')
     extra = {}
+    if writer == 'release-formula':
+        evidence = evidence_shape(m['formulaEvidence'])
+        require(git('merge-base', base, evidence['source']).decode().strip() == evidence['source'],
+                'formula release source is not on main')
+        def read_formula(revision, path):
+            ref = revision + ':' + path
+            size = int(git('cat-file', '-s', ref))
+            require(0 < size <= LIMIT, 'formula input size')
+            return git('cat-file', 'blob', ref)
+        verify_formula(read_formula, base, candidate, evidence)
+        extra['formulaEvidence'] = evidence
     if writer == 'upstream' and candidate != base:
         def read_frame(revision, path):
             ref = revision + ':' + path

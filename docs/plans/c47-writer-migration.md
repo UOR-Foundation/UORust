@@ -153,3 +153,17 @@ canonical template default-branch ancestry and exact upstream lock bytes.
 Frame additions/deletions or changed inventory require separate review; the
 current frame inventory is explicit. SDK/brand/workflow changes are not granted
 by this route. Dedicated upstream PR credential and live acceptance pending.
+
+## Release formula
+
+Separate read-only main-event workflow runs after release and daily, preserving
+retry after an unrelated crates.io failure. Only Formula/uorust.rb may change.
+The manifest carries the stable release ID, tag object, source and bounded
+checksum table. Consumer reconstructs exact Ruby from canonical repository
+metadata and independently matches the published checksum asset and every
+required platform asset's provider digest, current release ID and tag object.
+It refuses rollback, incomplete legacy assets and absent provider digests.
+The new workflow ID is resolved by exact canonical path from the protected
+provider (not from a manifest). Separate PR-only formula credential, no tag
+or release permission, no direct main push. New workflow registration and
+all live release/provider tests remain pending; do not claim publication.

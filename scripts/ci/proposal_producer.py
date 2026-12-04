@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from proposal_policy import allows, change_allowed, max_rows
 from proposal_release import observation_shape
+from proposal_formula import evidence_shape
 
 # Deliberately independent of the privileged consumer. Keep this narrow
 # ordinary-output contract aligned by round-trip and refusal controls.
@@ -147,9 +148,11 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--worktree', action='store_true',
                         help='capture the entire working tree at base; candidate must equal base')
-    parser.add_argument('--writer', choices=('ordinary', 'core', 'std', 'crates', 'certified', 'release-bump', 'translator-pin', 'upstream'), default='ordinary')
+    parser.add_argument('--writer', choices=('ordinary', 'core', 'std', 'crates', 'certified', 'release-bump', 'translator-pin', 'upstream', 'release-formula'), default='ordinary')
     parser.add_argument('--observation', type=Path, help='release-bump only: exact green run identity')
+    parser.add_argument('--formula-evidence', type=Path, help='release-formula only: published asset binding')
     args = parser.parse_args()
+    require((args.writer == 'release-formula') == (args.formula_evidence is not None), 'formula evidence required only for release-formula')
     require((args.writer == 'release-bump') == (args.observation is not None), 'release observation required only for release-bump')
     if args.worktree:
         require(args.base == args.candidate, 'worktree capture requires base identity')
@@ -160,6 +163,11 @@ def main():
         require(args.observation.stat().st_size <= 4096, 'release observation byte ceiling')
         m = json.loads(manifest)
         m['releaseObservation'] = observation_shape(json.loads(args.observation.read_bytes()))
+        manifest = (json.dumps(m, sort_keys=True) + '\n').encode()
+    if args.formula_evidence is not None:
+        require(args.formula_evidence.stat().st_size <= 16384, 'formula evidence byte ceiling')
+        m = json.loads(manifest)
+        m['formulaEvidence'] = evidence_shape(json.loads(args.formula_evidence.read_bytes()))
         manifest = (json.dumps(m, sort_keys=True) + '\n').encode()
     require(len(manifest) <= 64 * 1024 and len(manifest) + len(archive) <= LIMIT - 4096,
             'provider envelope byte ceiling')

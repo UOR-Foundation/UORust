@@ -74,7 +74,7 @@ def bind(policy, latest, attempt, artifact, archive, current_main, jobs=None):
     allowed_conclusions = ('success', 'failure') if writer == 'crates' else ('success',)
     require(conclusion in allowed_conclusions, 'run or attempt conclusion')
     events = ('push', 'schedule', 'workflow_dispatch')
-    if writer in ('release-bump', 'translator-pin'):
+    if writer in ('release-bump', 'translator-pin', 'release-formula'):
         events += ('workflow_run',)
     for run in (latest, attempt):
         require(run.get('id') == run_id and run.get('run_attempt') == run_attempt

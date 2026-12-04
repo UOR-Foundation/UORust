@@ -26,6 +26,7 @@ from proposal_validation import validate
 from proposal_policy import WORKFLOWS, policy as writer_policy
 from proposal_release import check_green, observation_shape
 from proposal_upstream import verify_upstream
+from proposal_formula import verify_published
 
 REPO = 'UOR-Foundation/UORust'
 POLICY = dict(repository=REPO, repository_id=1454313193,
@@ -39,7 +40,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-CREDENTIALS = ('C47_READ_TOKEN', 'C47_APP_TOKEN', 'C47_RELEASE_PR_TOKEN', 'C47_PIN_PR_TOKEN', 'C47_UPSTREAM_PR_TOKEN',
+CREDENTIALS = ('C47_READ_TOKEN', 'C47_APP_TOKEN', 'C47_RELEASE_PR_TOKEN', 'C47_PIN_PR_TOKEN', 'C47_UPSTREAM_PR_TOKEN', 'C47_FORMULA_PR_TOKEN',
                'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN',
                'GITHUB_ENTERPRISE_TOKEN')
 
@@ -61,14 +62,15 @@ def isolated_environment():
 
 
 class Provider:
-    def __init__(self, read_token, app_token, release_authority=False, pin_authority=False, upstream_authority=False):
+    def __init__(self, read_token, app_token, release_authority=False, pin_authority=False, upstream_authority=False, formula_authority=False):
         require(bool(read_token) and bool(app_token) and read_token != app_token,
                 'separate protected credentials required')
         self.read_token, self.app_token = read_token, app_token
-        require(sum((release_authority, pin_authority, upstream_authority)) <= 1, 'mixed PR authority')
+        require(sum((release_authority, pin_authority, upstream_authority, formula_authority)) <= 1, 'mixed PR authority')
         self.release_authority = release_authority
         self.pin_authority = pin_authority
         self.upstream_authority = upstream_authority
+        self.formula_authority = formula_authority
         self.opener = urllib.request.build_opener(NoRedirect())
 
     def request(self, path, body=None, limit=2 * 1024 * 1024):
@@ -188,6 +190,10 @@ class Provider:
             return data
         verify_upstream(evidence, get, read_lock)
 
+    def verify_release_formula(self, evidence):
+        require(self.formula_authority, 'separate formula PR authority required')
+        verify_published(evidence, self.get)
+
     def publish(self, repo, base, candidate, branch, identity=None):
         require(re.fullmatch(r'generated/c47-[0-9a-f]{40}', branch)
                 and branch == 'generated/c47-' + candidate, 'invalid proposal branch')
@@ -200,6 +206,8 @@ class Provider:
                 'wrong translator pin PR authority')
         require((writer == 'upstream') == getattr(self, 'upstream_authority', False),
                 'wrong upstream PR authority')
+        require((writer == 'release-formula') == getattr(self, 'formula_authority', False),
+                'wrong formula PR authority')
         require(writer in WORKFLOWS and conclusion in ('success', 'failure')
                 and (writer == 'crates' or conclusion == 'success'), 'invalid publication identity')
         require(self.main() == base, 'main moved before branch write')
@@ -274,6 +282,11 @@ class Replay:
 
 def deliver(provider, replay, repo, run_id, attempt, artifact_id, writer='ordinary'):
     policy = writer_policy(writer)
+    if writer == 'release-formula':
+        row = provider.get('/actions/workflows/release-formula.yml')
+        require(row.get('path') == policy['path'] and row.get('state') == 'active'
+                and type(row.get('id')) is int and row['id'] > 0, 'unregistered formula workflow')
+        policy['workflow_id'] = row['id']
     for n in (run_id, attempt, artifact_id):
         require(type(n) is int and n > 0, 'invalid provider ID')
     base = provider.main()
@@ -301,6 +314,8 @@ def deliver(provider, replay, repo, run_id, attempt, artifact_id, writer='ordina
     require(provider.get(f'/actions/runs/{run_id}').get('run_attempt') == attempt,
             'producer attempt superseded')
     proposal = dict(proposal, writer=writer, producer_conclusion=identity['producer_conclusion'])
+    if writer == 'release-formula':
+        provider.verify_release_formula(proposal['formulaEvidence'])
     if proposal['outcome'] == 'NO_CHANGE':
         return dict(proposal, delivery='NO_CHANGE')
     if writer == 'release-bump':
@@ -325,14 +340,16 @@ def main():
     release = args.writer == 'release-bump'
     pin = args.writer == 'translator-pin'
     upstream = args.writer == 'upstream'
+    formula = args.writer == 'release-formula'
     key = {'release-bump': 'C47_RELEASE_PR_TOKEN',
-           'translator-pin': 'C47_PIN_PR_TOKEN', 'upstream': 'C47_UPSTREAM_PR_TOKEN'}.get(args.writer, 'C47_APP_TOKEN')
+           'translator-pin': 'C47_PIN_PR_TOKEN', 'upstream': 'C47_UPSTREAM_PR_TOKEN',
+           'release-formula': 'C47_FORMULA_PR_TOKEN'}.get(args.writer, 'C47_APP_TOKEN')
     token = os.environ[key]
     require(all(token != os.environ.get(other) for other in
-                ('C47_APP_TOKEN', 'C47_RELEASE_PR_TOKEN', 'C47_PIN_PR_TOKEN', 'C47_UPSTREAM_PR_TOKEN')
+                ('C47_APP_TOKEN', 'C47_RELEASE_PR_TOKEN', 'C47_PIN_PR_TOKEN', 'C47_UPSTREAM_PR_TOKEN', 'C47_FORMULA_PR_TOKEN')
                 if other != key), 'PR authority credentials must differ')
     provider = Provider(os.environ['C47_READ_TOKEN'], token,
-                        release_authority=release, pin_authority=pin, upstream_authority=upstream)
+                        release_authority=release, pin_authority=pin, upstream_authority=upstream, formula_authority=formula)
     print(json.dumps(deliver(provider, Replay(args.state_db), args.repo,
                              args.run_id, args.attempt, args.artifact_id, writer=args.writer), sort_keys=True))
 
