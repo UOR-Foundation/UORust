@@ -205,6 +205,17 @@ impl<'a> Cx<'a> {
     }
 }
 
+/// Only an exact, closed, single-constructor data schema supplies an
+/// exhaustive projection without a dominating variant test.
+fn singleton_schema(ty: &Ty, variant: &str, types: &Types) -> Option<Vec<Ty>> {
+    let Ty::Named(owner) = ty else { return None };
+    let [(declared, fields)] = types.datas.get(owner)?.as_slice() else { return None };
+    if declared != variant || fields.iter().any(|(_, ty)| !ty.parameters().is_empty()) {
+        return None;
+    }
+    Some(fields.iter().map(|(_, ty)| ty.clone()).collect())
+}
+
 /// The storage leaf must retain its semantic carrier, not merely its
 /// printed SDK representation. Wider conversions require a separate codec.
 fn storage_carrier(incoming: &Ty, stored: &Ty) -> bool {
@@ -4477,6 +4488,49 @@ impl Fun<'_, '_> {
     }
 
     /// The value at a place.
+    fn singleton_fields(&mut self, value: &str, ty: &Ty, variant: &str) -> Option<Vec<String>> {
+        let Ty::Named(owner) = ty else { return None };
+        let fields = singleton_schema(ty, variant, self.cx.types)?;
+        let digest = crate::project::sha(format!("singleton-projection/1\\0{owner}\\0{variant}\\0{fields:?}").as_bytes());
+        let input = super::codec::binding(&format!("singletonValue{digest}"), self.cx.taken);
+        let names: Vec<_> = fields.iter().enumerate().map(|(i, _)|
+            super::codec::binding(&format!("singletonField{digest}_{i}"), self.cx.taken)).collect();
+        let constructor = format!("{owner}.{variant}");
+        let term = ctor_term(ty, &constructor, &names);
+        let pattern = std::iter::once(constructor).chain(names.iter().cloned()).collect::<Vec<_>>().join(" ");
+        let mut projections = Vec::new();
+        let mut declarations = Vec::new();
+        for (i, field) in fields.iter().enumerate() {
+            let name = format!("mirSingletonProjection{digest}Field{i}");
+            declarations.push(Decl::Definition {
+                name: name.clone(), type_parameters: vec![],
+                parameters: vec![(input.clone(), ty.render())], result: field.render(),
+                body: Expr::Match { scrutinee: input.clone(),
+                    arms: vec![Arm { pattern: pattern.clone(), body: Expr::Flat(names[i].clone()) }] },
+                axioms: vec![], recursive: None, termination: None, mutual: None,
+            });
+            declarations.push(Decl::Theorem {
+                name: format!("{name}Identity"), type_parameters: vec![],
+                parameters: names.iter().cloned().zip(fields.iter().map(Ty::render)).collect(),
+                statement: format!("(({name} {term}) = {})", names[i]),
+                proof: "reflexivity{}".into(), axioms: vec![],
+            });
+            projections.push(format!("({name} {value})"));
+        }
+        for declaration in &declarations {
+            if self.cx.taken.contains(declaration.name())
+                || self.aux.get(declaration.name()).is_some_and(|prior| crate::lex::render_decl(prior) != crate::lex::render_decl(declaration)) {
+                return None;
+            }
+        }
+        for declaration in declarations {
+            self.aux.insert(declaration.name().to_string(), declaration);
+        }
+        for field in &fields { self.mention(field); }
+        self.mention(ty);
+        Some(projections)
+    }
+
     fn read(&mut self, p: &IrPlace, st: &State) -> Lift<(String, Ty)> {
         if let Some((view, steps)) = self.view_of(p, st)? {
             return self.load(&view, &steps, st);
@@ -4694,7 +4748,8 @@ impl Fun<'_, '_> {
                         .and_then(|text| inhabited_variant(text))
                         .filter(|o| o.variant == variant && o.field.is_some())
                         .map(|_| vec![v.clone()]);
-                    let Some(names) = st.bound.get(&key).cloned().or(only) else {
+                    let Some(names) = st.bound.get(&key).cloned().or(only)
+                        .or_else(|| self.singleton_fields(&v, &t, &variant)) else {
                         return Err(kind(
                             spec::MirProjectionElem::Downcast.path(),
                             "a variant's field read outside a match on it",
@@ -4703,34 +4758,18 @@ impl Fun<'_, '_> {
                     match steps.next() {
                         Some(IrProjection::Field(i, fty)) => {
                             let ft = ty(fty, self.cx.types)?;
-                            if let Ty::Named(n) = &t {
-                                if let Some(stored) = self
-                                    .cx
-                                    .types
-                                    .datas
-                                    .get(n)
-                                    .and_then(|vs| vs.iter().find(|(v, _)| v == &variant))
-                                    .and_then(|(_, fs)| fs.get(*i))
-                                    .map(|(_, t)| t)
-                                {
-                                    if !stored.same(&ft) {
-                                        return Err(kind(
-                                            spec::MirProjectionElem::Field.path(),
-                                            &format!(
-                                                "field representation {} cannot be read as {}",
-                                                stored.render(),
-                                                ft.render()
-                                            ),
-                                        ));
-                                    }
-                                }
-                            }
-                            v = names.get(*i).cloned().ok_or_else(|| {
-                                kind(
-                                    spec::MirProjectionElem::Field.path(),
-                                    "a field past the variant's",
-                                )
-                            })?;
+                            let field = names.get(*i).cloned().ok_or_else(|| kind(
+                                spec::MirProjectionElem::Field.path(), "a field past the variant's",
+                            ))?;
+                            let stored = if let Ty::Named(n) = &t {
+                                self.cx.types.datas.get(n)
+                                    .and_then(|vs| vs.iter().find(|(name, _)| name == &variant))
+                                    .and_then(|(_, fields)| fields.get(*i))
+                                    .map(|(_, ty)| ty.clone())
+                            } else { None };
+                            v = self.representation(&field, stored.as_ref().unwrap_or(&ft), &ft)
+                                .ok_or_else(|| kind(spec::MirProjectionElem::Field.path(),
+                                    "incompatible variant field carrier"))?;
                             t = ft;
                             prefix.projection.push(step.clone());
                             prefix.projection.push(IrProjection::Field(*i, fty.clone()));
