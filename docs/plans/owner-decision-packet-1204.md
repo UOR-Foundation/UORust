@@ -655,3 +655,39 @@ and std-declaration captures (SB-83/84/85/95, externally blocked). Some of
 them also depend on SB-43 or SB-99 [V: lane LINK2, `git log -S` on the
 source]. They move from "prerequisite not built" to "externally blocked
 (via an external row)".
+
+### A5. SOURCE foundation UE-18 growth after the lifting attempt (owner decision)
+- PROVE2's lane/views-lift 5e0f4bf7, on views-held 38956ddd, lifts
+  `mir::source::value_interface` and `callable_environment` and adds the
+  lifted helper `interface_parts`. Measured against the 38956ddd tip:
+  lifted +3, residue -2, no lifted function lost [V: vlm/frontier-tip.toml].
+- Ten functions stay irreducible without changing code outside the
+  rows. The measured refusal reasons:
+
+  | Function | Row | Refusal |
+  |---|---|---|
+  | `stdlib::apply_in` | SB-38 | shared `Defaults` `dyn Fn` type |
+  | `stdlib::apply_with_types` | SB-38 | shared `Defaults` `dyn Fn` type |
+  | `Fun::function_item` | SB-39 | `&mut self` of Fun |
+  | `shared_borrow_item` | SB-39 | `str::split_once` |
+  | `lift::lift_candidates` | SB-42 | nested-loop fixpoint driver |
+  | `lift::lift_models` | SB-42 | calls `lift_candidates` |
+  | `Fun::model_callables` | SB-42 | `&mut self` of Fun |
+  | `mir::source::apply` | SB-42 | `fmt::rt::Argument`, syn |
+  | `mir::source::inherent` | SB-42 | `proc_macro2::Ident` |
+  | `mir::source::source_type` | SB-42 | `str::replace`, syn |
+- Rejected without an owner decision: folding `apply_in` into the existing
+  residue `stdlib::apply`. It would reduce the count by repositioning, which
+  the standing constraints exclude.
+- Alternatives:
+  - A. A bounded UE-18 exception naming exactly these ten functions, removed
+    individually once certified or lifted.
+  - B. Wider refactors of the shared `Defaults` signature and of Fun's
+    `&mut self` threading. These are outside the rows' scope and would be
+    discretionary.
+  - C. Keep SB-38/39/42 held. This also holds SB-55 and SB-59.
+- Projected effect if A is granted: UE-18 after Q4 stays below 491.
+  Staging's non-lifted translator count is 470 to 493 before these ten,
+  depending on which register is used [V: frontier-m2/sb19-tip].
+- Recommendation: A, together with A2. 5e0f4bf7 is integrated with the
+  stack when the decision is made.
