@@ -577,7 +577,7 @@ permits.
 | 2 | SB-47 views | 14 | not measured; static +4 [derived] | not measured | Accept; keep staging's exact-equality CLI assertion; SDK re-proof |
 | 3 | SB-30 context digests | 10 | not measured; static +1; +3 until re-proof [derived] | not measured; lifted -5 until re-proof [derived] | One versioned digest transition, canonical serialization, bundled with SB-31/08/09 |
 | 4 | SB-31 reachable closure | 9 | not measured; static +1 [derived] | not measured | Accept with SB-30; exception only if proof_closure does not certify |
-| 5 | SB-19 aggregate check (integrated) | 0 | **491 -> 492, +1 [V]** | **residue +1, unlifted +1, lifted 0 [V]** | Bounded exception (UE-18 + VR-01, one function); no revert |
+| 5 | SB-19 aggregate check (integrated) | 0 | **491 -> 492, +1 [V]**; after B (5c88aa6a) raw +1 (`splits_at_top`, lifted, uncertified), projected 0 | **residue +1 -> resolved by B: 0 lifted lost [V]** | **Superseded: alternative B done (addendum A1); no exception requested** |
 | 6 | SB-22 loop packets | 0 | not measured; static 0 [derived] | not measured | Accept on measure-equivalence evidence; SDK re-proof |
 | 7 | #45 ownership (UT-02) | 0 | **495 -> 495, 0 [V]** | **residue +9, unlifted +12, lifted +5 (ownership only) [V]** | Rewrite first, then bounded exception for irreducible rows; confirm UT-02 |
 
@@ -587,3 +587,71 @@ Not established, and owed:
 - The lane-SB-22 effect on engine.rs:1713.
 - The ledger's "503" counting method.
 - Rewrite feasibility for the SB-19 callees and the ownership residue.
+
+## Addendum (2026-12-04, after packet commit 6d3117b1)
+
+### A1. SB-19 resolved by alternative B (no decision needed)
+- Lane SB19 (dbf448e4, merged into staging as 5c88aa6a) rewrites
+  `check_aggregate_fields`, `split_path` and `wrapper` in place, with
+  identical behaviour, so that all three lift. It adds one lifted helper,
+  `mir::parse::splits_at_top` [V: frontier-sb19-tip.toml].
+- Equivalence: differential tests against the verbatim 09d64dd4
+  implementations (more than 200,000 generated inputs), each run twice.
+  Planted mutations make every test fail [V: lane report]. The existing
+  SB-19 and path-split tests are unchanged and pass.
+- Frontier: VR-01 0 lifted lost. Raw UE-18 +1 (`splits_at_top`, lifted
+  and uncertified until Q4). Projected UE-18 after Q4: -2 net non-lifted
+  [V: count.py versus lowerbm/frontier-tip.toml].
+- Item 5 needs no exception. It remains in this packet only for record.
+
+### A2. SB-42 breaks accepted test UE-17 (new semantic deviation, owner decision)
+- Held SB-42 (lane/views-held 38956ddd) makes
+  `the_mir_path_translates_and_admits_on_verdicts_ue_17` fail: "the trial
+  projection lacks name: stdOptionOptionUnwrapOrU32" [V: lane VIEWS
+  bisect; passes at 3981faf8, first fails at 38956ddd].
+- Cause: SB-42's source-model import now admits `floor.unwrap_or(7)` in
+  `walk::above` through a source model (`walkAboveSourceModel`). The test's
+  expected declaration, lifted from std's own MIR, is therefore not
+  produced.
+- The #11 source fails the same way at 87f18c4b (UE-64) [V]. The port is
+  faithful, and the conflict is between the source requirement and an
+  accepted staging test.
+- Alternatives:
+  - A. Accept the changed expectation. The UE-17 test would assert the
+    source-model reading. This is a test-expectation change, so it needs the
+    owner.
+  - B. Narrow SB-42 so it does not take precedence where a std MIR lift
+    exists. This deviates from the source.
+  - C. Keep SB-38/39/42 held. This blocks SB-55/59 (built on top) and the
+    rows after them.
+- Recommendation: A, decided together with the SOURCE UE-18 +12 item.
+  PROVE2's lifting rewrites of those 12 functions are measuring. The
+  source reading is the requirement, and std's own lift remains available
+  wherever no source model applies.
+
+### A3. Trait-dictionary prerequisite and SB-18 expectation (owner scoping)
+- SB-44 (UE-66) needs #11's pre-UE trait-dictionary source lift (d4f33b31
+  = c6279af8 + 0e8700ae, plus parts of fbccaa65), which has no reconcile row.
+  It is ported as an uncommitted diff (15 files, +1886/-36), saved as
+  `viewsm/sb44-wip.diff`.
+- With dictionaries, `renamed_types::holder::hold_generic<T: Read>` lifts,
+  so the accepted SB-18 assertion
+  `!generic.starts_with("[[lifted]]")` fails. The #11 source test (UE-40,
+  e7d21759) expects it lifted. The second assertion (no `Payload`
+  rebinding) is unaffected [V: lane VIEWS].
+- Owed to the final generate: thermostat fixture frontier (2 lines) and
+  manifest digest.
+- Alternatives:
+  - A. Scope the dictionary prerequisite in as an SB-44 sub-item and flip
+    the one SB-18 assertion to the source's expectation.
+  - B. Leave SB-44/45 (and anything after them) unimplemented.
+- Recommendation: A. The flip aligns staging with the #11 source
+  expectation. The no-rebinding guarantee is kept.
+- Blocks: SB-44, SB-45 and the rows that build on them.
+
+### A4. Classification correction
+SB-90, SB-91, SB-92, SB-97 and SC-08 depend on the pinned compiler-library
+and std-declaration captures (SB-83/84/85/95, externally blocked). Some of
+them also depend on SB-43 or SB-99 [V: lane LINK2, `git log -S` on the
+source]. They move from "prerequisite not built" to "externally blocked
+(via an external row)".
