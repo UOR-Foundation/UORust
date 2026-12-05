@@ -1384,7 +1384,8 @@ pub(crate) fn lower_outcome_bridge(
     let failed = argument("panicReason");
     let call = |name: &str| {
         if parameters.is_empty() {
-            name.to_string()
+            // A nullary global uses explicit application, not a local name.
+            format!("({name})")
         } else {
             format!(
                 "({name} {})",
@@ -13433,8 +13434,15 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             let (header, _) = original.split_once("\\begin{semanticmodule}").unwrap();
             let model = format!("{header}\\begin{{semanticmodule}}\n{bridge}\n\\end{{semanticmodule}}\n\\end{{lexlean}}\n");
             let scoped =
-                crate::lex::proof_closure(&model, &[theorem]).expect("isolated proof obligation");
-            files.insert("src/Behavior.lex.tex".into(), scoped.into_bytes());
+                crate::lex::rooted_proof_closure(&model, &[theorem]).expect("isolated proof obligation");
+            // Ensure the proof closure retains the actual three definitions,
+            // and that the nullary calls are applications, not free locals.
+            for prefix in ["nativeOutcome", "nativeSuccess", "pinsGuard"] {
+                let name = scoped.names.iter().find(|name| name.starts_with(prefix))
+                    .expect("required equivalence dependency");
+                assert!(scoped.text.contains(&format!("({name})")), "{name}");
+            }
+            files.insert("src/Behavior.lex.tex".into(), scoped.text.into_bytes());
             let dir = std::env::temp_dir().join(format!(
                 "uorust-outcome-bridge-{}-{condition}",
                 std::process::id()
@@ -14373,7 +14381,34 @@ fn rebind(_1: &mut u32, _2: &mut u32) -> () {
                         .and_then(|vs| vs.iter().find(|(name, _)| name == v))
                         .map(|(_, fields)| fields)
                 {
-                    fields.iter().map(|(_, t)| t).collect()
+                    // SB-68 deliberately replaces positional checking of
+                    // named variant fields. Keep the old comparison for
+                    // every other shape; independently resolve these slots.
+                    if fields.len() != ops.len() {
+                        return Err(kind(k, "aggregate field representation arity mismatch"));
+                    }
+                    let mut selected = Vec::new();
+                    for (i, (written, _)) in ops.iter().enumerate() {
+                        let index = match written {
+                            None if ops.iter().all(|(name, _)| name.is_none()) => i,
+                            None => return Err(kind(k, "mixed named and positional aggregate fields")),
+                            Some(written) => fields
+                                .iter()
+                                .enumerate()
+                                .find(|(_, (name, _))| {
+                                    name.as_ref().is_some_and(|name| {
+                                        lift::local_name(name) == lift::local_name(written)
+                                    })
+                                })
+                                .map(|(index, _)| index)
+                                .ok_or_else(|| kind(k, "an unknown aggregate field"))?,
+                        };
+                        if selected.contains(&index) {
+                            return Err(kind(k, "a duplicate aggregate field"));
+                        }
+                        selected.push(index);
+                    }
+                    selected.into_iter().map(|index| &fields[index].1).collect()
                 } else {
                     return Ok(());
                 }
@@ -14730,6 +14765,8 @@ fn unit() -> () {
     /// not, over 60000 generated constructions.
     #[test]
     fn check_aggregate_fields_decides_as_before() {
+        // The reference retains historical behavior except for the explicit
+        // SB-68 named-variant slot correction and malformed-shape refusals.
         let nat = Ty::Nat(Some(64));
         let mut types = Types::default();
         types.structs.insert(
