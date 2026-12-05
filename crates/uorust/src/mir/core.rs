@@ -3658,10 +3658,7 @@ mod standard_interface_tests {
         // SB-91 requires the exact canonical declaration identity as well
         // as the consumer spelling. Neither an unrequested re-export nor
         // an unrelated workspace-owned type gains the compiler schema.
-        assert_eq!(
-            types.aliases.get("ops::range::Range<i32>"),
-            Some(&name)
-        );
+        assert_eq!(types.aliases.get("ops::range::Range<i32>"), Some(&name));
         assert_eq!(
             super::super::lower::ty("ops::range::Range<i32>", &types),
             Ok(Ty::Named(name.clone()))
