@@ -8994,14 +8994,34 @@ fn packed_loop_state_preserves_payload_and_requires_sdk_proof() {
     assert!(good.status.success(), "{:?}", good);
     let wrong = vectors.replacen("= false)", "= true)", 1);
     assert_ne!(wrong, vectors);
-    std::fs::write(&behavior_path, body.replacen(&vectors, &wrong, 1)).unwrap();
+    let wrong_body = body.replacen(&vectors, &wrong, 1);
+    let planted = wrong_body.find("name: packetVector0false,").unwrap();
+    let planted_line = wrong_body[..planted].lines().count();
+    std::fs::write(&behavior_path, &wrong_body).unwrap();
     let rejected = verify();
     assert!(!rejected.status.success(), "wrong payload admitted");
-    assert!(
-        String::from_utf8_lossy(&rejected.stdout).contains("packetVector0false"),
-        "{:?}",
-        rejected
-    );
+    let receipt: serde_json::Value = serde_json::from_slice(&rejected.stdout).unwrap();
+    assert_eq!(receipt["success"], false, "{receipt}");
+    let errors: Vec<_> = receipt["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["severity"] == "error")
+        .collect();
+    assert!(!errors.is_empty(), "{receipt}");
+    for diagnostic in errors {
+        assert_eq!(diagnostic["code"], "LLV7002", "{diagnostic}");
+        let message = diagnostic["message"].as_str().unwrap();
+        assert!(message.contains("Lean rejected"), "{diagnostic}");
+        let primary = &diagnostic["primary"];
+        assert_eq!(primary["path"], "src/Behavior.lex.tex", "{diagnostic}");
+        let at_planted = primary["line_start"].as_u64() == Some(planted_line as u64);
+        let proposition = format!("{name} 0 false = true");
+        assert!(
+            at_planted || message.contains("packetVector0false") || message.contains(&proposition),
+            "refusal not attributable to the planted false theorem: {diagnostic}"
+        );
+    }
     std::fs::write(&behavior_path, &body).unwrap();
     assert!(verify().status.success(), "restored vectors rejected");
     std::fs::remove_dir_all(dir).unwrap();
@@ -9052,22 +9072,49 @@ pub fn threaded(mut n: u8, x: &mut u8) -> u8 {
         );
     }
     let behavior = text(&trial, "src/Behavior.lex.tex");
-    for name in ["loopNegativeStuckLoop", "loopNegativeOverflowLoop"] {
-        let start = behavior.find(&format!("name: decreases_{name}")).unwrap();
-        let theorem = behavior[start..].split("proof:").next().unwrap();
+    // Use the exact compiler question's declaration catalogue rather than
+    // assuming a generated helper's spelling.
+    let catalogue = candidates.parse::<toml::Table>().unwrap();
+    let rows = catalogue["candidate"].as_array().unwrap();
+    for (name, packed) in [
+        ("stuck", true),
+        ("overflow", true),
+        ("scalar", false),
+        ("threaded", false),
+    ] {
+        let function = format!("loop_negative::{name}");
+        let row = rows
+            .iter()
+            .find(|row| row["function"].as_str() == Some(function.as_str()))
+            .unwrap_or_else(|| panic!("missing question {function}: {catalogue:?}"));
+        let declarations = row["decls"].as_array().unwrap();
+        let decreases: Vec<_> = declarations
+            .iter()
+            .map(|d| d.as_str().unwrap())
+            .filter(|d| d.starts_with("decreases_"))
+            .collect();
         assert!(
-            theorem.contains("loopState") && theorem.contains(" < "),
-            "{theorem}"
+            !decreases.is_empty(),
+            "missing decrease evidence for {function}: {declarations:?}\n{behavior}"
         );
-    }
-    assert!(
-        behavior.contains("name: holds_loopNegativeOverflow_"),
-        "missing overflow evidence"
-    );
-    for name in ["loopNegativeScalarLoop", "loopNegativeThreadedLoop"] {
-        let start = behavior.find(&format!("name: decreases_{name}")).unwrap();
-        let theorem = behavior[start..].split("proof:").next().unwrap();
-        assert!(!theorem.contains("loopState"), "{theorem}");
+        for declaration in decreases {
+            let start = behavior
+                .find(&format!("name: {declaration},"))
+                .unwrap_or_else(|| panic!("missing declaration {declaration}: {behavior}"));
+            let theorem = behavior[start..].split("proof:").next().unwrap();
+            assert_eq!(theorem.contains("loopState"), packed, "{theorem}");
+            assert!(theorem.contains(" < "), "{theorem}");
+        }
+        if name == "overflow" {
+            assert!(
+                declarations.iter().any(|d| {
+                    let name = d.as_str().unwrap();
+                    name.starts_with("holds_")
+                        && behavior.contains(&format!("name: {name},"))
+                }),
+                "missing overflow evidence: {declarations:?}\n{behavior}"
+            );
+        }
     }
     let cache = dir.join("verdicts.toml");
     let summary = uorust::mir::prove(
