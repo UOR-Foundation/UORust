@@ -168,6 +168,26 @@ impl RustType {
     }
 }
 
+#[cfg(test)]
+mod alias_expansion_tests {
+    use super::*;
+
+    #[test]
+    fn checked_annotation_aliases_reject_arity_cycles_and_qualified_roots_sc_01() {
+        let read = |s: &str| crate::convert::ty(&syn::parse_str::<syn::Type>(s).unwrap());
+        let aliases = BTreeMap::from([
+            ("Chain".into(), Alias { params: vec!["T".into()], to: read("Option<T>") }),
+            ("Word".into(), Alias { params: vec![], to: read("u16") }),
+            ("Loop".into(), Alias { params: vec![], to: read("Vec<Loop>") }),
+        ]);
+        let good = read("Chain<Word>").expanded_annotation(&aliases).expect("valid alias");
+        assert_eq!(good.kind, read("Option<u16>").kind);
+        for bad in ["Chain", "Chain<u8,u16>", "Chain<3>", "Loop", "Option<Loop>", "::Word"] {
+            assert!(read(bad).expanded_annotation(&aliases).is_none(), "{bad}");
+        }
+    }
+}
+
 /// A type alias `type Name<P, ..> = To;`: its type parameters, and what
 /// it stands for.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -7313,3 +7313,16 @@ fn locked_word_constructor_source_projection_sb_29() {
     std::fs::write(&path, original).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn root_workspace_annotations_share_alias_substitution_sc_01() {
+    let dir = scratch("root-alias-annotations", &[
+        ("Cargo.toml", "[package]\nname=\"root_alias_annotations\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),
+        ("src/lib.rs", "type Word = u16;\ntype Chain<T> = Option<T>;\npub fn nested(value: Chain<Word>) -> Chain<Word> { let local: Chain<Word> = value; local }\n"),
+    ]);
+    let files = project(&dir, "root_alias_annotations");
+    assert!(frontier_rows(&files, "lifted").iter().any(|r|
+        r["function"].as_str() == Some("root_alias_annotations::nested")));
+    assert!(text(&files, "src/Behavior.lex.tex").contains("Option Nat"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -912,3 +912,10 @@ Feature: engine
     Then a bounded binary fold preserves unsigned magnitude and native signed meaning
     And a native rational constructor preserves the integer and denominator one
     But unsupported widths, unadmitted locks and foreign constructors remain refused
+
+  @SC-01 @build
+  Scenario: Root source annotations share workspace alias substitution
+    Given a unique root workspace alias graph without unresolved lexical shadows
+    When a local type annotation names a nested alias
+    Then it reads the same bounded substitution used by source signatures
+    But cycles, incompatible arity and unsupported scope identities remain refused

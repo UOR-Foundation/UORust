@@ -964,3 +964,9 @@ id = "SB-29"
 level = "build"
 suite = "engine"
 statement = "Locked BigInt constructors convert explicit unsigned source words and exact compiler-derived primitive words through a bounded width-driven binary integer reading; signed native words preserve two's-complement meaning, rational integer construction preserves the stored pair, and unknown widths, foreign identities and unadmitted locks remain refused"
+
+[[id]]
+id = "SC-01"
+level = "build"
+suite = "engine"
+statement = "Local source annotations reuse the existing bounded workspace alias substitution graph in unambiguous root scopes; nested type substitution is admitted while incompatible alias arity, cycles and unsupported scope identities remain refused"
