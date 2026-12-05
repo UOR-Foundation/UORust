@@ -2424,8 +2424,24 @@ trait Specialized {const FLAG:bool=true;} default impl<T> Specialized for T {}
         let call = graph.source_callable("Vec::<u8>::new", "vec");
         eprintln!("captured source owner: {call:?}");
         let call = call.expect("resolved library owner");
-        let types = crate::lift::Types::default();
+        // Model the isolated compiler-library scope used by the caller.
+        // Resolving a path alone does not authorize source-model imports.
+        let types = crate::lift::Types {
+            std_paths: true,
+            ..Default::default()
+        };
         let output = crate::lift::Ty::List(Box::new(crate::lift::Ty::Nat(Some(8))));
+        assert!(super::super::source::apply(
+            &call,
+            &[],
+            &[],
+            &output,
+            &crate::lift::Types::default(),
+            &[(64, vec![])],
+            &std::collections::BTreeSet::new(),
+            "unownedEmpty",
+        )
+        .is_none());
         assert!(
             super::super::source::apply(
                 &call,

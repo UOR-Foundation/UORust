@@ -7107,13 +7107,23 @@ impl Fun<'_, '_> {
                 "Err" | "Break" => Ok(Some(vec![&**err])),
                 _ => Ok(None),
             },
-            (IrAggregate::Adt(_, Some(v)), Ty::Named(n)) => Ok(self
-                .cx
-                .types
-                .datas
-                .get(n)
-                .and_then(|vs| vs.iter().find(|(name, _)| name == v))
-                .map(|(_, fields)| fields.iter().map(|(_, t)| t).collect())),
+            (IrAggregate::Adt(_, Some(v)), Ty::Named(n)) => {
+                if let Some((_, fields)) = self
+                    .cx
+                    .types
+                    .datas
+                    .get(n)
+                    .and_then(|vs| vs.iter().find(|(name, _)| name == v))
+                {
+                    // Check each operand against the same declared slot used
+                    // by the constructor emitter, not its textual position.
+                    let names: Vec<_> = fields.iter().map(|(n, _)| n.as_deref()).collect();
+                    let positions = aggregate_positions(&names, ops)?;
+                    Ok(Some(positions.into_iter().map(|i| &fields[i].1).collect()))
+                } else {
+                    Ok(None)
+                }
+            }
             (IrAggregate::Adt(_, None), Ty::Named(n)) => match self.cx.types.structs.get(n) {
                 None => Ok(None),
                 Some(fields) => {
@@ -13914,6 +13924,8 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         );
         // A duplicate field is refused, not taken as the last write.
         assert!(run("fn make(_1: bool, _2: u8) -> Record {\n    let mut _0: Record;\n\n    bb0: {\n        _0 = Record::Named { flag: copy _1, flag: copy _1 };\n        return;\n    }\n}\n").is_err());
+        // Matching names do not authorize storing an incompatible carrier.
+        assert!(run("fn make(_1: bool, _2: u8) -> Record {\n    let mut _0: Record;\n\n    bb0: {\n        _0 = Record::Named { number: copy _1, flag: copy _2 };\n        return;\n    }\n}\n").is_err());
     }
 
     /// `text` lowered as the workspace path lowers it: no core in scope.
