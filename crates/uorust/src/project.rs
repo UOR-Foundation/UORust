@@ -5865,6 +5865,7 @@ fn behavior_declarations(
     );
     // Source, schema, comparison, native body and auxiliary declarations
     // are ordered together. No proof or definition is synthesized here.
+    crate::lex::hygienic_declarations(&mut decls);
     in_dependency_order(decls)
 }
 

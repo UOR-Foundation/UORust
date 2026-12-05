@@ -6,6 +6,12 @@
 //! layout is checked against `lexlean fmt --check` by the projection tests, so
 //! a drift in the formatter shows up as a red test, never as a silent rewrite.
 
+mod hygiene;
+
+pub(crate) fn hygienic_declarations(decls: &mut [Decl]) {
+    hygiene::declarations(decls);
+}
+
 /// The formatter's line width.
 const WIDTH: usize = 100;
 
