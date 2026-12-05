@@ -1995,8 +1995,13 @@ impl Fun<'_, '_> {
                 || !st.dictionaries.is_empty()
                 || st.memory.is_some()
                 || !st.placed.is_empty()
+                || !st.shared.is_empty()
+                || !st.lends.is_empty()
+                || lp.live.iter().any(|(local, _, expected)| {
+                    !matches!(st.env.get(local), Some(Val::V(_, actual)) if actual == expected)
+                })
             {
-                return Err(kind("TerminatorKind::Goto", "a loop packet with extra state"));
+                return Err(kind("TerminatorKind::Goto", "a loop packet with extra or mistyped state"));
             }
             Some(lift::tuple_value(ty, &args))
         } else {
@@ -2296,6 +2301,11 @@ impl Fun<'_, '_> {
             && !self.memory
             && self.mut_params.is_empty()
             && self.boundary.is_none()
+            && entry.shared.is_empty()
+            && entry.lends.is_empty()
+            && params.iter().all(|(local, _, expected)| {
+                matches!(entry.env.get(local), Some(Val::V(_, actual)) if actual == expected)
+            })
             && !self.regions.iter().any(|(other, blocks)| {
                 *other != h && !blocks.is_disjoint(&self.regions[&h])
             }))
@@ -2427,10 +2437,29 @@ impl Fun<'_, '_> {
             candidate.mention(&ty);
             if let Ok(derived) = candidate.derive_measure(h, &packed) {
                 // Exact rederivation is necessary, but not an SDK proof.
+                // Do not substitute header-generated proof or auxiliary
+                // declarations merely because their counts match. Keep the
+                // original lowering unless their exact bytes agree.
+                let same_declarations = |a: &[Decl], b: &[Decl]| {
+                    a.len() == b.len()
+                        && a.iter().zip(b).all(|(a, b)| {
+                            crate::lex::render_decl(a) == crate::lex::render_decl(b)
+                        })
+                };
+                let same_aux = candidate.aux.len() == self.aux.len()
+                    && candidate.aux.iter().all(|(name, decl)| {
+                        self.aux.get(name).is_some_and(|old| {
+                            crate::lex::render_decl(decl) == crate::lex::render_decl(old)
+                        })
+                    });
                 if derived.1.is_empty()
                     && derived.0 == stdlib::substitute(&measure.0, &substitution)
                     && candidate.calls == self.calls
                     && candidate.obligations == self.obligations
+                    && same_declarations(&candidate.decls, &self.decls)
+                    && same_declarations(&candidate.evidence, &self.evidence)
+                    && same_aux
+                    && candidate.admitted == self.admitted
                 {
                     packet = Some((ty, state, measure.0.clone()));
                     measure = derived;
@@ -2689,7 +2718,7 @@ impl Fun<'_, '_> {
                     let Some(Val::V(value, actual)) = st.env.get(local) else {
                         return Err(kind("TerminatorKind::Goto", "a missing loop packet value"));
                     };
-                    if !actual.same(t) {
+                    if actual != t {
                         return Err(kind("TerminatorKind::Goto", "a mistyped loop packet value"));
                     }
                     replacements.insert(name.clone(), value.clone());

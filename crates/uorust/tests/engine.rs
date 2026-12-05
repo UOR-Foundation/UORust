@@ -8774,5 +8774,111 @@ fn packed_loop_state_preserves_payload_and_requires_sdk_proof() {
     opts.mir = Some(mir_options(dumps, verdicts(&cache), uorust::mir::Trial::Off));
     let admitted = uorust::project_workspace(&dir, &opts).expect("normal admission");
     assert!(lifted_functions(&admitted).contains(&"loop_scope::carried".to_string()));
+    let rows = frontier_rows(&admitted, "lifted");
+    let name = rows.iter().find(|r| r["function"].as_str() == Some("loop_scope::carried"))
+        .and_then(|r| r["definition"].as_str()).unwrap()
+        .strip_prefix("Behavior::").unwrap();
+    let decisions = verdicts(&cache);
+    let policy = decisions.rows.values().find(|v| v.function == "loop_scope::carried")
+        .and_then(|v| v.axioms.get(name)).cloned().unwrap_or_default();
+    let mut vectors = String::new();
+    for n in [0, 1, 2, 255] {
+        for x in [false, true] {
+            vectors.push_str(&format!(
+                "theorem{{name: packetVector{n}{x}, parameters: [], statement: (({name} {n} {x}) = {x}), proof: decide{{}}, axioms: [{}]}}\n",
+                policy.join(", ")
+            ));
+        }
+    }
+    let out = dir.join("projection");
+    uorust::write(&out, &admitted).unwrap();
+    let body = text(&admitted, "src/Behavior.lex.tex").replace(
+        "\\end{semanticmodule}",
+        &format!("{vectors}\\end{{semanticmodule}}"),
+    );
+    let behavior_path = out.join("src/Behavior.lex.tex");
+    std::fs::write(&behavior_path, &body).unwrap();
+    let verify = || std::process::Command::new("lexlean")
+        .args(["verify", "src/Behavior.lex.tex", "--diagnostic-format", "json"])
+        .current_dir(&out).output().unwrap();
+    let good = verify();
+    assert!(good.status.success(), "{:?}", good);
+    let wrong = vectors.replacen("= false)", "= true)", 1);
+    assert_ne!(wrong, vectors);
+    std::fs::write(&behavior_path, body.replacen(&vectors, &wrong, 1)).unwrap();
+    let rejected = verify();
+    assert!(!rejected.status.success(), "wrong payload admitted");
+    assert!(String::from_utf8_lossy(&rejected.stdout).contains("packetVector0false"),
+        "{:?}", rejected);
+    std::fs::write(&behavior_path, &body).unwrap();
+    assert!(verify().status.success(), "restored vectors rejected");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Held SB-22: require the ordinary proof gate to refuse nondecreasing
+// recursive state and a separately decreasing loop with overflowing payload.
+#[test]
+fn packed_loop_state_does_not_discharge_false_obligations() {
+    let dir = scratch("sb22-held-negative", &[
+        ("Cargo.toml", "[package]\nname = \"loop_negative\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n"),
+        ("src/lib.rs", r#"
+pub fn stuck(n: u8, mut x: bool) -> bool {
+    while n > 0 { x = !x; }
+    x
+}
+pub fn overflow(mut n: u8, mut x: u8) -> u8 {
+    while n > 0 { n -= 1; x += 1; }
+    x
+}
+pub fn scalar(mut n: u8) -> u8 { while n > 0 { n -= 1; } n }
+pub fn threaded(mut n: u8, x: &mut u8) -> u8 {
+    while n > 0 { n -= 1; *x = n; }
+    *x
+}
+"#),
+    ]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"]).current_dir(&dir).output().unwrap();
+    assert!(lock.status.success(), "{:?}", lock);
+    let dumps = dumped(&dir, "sb22-held-negative");
+    let mut opts = options("loop_negative");
+    opts.mir = Some(mir_options(dumps.clone(), Default::default(), uorust::mir::Trial::All));
+    let trial = uorust::project_workspace(&dir, &opts).unwrap();
+    let candidates = text(&trial, uorust::mir::CANDIDATES);
+    for name in ["stuck", "overflow", "scalar", "threaded"] {
+        assert!(candidates.contains(&format!("function = \"loop_negative::{name}\"")),
+            "{name} did not reach proof: {:?}", residue_detail(&trial, &format!("loop_negative::{name}")));
+    }
+    let behavior = text(&trial, "src/Behavior.lex.tex");
+    for name in ["loopNegativeStuckLoop", "loopNegativeOverflowLoop"] {
+        let start = behavior.find(&format!("name: decreases_{name}")).unwrap();
+        let theorem = behavior[start..].split("proof:").next().unwrap();
+        assert!(theorem.contains("loopState") && theorem.contains(" < "), "{theorem}");
+    }
+    assert!(behavior.contains("name: holds_loopNegativeOverflow_"), "missing overflow evidence");
+    for name in ["loopNegativeScalarLoop", "loopNegativeThreadedLoop"] {
+        let start = behavior.find(&format!("name: decreases_{name}")).unwrap();
+        let theorem = behavior[start..].split("proof:").next().unwrap();
+        assert!(!theorem.contains("loopState"), "{theorem}");
+    }
+    let cache = dir.join("verdicts.toml");
+    let summary = uorust::mir::prove(
+        &dir, &options("loop_negative"), &dumps, &cache, &dir.join("trial"), 1,
+    ).unwrap();
+    assert!(summary.refused >= 2, "{summary:?}");
+    let decisions = verdicts(&cache);
+    for name in ["stuck", "overflow"] {
+        assert!(decisions.rows.values().any(|v| v.function == format!("loop_negative::{name}")
+            && v.status == uorust::mir::verdict::Decision::Refused), "{name} not refused");
+    }
+    opts.mir = Some(mir_options(dumps, decisions, uorust::mir::Trial::Off));
+    let admitted = uorust::project_workspace(&dir, &opts).unwrap();
+    let lifted = lifted_functions(&admitted);
+    for name in ["scalar", "threaded"] {
+        assert!(lifted.contains(&format!("loop_negative::{name}")), "{name} lost old path");
+    }
+    for name in ["stuck", "overflow"] {
+        assert!(!lifted.contains(&format!("loop_negative::{name}")), "{name} admitted");
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
