@@ -44,6 +44,7 @@ pub fn projected(mut n: u8, pair: (u8, bool)) -> bool {
 }
 """
 PROBE = r'''
+//! Scratch-only SB-22 differential evidence probe.
 use std::path::PathBuf;
 use std::time::Instant;
 use uorust::mir::{MirOptions, Trial};
@@ -120,6 +121,7 @@ def run(args, cwd, log, env):
     log.write_bytes(result.stdout)
     log.with_suffix(log.suffix + ".exit").write_text(str(result.returncode) + "\n")
     if result.returncode:
+        print(result.stdout.decode(errors="replace")[-12000:], file=sys.stderr)
         raise SystemExit(f"failed {args}: exit {result.returncode}; see {log}")
     return result.stdout.decode(errors="replace")
 
