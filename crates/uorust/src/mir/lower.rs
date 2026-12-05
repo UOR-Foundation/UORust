@@ -146,6 +146,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) active: &'a [String],
     /// In core's scope, core's own bodies, which its calls name.
     pub(crate) core: Option<&'a super::link::CoreLink>,
+    /// Library-owned semantics without switching the consumer to the core census ABI.
+    pub(crate) library: Option<&'a super::link::CoreLink>,
     /// The data layout of each target the translation answers for (see
     /// [`super::layout`]); none where the dumps record none.
     pub(crate) layouts: &'a [super::layout::DataLayout],
@@ -156,6 +158,10 @@ pub(crate) struct Cx<'a> {
 }
 
 impl<'a> Cx<'a> {
+    fn semantics(&self) -> Option<&'a super::link::CoreLink> {
+        self.core.or(self.library)
+    }
+
     /// The same context, with `active` the instances being translated.
     fn within<'b>(&'b self, active: &'b [String]) -> Cx<'b>
     where
@@ -182,6 +188,7 @@ impl<'a> Cx<'a> {
             residual_closures: self.residual_closures,
             active,
             core: self.core,
+            library: self.library,
             layouts: self.layouts,
             backward: false,
         }
@@ -3520,7 +3527,7 @@ impl Fun<'_, '_> {
     /// `const_eval_select(arg, called_in_const, called_at_rt)` selects at
     /// run time: its third argument.
     fn selected(&self, callee: &str, args: &[IrOperand]) -> Option<String> {
-        let link = self.cx.core?;
+        let link = self.cx.semantics()?;
         let path = link
             .path(&erase(callee))
             .filter(|p| link.decls.intrinsics.contains(p))?;
@@ -4227,7 +4234,7 @@ impl Fun<'_, '_> {
                 // either does not.
                 Some(_)
                     if !p.contains("promoted[")
-                        && self.cx.core.is_some_and(|l| {
+                        && self.cx.semantics().is_some_and(|l| {
                             l.bodies
                                 .get(p)
                                 .is_some_and(|ts| ts.iter().any(|t| *t != ts[0]))
@@ -4252,8 +4259,8 @@ impl Fun<'_, '_> {
                     Ok((format!("({name})"), result))
                 }
                 // In core's scope, a constant a trait of core provides.
-                None if self.cx.core.and_then(|l| l.constant(p)).is_some() => {
-                    let inst = self.cx.core.and_then(|l| l.constant(p)).expect("checked");
+                None if self.cx.semantics().and_then(|l| l.constant(p)).is_some() => {
+                    let inst = self.cx.semantics().and_then(|l| l.constant(p)).expect("checked");
                     let body = super::parse::bodies(&inst.text)
                         .into_iter()
                         .next()
@@ -4270,12 +4277,9 @@ impl Fun<'_, '_> {
                 // literals, other constant items, arithmetic and casts
                 // (which the compiler evaluated, so none overflows), or a
                 // `bool` literal.
-                None if self
-                    .cx
-                    .core
-                    .is_some_and(|l| l.decls.items.contains_key(p.as_str())) =>
+                None if self.cx.semantics().is_some_and(|l| l.decls.items.contains_key(p.as_str())) =>
                 {
-                    let decls = &self.cx.core.expect("checked").decls;
+                    let decls = &self.cx.semantics().expect("checked").decls;
                     let (written, expr) = decls.items[p.as_str()].clone();
                     let t = ty(&written, self.cx.types)?;
                     let unfolded = || kind(k, &format!("the constant item {p}, of {expr}"));
@@ -7545,7 +7549,7 @@ impl Fun<'_, '_> {
         // In a library's scope, an intrinsic's model or the library's own
         // body.
         let mut unimplemented: Option<String> = None;
-        if let Some(link) = self.cx.core {
+        if let Some(link) = self.cx.semantics() {
             if let Some(path) = link
                 .path(&erase(callee))
                 .filter(|p| link.decls.intrinsics.contains(p))
@@ -7583,6 +7587,9 @@ impl Fun<'_, '_> {
                     .map(Called::value);
             }
             if let Some(inst) = link.instance(callee, texts, dest) {
+                if self.cx.core.is_none() {
+                    return self.compiler_library_shared(link, inst, &args, texts, dest, dt, st.memory.as_deref());
+                }
                 let krate = self.cx.krate.clone();
                 let memory = st.memory.clone();
                 return self.shared(inst, &krate, &args, dt, memory.as_deref());
@@ -7646,10 +7653,30 @@ impl Fun<'_, '_> {
         let memory = st.memory.clone();
         match self.std_instance(callee, &args, texts, dest, dt, memory.as_deref())? {
             Some(called) => Ok(called),
-            None => Err(match unimplemented {
-                Some(why) => kind("Instantiation", &why),
-                None => kind(k, &erase(callee)),
-            }),
+            None => {
+                // Preserve established providers. Only captured compiler-owned
+                // paths may open the pinned library graph from a workspace.
+                let owned = ["std::", "core::", "<std::", "<core::"]
+                    .iter().any(|root| callee.starts_with(root));
+                let library = self.cx.library.or_else(|| {
+                    (owned && self.cx.types.std_paths)
+                        .then(|| super::link::compiler_library_for(self.cx.layouts))
+                        .flatten()
+                });
+                if let Some(link) = library {
+                    let normalized: Vec<_> = texts.iter()
+                        .map(|t| t.as_deref().map(|t| link.decls.compiler_type(t)))
+                        .collect();
+                    let result = link.decls.compiler_type(dest);
+                    if let Some(inst) = link.instance(callee, &normalized, &result) {
+                        return self.compiler_library_shared(link, inst, &args, texts, dest, dt, st.memory.as_deref());
+                    }
+                }
+                Err(match unimplemented {
+                    Some(why) => kind("Instantiation", &why),
+                    None => kind(k, &erase(callee)),
+                })
+            },
         }
     }
 
@@ -8345,6 +8372,121 @@ impl Fun<'_, '_> {
             self.aux.entry(name).or_insert(declaration);
         }
         Ok(())
+    }
+
+    /// Import a closed library instance through the current emitted-definition
+    /// ABI. A separate scope prevents workspace names from binding library calls.
+    #[allow(clippy::too_many_arguments)]
+    fn compiler_library_shared(
+        &mut self,
+        link: &super::link::CoreLink,
+        inst: stdlib::Instance,
+        args: &[(String, Ty)],
+        texts: &[Option<String>],
+        dest: &str,
+        dt: &Ty,
+        memory: Option<&str>,
+    ) -> Lift<Called> {
+        let k = spec::MirTerminatorKind::Call.path();
+        let refuse = |why: &str| kind(k, &format!("compiler library {}: {why}", inst.path));
+        // Do not route around the separate identity-bound outcome bridge.
+        if self.outcomes {
+            return Err(refuse("library outcome interface needs isolated qualification"));
+        }
+        let normalized = super::parse::unspanned(&super::parse::dumped(&inst.text));
+        let body = super::parse::bodies(&normalized).into_iter().next()
+            .ok_or_else(|| refuse("captured body does not read"))?;
+        if body.locals.first().is_some_and(|t| mut_target(t).is_some()) {
+            return Err(refuse("returned borrow needs an admitted backward interface"));
+        }
+        if args.len() != body.arity || texts.len() != args.len() {
+            return Err(refuse("captured arity differs"));
+        }
+        // Import only captured interface schemas. A body that introduces a
+        // new nominal dependency needs the shared declaration-closure work.
+        let requested: Vec<String> = texts.iter().flatten().cloned()
+            .chain(std::iter::once(dest.to_string())).collect();
+        let mut scope = Types { std_paths: true, floats: self.cx.types.floats.clone(), ..Types::default() };
+        super::core::import_standard_schemas(&mut scope, &requested, &BTreeSet::new());
+        // Both sides must own the same existing declaration, not just a
+        // same-spelled native view. Internal dependencies are not assumed.
+        if scope.structs.iter().any(|(n, fields)| self.cx.types.structs.get(n) != Some(fields))
+            || scope.enums.iter().any(|(n, variants)| self.cx.types.enums.get(n) != Some(variants))
+            || scope.datas.iter().any(|(n, variants)| self.cx.types.datas.get(n) != Some(variants))
+        {
+            return Err(refuse("compiler schema is not present in the consumer declaration scope"));
+        }
+        for (written, name) in scope.aliases.clone() {
+            let canonical = link.decls.compiler_type(&written);
+            if scope.aliases.get(&canonical).is_some_and(|prior| prior != &name) {
+                return Err(refuse("ambiguous compiler schema alias"));
+            }
+            scope.aliases.insert(canonical, name);
+        }
+        for (i, (_, actual)) in args.iter().enumerate() {
+            let written = body.locals.get(i + 1).ok_or_else(|| refuse("missing parameter type"))?;
+            if ty(written, &scope).as_ref() != Ok(actual) {
+                return Err(refuse("parameter carrier differs from compiler declaration"));
+            }
+        }
+        if body.locals.first().and_then(|t| ty(t, &scope).ok()).as_ref() != Some(dt) {
+            return Err(refuse("result carrier differs from compiler declaration"));
+        }
+        let carriers: Vec<_> = args.iter().map(|(_, t)| t).collect();
+        let name = format!("compilerLibrary{}", crate::project::sha(format!(
+            "compiler-library-instance/2\0{}\0{}\0{:?}\0{:?}\0{:?}\0{:?}",
+            inst.path, inst.text, inst.bound, carriers, dt, self.cx.layouts
+        ).as_bytes()));
+        if self.cx.active.contains(&name) || self.name == name || self.cx.taken.contains(&name) {
+            return Err(refuse("recursive or reserved instance"));
+        }
+        if !self.aux.contains_key(&name) {
+            let mut active = self.cx.active.to_vec();
+            active.push(name.clone());
+            let empty = BTreeMap::new();
+            let empty_consts = BTreeMap::new();
+            let empty_constants = BTreeMap::new();
+            let empty_signatures = BTreeMap::new();
+            let empty_bindings = BTreeMap::new();
+            let empty_frames = BTreeMap::new();
+            let empty_scopes = BTreeMap::new();
+            let empty_definitions = BTreeMap::new();
+            let mut cx = self.cx.within(&active);
+            cx.types = &scope;
+            cx.library = Some(link);
+            cx.core = None;
+            cx.krate = "core".into();
+            cx.compiler_scope = "";
+            cx.callees = &empty;
+            cx.consts = &empty_consts;
+            cx.constants = &empty_constants;
+            cx.source_sigs = &empty_signatures;
+            cx.compiler_bindings = &empty_bindings;
+            cx.dictionary_frames = &empty_frames;
+            cx.closure_scopes = &empty_scopes;
+            cx.compiler_definitions = &empty_definitions;
+            cx.closures = &empty_consts;
+            cx.residual_closures = &empty_consts;
+            let lowered = lower(&cx, &body, &name)
+                .map_err(|r| refuse(&r.detail()))?;
+            for d in lowered.decls.into_iter().chain(lowered.aux.into_values()) {
+                let key = d.name().to_string();
+                if self.aux.get(&key).is_some_and(|prior| crate::lex::render_decl(prior) != crate::lex::render_decl(&d)) {
+                    return Err(refuse("conflicting imported declaration"));
+                }
+                self.aux.insert(key, d);
+            }
+            self.calls.extend(lowered.calls);
+            self.types.extend(lowered.types);
+        }
+        let Some(Decl::Definition { parameters, result, type_parameters, .. }) = self.aux.get(&name) else {
+            return Err(refuse("emitted definition missing"));
+        };
+        if !type_parameters.is_empty() {
+            return Err(refuse("open compiler instance"));
+        }
+        let (parameters, result) = (parameters.clone(), result.clone());
+        self.instance_called(&name, &inst.path, &body, &parameters, &result, args, dt, memory)
     }
 
     /// The definition an instance of a library body is lowered to, shared
@@ -11536,6 +11678,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             residual_closures: &BTreeMap::new(),
             active: &active,
             core,
+            library: None,
             layouts: &[],
             backward: false,
         };
@@ -11866,6 +12009,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             residual_closures: &BTreeMap::new(),
             active: &[],
             core: None,
+            library: None,
             layouts: &layouts,
             backward: false,
         };
@@ -11953,6 +12097,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             residual_closures: &BTreeMap::new(),
             active: &[],
             core: Some(&link),
+            library: None,
             layouts: &[],
             backward: false,
         };
@@ -12049,6 +12194,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 residual_closures: &BTreeMap::new(),
                 active: &active,
                 core: None,
+                library: None,
                 layouts: &[],
                 backward: false,
             };
@@ -12163,6 +12309,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 residual_closures: &BTreeMap::new(),
                 active: &active,
                 core: None,
+                library: None,
                 layouts: &[],
                 backward: false,
             };
@@ -12789,6 +12936,7 @@ fn unit() -> () {
             residual_closures: &BTreeMap::new(),
             active: &[],
             core: None,
+            library: None,
             layouts: &[],
             backward: false,
         };

@@ -505,6 +505,7 @@ pub(crate) fn shard(
             residual_closures: &BTreeMap::new(),
             active: &active,
             core: Some(link),
+            library: None,
             layouts,
             backward: false,
         };
@@ -729,6 +730,30 @@ pub(crate) struct CoreDecls {
 }
 
 impl CoreDecls {
+    /// Normalize only compiler-owned names through the exact declaration graph.
+    pub(crate) fn compiler_type(&self, text: &str) -> String {
+        let mut declarations = self.clone();
+        declarations.uses.retain(|key, _| !self.ambiguous_uses.contains(key));
+        declarations.aliases.retain(|key, _| !self.ambiguous_aliases.contains(key));
+        let mut grouped: BTreeMap<String, Vec<CoreStruct>> = BTreeMap::new();
+        for schema in &self.structs {
+            grouped.entry(schema.path.clone()).or_default().push(schema.clone());
+        }
+        let by = grouped.into_iter().filter_map(|(path, mut schemas)| {
+            (schemas.len() == 1 && !self.conditional.contains(&path))
+                .then(|| (path, schemas.remove(0)))
+        }).collect();
+        let instances = Instances {
+            decls: &declarations,
+            strict: true,
+            reserved: BTreeSet::new(),
+            by,
+            done: BTreeMap::new(),
+            explicit: BTreeSet::new(),
+        };
+        instances.rooted("", text, 0)
+    }
+
     /// Each name a `use` brings into a module, by (module, name), with the
     /// path from the crate's root it names.
     pub(crate) fn uses(&self) -> impl Iterator<Item = (&str, &str, &str)> {
@@ -1711,6 +1736,12 @@ impl Instances<'_> {
                     i += if chars[i] == ':' { 2 } else { 1 };
                 }
                 let word: String = chars[start..i].iter().collect();
+                let word = if self.strict {
+                    word.strip_prefix("std::").or_else(|| word.strip_prefix("core::"))
+                        .unwrap_or(&word).to_string()
+                } else {
+                    word
+                };
                 let path = self.resolve(module, &word).unwrap_or(word);
                 let Some((at, params, target)) =
                     self.decls.aliases.get(&path).filter(|_| depth < 16)

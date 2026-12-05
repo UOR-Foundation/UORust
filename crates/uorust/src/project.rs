@@ -6896,6 +6896,7 @@ fn mir_lift(
                 residual_closures: &dumps.residual_closures,
                 active: &[],
                 core: None,
+                library: None,
                 layouts: &layouts,
                 backward: false,
             }

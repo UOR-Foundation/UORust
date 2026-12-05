@@ -1424,7 +1424,6 @@ mod link_tests {
 }
 
 /// Compiler-owned library bodies with their complete source and target binding.
-#[cfg(test)]
 #[derive(serde::Serialize, serde::Deserialize)]
 struct CompilerLibrary {
     spec: String,
@@ -1440,26 +1439,18 @@ struct CompilerLibrary {
     graph: CoreLink,
 }
 
-#[cfg(test)]
 const COMPILER_FLAGS: &str = "--edition=2024 --crate-type=lib --emit=metadata -Coverflow-checks=on -Cdebug-assertions=off -Zmir-include-spans=on";
 
-#[cfg(test)]
-fn compiler_library() -> &'static CompilerLibrary {
-    static LIBRARY: std::sync::OnceLock<CompilerLibrary> = std::sync::OnceLock::new();
+fn compiler_library() -> Option<&'static CompilerLibrary> {
+    static LIBRARY: std::sync::OnceLock<Option<CompilerLibrary>> = std::sync::OnceLock::new();
     LIBRARY.get_or_init(|| {
         let decoder =
             flate2::read::GzDecoder::new(&include_bytes!("../../mir/std-library.json.gz")[..]);
-        let source: CompilerLibrary =
-            serde_json::from_reader(decoder).expect("pinned compiler-library graph");
-        assert!(
-            source.valid(),
-            "compiler-library binding or payload differs"
-        );
-        source
-    })
+        let source: CompilerLibrary = serde_json::from_reader(decoder).ok()?;
+        source.valid().then_some(source)
+    }).as_ref()
 }
 
-#[cfg(test)]
 impl CompilerLibrary {
     fn valid(&self) -> bool {
         let registry: toml::Value =
@@ -1503,11 +1494,11 @@ impl CompilerLibrary {
 }
 
 /// The complete source-owned graph only at its captured target layout.
-#[cfg(test)]
 pub(crate) fn compiler_library_for(
     layouts: &[super::layout::DataLayout],
 ) -> Option<&'static CoreLink> {
-    let source = compiler_library();
+    if layouts.is_empty() { return None; }
+    let source = compiler_library()?;
     source.matches(layouts).then_some(&source.graph)
 }
 
@@ -1519,7 +1510,7 @@ mod compiler_library_tests {
     #[test]
     fn compiler_library_graph_reproduces_pinned_bodies_sb_84() {
         if std::env::var_os("UORUST_CORE_SOURCE_ROOT").is_none() {
-            assert!(compiler_library().valid());
+            assert!(compiler_library().expect("valid pinned graph").valid());
         }
         if let Some(root) = std::env::var_os("UORUST_CORE_SOURCE_ROOT") {
             let raw = std::env::var_os("UORUST_COMPILER_LIBRARY_MIR")
@@ -1694,6 +1685,26 @@ assert actual==expected, 'unregistered or missing source'
         wrong.target = "aarch64-unknown-linux-gnu".into();
         assert!(!source.matches(&[wrong]));
         assert!(compiler_library_for(&[]).is_none());
-        assert!(compiler_library().graph.root.is_none());
+        assert!(compiler_library().expect("valid pinned graph").graph.root.is_none());
+    }
+}
+
+#[cfg(test)]
+mod compiler_dependency_resolution_tests {
+    use super::*;
+
+    #[test]
+    fn compiler_library_reexports_bind_closed_interfaces_sb_84() {
+        let graph = &compiler_library().expect("valid pinned graph").graph;
+        let text = graph.decls.compiler_type("&std::ops::Range<i32>");
+        assert_eq!(text, "&ops::range::Range<i32>");
+        assert!(graph.instance("std::ops::Range::is_empty", &[Some(text)], "bool").is_some());
+        assert!(graph.instance(
+            "core::num::<impl i32>::midpoint",
+            &[Some("i32".into()), Some("i32".into())],
+            "i32",
+        ).is_some());
+        assert_eq!(graph.decls.compiler_type("consumer::Range<i32>"), "consumer::Range<i32>");
+        assert!(graph.instance("std::ops::Range::is_empty", &[Some("&consumer::Range<i32>".into())], "bool").is_none());
     }
 }
