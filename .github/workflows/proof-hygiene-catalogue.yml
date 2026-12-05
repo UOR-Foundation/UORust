@@ -52,7 +52,7 @@ jobs:
           scripts/ci/sdk.sh 'set -euo pipefail
           export CARGO_HOME="$PWD/target/qual-cargo-home" CARGO_TARGET_DIR="$PWD/target/qual-order-build" UORUST_MIR_TARGET_DIR="$PWD/target/qual-order-mir-build"
           just fmt
-          git diff --binary "$CANDIDATE" -- crates/uorust/src >target/qualification-evidence/source-format.patch
+          git diff --binary HEAD -- crates/uorust/src >target/qualification-evidence/source-format.patch
           cargo test --locked -p uorust --lib lex::hygiene::tests -- --nocapture
           cargo test --locked -p uorust --lib lex::tests::projection_fields_are_not_global_dependencies -- --exact
           cargo test --locked -p uorust --lib project::tests::declaration_dependencies_include_function_values_sb_69 -- --exact
