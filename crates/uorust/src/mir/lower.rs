@@ -6993,6 +6993,46 @@ impl Fun<'_, '_> {
                 ..Called::value(term)
             });
         }
+        // Compiler-owned numeric constructors share the source word fold.
+        let constructor = erased.strip_prefix('<')
+            .and_then(|s| s.rsplit_once(">::"))
+            .and_then(|(owner, method)| {
+                let (on, tr) = owner.split_once(" as ")?;
+                (method == "from" && matches!(tr, "std::convert::From" | "core::convert::From"))
+                    .then_some(on)
+            });
+        if constructor == Some("num_bigint::BigInt")
+            && self.cx.types.registered("num_bigint::BigInt") == Some(Ty::Unbounded)
+            && *dt == Ty::Unbounded
+        {
+            if let [(value, input)] = args.as_slice() {
+                if *input == Ty::Unbounded {
+                    return Ok(Called::value(value.clone()));
+                }
+                if matches!(input, Ty::Nat(_) | Ty::Signed(_))
+                    && (!matches!(input, Ty::Nat(None) | Ty::Signed(None)) || !self.cx.widths.is_empty())
+                {
+                    if let Some(word) = Int::of(input, self.cx.widths) {
+                        if let Some(term) = word.width.and_then(|bits| {
+                            crate::registered::word_integer(value, bits, word.signed)
+                        }) {
+                            return Ok(Called::value(term));
+                        }
+                    }
+                }
+            }
+        }
+        if erased == "num_rational::Ratio::from_integer"
+            && self.cx.types.registered("num_rational::BigRational") == Some(Ty::Ratio)
+            && self.cx.types.registered("num_bigint::BigInt") == Some(Ty::Unbounded)
+            && *dt == Ty::Ratio
+        {
+            if let [(value, Ty::Unbounded)] = args.as_slice() {
+                if let Some((term, _)) = crate::registered::numeric_observation(&Ty::Ratio, "from_integer", value) {
+                    return Ok(Called::value(term));
+                }
+            }
+        }
         // The compiler has resolved the trait, so an unrelated method of
         // the same spelling cannot select these locked numeric readings.
         let numeric = erased

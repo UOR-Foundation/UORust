@@ -4762,6 +4762,38 @@ fn path_call(
             return flat_lift(s, byte_list, acc);
         }
     }
+    // Source From is admitted only for a lock-bound numeric owner in
+    // this scope. No last-segment fallback for a foreign qualified path.
+    if let ([.., method], [arg]) = (segments.as_slice(), call_args.as_slice()) {
+        let owner = match segments.as_slice() {
+            [owner, _] if !env.types.generic.contains_key(owner) =>
+                Some(env.types.resolve(owner)),
+            [krate, owner, _] if !env.types.paths_open || p.text.trim_start().starts_with("::") =>
+                Some(format!("{krate}::{owner}")),
+            _ => None,
+        };
+        if method == "from" && owner.as_deref() == Some("num_bigint::BigInt")
+            && p.segments.iter().all(|seg| seg.arguments == rs::PathArguments::None)
+            && env.types.registered("num_bigint::BigInt") == Some(Ty::Unbounded)
+        {
+            // Do not guess the default type of an unsuffixed Rust literal.
+            if matches!(arg, rs::RustExpr::Lit(rs::Lit::Int { suffix, .. }) if suffix.is_empty()) {
+                return Err(Residue::Form("numeric constructor requires explicit input type".into()));
+            }
+            let ((value, ty), acc) = flat_of(arg, env, ctx, acc, None)?;
+            if let Ty::Nat(bits) = ty {
+                if bits.is_none() && env.widths.is_empty() {
+                    return Err(Residue::Form("numeric constructor without captured word width".into()));
+                }
+                let word = crate::mir::int::Int::of(&Ty::Nat(bits), &env.widths)
+                    .and_then(|w| w.width)
+                    .and_then(|bits| crate::registered::word_integer(&value, bits, false))
+                    .ok_or_else(|| Residue::Form("numeric constructor without one word width".into()))?;
+                return flat_lift(word, Ty::Unbounded, acc);
+            }
+            return Err(Residue::Form("unsupported source numeric constructor input".into()));
+        }
+    }
     let (known, acc) = std_call(&segments, &call_args, env, ctx, acc, want)?;
     if let Some(lifted) = known {
         return Ok((lifted, acc));
