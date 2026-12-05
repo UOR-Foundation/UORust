@@ -5477,6 +5477,8 @@ fn behavior(
         );
         mentioned.extend(out.types);
         path_enum_schemas = out.enums;
+        // The same closed schema set was used for the rooted proof plan.
+        types.structs.extend(out.records);
         translated = out.decls;
         listing = out.listing;
         rooted_admissions = out.rooted_admissions;
@@ -6052,6 +6054,7 @@ struct MirOut {
     /// The literal path modules' unit enums the scopes declare, by their
     /// content-bound names (SC-16).
     enums: BTreeMap<String, Vec<String>>,
+    records: BTreeMap<String, Vec<(String, Ty)>>,
     /// The trial run's listing of the translations it admitted on trial.
     listing: Option<String>,
     /// Rooted admissions must also match the final emitted Behavior module.
@@ -6222,9 +6225,45 @@ fn mir_lift(
                     .or_insert_with(crate::mir::memory::memory_fields);
             }
             path_enums(ctx, dumps, at, &mut scope);
+            let krate = ctx.ws.packages[at.0].targets[at.1].name.replace('-', "_");
+            let mut requested: Vec<_> = dumps.crates.get(&krate).into_iter()
+                .flat_map(|bodies| bodies.values())
+                .flat_map(|body| body.locals.iter().cloned()).collect();
+            requested.extend(dumps.closures.get(&krate).into_iter()
+                .flat_map(|bodies| bodies.values())
+                .flat_map(|body| body.locals.iter().cloned()));
+            crate::mir::core::import_standard_schemas(&mut scope, &requested, taken);
             (at, scope)
         })
         .collect();
+    // Use the same closed schemas in proof planning and final projection;
+    // imported names are content-bound and reserved against workspace names.
+    let mut effective_types = proof_inputs.types.clone();
+    let mut records = BTreeMap::new();
+    let mut library_enums = BTreeMap::new();
+    for scope in scopes.values() {
+        for (name, reading) in &scope.native_views {
+            if reading != &Ty::Named(name.clone()) || taken.contains(name) {
+                continue;
+            }
+            if let Some(fields) = scope.structs.get(name) {
+                records.insert(name.clone(), fields.clone());
+            }
+            if let Some(variants) = scope.enums.get(name) {
+                library_enums.insert(name.clone(), variants.clone());
+            }
+        }
+    }
+    effective_types.structs.extend(records.clone());
+    effective_types.enums.extend(library_enums.clone());
+    let effective_inputs = BehaviorProofInputs {
+        initial: proof_inputs.initial,
+        source: proof_inputs.source,
+        types: &effective_types,
+        mentioned: proof_inputs.mentioned,
+        ordered: proof_inputs.ordered,
+    };
+    let proof_inputs = &effective_inputs;
     let generic_scopes: BTreeMap<FnRef, Types> = generics
         .iter()
         .map(|(&r, g)| {
@@ -7099,11 +7138,12 @@ fn mir_lift(
                 break;
             }
         }
-        let enums = scopes.values()
+        let mut enums = library_enums.clone();
+        enums.extend(scopes.values()
             .flat_map(|scope| {
                 scope.path_enum_types.values()
                     .filter_map(|name| Some((name.clone(), scope.enums.get(name)?.clone())))
-            }).collect();
+            }));
         let planned = if options.trial != crate::mir::Trial::Off
             || options.verdicts.rows.values().any(|v| v.model_context_sha256.is_some())
             || options.verdicts.history.iter().any(|(_, v)| v.model_context_sha256.is_some())
@@ -7189,6 +7229,7 @@ fn mir_lift(
             types: native_types,
             listing: None,
             enums,
+            records: records.clone(),
             rooted_admissions: Vec::new(),
         };
         for n in &order {

@@ -1778,8 +1778,8 @@ impl Instances<'_> {
             && (st.variants.is_some()
                 || st.data.is_some()
                 || args.iter().any(|arg| {
-                    super::lower::ty(arg, types).is_err()
-                        || super::lower::ty(arg, types).is_ok_and(|t| !t.parameters().is_empty())
+                    super::lower::native_type(arg, types).is_err()
+                        || super::lower::native_type(arg, types).is_ok_and(|t| !t.parameters().is_empty())
                 }))
         {
             return None;
@@ -1861,14 +1861,15 @@ impl Instances<'_> {
                 _ => cx.rooted(module, &t, 0),
             };
             cx.mention(&t, types);
-            super::lower::ty(&t, types).ok()
+            if cx.strict { super::lower::native_type(&t, types).ok() }
+            else { super::lower::ty(&t, types).ok() }
         };
         parts.extend(args.iter().copied());
         let mut name = crate::lex::pascal(&parts);
         if self.strict && !args.is_empty() {
             let actual: Vec<_> = args
                 .iter()
-                .map(|arg| super::lower::ty(arg, types).ok())
+                .map(|arg| super::lower::native_type(arg, types).ok())
                 .collect::<Option<_>>()?;
             name.push_str(&crate::project::sha(
                 format!("library-record/1\0{path}\0{actual:?}").as_bytes(),
@@ -2894,28 +2895,22 @@ struct StandardDeclarations {
 }
 
 
-fn standard_declarations() -> &'static CoreDecls {
-    static SOURCE: std::sync::OnceLock<CoreDecls> = std::sync::OnceLock::new();
+fn standard_declarations() -> Option<&'static CoreDecls> {
+    static SOURCE: std::sync::OnceLock<Option<CoreDecls>> = std::sync::OnceLock::new();
     SOURCE.get_or_init(|| {
         let source: StandardDeclarations =
-            serde_json::from_str(include_str!("../../mir/std-declarations.json"))
-                .expect("generated compiler library declarations");
-        let registry: toml::Value =
-            toml::from_str(include_str!("../../mir/std.toml")).expect("pinned registry");
-        assert_eq!(source.spec, "uorust/compiler-library-declarations/1");
-        assert_eq!(source.toolchain, super::spec::TOOLCHAIN);
-        assert_eq!(
-            source.source_sha256,
-            registry["rust_src_xz_sha256"].as_str().expect("source pin")
-        );
-        assert_eq!(
-            source.declarations_sha256,
-            crate::project::sha(
-                &serde_json::to_vec(&source.declarations).expect("declaration identity")
-            )
-        );
-        source.declarations
-    })
+            serde_json::from_str(include_str!("../../mir/std-declarations.json")).ok()?;
+        let registry: toml::Value = toml::from_str(include_str!("../../mir/std.toml")).ok()?;
+        if source.spec != "uorust/compiler-library-declarations/1"
+            || source.toolchain != super::spec::TOOLCHAIN
+            || source.source_sha256 != registry.get("rust_src_xz_sha256")?.as_str()?
+            || source.declarations_sha256 != crate::project::sha(
+                &serde_json::to_vec(&source.declarations).ok()?)
+        {
+            return None;
+        }
+        Some(source.declarations)
+    }).as_ref()
 }
 
 /// Import exact closed record schemas; operation semantics remain in the
@@ -2925,7 +2920,9 @@ pub(crate) fn import_standard_schemas(
     requested: &[String],
     reserved: &BTreeSet<String>,
 ) {
-    import_declaration_schemas(types, requested, reserved, standard_declarations());
+    if let Some(source) = standard_declarations() {
+        import_declaration_schemas(types, requested, reserved, source);
+    }
 }
 
 fn import_declaration_schemas(
@@ -2965,8 +2962,10 @@ fn import_declaration_schemas(
         explicit: BTreeSet::new(),
     };
     let original = types.clone();
-    let mut imported = types.clone();
-    imported.core = true;
+    // Library fields are read in the declaration owner's scope, never
+    // through a same-spelled workspace alias or open generic parameter.
+    let mut imported = Types { core: true, ..Types::default() };
+    let mut published = BTreeMap::new();
     let old_names: BTreeSet<_> = types
         .structs
         .keys()
@@ -3004,10 +3003,8 @@ fn import_declaration_schemas(
             if let Some(name) =
                 name.filter(|name| !old_names.contains(name) && imported.structs.contains_key(name))
             {
-                imported.aliases.insert(component.clone(), name.clone());
-                imported
-                    .aliases
-                    .insert(super::lower::without_lifetimes(&component), name.clone());
+                published.insert(component.clone(), name.clone());
+                published.insert(super::lower::without_lifetimes(&component), name.clone());
                 imported
                     .native_views
                     .insert(name.clone(), lift::Ty::Named(name));
@@ -3024,8 +3021,14 @@ fn import_declaration_schemas(
             .native_views
             .insert(name.clone(), lift::Ty::Named(name.clone()));
     }
-    imported.core = original.core;
-    *types = imported;
+    types.structs.extend(imported.structs);
+    types.enums.extend(imported.enums);
+    types.borrowing.extend(imported.borrowing);
+    types.valid.extend(imported.valid);
+    types.native_views.extend(imported.native_views);
+    for (path, name) in published {
+        types.aliases.entry(path).or_insert(name);
+    }
 }
 
 
@@ -3138,7 +3141,7 @@ mod standard_interface_tests {
         );
         assert!(super::super::lower::ty("core::ops::Range<T>", &generic).is_err());
         assert!(super::super::lower::ty("workspace::ops::Range<i32>", &generic).is_err());
-        let source = standard_declarations();
+        let source = standard_declarations().expect("pinned declaration snapshot");
         let range = source
             .structs
             .iter()
