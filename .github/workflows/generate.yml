@@ -1,156 +1,100 @@
-# Main's ordinary generation produces a signed, base-bound inert proposal.
-# It has no contents or PR write authority. The separately authorized C47
-# adapter validates and opens a protected PR; this workflow never admits it.
-# Brand refresh and other restricted outputs require separate approved routes.
-# A branch dispatch keeps the existing branch-only generation behavior.
+# Qualification-only branch workflow. Never merge this file into delivery/main.
 name: generate
-
 on:
-  push:
-    branches: [main]
-  schedule:
-    - cron: '41 * * * *'
   workflow_dispatch:
     inputs:
       export:
-        description: On a branch other than main, also dispatch the certified export when the ratchet grows.
+        description: Reserved; certified export is not authorized by this run
         type: boolean
         default: false
-
 permissions:
   contents: read
-
 concurrency:
-  group: ${{ github.ref == 'refs/heads/main' && 'generate' || format('generate-branch-{0}', github.ref_name) }}
+  group: one-big-beautiful-push-qualification
   cancel-in-progress: false
-
 jobs:
-  generate:
-    name: Produce an ordinary generated-output proposal
-    if: github.ref == 'refs/heads/main'
+  collect:
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && inputs.export == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    permissions:
-      contents: read
-      actions: read
+    timeout-minutes: 150
     env:
-      WRITTEN: CONFORMANCE.md README.md app model brand crates xtask frontier.toml lift-verdicts.toml
+      CANDIDATE: 2c39cf63ced9ab48d8655ed3189db9951e9c636a
+      BASE: f4332bf073b45ec8c9fda44ca98deff353cdb37f
     steps:
-      - name: Check out the exact event revision
+      - name: Check out immutable delivery source, not the workflow branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ env.CANDIDATE }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Observe the regeneration inputs (shadow; every writer still runs)
-        if: github.ref == 'refs/heads/main'
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -I scripts/ci/regeneration_shadow.py observe "$RUNNER_TEMP/shadow" $WRITTEN | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Run every writer at the exact event revision and package the proposal
-        id: writers
-        if: github.ref == 'refs/heads/main'
+      - name: Bind the exact source and current main
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test -z "$(git status --porcelain --untracked-files=all)"
-          scripts/ci/sdk.sh 'just generate'
-          python3 -I scripts/ci/proposal_producer.py . "$GITHUB_SHA" "$GITHUB_SHA" "$RUNNER_TEMP/ordinary-proposal" --worktree
-      - name: Record the regeneration shadow receipt
-        if: always() && github.ref == 'refs/heads/main'
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse origin/main)" = "$BASE"
+          test -z "$(git status --porcelain)"
+          mkdir -p target/qualification-evidence target/qual-cargo-home
+          git rev-parse HEAD HEAD^{tree} origin/main >target/qualification-evidence/identity.txt
+          sha256sum prismpm.lock rust-toolchain.toml >target/qualification-evidence/locks.sha256
+      - name: Reserve disk
+        run: |
+          set -euo pipefail
+          if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted && ${RUNNER_OS:-} == Linux ]]; then
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          fi
+          df -h / /var/lib/docker
+      - name: Prepare the dependency cache once
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/ci/sdk.sh 'export CARGO_HOME="$PWD/target/qual-cargo-home"; cargo fetch --locked' 2>&1 | tee target/qualification-evidence/fetch.log
+      - name: Collect paired SB-22 proof and performance evidence
+        id: paired
+        shell: bash
         continue-on-error: true
+        run: |
+          set -euo pipefail
+          scripts/ci/sdk.sh 'export CARGO_HOME="$PWD/target/qual-cargo-home" CARGO_NET_OFFLINE=true; python3 docs/plans/fixtures/sb22-differential.py target/qual-sb22-paired --paired' 2>&1 | tee target/qualification-evidence/paired.log
+      - name: Run canonical generation without publishing
+        id: generate
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          scripts/ci/sdk.sh 'export CARGO_HOME="$PWD/target/qual-cargo-home" UORUST_MIR_TARGET_DIR="$PWD/target/qual-generation-mir-build"; just generate' 2>&1 | tee target/qualification-evidence/generate.log
+      - name: Retain generated changes and raw evidence
+        if: always()
         shell: bash
         env:
-          BASE: ${{ github.sha }}
-          WRITERS: ${{ steps.writers.outcome }}
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -I scripts/ci/regeneration_shadow.py record "$RUNNER_TEMP/shadow/observation.json" "$RUNNER_TEMP/shadow-receipt" "$BASE" "$WRITERS" $WRITTEN | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Keep the regeneration shadow receipt
-        if: always() && github.ref == 'refs/heads/main'
-        continue-on-error: true
+          PAIRED: ${{ steps.paired.outcome }}
+          GENERATE: ${{ steps.generate.outcome }}
+        run: |
+          set -euo pipefail
+          mkdir -p target/qualification-evidence
+          printf 'paired=%s\ngenerate=%s\n' "$PAIRED" "$GENERATE" >target/qualification-evidence/outcomes.txt
+          git status --porcelain --untracked-files=all >target/qualification-evidence/status.txt
+          git diff --stat "$CANDIDATE" >target/qualification-evidence/generated.stat
+          git diff --binary "$CANDIDATE" >target/qualification-evidence/generated.patch
+          # Preserve raw generated projects, verdicts, logs and source identities;
+          # omit large reproducible source exports and intermediate build trees.
+          if [[ -d target/qual-sb22-paired ]]; then
+            tar --exclude='*-tree' --exclude='source.tar' --exclude='build' --exclude='target' -czf target/qualification-evidence/paired.tar.gz -C target qual-sb22-paired
+          fi
+          cat target/qualification-evidence/outcomes.txt >>"$GITHUB_STEP_SUMMARY"
+      - name: Upload revision-bound qualification artifacts
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: regeneration-shadow
-          path: ${{ runner.temp }}/shadow-receipt
-          retention-days: 7
-      - name: Keep the ordinary proposal for independent delivery
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: ordinary-proposal-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ordinary-proposal
+          name: one-big-beautiful-push-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/qualification-evidence
           if-no-files-found: error
           retention-days: 7
-      - name: Publish the lift's honesty report
+      - name: Fail closed on incomplete evidence
         if: always()
-        shell: bash
-        run: |
-          {
-            echo '## Lift honesty report'
-            echo
-            echo '```'
-            sed -n '/^# Honesty report/,/^$/p' frontier.toml | sed 's/^# \{0,1\}//'
-            echo '```'
-          } >>"$GITHUB_STEP_SUMMARY"
-
-  attest_proposal:
-    name: Sign the exact attempt's inert manifest
-    needs: generate
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: read
-      id-token: write
-      attestations: write
-    steps:
-      # Separate runner: no checkout, SDK, producer code or App credential.
-      - name: Download the exact attempt's ordinary proposal
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: ordinary-proposal-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ordinary-proposal
-      - name: Attest the manifest bytes
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-path: ${{ runner.temp }}/ordinary-proposal/manifest.json
-
-  branch:
-    name: Run every writer on the dispatched non-main branch
-    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    permissions:
-      contents: write
-      actions: write
-    env:
-      WRITTEN: CONFORMANCE.md README.md app model brand crates xtask frontier.toml lift-verdicts.toml
-    steps:
-      - name: Check out the exact event revision
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Run every writer on the branch merged onto main, and push the merge to the branch
-        shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.ref_name }}
-          EVENT: ${{ github.event_name }}
-          EXPORT: ${{ inputs.export == true }}
+          PAIRED: ${{ steps.paired.outcome }}
+          GENERATE: ${{ steps.generate.outcome }}
         run: |
-          scripts/ci/generate-branch.sh "Regenerate the generated files" "$WRITTEN"
-      - name: Publish the lift's honesty report
-        if: always()
-        shell: bash
-        run: |
-          {
-            echo '## Lift honesty report'
-            echo
-            echo '```'
-            sed -n '/^# Honesty report/,/^$/p' frontier.toml | sed 's/^# \{0,1\}//'
-            echo '```'
-          } >>"$GITHUB_STEP_SUMMARY"
+          test "$PAIRED" = success
+          test "$GENERATE" = success
