@@ -1,0 +1,203 @@
+"""Scratch-only SB-22 evidence collector; run inside the pinned SDK from repo root.
+
+Usage: python3 docs/plans/fixtures/sb22-differential.py target/qual-sb22-differential
+Requires an unused output directory under target/, pinned offline Cargo cache,
+and exclusive access to the existing target build cache. Does not amend source,
+register requirements, dispatch CI, or delete evidence. Review output before
+acceptance: compiler guard shapes and verdict equivalence are not assumed.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+BASE = "2fd44db4d2e70bc3dc91886073b25a92877bfef1"
+CANDIDATE = "8659bf2b1eb160a7205c41c6be88de902881f8f1"
+FIXTURE = """pub fn strict_stay(mut n: u8, x: bool) -> bool {
+    while n < 10 { n += 1; } x
+}
+pub fn nonstrict_stay(mut n: u8, x: bool) -> bool {
+    while n <= 10 { n += 1; } x
+}
+pub fn strict_exit(mut n: u8, x: bool) -> bool {
+    loop { if n < 10 { break; } n -= 1; } x
+}
+pub fn nonstrict_exit(mut n: u8, x: bool) -> bool {
+    loop { if n <= 10 { break; } n -= 1; } x
+}
+pub fn stuck(n: u8, mut x: bool) -> bool {
+    while n > 0 { x = !x; } x
+}
+pub fn overflow(mut n: u8, mut x: u8) -> u8 {
+    while n > 0 { n -= 1; x += 1; } x
+}
+pub fn scalar(mut n: u8) -> u8 { while n > 0 { n -= 1; } n }
+pub fn threaded(mut n: u8, x: &mut u8) -> u8 {
+    while n > 0 { n -= 1; *x = n; } *x
+}
+pub fn projected(mut n: u8, pair: (u8, bool)) -> bool {
+    while n > pair.0 { n -= 1; } pair.1
+}
+"""
+PROBE = r'''
+use std::path::PathBuf;
+use std::time::Instant;
+use uorust::mir::{MirOptions, Trial};
+
+#[test]
+fn differential() {
+    let fixture = PathBuf::from(std::env::var_os("SB22_FIXTURE").unwrap());
+    let dumps = PathBuf::from(std::env::var_os("SB22_DUMPS").unwrap());
+    let out = PathBuf::from(std::env::var_os("SB22_OUT").unwrap());
+    let phase = std::env::var("SB22_PHASE").unwrap();
+    let mut opts = uorust::Options {
+        name: "sb22_differential".into(),
+        last_modified: "2026-11-11T00:00:00Z".into(),
+        advisories: None,
+        mir: None,
+        limits: None,
+        embedding: None,
+    };
+    if phase == "dump" {
+        uorust::mir::dump(&fixture, &dumps, &Default::default()).unwrap();
+        return;
+    }
+    if phase == "prove" {
+        let register = out.join("verdicts.toml");
+        let summary = uorust::mir::prove(
+            &fixture, &opts, &dumps, &register, &out.join("proof"), 1
+        ).unwrap();
+        println!("{summary:?}");
+        opts.mir = Some(MirOptions {
+            dumps,
+            verdicts: uorust::mir::verdict::Verdicts::read(&register).unwrap(),
+            trial: Trial::Off,
+            learned: Default::default(),
+        });
+        let files = uorust::project_workspace(&fixture, &opts).unwrap();
+        uorust::write(&out.join("admitted"), &files).unwrap();
+        return;
+    }
+    opts.mir = Some(MirOptions {
+        dumps,
+        verdicts: Default::default(),
+        trial: Trial::All,
+        learned: Default::default(),
+    });
+    if phase == "project" {
+        let files = uorust::project_workspace(&fixture, &opts).unwrap();
+        uorust::write(&out.join("trial"), &files).unwrap();
+        return;
+    }
+    assert_eq!(phase, "measure");
+    std::hint::black_box(uorust::project_workspace(&fixture, &opts).unwrap());
+    for sample in 0..5 {
+        let start = Instant::now();
+        std::hint::black_box(uorust::project_workspace(&fixture, &opts).unwrap());
+        println!("projection_ns[{sample}]={}", start.elapsed().as_nanos());
+    }
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    println!("{}", status.lines().find(|l| l.starts_with("VmHWM:")).unwrap());
+}
+'''
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def run(args, cwd, log, env):
+    result = subprocess.run(args, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, check=False)
+    log.write_bytes(result.stdout)
+    log.with_suffix(log.suffix + ".exit").write_text(str(result.returncode) + "\n")
+    if result.returncode:
+        raise SystemExit(f"failed {args}: exit {result.returncode}; see {log}")
+    return result.stdout.decode(errors="replace")
+
+
+def main():
+    root = Path.cwd().resolve()
+    if len(sys.argv) != 2:
+        raise SystemExit(__doc__)
+    out = (root / sys.argv[1]).resolve()
+    if not out.is_relative_to(root / "target") or out == root / "target":
+        raise SystemExit("output must be a new directory under target/")
+    if os.environ.get("CARGO_NET_OFFLINE") != "true":
+        raise SystemExit("set CARGO_NET_OFFLINE=true")
+    out.mkdir(parents=True, exist_ok=False)
+    env = dict(os.environ, CARGO_TARGET_DIR=str(root / "target"))
+    run(["rustc", "-Vv"], root, out / "rustc.log", env)
+    run(["cargo", "-V"], root, out / "cargo.log", env)
+    for sha in (BASE, CANDIDATE):
+        run(["git", "cat-file", "-e", sha + "^{commit}"], root,
+            out / (sha[:8] + ".identity.log"), env)
+    fixture = out / "fixture"
+    (fixture / "src").mkdir(parents=True)
+    (fixture / "Cargo.toml").write_text(
+        '[package]\nname = "sb22_differential"\nversion = "0.1.0"\n'
+        'edition = "2021"\n[workspace]\n'
+    )
+    (fixture / "src/lib.rs").write_text(FIXTURE)
+    run(["cargo", "generate-lockfile", "--offline"], fixture,
+        out / "fixture-lock.log", env)
+    (out / "fixture-digests.json").write_text(json.dumps({
+        name: digest(fixture / name)
+        for name in ("Cargo.toml", "Cargo.lock", "src/lib.rs")
+    }, indent=2) + "\n")
+    dumps = out / "shared-mir"
+    for label, sha in (("base", BASE), ("candidate", CANDIDATE)):
+        report = out / label
+        report.mkdir()
+        tree = out / (label + "-tree")
+        run(["git", "worktree", "add", "--detach", str(tree), sha], root,
+            report / "worktree.log", env)
+        run(["git", "rev-parse", "HEAD", "HEAD^{tree}"], tree,
+            report / "revision.log", env)
+        probe = tree / "crates/uorust/tests/sb22_differential_probe.rs"
+        if probe.exists():
+            raise SystemExit("probe path already exists")
+        probe.write_text(PROBE)
+        (report / "input-digests.json").write_text(json.dumps({
+            "sdk_lock": digest(tree / "prismpm.lock"),
+            "probe": digest(probe),
+        }, indent=2) + "\n")
+        build = run([
+            "cargo", "test", "-p", "uorust", "--test", "sb22_differential_probe",
+            "--locked", "--offline", "--no-run", "--message-format=json"
+        ], tree, report / "build.log", env)
+        executables = []
+        for line in build.splitlines():
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if (msg.get("reason") == "compiler-artifact"
+                    and msg.get("target", {}).get("name") == "sb22_differential_probe"
+                    and msg.get("executable")):
+                executables.append(Path(msg["executable"]))
+        if len(executables) != 1:
+            raise SystemExit(f"ambiguous probe executable: {executables}")
+        executable = executables[0]
+        (report / "executable.sha256").write_text(digest(executable) + "\n")
+        phase_env = dict(env, SB22_FIXTURE=str(fixture), SB22_DUMPS=str(dumps),
+                         SB22_OUT=str(report))
+        phases = (["dump"] if label == "base" else []) + ["project", "measure", "prove"]
+        for phase in phases:
+            run([str(executable), "--exact", "differential", "--nocapture"], tree,
+                report / (phase + ".log"), dict(phase_env, SB22_PHASE=phase))
+        # Evidence is deliberately retained; only remove our untracked probe.
+        probe.unlink()
+        run(["git", "status", "--porcelain"], tree, report / "status.log", env)
+    print(f"Raw evidence collected in {out}; compare trial/Behavior, candidate "
+          "catalogues, verdicts, admitted frontier, and measure.log before disposition.")
+
+
+if __name__ == "__main__":
+    main()
