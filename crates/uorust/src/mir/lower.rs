@@ -1446,9 +1446,16 @@ pub(crate) fn lower_outcome_bridge(
     });
     // This is an obligation, not a receipt. In particular the equality
     // cannot hold for an input whose computed outcome is a panic.
-    // The SDK requires definition identities in strict lexical order.
-    let mut proof_definitions = [conversion_name.as_str(), outcome_name.as_str(), original];
-    proof_definitions.sort_unstable();
+    // Closed computations can be checked by definitional equality. The
+    // restricted simplifier does not reduce every closed if/match redex.
+    let proof = if parameters.is_empty() {
+        "reflexivity{}".into()
+    } else {
+        // The SDK requires definition identities in strict lexical order.
+        let mut definitions = [conversion_name.as_str(), outcome_name.as_str(), original];
+        definitions.sort_unstable();
+        format!("simplify{{definitions: [{}]}}", definitions.join(", "))
+    };
     outcome.decls.push(Decl::Theorem {
         name: proof_name.clone(),
         type_parameters: Vec::new(),
@@ -1459,10 +1466,7 @@ pub(crate) fn lower_outcome_bridge(
             original_result.render(),
             call(original)
         ),
-        proof: format!(
-            "simplify{{definitions: [{}]}}",
-            proof_definitions.join(", ")
-        ),
+        proof,
         axioms: Vec::new(),
     });
     for d in normal.decls.iter().chain(normal.aux.values()) {
@@ -13455,6 +13459,9 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             let model = format!("{header}\\begin{{semanticmodule}}\n{bridge}\n\\end{{semanticmodule}}\n\\end{{lexlean}}\n");
             let scoped = crate::lex::rooted_proof_closure(&model, &[theorem])
                 .expect("isolated proof obligation");
+            // The closed obligation uses kernel definitional equality, not
+            // an axiom or a simplifier rule list.
+            assert!(scoped.text.contains("proof: reflexivity{}"));
             // Ensure the proof closure retains the actual three definitions,
             // and that the nullary calls are applications, not free locals.
             for prefix in ["nativeOutcome", "nativeSuccess", "pinsGuard"] {
@@ -13488,8 +13495,16 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 assert!(run.status.success(), "{receipt}");
                 assert_eq!(receipt["success"], true);
             } else {
+                assert!(!run.status.success(), "{receipt}");
                 assert_eq!(receipt["success"], false);
-                assert!(receipt.to_string().contains("LLV700"), "{receipt}");
+                assert!(
+                    receipt["diagnostics"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|diagnostic| diagnostic["code"] == "LLV7002"),
+                    "{receipt}"
+                );
             }
         }
     }
