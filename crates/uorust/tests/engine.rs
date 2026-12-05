@@ -8869,7 +8869,7 @@ pub fn threaded(mut n: u8, x: &mut u8) -> u8 {
     let decisions = verdicts(&cache);
     for name in ["stuck", "overflow"] {
         assert!(decisions.rows.values().any(|v| v.function == format!("loop_negative::{name}")
-            && v.status == uorust::mir::verdict::Decision::Refused), "{name} not refused");
+            && matches!(&v.status, uorust::mir::verdict::Decision::Refused(_))), "{name} not refused");
     }
     opts.mir = Some(mir_options(dumps, decisions, uorust::mir::Trial::Off));
     let admitted = uorust::project_workspace(&dir, &opts).unwrap();

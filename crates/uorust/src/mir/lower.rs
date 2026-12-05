@@ -2306,8 +2306,10 @@ impl Fun<'_, '_> {
             && params.iter().all(|(local, _, expected)| {
                 matches!(entry.env.get(local), Some(Val::V(_, actual)) if actual == expected)
             })
-            && !self.regions.iter().any(|(other, blocks)| {
-                *other != h && !blocks.is_disjoint(&self.regions[&h])
+            && self.regions.get(&h).is_some_and(|region| {
+                !self.regions.iter().any(|(other, blocks)| {
+                    *other != h && !blocks.is_disjoint(region)
+                })
             }))
         .then(|| self.clone());
         let mut measure = match self.derive_measure(h, &st) {
