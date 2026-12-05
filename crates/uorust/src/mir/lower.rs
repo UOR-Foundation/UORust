@@ -269,12 +269,33 @@ fn closure_call_abi(
 /// needs.
 #[derive(Clone, Debug)]
 pub(crate) struct Lowered {
+    /// Exact typed interface of a lowered body; synthetic proof slices have none.
+    pub(crate) abi: Option<NativeAbi>,
     /// A reached compiler-library body requires an explicit outcome candidate.
     pub(crate) library_outcomes: bool,
     pub(crate) decls: Vec<Decl>,
     pub(crate) calls: BTreeSet<String>,
     pub(crate) types: BTreeSet<Ty>,
     pub(crate) aux: BTreeMap<String, Decl>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct NativeAbi {
+    parameters: Vec<Ty>,
+    result: Ty,
+    memory: bool,
+}
+
+fn imported_backward_abi(
+    abi: &NativeAbi, parameters: &[Ty], returned: &Ty, states: &[Ty], types: &Types,
+) -> bool {
+    let result = match states {
+        [] => return false,
+        [one] => one.clone(),
+        several => types.tuple(several.to_vec()),
+    };
+    !abi.memory && abi.parameters.iter().eq(parameters.iter().chain([returned]))
+        && abi.result == result
 }
 
 /// A value in the environment.
@@ -1592,6 +1613,7 @@ fn lower_in(cx: &Cx<'_>, body: &IrBody, name: &str, memory: bool, outcomes: bool
     };
     f.decls.push(main);
     Ok(Lowered {
+        abi: Some(NativeAbi { parameters: f.params.iter().map(|(_, ty)| ty.clone()).collect(), result, memory }),
         library_outcomes: f.library_outcomes,
         decls: f.decls,
         calls: f.calls,
@@ -8410,10 +8432,11 @@ impl Fun<'_, '_> {
         let normalized = super::parse::unspanned(&super::parse::dumped(&inst.text));
         let body = super::parse::bodies(&normalized).into_iter().next()
             .ok_or_else(|| refuse("captured body does not read"))?;
-        if body.locals.first().is_some_and(|t| mut_target(t).is_some()) {
-            return Err(refuse("returned borrow needs an admitted backward interface"));
-        }
+        let returns_borrow = body.locals.first().is_some_and(|t| mut_target(t).is_some());
         let direct_outcome = body.blocks.iter().any(|b| matches!(b.terminator, IrTerminator::Assert { .. }));
+        if returns_borrow && (self.outcomes || direct_outcome) {
+            return Err(refuse("returned borrow needs an admitted panic/state interface"));
+        }
         self.library_outcomes |= direct_outcome;
         if args.len() != body.arity || texts.len() != args.len() {
             return Err(refuse("captured arity differs"));
@@ -8487,14 +8510,29 @@ impl Fun<'_, '_> {
             return Err(refuse("result carrier differs from compiler declaration"));
         }
         let carriers: Vec<_> = args.iter().map(|(_, t)| t).collect();
+        let positions: Vec<_> = threaded(&body.locals, body.arity, false, &scope)
+            .into_iter().map(|i| i - 1).collect();
+        let rest: Vec<Ty> = positions.iter().map(|&i| args.get(i).map(|(_, t)| t.clone()))
+            .collect::<Option<_>>().ok_or_else(|| refuse("missing caller state carrier"))?;
+        if returns_borrow && (rest.is_empty()
+            || positions.iter().any(|&i| texts.get(i).and_then(Option::as_deref).and_then(mut_target).is_none())
+            || threaded(&body.locals, body.arity, false, self.cx.types)
+                != threaded(&body.locals, body.arity, false, &scope))
+        {
+            return Err(refuse("returned borrow needs exact caller state positions"));
+        }
         let producer = super::link::compiler_library_identity(link)
             .ok_or_else(|| refuse("unbound compiler-library producer"))?;
         let name = format!("compilerLibrary{}", crate::project::sha(format!(
-            "compiler-library-instance/5\0{}\0{}\0{}\0{:?}\0{:?}\0{:?}\0{:?}\0{:?}\0{}",
+            "compiler-library-instance/6\0{}\0{}\0{}\0{:?}\0{:?}\0{:?}\0{:?}\0{:?}\0{}",
             producer, inst.path, inst.text, inst.bound, carriers, dt, self.cx.layouts, scope.compiler_query_types, self.outcomes
         ).as_bytes()));
         if self.cx.active.contains(&name) || self.name == name || self.cx.taken.contains(&name) {
             return Err(refuse("recursive or reserved instance"));
+        }
+        let back = format!("{name}Back");
+        if returns_borrow && (self.cx.taken.contains(&back) || self.cx.active.contains(&back)) {
+            return Err(refuse("reserved or recursive backward instance"));
         }
         if !self.aux.contains_key(&name) {
             let mut active = self.cx.active.to_vec();
@@ -8528,11 +8566,47 @@ impl Fun<'_, '_> {
                 .map_err(|r| refuse(&r.detail()))?;
             let requires_outcome = direct_outcome || normal.library_outcomes;
             self.library_outcomes |= requires_outcome;
-            let lowered = if self.outcomes && requires_outcome {
+            if returns_borrow && requires_outcome {
+                return Err(refuse("returned borrow has a transitive panic dependency"));
+            }
+            let mut lowered = if self.outcomes && requires_outcome {
                 lower_outcomes(&cx, &body, &name).map_err(|r| refuse(&r.detail()))?
             } else {
                 normal
             };
+            if returns_borrow {
+                let expected = threaded_result(dt, &rest, &scope);
+                let exact_parameters: Vec<Ty> = args.iter().map(|(_, t)| t.clone()).collect();
+                let forward = lowered.abi.as_ref().ok_or_else(|| refuse("missing typed forward ABI"))?;
+                if forward.memory || forward.parameters != exact_parameters || forward.result != expected
+                    || expected != threaded_result(dt, &rest, self.cx.types)
+                {
+                    return Err(refuse("incompatible returned-borrow forward ABI"));
+                }
+                let mut backward_active = active.clone();
+                backward_active.push(back.clone());
+                let mut backward_cx = cx.within(&backward_active);
+                backward_cx.backward = true;
+                let backward = lower(&backward_cx, &body, &back)
+                    .map_err(|r| refuse(&format!("backward: {}", r.detail())))?;
+                if backward.library_outcomes || !backward.abi.as_ref().is_some_and(|abi|
+                    imported_backward_abi(abi, &exact_parameters, dt, &rest, &scope))
+                {
+                    return Err(refuse("incompatible returned-borrow backward ABI"));
+                }
+                // Do not silently overwrite a dependency from either direction.
+                for (key, declaration) in backward.aux {
+                    if lowered.aux.get(&key).is_some_and(|prior|
+                        crate::lex::render_decl(prior) != crate::lex::render_decl(&declaration))
+                    {
+                        return Err(refuse("conflicting backward dependency"));
+                    }
+                    lowered.aux.insert(key, declaration);
+                }
+                lowered.decls.extend(backward.decls);
+                lowered.types.extend(backward.types);
+                lowered.calls.extend(backward.calls);
+            }
             let compared: BTreeSet<_> = scope.enums.keys().cloned().collect();
             let mut emitted = BTreeSet::new();
             let mut schemas = Vec::new();
@@ -8601,7 +8675,28 @@ impl Fun<'_, '_> {
                 return Err(refuse("missing emitted outcome interface"));
             }
         }
-        self.instance_called(&name, &inst.path, &body, &parameters, &result, args, dt, memory)
+        if returns_borrow {
+            let Some(Decl::Definition { parameters: back_params, result: back_result, type_parameters, .. }) = self.aux.get(&back) else {
+                return Err(refuse("missing backward definition"));
+            };
+            let state = match rest.as_slice() {
+                [one] => one.clone(),
+                several => scope.tuple(several.to_vec()),
+            };
+            if !type_parameters.is_empty() || back_params.iter().map(|(_, t)| t.clone())
+                .ne(args.iter().map(|(_, t)| t.render()).chain([dt.render()]))
+                || *back_result != state.render()
+                || parameters.iter().map(|(_, t)| t.clone()).ne(args.iter().map(|(_, t)| t.render()))
+                || result != threaded_result(dt, &rest, &scope).render()
+            {
+                return Err(refuse("emitted returned-borrow ABI mismatch"));
+            }
+        }
+        let called = self.instance_called(&name, &inst.path, &body, &parameters, &result, args, dt, memory)?;
+        if returns_borrow && called.backward.is_none() {
+            return Err(refuse("caller lens did not bind backward interface"));
+        }
+        Ok(called)
     }
 
     /// The definition an instance of a library body is lowered to, shared
@@ -13224,4 +13319,40 @@ fn unit() -> () {
             }
         });
     }
+}
+
+#[cfg(test)]
+mod compiler_backward_abi_tests {
+    use super::*;
+    #[test]
+    fn compiler_backward_abi_preserves_exact_carriers_sb_98() {
+        let types = Types::default();
+        let input = [Ty::Nat(Some(8))];
+        let mut abi = NativeAbi {
+            parameters: vec![input[0].clone(), input[0].clone()],
+            result: input[0].clone(),
+            memory: false,
+        };
+        assert!(imported_backward_abi(
+            &abi, &input, &input[0], &input, &types
+        ));
+        abi.memory = true;
+        assert!(!imported_backward_abi(
+            &abi, &input, &input[0], &input, &types
+        ));
+        abi.memory = false;
+        abi.parameters[1] = Ty::Nat(Some(16));
+        assert!(!imported_backward_abi(
+            &abi, &input, &input[0], &input, &types
+        ));
+        abi.parameters[1] = input[0].clone();
+        abi.result = Ty::Signed(Some(8));
+        assert_eq!(abi.result.render(), input[0].render());
+        assert!(!imported_backward_abi(
+            &abi, &input, &input[0], &input, &types
+        ));
+        abi.result = input[0].clone();
+        assert!(!imported_backward_abi(&abi, &input, &input[0], &[], &types));
+    }
+
 }
