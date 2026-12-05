@@ -1,0 +1,112 @@
+# Diagnostic-only catalogue collection. Never merge qualification branch.
+name: proof-order-diagnostic
+on:
+  push:
+    branches: [qualification/one-big-beautiful-push]
+    paths: ['.github/workflows/proof-order-diagnostic.yml']
+permissions:
+  contents: read
+concurrency:
+  group: one-big-beautiful-push-qualification
+  cancel-in-progress: false
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == 'c414897ce49bce26c01c14bf2391aaaab8335167'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      CANDIDATE: b487126b51b97612596b292d8712b36afa2c6b84
+      BASE: f4332bf073b45ec8c9fda44ca98deff353cdb37f
+    steps:
+      - name: Check out immutable delivery source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind source, exact harness and lock
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse origin/main)" = "$BASE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          mkdir -p target/qualification-evidence target/qual-cargo-home
+          git show "$GITHUB_SHA:scripts/ci/proof-order-catalogue.rs" >target/proof-order-catalogue.rs
+          test "$(git hash-object target/proof-order-catalogue.rs)" = 67d0969248886e0f4fa4355a73a65a2461ebe642
+          git rev-parse HEAD HEAD^{tree} origin/main >target/qualification-evidence/identity.txt
+          sha256sum prismpm.lock rust-toolchain.toml target/proof-order-catalogue.rs >target/qualification-evidence/locks.sha256
+          printf 'run=%s\nattempt=%s\nworkflow=%s\nprior=47555953500\nacceptance=false\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" >target/qualification-evidence/producer.txt
+      - name: Reserve disk
+        run: |
+          set -euo pipefail
+          if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted && ${RUNNER_OS:-} == Linux ]]; then
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          fi
+          df -h / /var/lib/docker
+      - name: Reconstruct exact current proof inputs and compile observer
+        id: prepare
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          scripts/ci/sdk.sh 'set -euo pipefail
+          export CARGO_HOME="$PWD/target/qual-cargo-home" CARGO_TARGET_DIR="$PWD/target/qual-order-build" UORUST_MIR_TARGET_DIR="$PWD/target/qual-order-mir-build"
+          just fmt self-model-write fixtures prove-fixture
+          cargo build --locked -p uorust --lib --bin uorust
+          rustc --edition=2024 target/proof-order-catalogue.rs --extern uorust="$CARGO_TARGET_DIR/debug/libuorust.rlib" -L "dependency=$CARGO_TARGET_DIR/debug/deps" -o target/proof-order-catalogue
+          rustc -vV
+          cargo run -q --locked -p uorust -- mir . --out target/mir
+          ' 2>&1 | tee target/qualification-evidence/prepare.log
+          cp lift-verdicts.toml target/qualification-evidence/input-verdicts.toml
+          sha256sum lift-verdicts.toml >target/qualification-evidence/input-verdicts.sha256
+          git diff --binary "$CANDIDATE" >target/qualification-evidence/pre-projection.patch
+      - name: Collect one complete unscoped proof catalogue
+        id: catalogue
+        timeout-minutes: 28
+        run: |
+          set -euo pipefail
+          scripts/ci/sdk.sh 'set -euo pipefail
+          export CARGO_HOME="$PWD/target/qual-cargo-home" CARGO_TARGET_DIR="$PWD/target/qual-order-build" UORUST_MIR_TARGET_DIR="$PWD/target/qual-order-mir-build"
+          timeout --signal=TERM --kill-after=10s 26m target/proof-order-catalogue "$PWD" "$PWD/target/mir" "$PWD/lift-verdicts.toml" "$PWD/target/order-catalogue"
+          ' 2>&1 | tee target/qualification-evidence/catalogue.log
+          cp target/order-catalogue/src/Behavior.lex.tex target/qualification-evidence/Behavior.lex.tex
+          cp target/order-catalogue/mir-candidates.toml target/qualification-evidence/mir-candidates.toml
+          sha256sum -c target/qualification-evidence/input-verdicts.sha256
+      - name: Check the unscoped catalogue once without making a proof decision
+        id: link
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          scripts/ci/sdk.sh 'cd target/order-catalogue && timeout --signal=TERM --kill-after=10s 90s lexlean check src/Behavior.lex.tex --diagnostic-format json' >target/qualification-evidence/catalogue-check.json 2>target/qualification-evidence/catalogue-check.stderr
+      - name: Retain diagnostic evidence and current capture
+        if: always()
+        env:
+          PREPARE: ${{ steps.prepare.outcome }}
+          CATALOGUE: ${{ steps.catalogue.outcome }}
+          LINK: ${{ steps.link.outcome }}
+        run: |
+          set -euo pipefail
+          mkdir -p target/qualification-evidence
+          printf 'prepare=%s\ncatalogue=%s\nlink=%s\nacceptance=false\n' "$PREPARE" "$CATALOGUE" "$LINK" >target/qualification-evidence/outcomes.txt
+          if [[ -d target/order-catalogue ]]; then
+            (cd target/order-catalogue && find . -type f ! -path './.lexlean/*' -print0 | sort -z | xargs -0 sha256sum) >target/qualification-evidence/catalogue-inputs.sha256
+          fi
+          paths=()
+          for p in mir order-catalogue; do
+            if [[ -d "target/$p" ]]; then paths+=("$p"); fi
+          done
+          if (( ${#paths[@]} )); then
+            if timeout --kill-after=10s 4m tar --exclude=.lexlean --exclude='*/.lexlean/*' -czf target/qualification-evidence/diagnostic-inputs.tar.gz -C target "${paths[@]}"; then
+              sha256sum target/qualification-evidence/diagnostic-inputs.tar.gz >target/qualification-evidence/diagnostic-inputs.sha256
+            else
+              mv target/qualification-evidence/diagnostic-inputs.tar.gz target/qualification-evidence/diagnostic-inputs.incomplete
+              echo 'incomplete archive; not reusable' >target/qualification-evidence/archive-status.txt
+            fi
+          fi
+      - name: Upload diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: proof-order-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/qualification-evidence
+          retention-days: 14
+          if-no-files-found: error
