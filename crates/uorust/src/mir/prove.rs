@@ -756,17 +756,29 @@ pub fn prove(
 /// equivalence check does not authorize normal-return admission.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutcomeQualification {
+    /// Original source question's content-bound identity.
     pub source_kappa: String,
+    /// Original function's source path in the candidate listing.
     pub source_function: String,
+    /// Original native translation digest, distinct from the outcome identity.
     pub original_digest: String,
+    /// Content-bound identity of the isolated outcome candidate.
     pub identity: String,
+    /// SHA-256 of the scoped outcome Behavior module submitted for proof.
     pub outcome_input_sha256: String,
+    /// SHA-256 of the scoped original-interface equivalence Behavior module.
     pub equivalence_input_sha256: String,
+    /// SHA-256 of the ordered path and file-digest manifest of the outcome project.
     pub outcome_project_sha256: String,
+    /// SHA-256 of the ordered path and file-digest manifest of the equivalence project.
     pub equivalence_project_sha256: String,
+    /// SHA-256 of the outcome verifier's recorded result bytes.
     pub outcome_receipt_sha256: String,
+    /// SHA-256 of the equivalence verifier's recorded result bytes.
     pub equivalence_receipt_sha256: String,
+    /// Whether isolated outcome verification succeeded without a proof failure.
     pub outcome_proved: bool,
+    /// Whether isolated equivalence verification succeeded without a proof failure.
     pub equivalence_proved: bool,
 }
 
