@@ -926,3 +926,10 @@ Feature: engine
     When the existing declaration instancer imports their reachable schemas
     Then native construction and field reads retain the compiler-owned fields and carriers
     But incompatible, conditional and unbound schemas cannot acquire a model
+
+  @SB-90 @build
+  Scenario: Native record schemas precede source-only carrier fallbacks
+    Given a closed compiler-owned record with a source carrier and no native constructor
+    When the pinned declaration importer binds its native interface
+    Then its constructor and field reads retain the authoritative declared field order
+    And native models retain priority while ambiguous unbound and foreign schemas cannot acquire a native schema

@@ -976,3 +976,9 @@ id = "SB-83"
 level = "build"
 suite = "engine"
 statement = "Native type interfaces import closed compiler-library declaration schemas from the exact pinned Rust source archive through the existing core declaration instancer; incompatible, conditional, ambiguous and unbound schemas remain refused without adding operation semantics"
+
+[[id]]
+id = "SB-90"
+level = "build"
+suite = "engine"
+statement = "Pinned closed compiler record schemas are imported when native ABI lowering declines a type even if a source-only carrier fallback exists; native model carriers retain priority and conditional, ambiguous, unbound and foreign schemas cannot acquire a native schema"

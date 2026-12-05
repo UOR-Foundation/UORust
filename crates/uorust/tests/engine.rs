@@ -7328,7 +7328,21 @@ fn root_workspace_annotations_share_alias_substitution_sc_01() {
 
 #[test]
 fn native_library_schemas_reuse_compiler_declarations_sb_83() {
-    let dir=scratch("native-library-schemas", &[
+    check_native_library_schema_vectors(false);
+}
+
+#[test]
+fn native_record_schemas_precede_source_carriers_sb_90() {
+    check_native_library_schema_vectors(true);
+}
+
+fn check_native_library_schema_vectors(unsigned: bool) {
+    let label = if unsigned {
+        "native-source-carrier-schemas"
+    } else {
+        "native-library-schemas"
+    };
+    let dir=scratch(label, &[
       ("Cargo.toml", "[package]\nname=\"library_schemas\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),
       ("src/lib.rs",r#"
 pub fn read(a:i32,b:i32,end:bool)->u32 {
@@ -7341,6 +7355,19 @@ pub fn read(a:i32,b:i32,end:bool)->u32 {
 fn main(){for (a,b) in [(i32::MIN,i32::MAX),(-7,3),(0,0),(12345,-67890)] {for end in [false,true] {println!("{} {} {end}|{}",a as u32,b as u32,library_schemas::read(a,b,end));}}}
 "#),
     ]);
+    if unsigned {
+        for file in ["src/lib.rs", "src/bin/vectors.rs"] {
+            let path = dir.join(file);
+            let source = std::fs::read_to_string(&path).unwrap();
+            let updated = source
+                .replace("i32", "u32")
+                .replace("(-7,3)", "(7,3)")
+                .replace("-67890", "67890")
+                .replace(" as u32", "");
+            assert_ne!(source, updated);
+            std::fs::write(path, updated).unwrap();
+        }
+    }
     let rust = std::process::Command::new("cargo")
         .args(["run", "--offline", "--quiet", "--bin", "vectors"])
         .current_dir(&dir)
@@ -7351,7 +7378,7 @@ fn main(){for (a,b) in [(i32::MIN,i32::MAX),(-7,3),(0,0),(12345,-67890)] {for en
         "{}",
         String::from_utf8_lossy(&rust.stderr)
     );
-    let dumps = dumped(&dir, "native-library-schemas");
+    let dumps = dumped(&dir, label);
     let mut probe = options("library_schemas");
     probe.mir = Some(mir_options(
         dumps.clone(),
@@ -7439,7 +7466,11 @@ fn main(){for (a,b) in [(i32::MIN,i32::MAX),(-7,3),(0,0),(12345,-67890)] {for en
         .lines()
         .find(|line| line.contains("name:librarySchemaVector0,"))
         .unwrap();
-    let bad = good.replace(" = 2147483648)", " = 2147483649)");
+    let bad = if unsigned {
+        good.replace(" = 0)", " = 1)")
+    } else {
+        good.replace(" = 2147483648)", " = 2147483649)")
+    };
     assert_ne!(good, bad);
     let wrong = body.replacen(good, &bad, 1);
     assert_ne!(wrong, body);
