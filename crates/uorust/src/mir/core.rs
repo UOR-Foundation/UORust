@@ -3026,8 +3026,11 @@ fn import_declaration_schemas(
     let mut instances = Instances {
         decls: &declarations,
         strict: true,
-        reserved: reserved.iter().cloned().chain(types.structs.keys().cloned())
-            .chain(types.enums.keys().cloned()).chain(types.datas.keys().cloned()).collect(),
+        // Rebuild existing nominal schemas independently, then compare
+        // complete declarations before publishing any aliases.
+        reserved: reserved.iter().filter(|n| !types.structs.contains_key(*n)).cloned()
+            .chain(types.enums.keys().filter(|n| !types.structs.contains_key(*n)).cloned())
+            .chain(types.datas.keys().cloned()).collect(),
         by,
         done: BTreeMap::new(),
         explicit: BTreeSet::new(),
@@ -3036,25 +3039,6 @@ fn import_declaration_schemas(
     // Library fields are read in the declaration owner's scope, never
     // through a same-spelled workspace alias or open generic parameter.
     let mut imported = Types { core: true, ..Types::default() };
-    // Carry only previously admitted compiler record aliases whose canonical
-    // names resolve through this declaration graph, never arbitrary caller names.
-    for (written, name) in &types.aliases {
-        if types.native_views.get(name) != Some(&lift::Ty::Named(name.clone())) { continue; }
-        let canonical = source.compiler_type(written);
-        let path = canonical.split('<').next().unwrap_or(&canonical).trim_end_matches("::");
-        if source.structs.iter().filter(|s| s.path == path).count() != 1
-            || source.conditional.contains(path) || source.ambiguous_aliases.contains(path) { continue; }
-        // The canonical generated name must be the record owner's name.
-        let mut segments = vec!["core"];
-        segments.extend(path.split("::"));
-        let prefix = crate::lex::pascal(&segments);
-        if name != &prefix && !name.starts_with(&prefix) { continue; }
-        if let Some(fields) = types.structs.get(name) {
-            imported.structs.insert(name.clone(), fields.clone());
-            imported.native_views.insert(name.clone(), lift::Ty::Named(name.clone()));
-            imported.aliases.insert(canonical, name.clone());
-        }
-    }
     let mut published = BTreeMap::new();
     let old_names: BTreeSet<_> = types
         .structs
@@ -3106,6 +3090,23 @@ fn import_declaration_schemas(
         imported
             .native_views
             .insert(name.clone(), lift::Ty::Named(name.clone()));
+    }
+    // A generated name is not sufficient evidence of identity. Refuse
+    // this import atomically if any rebuilt record conflicts with the caller.
+    for (name, fields) in &imported.structs {
+        if let Some(previous) = types.structs.get(name) {
+            if previous != fields
+                || types.borrowing.get(name) != imported.borrowing.get(name)
+                || types.valid.get(name) != imported.valid.get(name)
+                || types.enums.get(name) != imported.enums.get(name)
+                || types.native_views.get(name) != Some(&lift::Ty::Named(name.clone()))
+            {
+                return;
+            }
+        }
+    }
+    if published.iter().any(|(path, name)| types.aliases.get(path).is_some_and(|old| old != name)) {
+        return;
     }
     for (name, fields) in imported.structs {
         types.structs.entry(name).or_insert(fields);
