@@ -6,6 +6,7 @@ and exclusive access to the existing target build cache. Does not amend source,
 register requirements, dispatch CI, or delete evidence. Review output before
 acceptance: compiler guard shapes and verdict equivalence are not assumed.
 """
+import difflib
 import hashlib
 import json
 import os
@@ -15,7 +16,7 @@ import subprocess
 import sys
 
 BASE = "2fd44db4d2e70bc3dc91886073b25a92877bfef1"
-CANDIDATE = "8659bf2b1eb160a7205c41c6be88de902881f8f1"
+CANDIDATE = "59cbe77313f4200c568018f56ac77ba704f51924"
 FIXTURE = """pub fn strict_stay(mut n: u8, x: bool) -> bool {
     while n < 10 { n += 1; } x
 }
@@ -163,14 +164,22 @@ def verify_export(root, tree, sha, report, env, phase):
 
 def main():
     root = Path.cwd().resolve()
-    if len(sys.argv) != 2:
-        raise SystemExit(__doc__)
+    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] != "--paired"):
+        raise SystemExit(__doc__ + "\nOptional --paired: same-revision unpacked control, not historical baseline.")
+    paired = len(sys.argv) == 3
     out = (root / sys.argv[1]).resolve()
     if not out.is_relative_to(root / "target") or out == root / "target":
         raise SystemExit("output must be a new directory under target/")
     if os.environ.get("CARGO_NET_OFFLINE") != "true":
         raise SystemExit("set CARGO_NET_OFFLINE=true")
     out.mkdir(parents=True, exist_ok=False)
+    (out / "comparison.json").write_text(json.dumps({
+        "mode": "same-revision-packing-ablation" if paired else "historical",
+        "historical_baseline": BASE,
+        "candidate": CANDIDATE,
+        "control_revision": CANDIDATE if paired else BASE,
+        "historical_baseline_compared": not paired,
+    }, indent=2) + "\n")
     env = dict(os.environ, CARGO_TARGET_DIR=str(root / "target"))
     run(["rustc", "-Vv"], root, out / "rustc.log", env)
     run(["cargo", "-V"], root, out / "cargo.log", env)
@@ -192,7 +201,8 @@ def main():
         for name in ("Cargo.toml", "Cargo.lock", "src/lib.rs")
     }, indent=2) + "\n")
     dumps = out / "shared-mir"
-    for label, sha in (("base", BASE), ("candidate", CANDIDATE)):
+    control_label = "unpacked-control" if paired else "base"
+    for label, sha in ((control_label, CANDIDATE if paired else BASE), ("candidate", CANDIDATE)):
         report = out / label
         report.mkdir()
         tree = out / (label + "-tree")
@@ -209,6 +219,26 @@ def main():
         run(["tar", "-xf", str(archive), "-C", str(tree)], root,
             report / "extract.log", env)
         verify_export(root, tree, sha, report, env, "before")
+        lowered = tree / "crates/uorust/src/mir/lower.rs"
+        original = None
+        if paired and label == control_label:
+            original = lowered.read_bytes()
+            old = b"let packet_base = (params.len() > 1"
+            new = b"let packet_base = (false && params.len() > 1"
+            if original.count(old) != 1:
+                raise SystemExit("packing eligibility anchor missing or ambiguous")
+            patched = original.replace(old, new, 1)
+            (report / "unpacked-control.patch").write_text("".join(difflib.unified_diff(
+                original.decode().splitlines(keepends=True),
+                patched.decode().splitlines(keepends=True),
+                fromfile="a/crates/uorust/src/mir/lower.rs",
+                tofile="b/crates/uorust/src/mir/lower.rs",
+            )))
+            (report / "control-source-digests.json").write_text(json.dumps({
+                "original_sha256": hashlib.sha256(original).hexdigest(),
+                "patched_sha256": hashlib.sha256(patched).hexdigest(),
+            }, indent=2) + "\n")
+            lowered.write_bytes(patched)
         probe = tree / "crates/uorust/tests/sb22_differential_probe.rs"
         if probe.exists():
             raise SystemExit("probe path already exists")
@@ -237,12 +267,16 @@ def main():
         (report / "executable.sha256").write_text(digest(executable) + "\n")
         phase_env = dict(env, SB22_FIXTURE=str(fixture), SB22_DUMPS=str(dumps),
                          SB22_OUT=str(report))
-        phases = (["dump"] if label == "base" else []) + ["project", "measure", "prove"]
+        phases = (["dump"] if label == control_label else []) + ["project", "measure", "prove"]
         for phase in phases:
             run([str(executable), "--exact", "differential", "--nocapture"], tree,
                 report / (phase + ".log"), dict(phase_env, SB22_PHASE=phase))
         # Evidence is deliberately retained; only remove our untracked probe.
         probe.unlink()
+        if original is not None:
+            if lowered.read_bytes() != patched:
+                raise SystemExit("control source changed during execution")
+            lowered.write_bytes(original)
         verify_export(root, tree, sha, report, env, "after")
     print(f"Raw evidence collected in {out}; compare trial/Behavior, candidate "
           "catalogues, verdicts, admitted frontier, and measure.log before disposition.")
