@@ -404,6 +404,29 @@ mod tests {
     }
 
     #[test]
+    fn retained_qualified_call_witnesses() {
+        let cases = [
+            ("(not (prim equal (Prelude::textTrim (project f check)) \"\" : Bool))",
+             "(not (prim equal (Prelude::textTrim (project uorustBound0 check)) \"\" : Bool))"),
+            ("(match (Prelude::textFirst f \"/\") | Option.none => (ctor Option.none [TupleStringString]) | Option.some at1 => (ctor Option.some [TupleStringString] (record TupleStringString {item0 := (Prelude::textSlice f 0 at1), item1 := (Prelude::textSlice f (at1 + (Prelude::textLength \"/\")) (Prelude::textLength f))})))",
+             "(match (Prelude::textFirst uorustBound0 \"/\") | Option.none => (ctor Option.none [TupleStringString]) | Option.some at1 => (ctor Option.some [TupleStringString] (record TupleStringString {item0 := (Prelude::textSlice uorustBound0 0 at1), item1 := (Prelude::textSlice uorustBound0 (at1 + (Prelude::textLength \"/\")) (Prelude::textLength uorustBound0))})))"),
+            ("((homedContains1 (homes) (Prelude::textTrim (project f home))) && (not (prim equal (Prelude::textTrim (project f cites)) \"\" : Bool)))",
+             "((homedContains1 (homes) (Prelude::textTrim (project uorustBound0 home))) && (not (prim equal (Prelude::textTrim (project uorustBound0 cites)) \"\" : Bool)))"),
+        ];
+        for (body, expected) in cases {
+            let mut root = Decl::value("root", "Bool", body.into());
+            if let Decl::Definition { parameters, .. } = &mut root {
+                parameters.push(("f".into(), "Figure".into()));
+            }
+            let mut ds = vec![Decl::value("f", "Nat", "0".into()), root];
+            declarations(&mut ds);
+            let Decl::Definition { parameters, body, .. } = &ds[1] else { panic!("definition") };
+            assert_eq!(parameters[0].0, "uorustBound0");
+            assert_eq!(body.flat(), expected);
+        }
+    }
+
+    #[test]
     fn structured_expression_recursion_and_proof_refusal() {
         let mut def = Decl::value("root", "Nat", "0".into());
         if let Decl::Definition { parameters, body, recursive, termination, .. } = &mut def {
