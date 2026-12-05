@@ -3492,17 +3492,21 @@ fn import_declaration_schemas(
             else {
                 continue;
             };
-            instances.mention(local, &mut imported);
-            let key = super::lower::without_lifetimes(local);
+            // Resolve nested arguments in the same declaration namespace
+            // as the records already imported above. The external spelling
+            // may contain std-qualified re-exports of canonical core paths.
+            let canonical = instances.rooted("", local, 0);
+            instances.mention(&canonical, &mut imported);
+            let key = super::lower::without_lifetimes(&canonical);
             let name = imported
                 .aliases
-                .get(local)
+                .get(&canonical)
                 .or_else(|| imported.aliases.get(&key))
                 .cloned();
             if let Some(name) = name.filter(|name| imported.structs.contains_key(name)) {
                 published.insert(component.clone(), name.clone());
                 published.insert(super::lower::without_lifetimes(&component), name.clone());
-                published.insert(source.compiler_type(&component), name.clone());
+                published.insert(canonical, name.clone());
                 imported
                     .native_views
                     .insert(name.clone(), lift::Ty::Named(name));
@@ -3651,9 +3655,18 @@ mod standard_interface_tests {
             format!("(ctor {error}.mk)")
         );
         assert!(!types.core);
-        // Neither the unqualified declaration path nor an unrelated
-        // workspace-owned type gains the compiler schema.
-        assert!(!types.aliases.contains_key("ops::range::Range<i32>"));
+        // SB-91 requires the exact canonical declaration identity as well
+        // as the consumer spelling. Neither an unrequested re-export nor
+        // an unrelated workspace-owned type gains the compiler schema.
+        assert_eq!(
+            types.aliases.get("ops::range::Range<i32>"),
+            Some(&name)
+        );
+        assert_eq!(
+            super::super::lower::ty("ops::range::Range<i32>", &types),
+            Ok(Ty::Named(name.clone()))
+        );
+        assert!(!types.aliases.contains_key("ops::Range<i32>"));
         assert!(super::super::lower::ty("workspace::ops::Range<i32>", &types).is_err());
         let mut untouched = Types::default();
         import_standard_schemas(&mut untouched, &[], &BTreeSet::new());
@@ -3811,7 +3824,8 @@ mod canonical_dependency_tests {
             external.is_ok() && internal.is_ok(),
             "consumer/canonical schema mismatch: {external:?} / {internal:?}"
         );
-        assert_eq!(external.unwrap(), internal.unwrap());
+        let consumer_reading = external.unwrap();
+        assert_eq!(consumer_reading, internal.unwrap());
         let mut dependency = Types::default();
         import_compiler_schemas(
             &mut dependency,
@@ -3820,9 +3834,10 @@ mod canonical_dependency_tests {
             source,
             "",
         );
-        assert!(
-            super::super::lower::ty(&canonical, &dependency).is_ok(),
-            "imported body dependency missing"
+        assert_eq!(
+            super::super::lower::ty(&canonical, &dependency),
+            Ok(consumer_reading),
+            "independent compiler-body import must preserve the same nominal identity"
         );
         for input in [
             "consumer::iter::Rev<std::ops::Range<u32>>",

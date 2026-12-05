@@ -8156,7 +8156,7 @@ mod platform_tests {
         ),
         (
             "src/Prelude.lex.tex",
-            "4a34ce27f79dedc612e20b1cb89d732af5307d99a0c119f234b5a1ad0635987b",
+            "089f5e199630434deedb4b6a317aa7ec7bc9de19ddf568b0692643da2b43c180",
         ),
     ];
 }
