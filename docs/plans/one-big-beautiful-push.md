@@ -1,0 +1,35 @@
+# The One Big Beautiful Push
+
+PR preparation packet, 2026-12-04. Status: NOT READY FOR MERGE, NOT QUALIFIED, PR NOT OPENED. The document is a submission draft and a checklist, not a gate receipt. Bind actual head/tree and fresh main base at submission. Qortara Logic defines repository governance.
+
+## Proposed pull request
+
+Title: The One Big Beautiful Push
+
+Base: main
+Head: wip/chatgpt-accel1-sb22-preflight
+
+### Why
+
+Consolidate the accelerated development candidates and the integrated staging foundation into a single coordinated admission campaign rather than repeated isolated full-suite runs. Use GitHub Actions for the pinned SDK, compilation, formal proof and prospective merge ratchet; retain all mandatory gates and exact-head independent review.
+
+### What
+
+- 51 historical integrated SB/SC requirements + 59 registered additional candidates = 110. Three accepted equivalents SB-01→UE-21, SB-06→UE-44, SB-07→UE-45 = 113/115 source coverage; held SB-22 included as isolated proof candidate but not registered or accepted; SB-40 retired, no competing governance authority. Active scope 114; historical denominator stays 115.
+- UT-02 (#45) included outside the SB/SC denominator under D-1204-30; port of aa1e352b116194737a259856315055640628a268 with exact source contexts, existing named test coverage, complete source digest inventory. Qualification and measured ratchet conditions remain open. No new exception.
+- SB-44 diagnostic source signatures and generic schema identities use crate-root names, preserving exact Rust types; verify previous lift losses against fresh SDK register.
+- Source identities at preparation: main f4332bf073b45ec8c9fda44ca98deff353cdb37f; staging ce94310203642d2c61267ab0002bd4d0ad925c26; prior combined source e9aed2059914b2ce1c4e80a4ea1c7390e692ac63. Prior combined is 121 ahead/0 behind staging, 528 ahead/0 behind main. Recompute at submission.
+- Prior branch audit: 12 of 17 ChatGPT implementation branches tested have their tips as ancestors. Divergent SB-43 final control hunks already present; SB-44 root qualifications applied in this successor; SB-46 and SB-52 have adapted rooted and historical implementations in cumulative, not byte-identical to diagnostic branches; SB-80 primitive-owner alternate still requires proof-custody reconciliation. Two surgical branches and three C47 development tips are ancestors. Do not merge obsolete branches wholesale or imply all divergent handoffs are verified equivalent. #11 and #45 are open and must not be closed before their actual scope/acceptance reconciliation.
+
+### Required before admission
+
+- [ ] Reconcile SB-22 exact semantic equivalence and unchanged proof obligations, then register normally if accepted. Retain old UE-17 controls, no copied verdicts.
+- [ ] Reconcile SB-25/SB-36/SB-80 against D-1204-31 and existing `mir::int::helper` proof; no waiver. Reconcile remaining #45 including D45-3 sized-stack and D45-6r closed kappa scope, and #68 finite implementation/provider dependencies. Historical ledgers contain stale status; use recorded decisions plus current exact evidence. Do not treat open scope or provider obligations as complete.
+- [ ] Qortara native governance checks and receipts (runtime available, owner-confirmed); repository root architecture owner coverage currently NOT_ESTABLISHED, no inferred authority. Apply real runtime policy; no fabricated native receipts.
+- [ ] Canonical generator outputs: current model has 111 SB/SC + UT-02 entries; 58 of these are absent from checked-in CONFORMANCE.md. Missing entries: UT-02, SB-45, SB-47, SB-49, SB-82, SB-64, SB-65, SB-67, SB-81, SB-50, SB-69, SB-75, SB-30, SB-31, SB-46, SB-73, SB-74, SB-76, SB-52, SB-36, SB-80, SB-89, SB-86, SB-96, SB-62, SB-94, SB-48, SB-34, SB-51, SB-53, SB-54, SB-66, SB-70, SB-71, SB-77, SB-72, SB-60, SB-61, SB-93, SB-25, SB-26, SB-29, SC-01, SB-83, SB-90, SB-84, SB-85, SB-95, SB-92, SB-91, SB-97, SB-98, SB-99, SC-08, SC-02, SC-12, SC-07, SC-13. This is a known stale-output blocker, not a reason to hand edit generated files or waive gates. Run generation on isolated branch with approved allocation, bind exact generated successor, resolve errors. SDK image locked; use canonical scripts/ci/sdk.sh and generation workflow. No shared staging/main write.
+- [ ] Execute targeted SB-22 positive/adversarial tests and full host checks including twice library suite, fmt, clippy, conformance. Run complete `just vv`, strict UE-16/UE-18/VR-01 and current-main comparison, certified planning/export and applicable AMD64/ARM64 gates at bound revision; preserve Q1–Q22 and re-run invalidated evidence on changes. PR automatic bootstrap runs AMD64; PR certified workflow runs only prospective merge ratchet, NOT generation or certified export; these require approved isolated execution. Do not plan for a known red initial PR as if it will merge unaided.
+- [ ] Final PR head must have no CI-skip directive. Re-read branch protection/required checks and current main; no prior PR head is an approval. One admission PR, no 59 separate PRs; remediation commits stay on the same branch. If policy requires integration/accel-1 as admission source, explicitly authorize its fast-forward to the accepted candidate before opening; do not write it implicitly.
+- [ ] Independent Codex review and eligible accountable-owner approval, no auto-merge or branch bypass without applicable authority. Record Q11 sequencing exception in PR.
+- [ ] Release containment: both main and candidate workspace version are 0.4.0 and v0.4.0 exists; nevertheless release-bump.yml observes green main and can bump version, and release-tag.yml can tag and dispatch release when that new version has no tag. Before merging, establish an authorized effective release hold/approval arrangement so dedicated Windows Q11 can run on resulting main before release; do not silently disable or alter existing release policy. #85 remains open until actual native evidence. Post-main ARM/Pages, Q9/Q10/Q14, Q21/Q22 and applicable release/install verification remain separate obligations.
+
+No PR opened, no hosted dispatch, no generated-output edit, no merge or release. Existing mandatory qualification sequence in accel-1-qualification-ledger.md and accel-1-sb22-preflight.md prevails; this packet does not grant approval. 
