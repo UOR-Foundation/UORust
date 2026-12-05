@@ -2303,6 +2303,7 @@ impl Fun<'_, '_> {
             && self.boundary.is_none()
             && entry.shared.is_empty()
             && entry.lends.is_empty()
+            && self.packet_header_is_direct(h)
             && params.iter().all(|(local, _, expected)| {
                 matches!(entry.env.get(local), Some(Val::V(_, actual)) if actual == expected)
             })
@@ -2547,6 +2548,49 @@ impl Fun<'_, '_> {
         Ok(lp)
     }
 
+    /// Packed-state substitution is only valid for a direct, effect-free
+    /// header. The general header evaluator also lowers calls, projections
+    /// and arithmetic that may create proof obligations. Those headers keep
+    /// the existing unpacked representation until separately qualified.
+    fn packet_header_is_direct(&self, h: IrBlockId) -> bool {
+        use spec::MirBinOp as B;
+        let direct = |operand: &IrOperand| match operand {
+            IrOperand::Copy(place) | IrOperand::Move(place) => place.projection.is_empty(),
+            IrOperand::Constant(IrConstant::Int(..) | IrConstant::Bool(_)) => true,
+            _ => false,
+        };
+        let mut seen = BTreeSet::new();
+        let mut b = h;
+        while seen.insert(b) {
+            let Some(block) = self.body.blocks.get(b) else {
+                return false;
+            };
+            for statement in &block.statements {
+                match statement {
+                    IrStatement::Marker(_) | IrStatement::Assume(_) => {}
+                    IrStatement::Assign(place, IrRvalue::Use(value))
+                        if place.projection.is_empty() && direct(value) => {}
+                    IrStatement::Assign(place, IrRvalue::Binary(op, left, right))
+                        if place.projection.is_empty()
+                            && matches!(op, B::Lt | B::Le | B::Gt | B::Ge)
+                            && direct(left)
+                            && direct(right) => {}
+                    _ => return false,
+                }
+            }
+            match &block.terminator {
+                IrTerminator::Goto(next) | IrTerminator::False(_, next)
+                    if !self.loops.contains_key(next) =>
+                {
+                    b = *next;
+                }
+                IrTerminator::Switch(operand, _, _) => return direct(operand),
+                _ => return false,
+            }
+        }
+        false
+    }
+
     /// The measure of the loop at `h`, from the condition its header exits
     /// on: the header's blocks up to the first `switchInt` on a `bool`, one
     /// of whose targets leaves the loop.
@@ -2687,6 +2731,14 @@ impl Fun<'_, '_> {
                 axioms: vec!["Quot.sound".into(), "propext".into()],
             });
             return Ok(());
+        }
+        // Check the packet boundary before evaluating its next header.
+        // Malformed or effectful packets must not enter the general evaluator.
+        if lp.packet.is_some() && (!self.packet_header_is_direct(h) || argument.is_none()) {
+            return Err(kind(
+                "TerminatorKind::Goto",
+                "a packed loop without a direct header or recursive argument",
+            ));
         }
         let mut next = State {
             inside: Some(h),
@@ -13462,6 +13514,50 @@ fn unit() -> () {
             boundary: None,
         };
         run(&f)
+    }
+
+    // Keep direct comparisons eligible, but do not speculate across a
+    // header which computes another value or reads through a projection.
+    #[test]
+    fn packed_header_refuses_effectful_or_indirect_measure() {
+        let direct = r#"fn packet(_1: u8, _2: u8) -> u8 {
+ let mut _0: u8;
+ let mut _3: bool;
+ bb0: {
+ goto -> bb1;
+ }
+ bb1: {
+ _3 = Lt(copy _1, copy _2);
+ switchInt(move _3) -> [0: bb3, otherwise: bb2];
+ }
+ bb2: {
+ _1 = Add(copy _1, const 1_u8);
+ goto -> bb1;
+ }
+ bb3: {
+ _0 = copy _1;
+ return;
+ }
+}"#;
+        let arithmetic = direct.replace(
+            "_3 = Lt(copy _1, copy _2);",
+            "_1 = Add(copy _1, const 1_u8);\n _3 = Lt(copy _1, copy _2);",
+        );
+        let projected = direct
+            .replace("_1: u8, _2: u8", "_1: (u8,), _2: u8")
+            .replace("copy _1", "copy (_1.0: u8)")
+            .replace("_1 = Add", "(_1.0: u8) = Add");
+        for (source, expected) in [(direct, true), (&arithmetic, false), (&projected, false)] {
+            let body = super::super::parse::bodies(source).remove(0);
+            with_fun(&Types::default(), |prototype| {
+                let mut f = Fun {
+                    body: &body,
+                    ..(*prototype).clone()
+                };
+                f.find_loops().unwrap();
+                assert_eq!(f.packet_header_is_direct(1), expected, "{source}");
+            });
+        }
     }
 
     // Exercise the actual decrease emitter, not a parallel arithmetic model.
