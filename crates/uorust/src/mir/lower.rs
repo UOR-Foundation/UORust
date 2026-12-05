@@ -497,6 +497,8 @@ struct Loop {
     /// borrow's new value, last.
     new: Option<String>,
     boundary: Option<RegionBoundary>,
+    /// Packet carrier, parameter, and independently derived unpacked measure.
+    packet: Option<(Ty, String, String)>,
 }
 
 /// A nested region returns only state it changes; its caller owns continuation.
@@ -604,6 +606,7 @@ fn natural_regions(body: &IrBody) -> Lift<BTreeMap<IrBlockId, BTreeSet<IrBlockId
     Ok(regions)
 }
 
+#[derive(Clone)]
 struct Fun<'a, 'c> {
     library_outcomes: bool,
     cx: &'a Cx<'c>,
@@ -1987,13 +1990,32 @@ impl Fun<'_, '_> {
             })?;
             args.push(value.clone());
         }
-        let call = if args.is_empty() {
+        let packet = if let Some((ty, _, _)) = &lp.packet {
+            if args.len() != lp.live.len()
+                || !st.dictionaries.is_empty()
+                || st.memory.is_some()
+                || !st.placed.is_empty()
+                || !st.shared.is_empty()
+                || !st.lends.is_empty()
+                || lp.live.iter().any(|(local, _, expected)| {
+                    !matches!(st.env.get(local), Some(Val::V(_, actual)) if actual == expected)
+                })
+            {
+                return Err(kind("TerminatorKind::Goto", "a loop packet with extra or mistyped state"));
+            }
+            Some(lift::tuple_value(ty, &args))
+        } else {
+            None
+        };
+        let call = if let Some(value) = &packet {
+            format!("({} {value})", lp.name)
+        } else if args.is_empty() {
             lp.name.clone()
         } else {
             format!("({} {})", lp.name, args.join(" "))
         };
         if st.inside == Some(b) {
-            self.decreases(b, &lp, &st)?;
+            self.decreases(b, &lp, &st, packet.as_deref())?;
         } else {
             self.calls.insert(lp.name.clone());
         }
@@ -2270,7 +2292,25 @@ impl Fun<'_, '_> {
         // entered under, and keeps, hold (`exp != 0` before `loop { ..
         // exp /= 2 }`): the helper's invariants.
         let mut invariants: Vec<(String, bool)> = Vec::new();
-        let measure = match self.derive_measure(h, &st) {
+        // Rejected speculation must not leak names, declarations or evidence.
+        let packet_base = (params.len() > 1
+            && carried.is_empty()
+            && memory.is_none()
+            && new.is_none()
+            && dictionaries.is_empty()
+            && !self.memory
+            && self.mut_params.is_empty()
+            && self.boundary.is_none()
+            && entry.shared.is_empty()
+            && entry.lends.is_empty()
+            && params.iter().all(|(local, _, expected)| {
+                matches!(entry.env.get(local), Some(Val::V(_, actual)) if actual == expected)
+            })
+            && !self.regions.iter().any(|(other, blocks)| {
+                *other != h && !blocks.is_disjoint(&self.regions[&h])
+            }))
+        .then(|| self.clone());
+        let mut measure = match self.derive_measure(h, &st) {
             Ok(m) => m,
             Err(none) => {
                 let region = self.regions.get(&h).cloned().unwrap_or_default();
@@ -2377,6 +2417,57 @@ impl Fun<'_, '_> {
                 (p, vec![l])
             }
         };
+        let mut packet = None;
+        if let Some(mut candidate) = packet_base.filter(|_| {
+            invariants.is_empty() && measure.1.is_empty()
+        }) {
+            let ty = Ty::Tuple(params.iter().map(|(_, _, t)| t.clone()).collect());
+            let state = candidate.fresh(Some("loopState"), 0);
+            let mut packed = st.clone();
+            let mut substitution = BTreeMap::new();
+            for (i, (local, old, t)) in params.iter().enumerate() {
+                let value = lift::tuple_item(&ty, &state, i);
+                substitution.insert(old.clone(), value.clone());
+                if let Some(bits) = fixed(t) {
+                    candidate.ranged.insert(value.clone(), bits);
+                }
+                packed.env.insert(*local, Val::V(value, t.clone()));
+            }
+            candidate.scope = vec![(state.clone(), ty.clone())];
+            candidate.mention(&ty);
+            if let Ok(derived) = candidate.derive_measure(h, &packed) {
+                // Exact rederivation is necessary, but not an SDK proof.
+                // Do not substitute header-generated proof or auxiliary
+                // declarations merely because their counts match. Keep the
+                // original lowering unless their exact bytes agree.
+                let same_declarations = |a: &[Decl], b: &[Decl]| {
+                    a.len() == b.len()
+                        && a.iter().zip(b).all(|(a, b)| {
+                            crate::lex::render_decl(a) == crate::lex::render_decl(b)
+                        })
+                };
+                let same_aux = candidate.aux.len() == self.aux.len()
+                    && candidate.aux.iter().all(|(name, decl)| {
+                        self.aux.get(name).is_some_and(|old| {
+                            crate::lex::render_decl(decl) == crate::lex::render_decl(old)
+                        })
+                    });
+                if derived.1.is_empty()
+                    && derived.0 == stdlib::substitute(&measure.0, &substitution)
+                    && candidate.calls == self.calls
+                    && candidate.obligations == self.obligations
+                    && same_declarations(&candidate.decls, &self.decls)
+                    && same_declarations(&candidate.evidence, &self.evidence)
+                    && same_aux
+                    && candidate.admitted == self.admitted
+                {
+                    packet = Some((ty, state, measure.0.clone()));
+                    measure = derived;
+                    st = packed;
+                    *self = candidate;
+                }
+            }
+        }
         let boundary = self.region_boundary(h, &name, entry)?;
         let parent_boundary = self.boundary.clone();
         self.boundary = boundary.clone();
@@ -2389,6 +2480,7 @@ impl Fun<'_, '_> {
             invariants: invariants.clone(),
             new: new.as_ref().map(|(n, _)| n.clone()),
             boundary: boundary.clone(),
+            packet,
         };
         self.loops.insert(h, Some(lp.clone()));
         self.measure = Some(measure.clone());
@@ -2551,7 +2643,9 @@ impl Fun<'_, '_> {
     /// The theorem that a recursive call of the loop at `h` decreases its
     /// measure: the header's condition, evaluated at the call's arguments,
     /// against the same condition at the parameters.
-    fn decreases(&mut self, h: IrBlockId, lp: &Loop, st: &State) -> Lift<()> {
+    fn decreases(
+        &mut self, h: IrBlockId, lp: &Loop, st: &State, argument: Option<&str>,
+    ) -> Lift<()> {
         let Some((measure, _)) = self.measure.clone() else {
             return Err(kind("TerminatorKind::Goto", "a loop without a measure"));
         };
@@ -2562,6 +2656,12 @@ impl Fun<'_, '_> {
             .as_ref()
             .and_then(|(_, ls)| ls.first().copied());
         if let Some(l) = shrinking {
+            if lp.packet.is_some() || argument.is_some() {
+                return Err(kind(
+                    "TerminatorKind::Goto",
+                    "a packed loop cannot use an invariant fallback measure",
+                ));
+            }
             let Some(Val::V(after, _)) = st.env.get(&l) else {
                 return Err(kind(
                     "TerminatorKind::Goto",
@@ -2612,6 +2712,43 @@ impl Fun<'_, '_> {
             ("<=?", true) => format!("(prim subtract ({y} + 1) {x} : Nat)"),
             ("<?", false) => format!("(prim subtract ({x} + 1) {y} : Nat)"),
             _ => format!("(prim subtract {x} {y} : Nat)"),
+        };
+        let then = match (&lp.packet, argument) {
+            (Some((ty, state, old)), Some(argument)) => {
+                if self.scope.as_slice() != [(state.clone(), ty.clone())] {
+                    return Err(kind("TerminatorKind::Goto", "a loop packet outside its scope"));
+                }
+                let expected_ty = Ty::Tuple(lp.live.iter().map(|(_, _, t)| t.clone()).collect());
+                let projections: BTreeMap<_, _> = lp.live.iter().enumerate()
+                    .map(|(i, (_, name, _))| (name.clone(), lift::tuple_item(ty, state, i)))
+                    .collect();
+                if *ty != expected_ty || projections.len() != lp.live.len()
+                    || measure != stdlib::substitute(old, &projections)
+                {
+                    return Err(kind("TerminatorKind::Goto", "a mismatched packed entry measure"));
+                }
+                let mut replacements = BTreeMap::new();
+                let mut values = Vec::new();
+                for (local, name, t) in &lp.live {
+                    let Some(Val::V(value, actual)) = st.env.get(local) else {
+                        return Err(kind("TerminatorKind::Goto", "a missing loop packet value"));
+                    };
+                    if actual != t {
+                        return Err(kind("TerminatorKind::Goto", "a mistyped loop packet value"));
+                    }
+                    replacements.insert(name.clone(), value.clone());
+                    values.push(value.clone());
+                }
+                if argument != lift::tuple_value(ty, &values)
+                    || then != stdlib::substitute(old, &replacements)
+                {
+                    return Err(kind("TerminatorKind::Goto", "a nonequivalent loop packet measure"));
+                }
+                // Keep the SDK-exact application to the recursive argument.
+                stdlib::substitute(&measure, &BTreeMap::from([(state.clone(), argument.to_string())]))
+            }
+            (None, None) => then,
+            _ => return Err(kind("TerminatorKind::Goto", "a missing or unexpected loop packet")),
         };
         let name = format!("decreases_{}_{}", lp.name, self.evidence.len());
         let statement = implication(&hypotheses(&st.path), &format!("({then} < {measure})"));
@@ -13323,6 +13460,87 @@ fn unit() -> () {
             boundary: None,
         };
         run(&f)
+    }
+
+    // Exercise the actual decrease emitter, not a parallel arithmetic model.
+    // All malformed packets must be refused before emitting a theorem.
+    #[test]
+    fn packed_decrease_rejects_swapped_fields_and_wrong_measure() {
+        let mir = r#"fn packet(_1: u8, _2: u8) -> u8 {
+ let mut _0: u8;
+ let mut _3: bool;
+ bb0: {
+ goto -> bb1;
+ }
+ bb1: {
+ _3 = Lt(copy _1, copy _2);
+ switchInt(move _3) -> [0: bb3, otherwise: bb2];
+ }
+ bb2: {
+ _1 = Add(copy _1, const 1_u8);
+ goto -> bb1;
+ }
+ bb3: {
+ _0 = copy _1;
+ return;
+ }
+}"#;
+        let body = super::super::parse::bodies(mir).remove(0);
+        with_fun(&Types::default(), |prototype| {
+            let byte = Ty::Nat(Some(8));
+            let carrier = Ty::Tuple(vec![byte.clone(), byte.clone()]);
+            let lp = Loop {
+                name: "packetLoop".into(),
+                live: vec![(1, "count".into(), byte.clone()), (2, "ceiling".into(), byte.clone())],
+                dictionaries: Vec::new(), carried: Vec::new(), memory: None,
+                invariants: Vec::new(), new: None, boundary: None,
+                packet: Some((carrier.clone(), "loopState".into(),
+                    "(prim subtract ceiling count : Nat)".into())),
+            };
+            let measure = "(prim subtract (project loopState item1) (project loopState item0) : Nat)";
+            let state = State {
+                inside: Some(1),
+                env: BTreeMap::from([
+                    (1, Val::V("nextCount".into(), byte.clone())),
+                    (2, Val::V("nextCeiling".into(), byte.clone())),
+                ]),
+                path: vec![MirStep::If("(nextCount <? nextCeiling)".into(), true)],
+                ..State::default()
+            };
+            let good = lift::tuple_value(&carrier, &["nextCount".into(), "nextCeiling".into()]);
+            let swapped = lift::tuple_value(&carrier, &["nextCeiling".into(), "nextCount".into()]);
+            let make = || {
+                let mut f = Fun { body: &body, ..(*prototype).clone() };
+                f.find_loops().unwrap();
+                f.scope = vec![("loopState".into(), carrier.clone())];
+                f.measure = Some((measure.into(), Vec::new()));
+                f
+            };
+            let mut valid = make();
+            valid.decreases(1, &lp, &state, Some(&good)).unwrap();
+            assert_eq!(valid.evidence.len(), 1);
+            let proof = crate::lex::render_decl(&valid.evidence[0]);
+            assert!(proof.contains(&good) && proof.contains(measure)
+                && proof.contains("nextCount <? nextCeiling"), "{proof}");
+            for argument in [Some(swapped.as_str()), None] {
+                let mut f = make();
+                assert!(f.decreases(1, &lp, &state, argument).is_err());
+                assert!(f.evidence.is_empty());
+            }
+            let mut wrong = make();
+            wrong.measure = Some(("(prim subtract (project loopState item0) (project loopState item1) : Nat)".into(), Vec::new()));
+            assert!(wrong.decreases(1, &lp, &state, Some(&good)).is_err());
+            assert!(wrong.evidence.is_empty());
+            let mut fallback = make();
+            fallback.measure = Some(("nextCount".into(), vec![1]));
+            assert!(fallback.decreases(1, &lp, &state, Some(&good)).is_err());
+            assert!(fallback.evidence.is_empty());
+            let mut mistyped = state.clone();
+            mistyped.env.insert(1, Val::V("nextCount".into(), Ty::Nat(Some(16))));
+            let mut f = make();
+            assert!(f.decreases(1, &lp, &mistyped, Some(&good)).is_err());
+            assert!(f.evidence.is_empty());
+        });
     }
 
     /// The lifted `check_aggregate_fields` decides every construction as
