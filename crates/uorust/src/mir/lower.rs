@@ -1459,7 +1459,10 @@ pub(crate) fn lower_outcome_bridge(
             original_result.render(),
             call(original)
         ),
-        proof: format!("simplify{{definitions: [{}]}}", proof_definitions.join(", ")),
+        proof: format!(
+            "simplify{{definitions: [{}]}}",
+            proof_definitions.join(", ")
+        ),
         axioms: Vec::new(),
     });
     for d in normal.decls.iter().chain(normal.aux.values()) {
