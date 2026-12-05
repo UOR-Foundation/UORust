@@ -1728,12 +1728,15 @@ fn the_mir_path_translates_and_admits_on_verdicts_ue_17() {
             "{function} is not a candidate"
         );
     }
-    // A kind or type the translator does not lower is a residue row that
-    // names it.
+    // Shared-cell reference transport does not admit content access.
+    // The first unsupported operation is the read, not the carrier type.
     assert_eq!(
         residue_detail(&trial, "walk::bump").as_deref(),
-        Some("mir::Ty: std::cell::Cell<u32>")
+        Some("mir::TerminatorKind::Call: std::cell::Cell::get")
     );
+    assert!(!listing.contains("function = \"walk::bump\""));
+    assert!(!lifted_functions(&trial).contains(&"walk::bump".to_string()));
+    assert!(!behavior.contains("name: walkBump,"));
 
     // The committed verdicts: the proved translation lifts, the refused one
     // is residue naming the verifier's diagnostic.
@@ -1743,6 +1746,8 @@ fn the_mir_path_translates_and_admits_on_verdicts_ue_17() {
         "walk::capped_sum",
         "walk::distinct",
         "walk::first_blank",
+        // Re-proved source-model translation (SB-42, Q-A2).
+        "walk::above",
         // `for` loops over a slice and a set, `break`, and `?` on an option.
         "walk::first_rise",
         "walk::sum_until",
@@ -1758,13 +1763,8 @@ fn the_mir_path_translates_and_admits_on_verdicts_ue_17() {
         );
     }
     assert!(text(&decided, "src/Behavior.lex.tex").contains("name: walkCappedSumLoop1,"));
-    // `walk::above` now translates through the source model (SB-42): a new
-    // question the committed verdict of its std-MIR translation does not
-    // decide, until the verdict is regenerated with the SDK.
-    assert_eq!(
-        residue_detail(&decided, "walk::above").as_deref(),
-        Some("mir::Verdict: a translation the verifier has not decided yet")
-    );
+    assert!(text(&decided, "src/Behavior.lex.tex").contains("name: walkAboveSourceModel,"));
+    assert!(!lifted_functions(&decided).contains(&"walk::bump".to_string()));
     assert!(!decided.contains_key(uorust::mir::CANDIDATES));
     let count = residue_detail(&decided, "walk::count").expect("count is residue");
     assert!(count.starts_with("mir::Verdict: LLV"), "{count}");
