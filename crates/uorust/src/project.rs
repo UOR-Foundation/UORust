@@ -640,7 +640,10 @@ fn project_attempt(
         (Some(e), Some(records)) => {
             let closed =
                 crate::embedding::closed(records, &e.configurations, &embedding_keys(&ctx));
-            rows + &closure_rows(&notes, &kappas, &lift, &closed)
+            // How the program holds each type, read from the same records
+            // and stated after the measure as the records state it (UT-02).
+            let held = crate::embedding::holdings(records, &e.configurations, &type_keys(&ctx));
+            rows + &closure_rows(&notes, &kappas, &lift, &closed) + &crate::ownership::render(&held)
         }
         _ => rows,
     };
@@ -10230,6 +10233,50 @@ fn embedding_keys(ctx: &Model) -> BTreeMap<String, crate::embedding::Key> {
     keys.into_iter()
         .filter_map(|(path, key)| Some((path, key?)))
         .collect()
+}
+
+/// The key of each struct and enum of a library or binary target, as the
+/// compiler's dump prints it ([`crate::embedding::TypeKey`]), by the
+/// type's path `crate::module::Type`, its module the one it stands in
+/// (`SourceFile::item_module`), with its fields as its declaration writes
+/// them (UT-02; ported from 4eca3790 and 30bf9327 of #45).
+fn type_keys(ctx: &Model) -> BTreeMap<String, crate::embedding::TypeKey> {
+    let mut keys = BTreeMap::new();
+    for package in &ctx.ws.packages {
+        for file in &package.files {
+            let target = &package.targets[file.target];
+            if !matches!(target.kind, TargetKind::Lib | TargetKind::Bin) {
+                continue;
+            }
+            let krate = target.name.replace('-', "_");
+            let types = file
+                .structs
+                .iter()
+                .map(|s| (&s.name, s.scope, &s.fields))
+                .chain(file.enums.iter().map(|e| (&e.name, e.scope, &e.fields)));
+            for (name, scope, fields) in types {
+                let module: Vec<String> = file
+                    .item_module(scope)
+                    .split("::")
+                    .filter(|m| !m.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                let mut path = vec![krate.clone()];
+                path.extend(module.iter().cloned());
+                path.push(name.clone());
+                keys.insert(
+                    path.join("::"),
+                    crate::embedding::TypeKey {
+                        krate: krate.clone(),
+                        module,
+                        name: name.clone(),
+                        fields: fields.clone(),
+                    },
+                );
+            }
+        }
+    }
+    keys
 }
 
 /// The closure measure as the frontier states it after its function rows

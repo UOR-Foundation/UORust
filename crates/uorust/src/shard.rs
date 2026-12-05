@@ -730,13 +730,11 @@ pub fn embed_workspace_crate(e: &WorkspaceEmbed<'_>) -> Result<Vec<Embedded>, Uo
                 .filter(|m| only.is_empty() || only.contains(&m.name))
                 .collect();
             let file = out.join(RECORD);
-            std::fs::write(
-                &file,
-                render_record(
-                    e.krate, &config, only, &held, &all, &link, census, &project, &source,
-                ),
-            )
-            .map_err(|x| io(&file, x))
+            let mut text = render_record(
+                e.krate, &config, only, &held, &all, &link, census, &project, &source,
+            );
+            text.push_str(&holdings_of(&shards, &held)?);
+            std::fs::write(&file, text).map_err(|x| io(&file, x))
         };
         if !e.each_module {
             let census = crate::embed::embed_with(
@@ -909,6 +907,29 @@ pub fn source_digest(workspace: &Path) -> Result<String, UorustError> {
         }
     }
     digest_files(workspace, files)
+}
+
+/// The `[[holding]]` rows of a record: how the bodies of the modules
+/// `held` hold each type, read from every dump file under each module's
+/// directory of `shards`, in name order (UT-02; ported from 4eca3790 of
+/// #45).
+fn holdings_of(shards: &Path, held: &[&Module]) -> Result<String, UorustError> {
+    let mut holdings = std::collections::BTreeMap::new();
+    for m in held {
+        let dir = shards.join(&m.name);
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .map_err(|x| io(&dir, x))?
+            .filter_map(Result::ok)
+            .map(|f| f.path())
+            .filter(|f| f.extension().is_some_and(|x| x == "mir"))
+            .collect();
+        files.sort();
+        for f in files {
+            let text = std::fs::read_to_string(&f).map_err(|x| io(&f, x))?;
+            crate::ownership::read(&text, &mut holdings);
+        }
+    }
+    Ok(crate::ownership::render(&holdings))
 }
 
 /// [`RECORD`] of one embedding of the modules `only` (every module when
@@ -2070,6 +2091,47 @@ mod tests {
             "{record}"
         );
         assert_eq!(linked.unlinked.len(), 1, "{record}");
+        std::fs::remove_dir_all(&work).unwrap();
+    }
+
+    /// A record's holding rows are read from the dump files of the modules
+    /// it embeds, and of no other module, and read back as written.
+    #[test]
+    fn a_record_states_how_the_bodies_of_its_modules_hold_each_type_ut_02() {
+        let work = std::env::temp_dir().join(format!("uorust-holdings-of-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work);
+        let write = |module: &str, file: &str, text: &str| {
+            std::fs::create_dir_all(work.join(module)).unwrap();
+            std::fs::write(work.join(module).join(file), text).unwrap();
+        };
+        write("a", "f.mir", "fn f(_1: &Rc<RefCell<Tally>>) -> () {\n}\n");
+        write("a", "g.mir", "fn g(_1: Plain) -> () {\n}\n");
+        write("a", "notes.txt", "fn h(_1: &Mutex<Plain>) -> () {\n}\n");
+        write("b", "h.mir", "fn h(_1: std::sync::Arc<Plain>) -> () {\n}\n");
+        let module = |name: &str| Module {
+            name: name.to_string(),
+            files: 0,
+            bytes: 0,
+        };
+        let a = module("a");
+        let text = holdings_of(&work, &[&a]).unwrap();
+        let doc: toml::Table = text.parse().unwrap();
+        let read = crate::ownership::parse(&doc);
+        let holding = |t: &str| read.get(t).map(|h| h.holding.word());
+        assert_eq!(holding("Tally"), Some("interior-mutable"));
+        // A file that is no dump, and a module the record does not embed,
+        // are not read: `Plain` is owned.
+        assert_eq!(holding("Plain"), Some("owned"));
+        assert_eq!(read.len(), 2);
+        let b = module("b");
+        let both = holdings_of(&work, &[&a, &b]).unwrap();
+        let doc: toml::Table = both.parse().unwrap();
+        assert_eq!(
+            crate::ownership::parse(&doc)
+                .get("Plain")
+                .map(|h| h.holding.word()),
+            Some("shared")
+        );
         std::fs::remove_dir_all(&work).unwrap();
     }
 }

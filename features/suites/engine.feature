@@ -128,6 +128,12 @@ Feature: engine
     When the suite exercises UT-01
     Then each setter lifts as the function from the struct to its new value, a field write binds the record the model's threadedRecord gives with every other field projected from the value before it, the last write to a field wins, and the method that returns a value is a residue row naming its &mut self receiver
 
+  @UT-02 @build
+  Scenario: How the program holds each type is stated beside the lift
+    Given dumps holding a type behind Rc of RefCell, one behind Arc, one through a raw pointer, one with a cell three fields down, a crate type named Cell, and records of a declared and an undeclared configuration
+    When the suite exercises UT-02
+    Then each record carries a holding row per printed type, the frontier states each struct or enum a declared configuration's record holds as owned, shared or interior-mutable with the chains it is held in, a type is held as its fields hold, the crate's own Cell is no cell, a type no record holds and a record of an undeclared configuration state nothing, and every lift row and count is as it was without the records
+
   @UE-22 @build
   Scenario: A write through a nested place threads it
     Given a planted crate whose struct holds a tuple of a fixed array and a key, with setters writing an item of the tuple and a literal index of the array, and one writing an index it computes

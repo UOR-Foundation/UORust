@@ -245,6 +245,12 @@ suite = "engine"
 statement = "A method that writes its own struct lifts as state threading, by the model's own rule: a method taking `&mut self` of a struct the lift names and returning nothing lifts as the function from the struct's value to its new value, each `self.f = v;` rebinding the value to the record that `Threading::threadedRecord` of the model gives (every field in declaration order, the written one holding `v` and every other its own value), whose laws Lean proves (a write keeps the fields, the written field reads its value, the last write wins), and the lift calls the definition `lexlean production` exported from that model; a `&mut self` method that returns a value stays a residue row naming its receiver"
 
 [[id]]
+id = "UT-02"
+level = "build"
+suite = "engine"
+statement = "How the program holds each type is read from the embedding apart from the lift: a module project's record carries one [[holding]] row per type its bodies' signatures and locals print, by the path the dump prints it by, and `project --embedding` states in frontier.toml, after its function rows and closure measure, one [[holding]] row per struct or enum of a library or binary target that a record of a declared configuration holds, keyed by the type's crate, item module and name (a printed path naming no type, or two, of its crate is not joined), as owned, shared (behind `Rc`, `Arc` or `Weak`) or interior-mutable (inside `Cell`, `RefCell`, `UnsafeCell`, `OnceCell`, `OnceLock`, `Mutex` or `RwLock`, or behind a raw pointer), the most of every chain the records hold it in, every chain a field of its crate holds it in and what its own fields hold at any depth, with each such chain; a one-segment wrapper name the dump prints is the crate's own type where the crate declares a type of that name, whose holding is what its fields hold; a type no record holds is not stated, and the holding rows change no row, count, total or queue of the lift"
+
+[[id]]
 id = "UE-22"
 level = "build"
 suite = "engine"

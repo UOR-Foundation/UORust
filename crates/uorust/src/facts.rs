@@ -397,6 +397,9 @@ pub(crate) struct EnumFact {
     pub(crate) discriminants: Option<Vec<i64>>,
     /// Variant name, whether it is a unit variant, its doc, whether `#[default]`.
     pub(crate) variants: Vec<Variant>,
+    /// Each variant's fields, `Variant.field` (a position for a tuple
+    /// variant's), with its type as the source writes it (UT-02).
+    pub(crate) fields: Vec<(String, String)>,
 }
 
 /// A struct, whatever its shape: its syntax says which fields it has.
@@ -409,6 +412,9 @@ pub(crate) struct StructFact {
     pub(crate) scope: usize,
     /// The traits a `#[derive(...)]` names.
     pub(crate) derives: Vec<String>,
+    /// Each field (a position for a tuple struct's), with its type as the
+    /// source writes it: what the ownership reading reads it by (UT-02).
+    pub(crate) fields: Vec<(String, String)>,
 }
 
 /// The syntax the lift reads, kept apart from the facts: per source file,

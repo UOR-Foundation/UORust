@@ -77,6 +77,9 @@ pub(crate) struct Recorded {
     modules: Vec<String>,
     crate_modules: Vec<String>,
     bodies: Vec<Body>,
+    /// How its bodies hold each type, by the path the dump prints it by
+    /// (UT-02).
+    holdings: BTreeMap<String, crate::ownership::Held>,
 }
 
 /// The segments of a path the dump prints, split at each `::` outside an
@@ -252,6 +255,7 @@ pub(crate) fn read(dir: &Path, source: &str) -> Result<Vec<Recorded>, UorustErro
             project: text_of("project")?,
             modules: list("modules"),
             crate_modules: list("crate_modules"),
+            holdings: crate::ownership::parse(&doc),
             krate,
             bodies,
         });
@@ -333,6 +337,77 @@ pub(crate) fn closed(
             at.sort_by(|a, b| a.configuration.cmp(&b.configuration));
             out.insert(path.clone(), at);
         }
+    }
+    out
+}
+
+/// A type of the surface as the dump prints it: its crate, the module it
+/// stands in (its file's and the inline modules around it) and its name;
+/// and its fields as its declaration writes them, which the ownership
+/// reading reads what it holds by (UT-02).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct TypeKey {
+    pub(crate) krate: String,
+    pub(crate) module: Vec<String>,
+    pub(crate) name: String,
+    pub(crate) fields: Vec<(String, String)>,
+}
+
+/// How the records of the declared `configurations` hold each type of
+/// `types` (each type's path and its key), in every configuration and
+/// module they hold, decided against its crate's declarations
+/// ([`crate::ownership::resolve`]): the most it is held anywhere. A record
+/// names a type of its crate by its crate-relative path, or, in a
+/// signature, by its name alone, which names the one type of that name in
+/// the crate or none. A type no record holds is not stated, and a record
+/// of another configuration is not read (UT-02).
+///
+/// Ported from 4eca3790 and 30bf9327 of #45; the declared configurations
+/// are D45-6's, which #45 read before it declared any.
+pub(crate) fn holdings(
+    records: &[Recorded],
+    configurations: &[String],
+    types: &BTreeMap<String, TypeKey>,
+) -> BTreeMap<String, crate::ownership::Held> {
+    let mut by_crate: BTreeMap<&str, BTreeMap<String, crate::ownership::Held>> = BTreeMap::new();
+    for r in records
+        .iter()
+        .filter(|r| configurations.contains(&r.configuration))
+    {
+        let out = by_crate.entry(r.krate.as_str()).or_default();
+        for (printed, held) in &r.holdings {
+            let segments: Vec<&str> = printed.split("::").collect();
+            let Some((name, module)) = segments.split_last() else {
+                continue;
+            };
+            let found: Vec<&String> = types
+                .iter()
+                .filter(|(_, t)| t.krate == r.krate && t.name == *name)
+                .filter(|(_, t)| segments.len() == 1 || t.module == module)
+                .map(|(path, _)| path)
+                .collect();
+            if let [path] = found.as_slice() {
+                match out.get_mut(*path) {
+                    Some(h) => h.merge(held),
+                    None => {
+                        out.insert((*path).clone(), held.clone());
+                    }
+                }
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    for (krate, read) in by_crate {
+        let declared: Vec<crate::ownership::Declared> = types
+            .iter()
+            .filter(|(_, t)| t.krate == krate)
+            .map(|(path, t)| crate::ownership::Declared {
+                path: path.clone(),
+                name: t.name.clone(),
+                fields: t.fields.clone(),
+            })
+            .collect();
+        out.extend(crate::ownership::resolve(&read, &declared));
     }
     out
 }
@@ -695,6 +770,105 @@ mod tests {
             }
             other => panic!("{:?}", other.map(|f| f.len())),
         }
+        std::fs::remove_dir_all(&work).unwrap();
+    }
+
+    /// The `[[holding]]` rows of a projection's frontier: each type, its
+    /// holding and the chains it is held in.
+    fn lift_holding_rows(files: &BTreeMap<String, Vec<u8>>) -> Vec<(String, String, Vec<String>)> {
+        let frontier: toml::Table = String::from_utf8(files["frontier.toml"].clone())
+            .unwrap()
+            .parse()
+            .unwrap();
+        frontier
+            .get("holding")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|r| {
+                let text = |k: &str| r[k].as_str().unwrap().to_string();
+                let within = r["within"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|w| w.as_str().unwrap().to_string())
+                    .collect();
+                (text("type"), text("holding"), within)
+            })
+            .collect()
+    }
+
+    /// Ported from 4eca3790 and 30bf9327 of #45
+    /// (`lift_the_frontier_states_how_each_type_is_held`), with a record of
+    /// an undeclared configuration and the lift held as it was.
+    #[test]
+    fn the_frontier_states_how_each_type_is_held_ut_02() {
+        let work = std::env::temp_dir().join(format!("uorust-holding-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work);
+        let records = work.join("records");
+        let default = "features = []\ndefault_features = true\nall_features = false\n";
+        let all = "features = []\ndefault_features = true\nall_features = true\n";
+        let undeclared = "features = [\"x\"]\ndefault_features = false\nall_features = false\n";
+        lift_write_record(&records.join("default"), default, &[], &[]);
+        lift_write_record(&records.join("all"), all, &[], &[]);
+        lift_write_record(&records.join("undeclared"), undeclared, &[], &[]);
+        // As the embedding reads a dump of each configuration: `Wrap` is
+        // owned in one and passed as `Rc<RefCell<_>>` in the other (by its
+        // signature's trimmed name), `Pair` shared; a type of no module of
+        // the crate is no type of it.
+        let held = |dir: &str, dump: &str| {
+            let mut read = BTreeMap::new();
+            crate::ownership::read(dump, &mut read);
+            let file = records.join(dir).join(RECORD);
+            let mut text = std::fs::read_to_string(&file).unwrap();
+            text.push_str(&crate::ownership::render(&read));
+            std::fs::write(&file, text).unwrap();
+        };
+        held(
+            "default",
+            "fn f(_1: Wrap<u32>) -> () {\n    let _2: std::sync::Arc<Pair<u8>>;\n}\n",
+        );
+        held(
+            "all",
+            "fn g(_1: &Rc<RefCell<Wrap<u32>>>) -> () {\n    let _2: other::Wrap<u8>;\n}\n",
+        );
+        // Negative control: a configuration the workspace does not declare
+        // is not read, though it holds `Pair` in a lock.
+        held(
+            "undeclared",
+            "fn h(_1: &std::sync::Mutex<Pair<u8>>) -> () {\n}\n",
+        );
+        let ws = work.join("ws");
+        let (register, _) = lift_projected(&work, &records);
+        let files = crate::project_workspace(&ws, &lift_options(&ws, &records, &LIFT_DECLARED))
+            .expect("a projection");
+        assert_eq!(
+            lift_holding_rows(&files),
+            [
+                (
+                    "probe::Pair".to_string(),
+                    "shared".to_string(),
+                    vec!["Arc<_>".to_string()]
+                ),
+                (
+                    "probe::Wrap".to_string(),
+                    "interior-mutable".to_string(),
+                    vec!["Rc<RefCell<_>>".to_string()]
+                ),
+            ]
+        );
+        // The holding rows change nothing of the lift: every row, count
+        // and the queue are those of the projection without records.
+        std::fs::create_dir_all(work.join("no-records")).unwrap();
+        let (bare, _) = lift_projected(&work, &work.join("no-records"));
+        assert_eq!(register, bare);
+        assert_eq!(register.queue(), bare.queue());
+        let none = crate::project_workspace(
+            &ws,
+            &lift_options(&ws, &work.join("no-records"), &LIFT_DECLARED),
+        )
+        .expect("a projection");
+        assert!(lift_holding_rows(&none).is_empty());
         std::fs::remove_dir_all(&work).unwrap();
     }
 }
