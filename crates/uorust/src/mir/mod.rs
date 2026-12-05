@@ -167,14 +167,17 @@ pub fn dump(
     }
     let doc: serde_json::Value =
         serde_json::from_slice(&meta.stdout).map_err(|e| tool("cargo metadata", e.to_string()))?;
-    let target_dir =
-        std::env::var_os("UORUST_MIR_TARGET_DIR").map_or_else(|| out.join("build"), PathBuf::from);
     let packages = doc
         .get("packages")
         .and_then(serde_json::Value::as_array)
         .cloned()
         .unwrap_or_default();
     std::fs::create_dir_all(out).map_err(|e| io(out, e))?;
+    // rustc writes to canonical target directories. Bind the capture root
+    // in the same path space before collecting compiler identities.
+    let out = &out.canonicalize().map_err(|e| io(out, e))?;
+    let target_dir =
+        std::env::var_os("UORUST_MIR_TARGET_DIR").map_or_else(|| out.join("build"), PathBuf::from);
     let workspace = root.canonicalize().map_err(|e| io(root, e))?;
     let triple = match &config.target {
         Some(t) => t.clone(),

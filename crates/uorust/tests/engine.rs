@@ -1643,6 +1643,54 @@ fn lifted_functions(files: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
         .collect()
 }
 
+/// A CLI-relative capture root must bind actual derived compiler identities
+/// just as an absolute capture root does (SB-63).
+#[test]
+fn relative_mir_capture_root_retains_compiler_definitions_sb_63() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "mir-relative-root-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname=\"neutral\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/lib.rs"),
+        "#[derive(Default)] pub struct Mark { pub flag: bool }\n",
+    )
+    .unwrap();
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(lock.status.success(), "{lock:?}");
+    let capture = std::process::Command::new(env!("CARGO_BIN_EXE_uorust"))
+        .args(["mir", ".", "--out", "capture"])
+        .env_remove("UORUST_MIR_TARGET_DIR")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(capture.status.success(), "{capture:?}");
+    let catalogue = std::fs::read_to_string(root.join("capture/compiler-definitions.toml")).unwrap();
+    let catalogue: toml::Value = toml::from_str(&catalogue).unwrap();
+    let definitions = catalogue["definition"].as_array().unwrap();
+    let derived = definitions
+        .iter()
+        .find(|row| row["identity"].as_str() == Some("<Mark as std::default::Default>::default"))
+        .expect("actual derived method is catalogued");
+    let relative = Path::new(derived["mir"].as_str().unwrap());
+    assert!(relative
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_))));
+    assert!(root.join("capture").join(relative).is_file());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn every_mir_kind_of_the_pinned_toolchain_has_a_coverage_row_ue_17() {
     let toolchain = std::fs::read_to_string(root().join("rust-toolchain.toml")).expect("toolchain");
