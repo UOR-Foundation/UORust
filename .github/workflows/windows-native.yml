@@ -1,8 +1,8 @@
 # Bounded native Windows qualification of one exact candidate commit for
 # UE-29, UE-32 and UE-33 (#85). Manual dispatch only; read-only token; no
 # secrets, no publish, no cache writes; runs only build, clippy and the named
-# tests. Owner-authorized 2026-12-04 for the exact frozen candidate; it
-# grants no release or publication authority.
+# tests. Hardened preparation successor; requires exact-harness review and
+# post-main candidate authorization before dispatch. No release authority.
 name: windows-native-85
 
 on:
@@ -27,11 +27,13 @@ jobs:
     env:
       CARGO_TERM_COLOR: never
       RUST_BACKTRACE: '1'
+      CANDIDATE_SHA: ${{ inputs.sha }}
+      NATIVE_TARGET: x86_64-pc-windows-msvc
     steps:
       - name: Refuse anything but an exact commit
         shell: pwsh
         run: |
-          if ('${{ inputs.sha }}' -notmatch '^[0-9a-f]{40}$') { throw 'sha must be 40 lowercase hex' }
+          if ($env:CANDIDATE_SHA -cnotmatch '\A[0-9a-f]{40}\z') { throw 'sha must be 40 lowercase hex' }
       - name: Check out the exact candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -40,39 +42,70 @@ jobs:
       - name: Record identities
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $head = git rev-parse HEAD
-          if ($head -ne '${{ inputs.sha }}') { throw "checked out $head" }
-          rustup show active-toolchain
-          rustc -vV
-          cargo -V
-          [System.Environment]::OSVersion.VersionString
-          New-Item -ItemType Directory -Force evidence | Out-Null
-          "sha=$head" | Out-File evidence/identity.txt
-          rustc -vV | Out-File -Append evidence/identity.txt
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:CANDIDATE_SHA) { throw "checked out $head" }
+          $evidence = Join-Path $env:RUNNER_TEMP 'windows-native-evidence'
+          New-Item -ItemType Directory -Force $evidence | Out-Null
+          "sha=$head" | Out-File "$evidence/identity.txt"
+          $version = @(rustc -vV)
+          if ($LASTEXITCODE -ne 0) { throw 'rustc identity unavailable' }
+          $version | Out-File -Append "$evidence/identity.txt"
+          if ($version -cnotcontains 'release: 1.97.1' -or $version -cnotcontains "host: $env:NATIVE_TARGET") {
+            throw 'wrong pinned Rust release or native host'
+          }
+          rustup show active-toolchain | Out-File -Append "$evidence/identity.txt"
+          if ($LASTEXITCODE -ne 0) { throw 'toolchain identity unavailable' }
+          cargo -V | Out-File -Append "$evidence/identity.txt"
+          if ($LASTEXITCODE -ne 0) { throw 'cargo identity unavailable' }
+          [System.Environment]::OSVersion.VersionString | Out-File -Append "$evidence/identity.txt"
+          "harness=$env:GITHUB_WORKFLOW_SHA run=$env:GITHUB_RUN_ID attempt=$env:GITHUB_RUN_ATTEMPT" | Out-File -Append "$evidence/identity.txt"
       - name: Native build (x86_64-pc-windows-msvc)
         shell: pwsh
         run: |
-          cargo build --locked -p uorust 2>&1 | Tee-Object evidence/build.log
+          cargo build --locked -p uorust --target $env:NATIVE_TARGET 2>&1 | Tee-Object (Join-Path $env:RUNNER_TEMP 'windows-native-evidence/build.log')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Clippy, all targets, warnings denied
         shell: pwsh
         run: |
-          cargo clippy --locked --workspace --all-targets -- -D warnings 2>&1 | Tee-Object evidence/clippy.log
+          cargo clippy --locked --workspace --all-targets --target $env:NATIVE_TARGET -- -D warnings 2>&1 | Tee-Object (Join-Path $env:RUNNER_TEMP 'windows-native-evidence/clippy.log')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: UE-29, UE-32 directory links, refusal atomicity, seeded register
+      - name: Require each named native Windows regression to execute and pass
         shell: pwsh
         run: |
-          cargo test --locked -p uorust --lib -- --test-threads=1 ue_29 ue_32 2>&1 | Tee-Object evidence/links.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: UE-33 path normalization (verbatim, cross-drive, membership)
-        shell: pwsh
-        run: |
-          cargo test --locked -p uorust --lib -- --test-threads=1 ue_33 2>&1 | Tee-Object evidence/paths.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ErrorActionPreference = 'Stop'
+          $evidence = Join-Path $env:RUNNER_TEMP 'windows-native-evidence'
+          $required = @(
+            'embedding_refuses_without_links_before_touching_the_register_ue_29',
+            'embedding_is_refused_only_without_links_ue_29',
+            'registry_links_refuse_without_links_ue_29',
+            'library_roots_link_the_sources_natively_ue_32',
+            'a_refused_link_leaves_a_seeded_register_before_any_fetch_ue_32',
+            'a_verbatim_root_holds_the_paths_cargo_reports_ue_33',
+            'normalized_dependency_membership_respects_path_boundaries_ue_33',
+            'a_cross_drive_path_stays_absolute_ue_33',
+            'projection_a_member_outside_the_root_keeps_its_absolute_paths_ue_33'
+          )
+          $inventory = @(cargo test --locked -p uorust --lib --target $env:NATIVE_TARGET -- --list 2>&1 | Tee-Object "$evidence/test-list.log")
+          if ($LASTEXITCODE -ne 0) { throw 'test discovery failed' }
+          $tests = @($inventory | ForEach-Object {
+            $line = [string]$_
+            if ($line -cmatch '\A(.+): test\z') { $Matches[1] }
+          })
+          foreach ($name in $required) {
+            $matches = @($tests | Where-Object { ($_ -csplit '::')[-1] -ceq $name })
+            if ($matches.Count -ne 1) { throw "expected one test named $name; found $($matches.Count)" }
+            $qualified = $matches[0]
+            $output = @(cargo test --locked -p uorust --lib --target $env:NATIVE_TARGET -- --exact $qualified --test-threads=1 2>&1 | Tee-Object "$evidence/$name.log")
+            if ($LASTEXITCODE -ne 0) { throw "failed $qualified" }
+            $passed = @($output | Where-Object { [string]$_ -cmatch '\Atest result: ok\. 1 passed; 0 failed; 0 ignored;' })
+            if ($passed.Count -ne 1) { throw "no exact one-test passing receipt for $qualified" }
+            "$qualified PASS" | Out-File -Append "$evidence/test-results.txt"
+          }
       - name: Keep the evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: windows-native-85-${{ inputs.sha }}
-          path: evidence
+          name: windows-native-85-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/windows-native-evidence
           if-no-files-found: error
