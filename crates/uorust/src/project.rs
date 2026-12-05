@@ -6083,9 +6083,27 @@ fn compiler_method(
     r: FnRef,
 ) -> Option<crate::mir::identity::Method> {
     let f = ctx.func(r);
-    crate::mir::identity::Method::new(f.owner.as_ref()?, f.trait_ref.as_ref()?, &f.name, |text| {
+    let method = crate::mir::identity::Method::new(f.owner.as_ref()?, f.trait_ref.as_ref()?, &f.name, |text| {
         resolver.source_type_identity((r.pkg, r.file, r.idx), text)
-    })
+    })?;
+    use quote::ToTokens;
+    let Ok(signature) = syn::parse_str::<syn::Signature>(&f.signature) else { return Some(method); };
+    let inputs = signature.inputs.iter().map(|p| match p {
+        syn::FnArg::Receiver(receiver) => match &receiver.kind {
+            syn::ReceiverKind::Value => "Self".into(),
+            syn::ReceiverKind::Reference(_, _, mutable) => if mutable.is_some() { "&mut Self" } else { "&Self" }.into(),
+            syn::ReceiverKind::Typed(_, ty) => ty.to_token_stream().to_string(),
+            _ => String::new(),
+        },
+        syn::FnArg::Typed(p) => p.ty.to_token_stream().to_string(),
+    }).collect::<Vec<_>>();
+    let result = match signature.output {
+        syn::ReturnType::Default => "()".into(),
+        syn::ReturnType::Type(_, t) => t.to_token_stream().to_string(),
+    };
+    Some(method.signature(&inputs, &result, |text| {
+        resolver.source_type_identity((r.pkg, r.file, r.idx), text)
+    }))
 }
 
 /// Declare in the scope of target `at` the unit enums of its literal path
@@ -6869,6 +6887,21 @@ fn mir_lift(
         let mut recoveries: BTreeMap<FnRef, (String, String, String)> = BTreeMap::new();
         let questions: BTreeMap<FnRef, String> =
             todo.iter().map(|(r, _, _)| (*r, frame(*r))).collect();
+        // Dispatch resolves against exactly the source call table visible to this
+        // question. Compiler-generated bodies have independent frames and are
+        // intentionally not imported through this consumer-only path.
+        let dispatchers: BTreeMap<_, _> = questions.keys().map(|&r| {
+            let visible = if isolated.contains(&ctx.path(r)) { &base_callees } else { &callees };
+            let definitions = &compiler_definitions;
+            let resolver = &resolver;
+            (r, move |callee: &str, inputs: &[Option<String>], result: &str| {
+                let index = crate::mir::identity::Index::new(visible);
+                let selected = index.resolve_call(callee, inputs, result, |text| {
+                    resolver.compiler_type_identity((r.pkg, r.file, r.idx), text)
+                })?;
+                (!definitions.contains_key(&selected.name)).then(|| selected.clone())
+            })
+        }).collect();
         // An isolated function is translated as it was before any function
         // was reached: with the callees and names of the others alone.
         let context = |r: FnRef| {
@@ -6886,6 +6919,7 @@ fn mir_lift(
                 } else {
                     &compiler_bindings
                 },
+                consumer_dispatch: Some(&dispatchers[&r]),
                 dictionary_frames: &dictionary_frames,
                 closure_scopes: &closure_scopes,
                 compiler_definitions: &compiler_definitions,
@@ -7289,7 +7323,7 @@ fn mir_lift(
                             (frame.clone(), outcome_bindings(imports, &alternate_interfaces))
                         }).collect();
                         let alternate = lower::Cx {
-                            callees: &direct, compiler_bindings: &bindings, ..normal
+                            callees: &direct, compiler_bindings: &bindings, consumer_dispatch: None, ..normal
                         };
                         if !t.lowered.library_outcomes && !lower::outcome_required(&alternate, provider_body) {
                             continue;
@@ -7320,7 +7354,7 @@ fn mir_lift(
                         (frame.clone(), outcome_bindings(imports, &alternate_interfaces))
                     }).collect();
                     let alternate = lower::Cx {
-                        callees: &direct, compiler_bindings: &bindings, ..context(*r)
+                        callees: &direct, compiler_bindings: &bindings, consumer_dispatch: None, ..context(*r)
                     };
                     let bridge = lower::lower_outcome_bridge(
                         &normal, &alternate, body, name, key,

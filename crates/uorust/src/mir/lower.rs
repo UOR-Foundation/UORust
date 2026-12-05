@@ -102,6 +102,9 @@ pub(crate) struct DictionaryFrame {
     pub(crate) calls: BTreeMap<String, usize>,
 }
 
+/// Resolve a consumer source method using the exact caller frame, never the library namespace.
+pub(crate) type ConsumerDispatch<'a> = dyn Fn(&str, &[Option<String>], &str) -> Option<Callee> + 'a;
+
 /// What every function of a crate is translated against.
 pub(crate) struct Cx<'a> {
     pub(crate) types: &'a Types,
@@ -119,6 +122,7 @@ pub(crate) struct Cx<'a> {
     pub(crate) compiler_scope: &'a str,
     /// Each source question's compiler-qualified calls, bound by identity.
     pub(crate) compiler_bindings: &'a super::identity::Bindings,
+    pub(crate) consumer_dispatch: Option<&'a ConsumerDispatch<'a>>,
     pub(crate) dictionary_frames: &'a BTreeMap<String, DictionaryFrame>,
     /// The frame each closure's body belongs to, by the closure's type.
     pub(crate) closure_scopes: &'a BTreeMap<String, String>,
@@ -177,6 +181,7 @@ impl<'a> Cx<'a> {
             constants: self.constants,
             compiler_scope: self.compiler_scope,
             compiler_bindings: self.compiler_bindings,
+            consumer_dispatch: self.consumer_dispatch,
             dictionary_frames: self.dictionary_frames,
             closure_scopes: self.closure_scopes,
             compiler_definitions: self.compiler_definitions,
@@ -201,6 +206,7 @@ impl<'a> Cx<'a> {
     /// name supplies no provider), any other path by the path MIR prints,
     /// with the crate prefixed or as printed.
     fn callee(&self, path: &str) -> Option<&Callee> {
+        if self.library.is_some() { return None; }
         // A path the question's bindings name (a qualified trait call, or a
         // free function of a literal path module, SC-04) binds that.
         let bound = self
@@ -6900,6 +6906,26 @@ impl Fun<'_, '_> {
                 ));
             }
         }
+        // Only a captured library body may ask the consumer frame for a method.
+        // The callback returns a source definition, not a new proof admission.
+        if self.cx.library.is_some() {
+            if let Some(c) = self.cx.consumer_dispatch.and_then(|dispatch| dispatch(callee, texts, dest)) {
+                if c.outcomes || c.generic.is_some() || c.threads.is_some() || self.outcomes
+                    || c.name == self.name || self.cx.active.contains(&c.name)
+                    || c.result != *dt || c.params.len() != args.len()
+                    || c.params.iter().zip(&args).any(|(p, (_, actual))| p != actual)
+                    || texts.iter().flatten().any(|t| t.contains("&mut "))
+                    || dest.contains("&mut ")
+                {
+                    return Err(kind(k, "consumer trait dispatch has an unadmitted native interface"));
+                }
+                self.calls.insert(c.name.clone());
+                let values = args.iter().map(|(value, _)| value.as_str()).collect::<Vec<_>>();
+                let term = if values.is_empty() { format!("({})", c.name) }
+                    else { format!("({} {})", c.name, values.join(" ")) };
+                return Ok(Called::value(term));
+            }
+        }
         // A trait method of one of the crate's types is the impl method its
         // owner and trait identities name in this question's scope; a
         // generic source definition is found at its erased path (SB-44).
@@ -8375,6 +8401,9 @@ impl Fun<'_, '_> {
         cx.consts = definition.consts;
         cx.krate.clone_from(&definition.krate);
         cx.compiler_scope = &callee.name;
+        cx.consumer_dispatch = None;
+        cx.library = None;
+        cx.library_module.clear();
         let lowered = lower_paired(&cx, definition.body, definition.runtime, &callee.name)?;
         // A free function's body is its whole interface: one that threads
         // a `&mut` parameter back is not a closed native dependency (SC-04).
@@ -8475,7 +8504,7 @@ impl Fun<'_, '_> {
                 || *dt == Ty::Named(name.clone());
             let Some(fields) = self.cx.types.structs.get(&name) else { continue };
             let closed = fields.iter().all(|(_, field)| matches!(
-                field, Ty::Bool | Ty::Nat(Some(_)) | Ty::Signed(Some(_)) | Ty::Unit
+                field, Ty::Bool | Ty::Nat(Some(_)) | Ty::Signed(Some(_)) | Ty::Unit | Ty::Str
             ));
             if !observed || !closed || self.cx.types.borrowing.contains_key(&name)
                 || self.cx.types.valid.contains_key(&name)
@@ -8524,8 +8553,9 @@ impl Fun<'_, '_> {
         let producer = super::link::compiler_library_identity(link)
             .ok_or_else(|| refuse("unbound compiler-library producer"))?;
         let name = format!("compilerLibrary{}", crate::project::sha(format!(
-            "compiler-library-instance/6\0{}\0{}\0{}\0{:?}\0{:?}\0{:?}\0{:?}\0{:?}\0{}",
-            producer, inst.path, inst.text, inst.bound, carriers, dt, self.cx.layouts, scope.compiler_query_types, self.outcomes
+            "compiler-library-instance/7\0{}\0{}\0{}\0{:?}\0{:?}\0{:?}\0{:?}\0{:?}\0{}\0{:?}\0{:?}",
+            producer, inst.path, inst.text, inst.bound, carriers, dt, self.cx.layouts, scope.compiler_query_types, self.outcomes,
+            self.cx.consumer_dispatch.map(|_| self.cx.compiler_scope), requested
         ).as_bytes()));
         if self.cx.active.contains(&name) || self.name == name || self.cx.taken.contains(&name) {
             return Err(refuse("recursive or reserved instance"));
@@ -8545,13 +8575,23 @@ impl Fun<'_, '_> {
             let empty_frames = BTreeMap::new();
             let empty_scopes = BTreeMap::new();
             let empty_definitions = BTreeMap::new();
+            let parent_dispatch = self.cx.consumer_dispatch;
+            let origins = super::core::CallerTypes::new(&link.decls, requested.iter().map(String::as_str));
+            let dispatch = |callee: &str, inputs: &[Option<String>], result: &str| {
+                let (method, owner, reference) = link.decls.dispatch_reference(&module, callee)?;
+                if !origins.contains_owner(&owner) { return None; }
+                let callee = format!("<{} as {}>::{method}", origins.restore(&owner)?, origins.restore(&reference)?);
+                let inputs = inputs.iter().map(|text| text.as_deref().and_then(|text| origins.restore(text))).collect::<Vec<_>>();
+                (parent_dispatch?)(&callee, &inputs, &origins.restore(result)?)
+            };
             let mut cx = self.cx.within(&active);
             cx.types = &scope;
             cx.library = Some(link);
             cx.core = None;
             cx.krate = link.library_origin().unwrap_or("core").into();
             cx.library_module = module.clone();
-            cx.compiler_scope = "";
+            // Retain the root caller frame only for instance identity. All ordinary bindings stay empty.
+            cx.consumer_dispatch = parent_dispatch.map(|_| &dispatch as &ConsumerDispatch<'_>);
             cx.callees = &empty;
             cx.consts = &empty_consts;
             cx.constants = &empty_constants;
@@ -11882,6 +11922,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             constants: &BTreeMap::new(),
             compiler_scope: "",
             compiler_bindings: &BTreeMap::new(),
+            consumer_dispatch: None,
             dictionary_frames: &BTreeMap::new(),
             closure_scopes: &BTreeMap::new(),
             compiler_definitions: &BTreeMap::new(),
@@ -11900,7 +11941,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             backward: false,
         };
         let lowered = if let Some(kappa) = bridge {
-            let alternate = Cx { callees: alternate_callees, ..cx.within(&active) };
+            let alternate = Cx { callees: alternate_callees, consumer_dispatch: None, ..cx.within(&active) };
             lower_outcome_bridge(&cx, &alternate, &body, &name, kappa).map(|b| b.lowered)
         } else if outcomes {
             lower_outcomes(&cx, &body, &name)
@@ -12214,6 +12255,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             constants: &BTreeMap::new(),
             compiler_scope: "",
             compiler_bindings: &BTreeMap::new(),
+            consumer_dispatch: None,
             dictionary_frames: &BTreeMap::new(),
             closure_scopes: &BTreeMap::new(),
             compiler_definitions: &BTreeMap::new(),
@@ -12303,6 +12345,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             constants: &BTreeMap::new(),
             compiler_scope: "",
             compiler_bindings: &BTreeMap::new(),
+            consumer_dispatch: None,
             dictionary_frames: &BTreeMap::new(),
             closure_scopes: &BTreeMap::new(),
             compiler_definitions: &BTreeMap::new(),
@@ -12401,6 +12444,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 constants: &BTreeMap::new(),
                 compiler_scope: "scope",
                 compiler_bindings: bindings,
+                consumer_dispatch: None,
                 dictionary_frames: &BTreeMap::new(),
                 closure_scopes: &BTreeMap::new(),
                 compiler_definitions: &BTreeMap::new(),
@@ -12517,6 +12561,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 constants: &BTreeMap::new(),
                 compiler_scope: "",
                 compiler_bindings: &BTreeMap::new(),
+                consumer_dispatch: None,
                 dictionary_frames: &BTreeMap::new(),
                 closure_scopes: &BTreeMap::new(),
                 compiler_definitions: &BTreeMap::new(),
@@ -13145,6 +13190,7 @@ fn unit() -> () {
             constants: &BTreeMap::new(),
             compiler_scope: "",
             compiler_bindings: &BTreeMap::new(),
+            consumer_dispatch: None,
             dictionary_frames: &BTreeMap::new(),
             closure_scopes: &BTreeMap::new(),
             compiler_definitions: &BTreeMap::new(),
