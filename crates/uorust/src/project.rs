@@ -222,6 +222,19 @@ impl Row {
 }
 
 impl Notes {
+    /// Native recovery may replace a source foreign refusal only on normal
+    /// admission (or a provisional trial). Failure keeps the original row
+    /// and its registry-dependency diagnostic, not a less useful MIR residue.
+    fn put_native(&mut self, path: String, row: Row, lift: bool) {
+        if self.foreign.contains_key(&path) {
+            if !lift || !matches!(&row, Row::Lifted(..))
+                || self.multi.contains(&path) || self.effects.contains_key(&path)
+            { return; }
+            self.foreign.remove(&path);
+        }
+        self.put(path, row, lift);
+    }
+
     /// Writes a path's one row, unless it yields to the row the path has
     /// (`Row::yields`): residue over foreign over effect over lifted.
     fn put(&mut self, path: String, row: Row, lift: bool) {
@@ -6412,6 +6425,29 @@ fn mir_lift(
                 .or_insert(Some(r));
         }
     }
+    // SC-13: use the existing source refusal classifier, never a guessed
+    // foreign spelling. Revisit only a unique compiler/source identity from
+    // a pinned, source- and configuration-validated capture.
+    let foreign_candidates: BTreeSet<String> = notes.foreign.keys().filter(|path| {
+        if !dumps.catalogue_bound || dumps.target.is_none()
+            || notes.multi.contains(*path) || notes.effects.contains_key(*path)
+            || (!ctx.ws.targets.is_empty() && !dumps.target.as_ref().is_some_and(|t| ctx.ws.targets.contains(t)))
+        { return false; }
+        let Some(&r) = product.get(*path) else { return false; };
+        let Some(key) = definition_key(r) else { return false; };
+        if owners.get(&key) != Some(&Some(r)) { return false; }
+        let target_count = ctx.ws.packages.iter().flat_map(|p| &p.targets)
+            .filter(|t| t.name.replace('-', "_") == key.krate).count();
+        if target_count != 1 { return false; }
+        if key.impl_at.is_some() {
+            dumps.definitions.contains_key(&key)
+        } else {
+            let local = path.strip_prefix(&format!("{}::", key.krate)).unwrap_or(path);
+            dumps.crates.get(&key.krate).and_then(|rows| rows.get(local))
+                .is_some_and(|body| body.path == local)
+        }
+    }).cloned().collect();
+    let candidates: Vec<String> = residue.iter().chain(&foreign_candidates).cloned().collect();
     let no_consts = BTreeMap::new();
     let mut reach: BTreeSet<String> = BTreeSet::new();
     let mut isolated: BTreeSet<String> = BTreeSet::new();
@@ -6463,7 +6499,7 @@ fn mir_lift(
         let mut base_names = BTreeSet::new();
         // The functions found by their own path first, then those reached; a
         // reached function's name is chosen after every other one's.
-        let order = residue
+        let order = candidates
             .iter()
             .filter(|p| !reached.contains_key(*p))
             .map(|p| (p, false))
@@ -6499,17 +6535,28 @@ fn mir_lift(
             };
             // A body the path index cannot single out (impls whose erased
             // owner paths collide) is found by its compiler source identity.
-            let body = dumps
-                .crates
-                .get(&krate)
-                .and_then(|c| c.get(&local))
-                .or_else(|| dumps.definitions.get(&definition_key(r)?));
+            let body = if foreign_candidates.contains(&path) {
+                // An impl's exact source span, not an erased owner path,
+                // supplies its body. Free bodies retain the unique path.
+                definition_key(r).and_then(|key| if key.impl_at.is_some() {
+                    dumps.definitions.get(&key)
+                } else {
+                    dumps.crates.get(&krate).and_then(|rows| rows.get(&local))
+                        .filter(|body| body.path == local)
+                })
+            } else {
+                dumps.crates.get(&krate).and_then(|c| c.get(&local))
+                    .or_else(|| dumps.definitions.get(&definition_key(r)?))
+            };
             let Some(body) = body else {
                 continue;
             };
             let f = ctx.func(r);
             let base = base_name(r);
-            let name = if families.get(&base).is_some_and(|&n| n > 1) {
+            let name = if foreign_candidates.contains(&path) {
+                // Do not rename already admitted ordinary native questions.
+                format!("nativeForeignView{}", crate::register::kappa(&path, &f.tokens))
+            } else if families.get(&base).is_some_and(|&n| n > 1) {
                 let kappa = crate::register::kappa(&path, &f.tokens);
                 lift::local_name(&format!("{base}_{kappa}"))
             } else if names.contains(&base) {
@@ -6519,7 +6566,7 @@ fn mir_lift(
             };
             if !names.insert(name.clone()) {
                 let span = f.span.clone();
-                pass.put(path, Row::Residue(span, Residue::Collision(name)), false);
+                pass.put_native(path, Row::Residue(span, Residue::Collision(name)), false);
                 continue;
             }
             let original = base_scope(r);
@@ -6527,7 +6574,7 @@ fn mir_lift(
             let aliases = match crate::mir::flow::aliases(body, original) {
                 Ok(aliases) => aliases,
                 Err(reason) => {
-                    pass.put(path, Row::Residue(f.span.clone(), mir_residue(reason)), false);
+                    pass.put_native(path, Row::Residue(f.span.clone(), mir_residue(reason)), false);
                     continue;
                 }
             };
@@ -6537,7 +6584,7 @@ fn mir_lift(
             let inferred = match crate::mir::flow::infer(body, base) {
                 Ok(inferred) => inferred,
                 Err(reason) => {
-                    pass.put(path, Row::Residue(f.span.clone(), mir_residue(reason)), false);
+                    pass.put_native(path, Row::Residue(f.span.clone(), mir_residue(reason)), false);
                     continue;
                 }
             };
@@ -6602,7 +6649,7 @@ fn mir_lift(
                 }
                 Err(reason) => {
                     let span = f.span.clone();
-                    pass.put(path, Row::Residue(span, mir_residue(reason)), false);
+                    pass.put_native(path, Row::Residue(span, mir_residue(reason)), false);
                 }
             }
         }
@@ -7026,7 +7073,7 @@ fn mir_lift(
                 }
                 Err(reason) => {
                     let span = ctx.func(r).span.clone();
-                    pass.put(ctx.path(r), Row::Residue(span, mir_residue(reason)), false);
+                    pass.put_native(ctx.path(r), Row::Residue(span, mir_residue(reason)), false);
                 }
             }
         }
@@ -7273,17 +7320,20 @@ fn mir_lift(
                 admitted.insert(t.name.clone(), false);
                 continue;
             }
-            let verdict = options.verdicts.matching(
-                &t.kappa, &t.path, &t.digest,
-                planned.get(&t.name).map(|(model, _)| model.as_str()),
-            );
+            let model = planned.get(&t.name).map(|(model, _)| model.as_str());
+            let foreign = foreign_candidates.contains(&t.path);
+            let verdict = if foreign {
+                model.and_then(|model| options.verdicts.exact_rooted(&t.kappa, &t.path, &t.digest, model))
+            } else {
+                options.verdicts.matching(&t.kappa, &t.path, &t.digest, model)
+            };
             let ok = match verdict.map(|v| &v.status) {
                 Some(Decision::Proved) => true,
                 Some(Decision::Refused(cause)) => {
                     causes.insert(t.name.clone(), format!("Verdict: {cause}"));
                     false
                 }
-                None if options.trial.admits(&t.kappa) => {
+                None if options.trial.admits(&t.kappa) && (!foreign || model.is_some()) => {
                     on_trial.insert(t.name.clone());
                     true
                 }
@@ -7451,7 +7501,7 @@ fn mir_lift(
                 qualified(BEHAVIOR, &t.name),
                 Vec::new(),
             );
-            pass.put(t.path.clone(), row, true);
+            pass.put_native(t.path.clone(), row, true);
         }
         for t in done.values() {
             let decls: Vec<String> = t
@@ -7497,7 +7547,7 @@ fn mir_lift(
             if let Some(cause) = causes.get(&t.name) {
                 let span = ctx.func(t.r).span.clone();
                 let row = Row::Residue(span, Residue::Mir(cause.clone()));
-                pass.put(t.path.clone(), row, false);
+                pass.put_native(t.path.clone(), row, false);
             }
         }
         // The combined Behavior graph orders auxiliary and body declarations.
@@ -7508,9 +7558,10 @@ fn mir_lift(
             .iter()
             .map(|p| (p.clone(), pass.residue.get(p).cloned()))
             .collect();
-        let Some((before, _, base)) = &first else {
+        let Some((before, baseline_pass, base)) = &first else {
             if reached.is_empty() {
                 notes.residue = pass.residue;
+                notes.foreign = pass.foreign;
                 notes.lifted = pass.lifted;
                 return out;
             }
@@ -7518,11 +7569,13 @@ fn mir_lift(
             reach = reached.keys().cloned().collect();
             continue;
         };
-        let moved: Vec<String> = rows
+        let mut moved: Vec<String> = rows
             .iter()
             .filter(|(p, row)| row.is_some() && before.get(*p) != Some(*row))
             .map(|(p, _)| p.clone())
             .collect();
+        moved.extend(foreign_candidates.iter().filter(|path|
+            baseline_pass.lifted.contains_key(*path) && pass.foreign.contains_key(*path)).cloned());
         // A name declared twice that the first pass declares once: the
         // reach is not taken at all.
         let twice = |out: &MirOut| -> BTreeSet<String> {
@@ -7536,6 +7589,7 @@ fn mir_lift(
         let unique = twice(&out).is_subset(&twice(base));
         if moved.is_empty() && unique {
             notes.residue = pass.residue;
+                notes.foreign = pass.foreign;
             notes.lifted = pass.lifted;
             return out;
         }
@@ -7550,6 +7604,7 @@ fn mir_lift(
                 continue;
             };
             notes.residue = pass.residue;
+                notes.foreign = pass.foreign;
             notes.lifted = pass.lifted;
             return out;
         }

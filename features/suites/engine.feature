@@ -1019,3 +1019,10 @@ Feature: engine
     When the SDK refuses the current model at its exact input binding
     Then the alternative with the same native interface has its own SDK trial
     But a refusal from a different model cannot select the alternative
+
+@SC-13 @build
+  Scenario: A compiler body reads an independent field beside a foreign value
+    Given a borrowed structure with a registry dependency field and a boolean field
+    When its compiler body selects the boolean field
+    Then native verification can admit the getter with the foreign field carried abstractly
+    But a method requiring unmodeled foreign behavior keeps its foreign refusal

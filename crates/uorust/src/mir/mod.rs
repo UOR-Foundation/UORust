@@ -394,6 +394,8 @@ fn record_layouts(root: &Path, out: &Path) -> Result<(), UorustError> {
 pub(crate) struct Dumps {
     /// Target named by the configuration of this exact dump capture.
     pub(crate) target: Option<String>,
+    /// A present compiler catalogue has passed source, configuration and toolchain validation.
+    pub(crate) catalogue_bound: bool,
     pub(crate) crates: BTreeMap<String, BTreeMap<String, IrBody>>,
     /// The impl methods' bodies by their compiler source identity (crate,
     /// module, impl span and name), so a method whose erased owner path
@@ -658,6 +660,7 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
         dumps.free_body_hashes.clear();
     }
     dumps.compiler_identities = definitions::load(root, dir)?;
+    dumps.catalogue_bound = dir.join(definitions::CATALOGUE).is_file();
     Ok(dumps)
 }
 

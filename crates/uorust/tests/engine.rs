@@ -8629,3 +8629,112 @@ fn exact_proof_residue_selects_compiler_representation_sc_07() {
     assert_eq!(candidate(cache), primary);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn compiler_revisits_foreign_source_fields_sc_13() {
+    let dir = scratch("foreign-view", &[
+        ("Cargo.toml", "[package]\nname='foreign_view'\nversion='0.1.0'\nedition='2021'\n[workspace]\n[dependencies]\nserde_json='=1.0.114'\n"),
+        ("src/lib.rs", r#"
+pub struct Holder {pub payload:serde_json::Error,pub ready:bool}
+impl Holder {
+    pub fn ready(&self)->bool {self.ready}
+    pub fn foreign(&self)->bool {self.payload.is_io()}
+}
+"#),
+    ]);
+    let dumps = dumped(&dir, "foreign-view");
+    let mut opts = options("foreign_view");
+    let source = uorust::project_workspace(&dir, &opts).unwrap();
+    let foreign = frontier_rows(&source, "foreign");
+    let row = |name: &str| format!("foreign_view::Holder::{name}");
+    assert!(foreign
+        .iter()
+        .any(|r| r["function"].as_str() == Some(&row("ready"))));
+    opts.mir = Some(mir_options(
+        dumps.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let trial = uorust::project_workspace(&dir, &opts).unwrap();
+    assert!(
+        text(&trial, uorust::mir::CANDIDATES).contains(&row("ready")),
+        "independent field has no native candidate"
+    );
+    let question = text(&trial, uorust::mir::CANDIDATES)
+        .parse::<toml::Table>().unwrap()["candidate"].as_array().unwrap().iter()
+        .find(|candidate| candidate["function"].as_str() == Some(row("ready").as_str()))
+        .expect("exact native question").clone();
+    let original_foreign = foreign.iter()
+        .find(|r| r["function"].as_str() == Some(row("ready").as_str())).unwrap();
+    let original_method = foreign.iter()
+        .find(|r| r["function"].as_str() == Some(row("foreign").as_str())).unwrap();
+    let kappa = question["kappa"].as_str().unwrap();
+    let digest = question["digest"].as_str().unwrap();
+    let model = question["planned_model_context_sha256"].as_str().unwrap();
+    let mut refused = uorust::mir::verdict::Verdicts::default();
+    refused.rows.insert(kappa.into(), uorust::mir::verdict::Verdict {
+        function: row("ready"), digest: digest.into(), model_context_sha256: Some(model.into()),
+        status: uorust::mir::verdict::Decision::Refused("planted exact refusal".into()),
+        axioms: Default::default(),
+    });
+    let project_off = |register| {
+        let mut opts = options("foreign_view");
+        opts.mir = Some(mir_options(dumps.clone(), register, uorust::mir::Trial::Off));
+        uorust::project_workspace(&dir, &opts).unwrap()
+    };
+    let assert_foreign = |files: &BTreeMap<String, Vec<u8>>| {
+        let rows = frontier_rows(files, "foreign");
+        assert!(rows.contains(original_foreign));
+        assert!(rows.contains(original_method));
+        assert!(!frontier_rows(files, "residue").iter().any(|r|
+            r["function"].as_str() == Some(row("ready").as_str())
+                || r["function"].as_str() == Some(row("foreign").as_str())));
+        assert!(!frontier_rows(files, "lifted").iter().any(|r|
+            r["function"].as_str() == Some(row("ready").as_str())
+                || r["function"].as_str() == Some(row("foreign").as_str())));
+    };
+    assert_foreign(&project_off(Default::default()));
+    assert_foreign(&project_off(refused.clone()));
+    let mut unrooted = refused.clone();
+    let v = unrooted.rows.get_mut(kappa).unwrap();
+    v.status = uorust::mir::verdict::Decision::Proved;
+    v.model_context_sha256 = None;
+    assert_foreign(&project_off(unrooted));
+    let mut stale = refused;
+    let v = stale.rows.get_mut(kappa).unwrap();
+    v.status = uorust::mir::verdict::Decision::Proved;
+    v.model_context_sha256 = Some("0".repeat(64));
+    assert_foreign(&project_off(stale));
+    let cache = dir.join("verdicts.toml");
+    let proof = uorust::mir::prove(
+        &dir,
+        &options("foreign_view"),
+        &dumps,
+        &cache,
+        &dir.join("trial"),
+        8,
+    )
+    .unwrap();
+    assert_eq!(proof.refused, 0, "{proof:?}");
+    assert!(proof.proved >= 1, "{proof:?}");
+    assert_eq!(verdicts(&cache).rows[kappa].status, uorust::mir::verdict::Decision::Proved);
+    opts.mir = Some(mir_options(
+        dumps.clone(),
+        verdicts(&cache),
+        uorust::mir::Trial::Off,
+    ));
+    let accepted = uorust::project_workspace(&dir, &opts).unwrap();
+    assert!(frontier_rows(&accepted, "lifted")
+        .iter()
+        .any(|r| r["function"].as_str() == Some(&row("ready"))));
+    assert!(frontier_rows(&accepted, "foreign")
+        .iter()
+        .any(|r| r["function"].as_str() == Some(&row("foreign"))));
+    let catalogue = dumps.join("compiler-definitions.toml");
+    let bytes = std::fs::read(&catalogue).unwrap();
+    std::fs::remove_file(&catalogue).unwrap();
+    let without = project_off(verdicts(&cache));
+    std::fs::write(&catalogue, bytes).unwrap();
+    assert_foreign(&without);
+    std::fs::remove_dir_all(dir).unwrap();
+}
