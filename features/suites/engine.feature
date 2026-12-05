@@ -969,3 +969,10 @@ Feature: engine
     When an imported body introduces another closed compiler-owned record
     Then the strict schema importer retains exact identities and complete declarations
     But foreign ambiguous and unbound schemas remain refused
+
+  @SB-97 @build
+  Scenario: Compiler normalization preserves admitted caller interfaces
+    Given a native dependency whose generic argument contains an admitted caller type
+    When compiler declarations normalize that argument to a library-local path
+    Then the imported body retains the same argument result and mutable state readings
+    But unknown foreign types and conflicting readings remain refused

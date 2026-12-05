@@ -2972,6 +2972,71 @@ pub(crate) fn import_standard_schemas(
     }
 }
 
+/// Carry exact caller readings through the same namespace normalization
+/// used by the validated graph. Stage the bindings in the isolated scope;
+/// a conflicting reading must not publish even a partial query.
+pub(crate) fn bind_compiler_caller_scope<'a>(
+    caller: &Types,
+    scope: &mut Types,
+    source: &CoreDecls,
+    requested: impl IntoIterator<Item = &'a str>,
+) -> Result<(), lift::Residue> {
+    let mut staged = scope.clone();
+    for text in requested {
+        let mut reached = Vec::new();
+        components(text, &mut reached);
+        for component in reached.into_iter().rev() {
+            let canonical = source.compiler_type(&component);
+            if canonical == component { continue; }
+            let head = component.split('<').next().unwrap_or(&component);
+            // A foreign qualified name cannot acquire a reading by suffix.
+            // A relative name must already be known to this caller query.
+            if !["std::", "core::", "alloc::"].iter().any(|p| head.starts_with(p))
+                && !caller.compiler_query_types.contains_key(&component)
+                && !caller.compiler_query_types.contains_key(&canonical)
+            { continue; }
+            let Ok(reading) = super::lower::ty(&component, caller) else { continue; };
+            if !reading.parameters().is_empty() { continue; }
+            let named_compatible = reading.mentions().iter().all(|ty| match ty {
+                lift::Ty::Named(name) => {
+                    (caller.structs.contains_key(name) || caller.enums.contains_key(name) || caller.datas.contains_key(name))
+                        && caller.structs.get(name) == staged.structs.get(name)
+                        && caller.enums.get(name) == staged.enums.get(name)
+                        && caller.datas.get(name) == staged.datas.get(name)
+                        && caller.borrowing.get(name) == staged.borrowing.get(name)
+                        && caller.valid.get(name) == staged.valid.get(name)
+                }
+                _ => true,
+            });
+            if !named_compatible { continue; }
+            // If this path was normalized only by stripping a foreign
+            // nested path, it is not a closed, admitted standard reading.
+            let mut parts = Vec::new();
+            components(&component, &mut parts);
+            if parts.iter().any(|part| {
+                let path = part.split('<').next().unwrap_or(part);
+                path.contains("::")
+                    && !["std::", "core::", "alloc::"].iter().any(|p| path.starts_with(p))
+                    && !caller.compiler_query_types.contains_key(part)
+                    && !caller.aliases.contains_key(part)
+            }) { continue; }
+            match super::lower::ty(&canonical, &staged) {
+                Ok(existing) if existing != reading => {
+                    return Err(lift::Residue::Mir(format!(
+                        "Ty: compiler caller binding conflicts for {canonical}"
+                    )));
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    staged.compiler_query_types.insert(canonical, reading);
+                }
+            }
+        }
+    }
+    *scope = staged;
+    Ok(())
+}
+
 /// Only a compiler-owned body can request unprefixed canonical schemas.
 pub(crate) fn import_compiler_schemas(
     types: &mut Types, requested: &[String], reserved: &BTreeSet<String>,
@@ -3430,4 +3495,34 @@ mod canonical_dependency_tests {
         }
     }
 
+}
+
+
+#[cfg(test)]
+mod compiler_caller_binding_tests {
+    use super::*;
+    use crate::lift::Ty;
+
+    #[test]
+    fn normalized_caller_readings_are_query_local_and_consistent_sb_97() {
+        let source = standard_declarations().expect("pinned declarations");
+        let caller = Types { std_paths: true, ..Types::default() };
+        let raw = "std::vec::Vec<std::string::String>";
+        let canonical = source.compiler_type(raw);
+        let mut scoped = Types { std_paths: true, ..Types::default() };
+        bind_compiler_caller_scope(&caller, &mut scoped, source, [raw]).unwrap();
+        assert_eq!(super::super::lower::ty(&canonical, &scoped), Ok(Ty::List(Box::new(Ty::Str))));
+        assert_eq!(super::super::lower::ty("string::String", &scoped), Ok(Ty::Str));
+        assert!(caller.compiler_query_types.is_empty());
+        assert!(scoped.generic.is_empty());
+        let mut refused = Types::default();
+        bind_compiler_caller_scope(&caller, &mut refused, source, ["foreign::Opaque"]).unwrap();
+        assert!(refused.compiler_query_types.is_empty());
+        assert!(super::super::lower::ty("foreign::Opaque", &refused).is_err());
+        let mut conflict = Types::default();
+        conflict.compiler_query_types.insert("string::String".into(), Ty::Bool);
+        let before = conflict.compiler_query_types.clone();
+        assert!(bind_compiler_caller_scope(&caller, &mut conflict, source, [raw]).is_err());
+        assert_eq!(conflict.compiler_query_types, before);
+    }
 }

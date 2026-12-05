@@ -8474,6 +8474,8 @@ impl Fun<'_, '_> {
         module.pop();
         if module.last().is_some_and(|part| part.starts_with("<impl")) { module.pop(); }
         let module = module.join("::");
+        super::core::bind_compiler_caller_scope(self.cx.types, &mut scope, &link.decls,
+            texts.iter().filter_map(Option::as_deref).chain([dest]))?;
         super::core::import_compiler_schemas(&mut scope, &body.locals, self.cx.taken, &link.decls, &module);
         for (i, (_, actual)) in args.iter().enumerate() {
             let written = body.locals.get(i + 1).ok_or_else(|| refuse("missing parameter type"))?;
@@ -8488,8 +8490,8 @@ impl Fun<'_, '_> {
         let producer = super::link::compiler_library_identity(link)
             .ok_or_else(|| refuse("unbound compiler-library producer"))?;
         let name = format!("compilerLibrary{}", crate::project::sha(format!(
-            "compiler-library-instance/4\0{}\0{}\0{}\0{:?}\0{:?}\0{:?}\0{:?}\0{}",
-            producer, inst.path, inst.text, inst.bound, carriers, dt, self.cx.layouts, self.outcomes
+            "compiler-library-instance/5\0{}\0{}\0{}\0{:?}\0{:?}\0{:?}\0{:?}\0{:?}\0{}",
+            producer, inst.path, inst.text, inst.bound, carriers, dt, self.cx.layouts, scope.compiler_query_types, self.outcomes
         ).as_bytes()));
         if self.cx.active.contains(&name) || self.name == name || self.cx.taken.contains(&name) {
             return Err(refuse("recursive or reserved instance"));
@@ -9561,6 +9563,9 @@ pub(super) fn native_type(text: &str, types: &Types) -> Lift<Ty> {
     }
     let t = original;
     if let Some(reading) = types.generic.get(t) {
+        return Ok(reading.clone());
+    }
+    if let Some(reading) = types.compiler_query_types.get(t) {
         return Ok(reading.clone());
     }
     if let Some(reading) = types.native_views.get(&types.resolve(t)) {

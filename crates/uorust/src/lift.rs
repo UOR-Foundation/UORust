@@ -467,6 +467,9 @@ pub(crate) struct Types {
     /// type its one `Fn` bound names). A type parameter's name shadows a
     /// type of the same name, as Rust's own scoping has it.
     pub(crate) generic: BTreeMap<String, Ty>,
+    /// Closed, exact ABI readings transported into one compiler query only.
+    /// These are not generic parameters and never authorize a call.
+    pub(crate) compiler_query_types: BTreeMap<String, Ty>,
     /// Native-only complete field views; opaque slots grant no operations.
     pub(crate) native_views: BTreeMap<String, Ty>,
     /// The method each type's impl of a trait of the crate gives: (the
