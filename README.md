@@ -34,6 +34,7 @@
 
 - [Why UORust](#why-uorust)
 - [What UORust does](#what-uorust-does)
+  - [Reading the engine's evidence](#reading-the-engines-evidence)
 - [Try routing locally](#try-routing-locally)
 - [Quick start](#quick-start)
 - [Install and supported platforms](#install-and-supported-platforms)
@@ -79,6 +80,10 @@ Its core contract is **route, admit, or refuse**, not guess. A fact with a suppo
 - **Typed refusal instead of silent fallback:** unsupported or ambiguous inputs do not acquire an invented meaning.
 - **Measured proof frontier:** lifted, unlifted, foreign, and effect-bound behavior is distinguished in the [frontier register](frontier.toml).
 - **Locked verification:** the repository uses [PrismPM](https://github.com/UOR-Foundation/PrismPM) and [LexLean](https://github.com/UOR-Foundation/LexLean) through the SDK selected by [`prismpm.lock`](prismpm.lock).
+
+### Reading the engine's evidence
+
+The source tree includes compiler MIR (Rust's intermediate representation) translation, compiler-library linkage, typed state and ownership analysis, and proof-observation reuse. A supported translation is a candidate for formal verification, not an automatic proof. The engine records exact decisions and refuses unsupported cases. The [MIR implementation](crates/uorust/src/mir), [ownership reader](crates/uorust/src/ownership.rs), [proof verdict register](lift-verdicts.toml), and [frontier](frontier.toml) distinguish these stages. Consult the generated registers and revision-bound acceptance evidence for the actual supported cases; the released binary may precede changes in the source tree.
 
 ## Try routing locally
 
@@ -243,6 +248,8 @@ The complete and up-to-date catalog belongs in the [route source](model/routes.t
 
 UORust models its own architecture, feature journeys, behavior, security controls, quality requirements, design views, and release process in [`app/src/`](app/src). The browser-facing application uses the route table from that model. Deployment availability is separate from source verification; consult the Pages workflow rather than assuming the site is live.
 
+The product documentation page is generated from the [application model](app/src) and the [experience configuration](model/experience.toml) by [the site generator](scripts/experience/site.py). The [Pages workflow](.github/workflows/pages.yml) checks repository identity, builds the pinned application, checks content and responsive rendering, and publishes only through its separate deployment job. Source inclusion is not a deployment receipt.
+
 | Area | Model entrypoint |
 | --- | --- |
 | Architecture and relationships | [Architecture.lex.tex](app/src/Architecture.lex.tex) |
@@ -355,6 +362,7 @@ The installation scripts in current main default to checksum verification; `UORU
 - [LANES.md](LANES.md): contributor and machine-lane workflow for evaluator development.
 - [AGENTS.md](AGENTS.md): governing instructions for agents and contributors.
 - [GOVERNANCE.md](GOVERNANCE.md): approval authority and policy amendment boundaries.
+- [ARCHITECTURE_INDEX.md](ARCHITECTURE_INDEX.md): architecture ownership and accepted decision navigation.
 - [Wayfinder roadmap](https://github.com/UOR-Foundation/UORust/issues/82): active implementation and admission tracking.
 - [PrismPM documentation](https://github.com/UOR-Foundation/PrismPM/tree/main/docs/site): model format, facets and SDK.
 - [LexLean](https://github.com/UOR-Foundation/LexLean): the model language and proof compilation toolchain.
@@ -364,6 +372,8 @@ The installation scripts in current main default to checksum verification; `UORU
 We welcome bug reports, reproduction cases, documentation improvements, and source-to-model coverage work. Start with [issues](https://github.com/UOR-Foundation/UORust/issues) and [pull requests](https://github.com/UOR-Foundation/UORust/pulls).
 
 This repository follows [`uor/template-contract/1`](TEMPLATE-CONTRACT.md). Review [AGENTS.md](AGENTS.md) before changing behavior: new capabilities require registered IDs, acceptance scenarios and failing tests; generated evidence must be regenerated from its authoritative source; refusals must remain explicit. The full acceptance is `just vv` in the locked SDK. Do not modify the human-reviewed bootstrap trust root to make a proposed change pass.
+
+Qortara Logic defines repository governance; UORust consumes its governed-work routing and lifecycle checks. Follow the managed instructions in [AGENTS.md](AGENTS.md), the accountable-owner approval rules in [GOVERNANCE.md](GOVERNANCE.md), and the [architecture owner register](docs/README.md). The product's model, tests and ratchets are acceptance evidence, not an alternate governance authority. Do not infer architecture approval where owner coverage is not established.
 
 For security-sensitive discoveries, avoid posting exploit details or secrets in a public issue. Use an appropriate private maintainer contact or GitHub's private vulnerability-reporting surface if it is enabled.
 

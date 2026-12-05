@@ -37,3 +37,7 @@ No PR opened, no hosted dispatch, no generated-output edit, no merge or release.
 ### Static readiness delta (2026-12-04)
 
 The current D45-3 test used an unconditional Unix symlink; the immutable fixture is now copied without symlink privileges, preserving cross-platform test execution. The SB-22 direct emitter positive case now uses actual scoped tuple projections and a strict old-state guard rather than free stand-in names. No Rust or SDK execution claimed. Integer-helper source function is identical to main and staging; its proof context changed, so fresh actual proof and unchanged frontier obligations under D-1204-31 remain mandatory. The Qortara connector host-capability projection (request 33f0e233-0f42-47df-9341-846a556ea72a) reports native runtime available from owner-confirmed input; it explicitly does not authenticate host execution or authorize writes. Retain native governance receipts separately.
+
+## Documentation and Pages
+
+See docs/plans/documentation-pages-readiness.md for exact source custody and README Architect Gold UPLIFT/VERIFY preparation. The Pages fix is included; source and public documentation must be verified against the final generated revision. Preserve template-owned governance and upstream component documentation. Do not claim deployed Pages or Gold acceptance without actual evidence. The PR title is reserved for submission and must not appear in preparation records.
