@@ -1,0 +1,112 @@
+# Retained-input production parity before expensive fresh generation.
+name: proof-hygiene-parity
+on:
+  push:
+    branches: [qualification/one-big-beautiful-push]
+    paths: ['.github/workflows/proof-hygiene-parity.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: one-big-beautiful-push-qualification
+  cancel-in-progress: false
+jobs:
+  parity:
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == '339d41cb6bfd93af80041a273d78d01840a35a65'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CANDIDATE: b50b36ee33a37992337eaea6b42df1f345c9c35d
+      BASE: f4332bf073b45ec8c9fda44ca98deff353cdb37f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind exact source and retained input parser
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = 273971f078b944f636fed8097e8579927a6b1f30
+          test "$(git rev-parse origin/main)" = "$BASE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          mkdir -p target/qualification-evidence target/qual-cargo-home
+          git show "$GITHUB_SHA:scripts/ci/proof-hygiene-parity.py" >target/proof-hygiene-parity.py
+          test "$(git hash-object target/proof-hygiene-parity.py)" = 509ccfae6c5bab88bff19ce277b7c5e3239151af
+          git rev-parse HEAD HEAD^{tree} origin/main >target/qualification-evidence/identity.txt
+      - name: Recover immutable prior inputs and validated oracle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15950482202/zip" >target/old-order.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15954703243/zip" >target/golden.zip
+          python3 -I target/proof-hygiene-parity.py prepare target/old-order.zip target/retained-replay target/qualification-evidence
+      - name: Compile production Rust and execute witnesses and corpus
+        id: corpus
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          scripts/ci/sdk.sh 'set -euo pipefail
+          export CARGO_HOME="$PWD/target/qual-cargo-home"
+          cargo fmt --all
+          git diff --binary HEAD -- crates/uorust/src >target/qualification-evidence/source-format.patch
+          cargo test --locked -p uorust --lib lex::hygiene::tests -- --nocapture
+          export UORUST_HYGIENE_CORPUS="$PWD/target/qualification-evidence/corpus.json" UORUST_HYGIENE_OUTPUT="$PWD/target/qualification-evidence/actual.json"
+          cargo test --locked -p uorust --lib lex::hygiene::tests::retained_corpus_production_parity -- --ignored --exact --nocapture
+          ' 2>&1 | tee target/qualification-evidence/corpus.log
+          test -s target/qualification-evidence/actual.json
+          grep -F '4 passed; 0 failed; 1 ignored' target/qualification-evidence/corpus.log
+          grep -F '1 passed; 0 failed; 0 ignored' target/qualification-evidence/corpus.log
+      - name: Compare every retained declaration and replay with SDK
+        id: replay
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          python3 -I target/proof-hygiene-parity.py compare target/retained-replay target/qualification-evidence
+          scripts/ci/sdk.sh 'cd target/retained-replay && timeout --kill-after=10s 90s lexlean check src/Behavior.lex.tex --diagnostic-format json' >target/qualification-evidence/replay.json 2>target/qualification-evidence/replay.stderr
+      - name: Planted qualifier defect must fail real witness, then restore
+        id: mutation
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          f=crates/uorust/src/lex/hygiene.rs
+          cp "$f" target/hygiene.clean.rs
+          trap 'cp target/hygiene.clean.rs "$f"' EXIT
+          python3 -I -c 'from pathlib import Path; p=Path("crates/uorust/src/lex/hygiene.rs"); s=p.read_text(); a="// belongs to the surrounding ascription/binder.\n                            i += 2;"; assert s.count(a)==1; p.write_text(s.replace(a,a.replace("i += 2;","i += 1;")))'
+          set +e
+          scripts/ci/sdk.sh 'export CARGO_HOME="$PWD/target/qual-cargo-home"; cargo test --locked -p uorust --lib lex::hygiene::tests::retained_qualified_call_witnesses -- --exact --nocapture' >target/qualification-evidence/mutation.log 2>&1
+          rc=$?
+          set -e
+          test "$rc" = 101
+          grep -F 'test lex::hygiene::tests::retained_qualified_call_witnesses ... FAILED' target/qualification-evidence/mutation.log
+          grep -F '0 passed; 1 failed' target/qualification-evidence/mutation.log
+          cp target/hygiene.clean.rs "$f"
+          cmp "$f" target/hygiene.clean.rs
+          scripts/ci/sdk.sh 'export CARGO_HOME="$PWD/target/qual-cargo-home"; cargo test --locked -p uorust --lib lex::hygiene::tests::retained_qualified_call_witnesses -- --exact' 2>&1 | tee target/qualification-evidence/restored.log
+          grep -F '1 passed; 0 failed' target/qualification-evidence/restored.log
+      - name: Full library regression and scoped lint
+        id: regression
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          scripts/ci/sdk.sh 'set -euo pipefail; export CARGO_HOME="$PWD/target/qual-cargo-home"; cargo test --locked -p uorust --lib; cargo clippy --locked -p uorust --lib -- -D warnings' 2>&1 | tee target/qualification-evidence/full-regression.log
+      - name: Retain scoped outcomes
+        if: always()
+        env:
+          CORPUS: ${{ steps.corpus.outcome }}
+          REPLAY: ${{ steps.replay.outcome }}
+          MUTATION: ${{ steps.mutation.outcome }}
+          REGRESSION: ${{ steps.regression.outcome }}
+        run: |
+          mkdir -p target/qualification-evidence
+          printf 'corpus=%s\nreplay=%s\nmutation=%s\nregression=%s\nacceptance=false\n' "$CORPUS" "$REPLAY" "$MUTATION" "$REGRESSION" >target/qualification-evidence/outcomes.txt
+      - name: Upload retained parity evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: proof-hygiene-parity-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/qualification-evidence
+          retention-days: 14
+          if-no-files-found: error
