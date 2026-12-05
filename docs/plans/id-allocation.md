@@ -75,7 +75,7 @@ before any new ID is registered:
 - Source UE-62 (SB-40): retired 2026-12-04 under owner decision D-1204-6. Its
   delivery-policy authority duplicated CI-06, CI-08, CI-09, VR-01 and GOVERNANCE.md, and none
   of its controls is both unique and necessary (comparison: docs/plans/reconcile-11.md,
-  "Round 2 evidence"). SB-40 stays retired and is not reallocated.
+  "Round 2 evidence"). SB-40 stays retired and is not reallocated. Qortara Logic defines repository governance; the listed CI rows are project-specific evidence/enforcement, not a competing governance engine.
 
 For every source row, record admitted-equivalent, staging-equivalent,
 new implementation, or blocked with exact evidence. A row already

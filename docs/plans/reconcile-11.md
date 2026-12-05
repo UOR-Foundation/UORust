@@ -314,6 +314,8 @@ removed from its scope's names. Outside UE-18 translator scope.
 
 ### SB-40 (UE-62): delivery-policy authority retired
 
+Owner clarification (2026-12-04): Qortara Logic defines repository governance. UORust consumes Qortara Logic's governed-work routing, repository policy and lifecycle gates; it does not define a competing delivery-governance engine. The repository's accountable owner register, authorized decisions, host enforcement and project-specific CI/SDK/conformance obligations remain binding. CI-06/CI-08/CI-09/VR-01 are product evidence and enforcement contracts, not a second governance authority. SB-40 stays retired; no replacement delivery-policy engine or duplicate registry row is authorized. Any unique necessary governance capability belongs upstream in Qortara Logic through the authorized policy process, not in a parallel UORust authority. This clarification records the owner direction; it does not amend root GOVERNANCE.md, bypass its accountable-owner amendment rules, change Qortara runtime policy, or attest that host checks ran.
+
 Source 13889497 adds `model/delivery-policy.json`, `crates/uorust/delivery/guard.py` (a
 preflight over agent delivery plans, bindings and receipts) and a test that runs it. Each guard
 control, compared with staging's authoritative framework:

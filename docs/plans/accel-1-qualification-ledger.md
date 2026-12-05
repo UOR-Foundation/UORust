@@ -216,8 +216,10 @@ on any Windows machine is equivalent evidence.
     SB-09 is ported without 65bbc3bb's dropping of non-live verdicts. Only
     translations that actually collide are renamed (SB-08); unaffected
     definition names and digests stay stable.
-  - D-1204-6 SB-40: the duplicate delivery-policy authority is retired; any
-    unique necessary control moves into the existing CI rows.
+  - D-1204-6 SB-40: the duplicate delivery-policy authority is retired.
+    Qortara Logic defines repository governance; UORust consumes it. Existing
+    CI rows enforce product evidence, not parallel governance. Any unique
+    necessary governance capability belongs upstream in Qortara Logic.
   - D-1204-7 Windows: a dispatch-only native Windows qualification workflow
     is authorized for the exact frozen candidate; no release or publication
     authority (branch ci/windows-native-85).
@@ -410,3 +412,7 @@ and is reconciled at qualification.
 Owner decision, 2026-12-04 (Q18): Authorize Q18 equivalence acceptance for SB-01 → UE-21, SB-06 → UE-44, and SB-07 → UE-45. For SB-01, accept the existing explicit column non-behavior declaration policy, retaining the documented reason, movement records, line-movement refusal and lifting identity safeguards. Reconcile the historical test-count discrepancy during consolidated qualification. Preserve all mandatory regression, SDK, frontier, conformance and independent review obligations. Do not duplicate the equivalent requirements in the SB/SC registry. Retain the historical denominator of 115 and preserve SB-40's authorized retirement.
 
 Coverage at this checkpoint: 110 unique registered SB/SC requirements, 3 accepted equivalents, 1 held implementation, 1 retired; 115 historical total. Source coverage by registration/equivalence: 113/115. Integrated historical baseline 51/115 unchanged. Do not count this decision as a passed executable gate. The isolated SB-22 branch is not admitted. Reconcile the historical 17 vs 16 located tests on the frozen candidate; preserve all applicable Q1–Q22 obligations.
+
+### SB-40 owner clarification (2026-12-04)
+
+Owner clarification (2026-12-04): Qortara Logic defines repository governance. UORust consumes Qortara Logic's governed-work routing, repository policy and lifecycle gates; it does not define a competing delivery-governance engine. The repository's accountable owner register, authorized decisions, host enforcement and project-specific CI/SDK/conformance obligations remain binding. CI-06/CI-08/CI-09/VR-01 are product evidence and enforcement contracts, not a second governance authority. SB-40 stays retired; no replacement delivery-policy engine or duplicate registry row is authorized. Any unique necessary governance capability belongs upstream in Qortara Logic through the authorized policy process, not in a parallel UORust authority. This clarification records the owner direction; it does not amend root GOVERNANCE.md, bypass its accountable-owner amendment rules, change Qortara runtime policy, or attest that host checks ran.
