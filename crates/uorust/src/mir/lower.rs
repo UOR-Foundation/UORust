@@ -13433,12 +13433,15 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             let original = std::str::from_utf8(&files["src/Behavior.lex.tex"]).unwrap();
             let (header, _) = original.split_once("\\begin{semanticmodule}").unwrap();
             let model = format!("{header}\\begin{{semanticmodule}}\n{bridge}\n\\end{{semanticmodule}}\n\\end{{lexlean}}\n");
-            let scoped =
-                crate::lex::rooted_proof_closure(&model, &[theorem]).expect("isolated proof obligation");
+            let scoped = crate::lex::rooted_proof_closure(&model, &[theorem])
+                .expect("isolated proof obligation");
             // Ensure the proof closure retains the actual three definitions,
             // and that the nullary calls are applications, not free locals.
             for prefix in ["nativeOutcome", "nativeSuccess", "pinsGuard"] {
-                let name = scoped.names.iter().find(|name| name.starts_with(prefix))
+                let name = scoped
+                    .names
+                    .iter()
+                    .find(|name| name.starts_with(prefix))
                     .expect("required equivalence dependency");
                 assert!(scoped.text.contains(&format!("({name})")), "{name}");
             }
@@ -14391,7 +14394,9 @@ fn rebind(_1: &mut u32, _2: &mut u32) -> () {
                     for (i, (written, _)) in ops.iter().enumerate() {
                         let index = match written {
                             None if ops.iter().all(|(name, _)| name.is_none()) => i,
-                            None => return Err(kind(k, "mixed named and positional aggregate fields")),
+                            None => {
+                                return Err(kind(k, "mixed named and positional aggregate fields"))
+                            }
                             Some(written) => fields
                                 .iter()
                                 .enumerate()
