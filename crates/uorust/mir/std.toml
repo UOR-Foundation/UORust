@@ -734,7 +734,7 @@ body = "(match entries | List.nil => (cons {pair key value} (nil {entry})) | Lis
 [aux.at]
 params = ["items : (List {ty $t})", "index : Nat"]
 result = "{ty $t}"
-body = "(match (prim index items index : (Option {ty $t})) | Option.none => {default $t} | Option.some item => item)"
+body = "(match (prim index items index : (Option {ty $t})) | Option.none => {default $t} | Option.some stdAtSelected => stdAtSelected)"
 
 [aux.fmt_write]
 params = ["pieces : (List {ty $p})", "args : (List (Fn ({ty $o} String) {ty $r}))", "out : String"]

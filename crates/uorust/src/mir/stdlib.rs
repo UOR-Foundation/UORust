@@ -1162,6 +1162,40 @@ mod tests {
     }
 
     #[test]
+    fn index_model_binder_does_not_capture_item_declaration() {
+        // The workspace may legitimately export a definition named item.
+        // Keep the auxiliary's local binder distinct, including its use.
+        for (ty, default) in [
+            (Ty::Named("UorustMirIntHelper".into()), "helperDefault"),
+            (Ty::Str, "\"\""),
+        ] {
+            let binds = BTreeMap::from([("t".into(), ty.clone())]);
+            let defaults = |_: &Ty| Some(default.to_string());
+            let renderer = Renderer {
+                args: &[],
+                binds: &binds,
+                defaults: &defaults,
+                types: None,
+            };
+            let mut aux = Vec::new();
+            let name = renderer.instantiate("at", &mut aux).expect("index model");
+            assert_eq!(name, format!("stdAt{}", ty.tag()));
+            assert_eq!(aux.len(), 1);
+            let Decl::Definition { body, result, .. } = &aux[0] else {
+                panic!("index model must be a definition");
+            };
+            assert_eq!(result, &ty.render());
+            assert_eq!(
+                body,
+                &Expr::read(&format!(
+                    "(match (prim index items index : (Option {})) | Option.none => {default} | Option.some stdAtSelected => stdAtSelected)",
+                    ty.render()
+                ))
+            );
+        }
+    }
+
+    #[test]
     fn hash_reads_preserve_map_kind_and_reject_unmodeled_equality_sb_38() {
         let key = Ty::Nat(Some(32));
         let value = Ty::Nat(Some(8));
