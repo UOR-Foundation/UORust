@@ -322,6 +322,7 @@ pub(super) fn declarations(decls: &mut [Decl]) {
     let globals: BTreeSet<_> = decls.iter().map(|d| d.name().to_owned()).collect();
     if globals.len() != decls.len() { return; }
     for decl in decls {
+        if !matches!(decl, Decl::Definition { .. } | Decl::Theorem { .. }) { continue; }
         let rendered = render_decl(decl);
         let occupied = binding_words(&rendered).into_iter().map(|(_, _, w)| w.to_owned()).collect();
         let mut h = Hygiene { globals: &globals, occupied, next: 0 };
@@ -384,7 +385,7 @@ mod tests {
         let Decl::Definition { body, recursive, termination, .. } = &ds[1] else { panic!("definition") };
         assert_eq!(body.flat(), "(let uorustBound1 : Nat := uorustBound0; uorustBound1)");
         assert_eq!(recursive.as_deref(), Some("uorustBound0"));
-        assert_eq!(termination.as_ref().unwrap(), &("uorustBound0".into(), vec!["f".into()]));
+        assert_eq!(termination.as_ref().unwrap(), &(String::from("uorustBound0"), vec![String::from("f")]));
         assert_eq!(render_decl(&ds[2]), unchanged);
     }
 }
