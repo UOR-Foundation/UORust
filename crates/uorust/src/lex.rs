@@ -799,6 +799,83 @@ fn binding_words(text: &str) -> Vec<(usize, usize, &str)> {
     out
 }
 
+/// A projection's final bare word names a record field, not a declaration.
+/// Track immediate children of balanced forms; do not infer a field from a
+/// substring, nested operand, quoted literal, or malformed form.
+fn projection_field_offsets(text: &str) -> std::collections::BTreeSet<usize> {
+    use std::collections::BTreeSet;
+    struct Frame {
+        close: u8,
+        items: Vec<(usize, usize)>,
+    }
+    fn bare(word: &str) -> bool {
+        let mut bytes = word.bytes();
+        bytes.next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    }
+    let bytes = text.as_bytes();
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut offsets = BTreeSet::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let start = i;
+        match bytes[i] {
+            b if b.is_ascii_whitespace() => i += 1,
+            b'(' | b'[' | b'{' => {
+                if let Some(parent) = stack.last_mut() {
+                    parent.items.push((i, i + 1));
+                }
+                let close = match bytes[i] {
+                    b'(' => b')',
+                    b'[' => b']',
+                    _ => b'}',
+                };
+                stack.push(Frame { close, items: Vec::new() });
+                i += 1;
+            }
+            b')' | b']' | b'}' => {
+                let Some(frame) = stack.pop() else { return BTreeSet::new() };
+                if frame.close != bytes[i] {
+                    return BTreeSet::new();
+                }
+                if frame.close == b')' {
+                    if let [(head, head_end), _, (field, field_end)] = frame.items.as_slice() {
+                        if &text[*head..*head_end] == "project" && bare(&text[*field..*field_end]) {
+                            offsets.insert(*field);
+                        }
+                    }
+                }
+                i += 1;
+            }
+            b'"' => {
+                i += 1;
+                let mut closed = false;
+                while i < bytes.len() {
+                    match bytes[i] {
+                        b'\\' => i += 2,
+                        b'"' => { i += 1; closed = true; break; }
+                        _ => i += 1,
+                    }
+                }
+                if !closed { return BTreeSet::new(); }
+                if let Some(frame) = stack.last_mut() {
+                    frame.items.push((start, i));
+                }
+            }
+            _ => {
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace()
+                    && !matches!(bytes[i], b'(' | b')' | b'[' | b']' | b'{' | b'}' | b'"') {
+                    i += 1;
+                }
+                if let Some(frame) = stack.last_mut() {
+                    frame.items.push((start, i));
+                }
+            }
+        }
+    }
+    if stack.is_empty() { offsets } else { BTreeSet::new() }
+}
+
 /// References in the emitter's semantic fields (SB-69). Use the same word
 /// boundaries and opaque strings as generic parameter binding. Metadata
 /// labels, declaration names and formal binder names are not dependencies.
@@ -806,8 +883,9 @@ fn binding_words(text: &str) -> Vec<(usize, usize, &str)> {
 pub(crate) fn declaration_references(decl: &Decl) -> std::collections::BTreeSet<String> {
     use std::collections::BTreeSet;
     fn read(text: &str, names: &mut BTreeSet<String>) {
-        for (_, _, word) in binding_words(text) {
-            if word.starts_with('\'') || word.ends_with(':') {
+        let fields = projection_field_offsets(text);
+        for (start, _, word) in binding_words(text) {
+            if fields.contains(&start) || word.starts_with('\'') || word.ends_with(':') {
                 continue;
             }
             names.insert(word.to_string());
@@ -1614,6 +1692,19 @@ definition{name: hidden, result: Nat, body: 0}
         assert!(proof_closure(&bad, &["root".into()]).is_err());
         let duplicate = text.replace("name: hidden", "name: root");
         assert!(proof_closure(&duplicate, &["root".into()]).is_err());
+    }
+
+    #[test]
+    fn projection_fields_are_not_global_dependencies() {
+        let refs = |body: &str| declaration_references(&Decl::value("root", "Nat", body.into()));
+        assert!(!refs("(project a derives)").contains("derives"));
+        assert!(refs("(project (derives a) field)").contains("derives"));
+        assert!(refs("(project (project a derives) item)").contains("a"));
+        assert!(!refs("(project (project a derives) item)").contains("item"));
+        assert!(refs("(project (project a derives) item) derives").contains("derives"));
+        assert!(refs(r#"(project "(project a derives)" field) derives"#).contains("derives"));
+        assert!(refs("(project a derives extra)").contains("derives"));
+        assert!(refs("(project a derives").contains("derives"));
     }
 
     #[test]

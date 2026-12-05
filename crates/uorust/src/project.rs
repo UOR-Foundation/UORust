@@ -11360,6 +11360,16 @@ mod tests {
         assert!(position("late") < position("first"));
         assert_eq!(position("first") + 1, position("second"));
         assert_eq!(&names[..2], &["quoted", "prefix"]);
+        // A field homonym must not force the combined graph out of order.
+        let projection = super::in_dependency_order(vec![
+            def("consumer", "(derives true)", None),
+            def("derives", "(derivesLoop2 true)", None),
+            def("derivesLoop2", "(project a derives)", None),
+        ]);
+        assert_eq!(
+            projection.iter().map(Decl::name).collect::<Vec<_>>(),
+            vec!["derivesLoop2", "derives", "consumer"]
+        );
         let rendered = |decls: &[Decl]| {
             decls
                 .iter()
