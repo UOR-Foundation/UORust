@@ -84,10 +84,11 @@ implementation freeze and owner go-ahead.
    the invalidated acceptance obligations. Discharge Q2-Q6, Q17 and Q19
    only with their evidence; any exception must have explicit recorded
    authority and scope.
-5. Run native Windows Q11 at F before admission. If a native host or
-   separately authorized trusted workflow is unavailable, admission
-   remains blocked. Keep installer and release-artifact acceptance
-   distinct from the native source qualification.
+5. Dedicated native Windows Q11 moves to post-main qualification per the
+   owner direction below. Keep #85 open; qualify the actual resulting main
+   revision before release or a Windows support claim. Keep installer and
+   release-artifact acceptance distinct from native source qualification.
+   Record this timing exception in the admission PR; all other gates remain.
 6. One admission PR from integration/accel-1 into main for the sealed F.
    Complete mandatory prospective-merge pr-ratchet, acceptance, crates
    dry run, devcontainer replay, browser checks, bootstrap and applicable
@@ -118,7 +119,7 @@ implementation freeze and owner go-ahead.
 | Q8 | Codex review; approval by either eligible accountable owner, applicable provider rules | GitHub | DEFERRED |
 | Q9 | ARM bootstrap after main; live Pages (Pages corrections preserved) | hosted/live | DEFERRED |
 | Q10 | #22 CI-06 hosted-positive and moving-main terminal evidence; owner native ledger fixture | hosted/owner | DEFERRED; local suite 10/10 x2 |
-| Q11 | #85 native Windows UE-29, UE-32, UE-33 | Windows | BLOCKED: needs a workflow on main (owner) or a Windows host |
+| Q11 | #85 native Windows UE-29, UE-32, UE-33 | Windows | DEFERRED POST-MAIN by owner; NOT_RUN, before release or Windows support claim |
 | Q12 | #84 Lean pin | upstream | BLOCKED: PrismPM #688 is open and unmerged |
 | Q13 | Clearance batch and C50 release behaviour, Windows archive | hosted dry run | DEFERRED; local release suites pass; not actual publication |
 | Q14 | #83 buzz regression on the final main | SDK | DEFERRED; #83 is closed |
@@ -149,7 +150,7 @@ Host evidence so far:
   `x86_64-pc-windows-msvc` on Linux.
 - Native execution is NOT_RUN.
 
-Procedure, at the frozen SHA, on `windows-2025` or an equivalent Windows host:
+Procedure, on the exact resulting main SHA (or a later explicitly rebound release candidate), on `windows-2025` or an equivalent Windows host:
 
 1. Check out the exact 40-hex SHA, without persisted credentials. Confirm
    `git rev-parse HEAD`, then record `rustc -vV`, `cargo -V` and the OS
@@ -416,3 +417,7 @@ Coverage at this checkpoint: 110 unique registered SB/SC requirements, 3 accepte
 ### SB-40 owner clarification (2026-12-04)
 
 Owner clarification (2026-12-04): Qortara Logic defines repository governance. UORust consumes Qortara Logic's governed-work routing, repository policy and lifecycle gates; it does not define a competing delivery-governance engine. The repository's accountable owner register, authorized decisions, host enforcement and project-specific CI/SDK/conformance obligations remain binding. CI-06/CI-08/CI-09/VR-01 are product evidence and enforcement contracts, not a second governance authority. SB-40 stays retired; no replacement delivery-policy engine or duplicate registry row is authorized. Any unique necessary governance capability belongs upstream in Qortara Logic through the authorized policy process, not in a parallel UORust authority. This clarification records the owner direction; it does not amend root GOVERNANCE.md, bypass its accountable-owner amendment rules, change Qortara runtime policy, or attest that host checks ran.
+
+### Q11 sequencing clarification (2026-12-04)
+
+Owner direction (2026-12-04): dedicated native Windows Q11 qualification is not a condition of merging the consolidated candidate into main; execute it after main admission. This changes timing only. Keep #85 open until exact native Windows evidence passes; qualify the resulting main revision before release or a Windows support claim, and remedy failures through the normal governed PR process. All ordinary mandatory CI, SDK, ratchet, independent review and accountable-owner approval requirements remain in force. Record this scoped sequencing exception in the admission PR under GOVERNANCE.md; no merge, release, workflow dispatch or branch-protection bypass follows from this entry.
