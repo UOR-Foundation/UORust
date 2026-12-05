@@ -445,4 +445,64 @@ mod tests {
         assert_eq!(termination.as_ref().unwrap(), &(String::from("uorustBound0"), vec![String::from("f")]));
         assert_eq!(render_decl(&ds[2]), unchanged);
     }
+    // The independent archived-module reader supplies these rows only in the
+    // qualification harness. Exercise the real declaration pass, not a
+    // second implementation of its rewriting algorithm.
+    #[derive(serde::Deserialize)]
+    struct CorpusRow {
+        kind: String,
+        name: String,
+        #[serde(default)]
+        type_parameters: Vec<String>,
+        #[serde(default)]
+        parameters: Vec<(String, String)>,
+        #[serde(default)]
+        axioms: Vec<String>,
+        result: Option<String>,
+        body: Option<String>,
+        statement: Option<String>,
+        proof: Option<String>,
+        recursive: Option<String>,
+        termination: Option<(String, Vec<String>)>,
+        mutual: Option<String>,
+    }
+
+    #[test]
+    #[ignore = "requires checksum-bound retained catalogue corpus"]
+    fn retained_corpus_production_parity() {
+        let input = std::env::var("UORUST_HYGIENE_CORPUS").expect("corpus path");
+        let output = std::env::var("UORUST_HYGIENE_OUTPUT").expect("output path");
+        let rows: Vec<CorpusRow> = serde_json::from_slice(&std::fs::read(input).unwrap()).unwrap();
+        assert_eq!(rows.len(), 2634);
+        let mut decls: Vec<Decl> = rows.into_iter().map(|r| match r.kind.as_str() {
+            "definition" => Decl::Definition {
+                name: r.name, type_parameters: r.type_parameters, parameters: r.parameters,
+                result: r.result.unwrap(), body: Expr::Flat(r.body.unwrap()),
+                axioms: r.axioms, recursive: r.recursive, termination: r.termination,
+                mutual: r.mutual,
+            },
+            "theorem" => Decl::Theorem {
+                name: r.name, type_parameters: r.type_parameters, parameters: r.parameters,
+                statement: r.statement.unwrap(), proof: r.proof.unwrap(), axioms: r.axioms,
+            },
+            // Only their names participate in the hygiene pass. The harness
+            // preserves every original schema byte in the replay.
+            "structure" | "inductive" => Decl::Structure {
+                name: r.name, type_parameters: vec![], fields: vec![],
+            },
+            other => panic!("unexpected declaration kind {other}"),
+        }).collect();
+        declarations(&mut decls);
+        let rendered: BTreeMap<String, String> = decls.iter()
+            .filter(|d| matches!(d, Decl::Definition { .. } | Decl::Theorem { .. }))
+            .map(|d| (d.name().to_owned(), render_decl(d))).collect();
+        declarations(&mut decls);
+        for d in &decls {
+            if let Some(expected) = rendered.get(d.name()) {
+                assert_eq!(&render_decl(d), expected, "non-idempotent {}", d.name());
+            }
+        }
+        std::fs::write(output, serde_json::to_vec(&rendered).unwrap()).unwrap();
+    }
+
 }
