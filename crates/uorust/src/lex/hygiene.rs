@@ -61,7 +61,13 @@ impl<'a> Term<'a> {
                     while i < bytes.len() {
                         if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
                             i += 1;
-                        } else if matches!(bytes[i], b'.' | b':')
+                        } else if bytes[i] == b':'
+                            && bytes.get(i + 1) == Some(&b':')
+                            && bytes.get(i + 2).is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_') {
+                            // Namespace separators are atomic; a single colon
+                            // belongs to the surrounding ascription/binder.
+                            i += 2;
+                        } else if bytes[i] == b'.'
                             && bytes.get(i + 1).is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_') {
                             i += 1;
                         } else { break; }
@@ -205,7 +211,10 @@ impl<'a> Term<'a> {
                 "apply" | "if" | "cons" | "first" | "second" | "not" => self.walk(a + 2, end, env, edits, h)?,
                 _ => {
                     let infix = args.first().map(|&i| self.word(i));
-                    if infix == Some(":") { self.walk(p[0], args[0], env, edits, h)?; }
+                    if infix == Some(":") {
+                        if args.len() != 2 { return Err("unsupported ascription"); }
+                        self.walk(p[0], args[0], env, edits, h)?;
+                    }
                     else if head == "(" || matches!(infix, Some("=" | "+" | "-" | "*" | "<" | ">" | "<=" | ">=" | "<=?" | "&&" | "||" | "," | "->" | "<->" | "<?" | "=?" | "/" | "/\\")) {
                         self.walk(a + 1, end, env, edits, h)?;
                     } else {
@@ -369,6 +378,31 @@ mod tests {
             assert!(fixed(body, param).contains(expected), "{body}: {}", fixed(body, param));
         }
     }
+    #[test]
+    fn qualified_calls_and_ascription_are_distinct() {
+        let term = Term::read("(Prelude::textTrim f)").unwrap();
+        assert_eq!((0..term.tokens.len()).map(|i| term.word(i)).collect::<Vec<_>>(),
+            ["(", "Prelude::textTrim", "f", ")"]);
+        let term = Term::read("(f:Nat)").unwrap();
+        assert_eq!((0..term.tokens.len()).map(|i| term.word(i)).collect::<Vec<_>>(),
+            ["(", "f", ":", "Nat", ")"]);
+        for (body, expected) in [
+            ("(Prelude::textTrim f)", "(Prelude::textTrim uorustBound0)"),
+            ("(Prelude::textTrim (Prelude::textTrim f))", "(Prelude::textTrim (Prelude::textTrim uorustBound0))"),
+            ("(match (Prelude::textTrim f) | Option.some x => (Prelude::textTrim f) | Option.none => f)",
+             "(match (Prelude::textTrim uorustBound0) | Option.some x => (Prelude::textTrim uorustBound0) | Option.none => uorustBound0)"),
+            ("(record Type {f := (Prelude::textTrim f)})", "(record Type {f := (Prelude::textTrim uorustBound0)})"),
+            ("(f:Nat)", "(uorustBound0:Nat)"),
+            ("(Prelude::Nested::trim f)", "(Prelude::Nested::trim uorustBound0)"),
+        ] {
+            let globals = BTreeSet::from(["f".to_owned()]);
+            let mut h = Hygiene { globals: &globals, occupied: BTreeSet::new(), next: 0 };
+            let mut env = Scope::new();
+            assert_eq!(h.bind("f", &mut env), "uorustBound0");
+            assert_eq!(h.term(body, &env).unwrap(), expected, "{body}");
+        }
+    }
+
     #[test]
     fn structured_expression_recursion_and_proof_refusal() {
         let mut def = Decl::value("root", "Nat", "0".into());
