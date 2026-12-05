@@ -958,3 +958,9 @@ id = "SB-26"
 level = "build"
 suite = "engine"
 statement = "Source Option and Result propagation preserves the current values of threaded mutable parameters on early failure and normal success; direct caller forwarding rebinds distinct whole mutable states in callee parameter order before propagation; unsupported aliasing remains refused"
+
+[[id]]
+id = "SB-29"
+level = "build"
+suite = "engine"
+statement = "Locked BigInt constructors convert explicit unsigned source words and exact compiler-derived primitive words through a bounded width-driven binary integer reading; signed native words preserve two's-complement meaning, rational integer construction preserves the stored pair, and unknown widths, foreign identities and unadmitted locks remain refused"

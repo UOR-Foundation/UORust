@@ -904,3 +904,11 @@ Feature: engine
     Then failure and success return the states current on their respective paths
     And a direct named call with distinct whole mutable arguments rebinds both states before inspecting failure or success
     But unqualified mutable forwarding and escaping aliases remain refused
+
+  @SB-29 @build
+  Scenario: Locked numeric constructors retain word width and sign
+    Given lock-admitted numeric carriers and explicit primitive word widths
+    When the source or compiler constructor reads a supported word
+    Then a bounded binary fold preserves unsigned magnitude and native signed meaning
+    And a native rational constructor preserves the integer and denominator one
+    But unsupported widths, unadmitted locks and foreign constructors remain refused

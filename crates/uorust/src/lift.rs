@@ -14973,6 +14973,26 @@ mod tests {
     /// where a macro of the package may declare a module of the crate's
     /// name. Ported-from: 5522629b.
     #[test]
+    fn unsigned_bigint_constructors_use_locked_word_widths_sb_29() {
+        let mut types = plain();
+        let path = "num_bigint::BigInt";
+        types.aliases.insert(path.into(), path.into());
+        types.aliases.insert("BigInt".into(), path.into());
+        for bits in [8, 16, 32, 64, 128] {
+            let source = format!("fn f(x: u{bits}) -> BigInt {{ BigInt::from(x) }}");
+            let body = lift(&source, &types).expect("locked constructor");
+            assert!(body.contains(&format!("Prelude::wordToInteger {bits} ")), "{body}");
+            assert!(body.contains(&crate::mir::int::pow2(bits)), "{body}");
+        }
+        let source = "fn f(x: u8) -> BigInt { BigInt::from(x) }";
+        assert!(lift(source, &plain()).is_err());
+        assert!(lift("fn f(x: bool) -> BigInt { BigInt::from(x) }", &types).is_err());
+        assert!(lift("fn f(x: u8) -> BigInt { foreign::BigInt::from(x) }", &types).is_err());
+        types.aliases.insert("BigInt".into(), "LocalBigInt".into());
+        assert!(lift(source, &types).is_err());
+    }
+
+    #[test]
     fn a_registered_number_is_read_only_where_the_lock_admits_it_sb_78() {
         let read = |types: &Types, src: &str| {
             types.ty(&crate::convert::ty(

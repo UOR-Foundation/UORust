@@ -562,3 +562,23 @@ mod tests {
         assert!(!two.makes_items(1));
     }
 }
+
+#[cfg(test)]
+mod word_integer_tests {
+    #[test]
+    fn word_conversion_covers_width_and_sign_boundaries_sb_29() {
+        for bits in [8, 16, 32, 64, 128] {
+            let modulus = crate::mir::int::pow2(bits);
+            let half = crate::mir::int::pow2(bits - 1);
+            let unsigned = super::word_integer("x", bits, false).expect("word");
+            let signed = super::word_integer("x", bits, true).expect("word");
+            assert!(unsigned.contains(&format!("Prelude::wordToInteger {bits} ")));
+            assert!(unsigned.contains(&modulus));
+            assert!(signed.contains(&format!("<? {half}")));
+            assert!(signed.contains(&format!("({modulus} : Int)")));
+        }
+        for bits in [0, 1, 7, 129] {
+            assert!(super::word_integer("x", bits, true).is_none());
+        }
+    }
+}
