@@ -955,3 +955,10 @@ Feature: engine
     When the retained Factory capture source and target bindings are exact
     Then its body is imported through the same native ABI and proof kernels
     But changed captures foreign owners and incompatible interfaces remain refused
+
+  @SB-92 @build
+  Scenario: Immutable compiler graphs reuse exact linkage queries
+    Given repeated positive and negative linkage queries against one immutable compiler graph
+    When their callee argument types and destination are unchanged
+    Then name normalization and body inference run once for each complete cached query
+    But changed query fields and distinct graph owners retain independent results

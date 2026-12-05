@@ -1000,3 +1000,9 @@ id = "SB-95"
 level = "build"
 suite = "engine"
 statement = "Native dependency closure imports retained compiler-owned library captures beyond core through the existing resolver and ABI lowering, bound to capture record output digest source toolchain and target, preserving existing preferred models and refusing changed or incompatible inputs"
+
+[[id]]
+id = "SB-92"
+level = "build"
+suite = "engine"
+statement = "The immutable content-validated compiler graph reuses complete linkage queries including callee argument types and destination, preserving both exact body instances and typed absence without changing caller scopes, emitted models or SDK proof admission"

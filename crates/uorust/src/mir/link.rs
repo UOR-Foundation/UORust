@@ -13,6 +13,29 @@ use super::core::CoreDecls;
 use super::parse::{split_path, split_top};
 use super::stdlib::{substitute, unify, Instance};
 
+type InstanceQuery = (String, Vec<Option<String>>, String);
+
+#[derive(Default)]
+struct InstanceQueries {
+    rows: std::sync::Mutex<BTreeMap<InstanceQuery, Option<Instance>>>,
+}
+
+impl InstanceQueries {
+    fn lookup(&self, key: InstanceQuery, infer: impl FnOnce() -> Option<Instance>) -> Option<Instance> {
+        // A poisoned acceleration cache has no semantic authority.
+        let Ok(mut rows) = self.rows.lock() else { return infer() };
+        if let Some(value) = rows.get(&key) {
+            return value.clone();
+        }
+        let value = infer();
+        // Bound process-lifetime memory. Saturation changes work only.
+        if rows.len() < 4096 {
+            rows.insert(key, value.clone());
+        }
+        value
+    }
+}
+
 /// Core's bodies and declarations, for one census.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct CoreLink {
@@ -807,6 +830,22 @@ impl CoreLink {
         texts: &[Option<String>],
         dest: &str,
     ) -> Option<Instance> {
+        // Only successfully validated immutable graph owners have caches.
+        for source in [CORE_LIBRARY.get(), ALLOC_LIBRARY.get()].into_iter().flatten().flatten() {
+            if std::ptr::eq(self, &source.graph) {
+                let key = (callee.to_string(), texts.to_vec(), dest.to_string());
+                return source.queries.lookup(key, || self.imported_instance_uncached(callee, texts, dest));
+            }
+        }
+        self.imported_instance_uncached(callee, texts, dest)
+    }
+
+    fn imported_instance_uncached(
+        &self,
+        callee: &str,
+        texts: &[Option<String>],
+        dest: &str,
+    ) -> Option<Instance> {
         // Preserve explicit foreign namespace refusal. Only standard roots
         // or a relative call from an already bound compiler body reach here.
         let name = callee.strip_prefix("std::").or_else(|| callee.strip_prefix("core::"))
@@ -1509,14 +1548,18 @@ struct CompilerLibrary {
     graph: CoreLink,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     capture: Option<String>,
+    #[serde(skip)]
+    queries: InstanceQueries,
 }
 
 const COMPILER_PASS: &str = "runtime-optimized.after";
 const COMPILER_FLAGS: &str = "--edition=2024 --crate-type=lib --emit=mir -Coverflow-checks=on -Cdebug-assertions=off -Zmir-include-spans=on -Zmir-opt-level=4 -Zalways-encode-mir";
 
+static CORE_LIBRARY: std::sync::OnceLock<Option<CompilerLibrary>> = std::sync::OnceLock::new();
+static ALLOC_LIBRARY: std::sync::OnceLock<Option<CompilerLibrary>> = std::sync::OnceLock::new();
+
 fn compiler_library() -> Option<&'static CompilerLibrary> {
-    static LIBRARY: std::sync::OnceLock<Option<CompilerLibrary>> = std::sync::OnceLock::new();
-    LIBRARY.get_or_init(|| {
+    CORE_LIBRARY.get_or_init(|| {
         let decoder =
             flate2::read::GzDecoder::new(&include_bytes!("../../mir/std-library.json.gz")[..]);
         let source: CompilerLibrary = serde_json::from_reader(decoder).ok()?;
@@ -1527,8 +1570,7 @@ fn compiler_library() -> Option<&'static CompilerLibrary> {
 const ALLOC_CAPTURE_SHA256: &str = "ef74837fc93f97b02b3f53cf0fa3f30655d95557ba6ead6c1f8e3f04d6c933f7";
 
 fn compiler_alloc_library() -> Option<&'static CompilerLibrary> {
-    static LIBRARY: std::sync::OnceLock<Option<CompilerLibrary>> = std::sync::OnceLock::new();
-    LIBRARY.get_or_init(|| {
+    ALLOC_LIBRARY.get_or_init(|| {
         let preferred = compiler_library()?;
         let decoder = flate2::read::GzDecoder::new(&include_bytes!("../../mir/std-alloc-library.json.gz")[..]);
         let mut source: CompilerLibrary = serde_json::from_reader(decoder).ok()?;
@@ -1621,6 +1663,130 @@ pub(crate) fn compiler_library_for(
 mod compiler_library_tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn complete_compiler_queries_are_inferred_once_sb_92() {
+        let cache = InstanceQueries::default();
+        let calls = std::cell::Cell::new(0);
+        let positive = (
+            "core::example".into(),
+            vec![Some("u32".into())],
+            "u32".into(),
+        );
+        let negative = (
+            "core::absent".into(),
+            vec![Some("u32".into())],
+            "u32".into(),
+        );
+        for _ in 0..2 {
+            let value = cache
+                .lookup(positive.clone(), || {
+                    calls.set(calls.get() + 1);
+                    Some(Instance {
+                        path: "example".into(),
+                        text: "exact body".into(),
+                        bound: vec![("T".into(), "u32".into())],
+                    })
+                })
+                .unwrap();
+            assert_eq!(
+                (
+                    value.path.as_str(),
+                    value.text.as_str(),
+                    value.bound.as_slice()
+                ),
+                (
+                    "example",
+                    "exact body",
+                    [("T".into(), "u32".into())].as_slice()
+                )
+            );
+            assert!(cache
+                .lookup(negative.clone(), || {
+                    calls.set(calls.get() + 1);
+                    None
+                })
+                .is_none());
+        }
+        assert_eq!(
+            calls.get(),
+            2,
+            "identical immutable graph queries repeated inference"
+        );
+        for key in [
+            (
+                "core::changed".into(),
+                positive.1.clone(),
+                positive.2.clone(),
+            ),
+            (
+                positive.0.clone(),
+                vec![Some("u64".into())],
+                positive.2.clone(),
+            ),
+            (positive.0.clone(), vec![None], positive.2.clone()),
+            (positive.0.clone(), positive.1.clone(), "u64".into()),
+        ] {
+            assert!(cache
+                .lookup(key, || {
+                    calls.set(calls.get() + 1);
+                    None
+                })
+                .is_none());
+        }
+        assert_eq!(calls.get(), 6);
+        let other = InstanceQueries::default();
+        assert!(other
+            .lookup(positive, || {
+                calls.set(calls.get() + 1);
+                None
+            })
+            .is_none());
+        assert_eq!(calls.get(), 7, "another graph reused a foreign result");
+    }
+
+    #[test]
+    fn query_memo_is_outside_the_compiler_authority_bytes_sb_92() {
+        let source = compiler_library().expect("valid preferred graph");
+        let before = serde_json::to_vec(source).unwrap();
+        let texts = [Some("&mut u64".into()), Some("u64".into())];
+        let callee = "std::mem::replace::<u64>";
+        let original = source
+            .graph
+            .imported_instance_uncached(callee, &texts, "u64")
+            .unwrap();
+        for _ in 0..2 {
+            let cached = source
+                .graph
+                .imported_instance(callee, &texts, "u64")
+                .unwrap();
+            assert_eq!(cached.path, original.path);
+            assert_eq!(cached.text, original.text);
+            assert_eq!(cached.bound, original.bound);
+            assert!(source
+                .graph
+                .imported_instance("consumer::absent", &texts, "u64")
+                .is_none());
+        }
+        assert_eq!(before, serde_json::to_vec(source).unwrap());
+        assert!(source.valid());
+    }
+
+
+    #[test]
+    fn bounded_query_cache_saturation_changes_work_only_sb_92() {
+        let cache = InstanceQueries::default();
+        for i in 0..4096 {
+            assert!(cache.lookup((format!("callee{i}"), vec![], "u8".into()), || None).is_none());
+        }
+        let key = ("overflow".into(), vec![], "u8".into());
+        let count = std::cell::Cell::new(0);
+        for _ in 0..2 {
+            assert!(cache.lookup(key.clone(), || { count.set(count.get()+1); None }).is_none());
+        }
+        assert_eq!(count.get(), 2);
+        assert_eq!(cache.rows.lock().unwrap().len(), 4096);
+    }
 
     #[test]
     fn compiler_library_graph_reproduces_pinned_bodies_sb_84() {
@@ -1747,6 +1913,7 @@ assert actual==expected, 'unregistered or missing source'
                 graph_sha256: crate::project::sha(&serde_json::to_vec(&graph).unwrap()),
                 graph,
                 capture: None,
+                queries: InstanceQueries::default(),
             };
             let bytes = serde_json::to_vec(&source).unwrap();
             let destination = Path::new(env!("CARGO_MANIFEST_DIR")).join("mir/std-library.json.gz");
@@ -1964,6 +2131,7 @@ mod captured_library_tests {
             graph_sha256: crate::project::sha(&serde_json::to_vec(&graph).unwrap()),
             graph,
             capture: Some(capture),
+            queries: InstanceQueries::default(),
         };
         assert!(source.valid());
         let bytes = serde_json::to_vec(&source).unwrap();
