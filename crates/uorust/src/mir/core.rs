@@ -2745,3 +2745,140 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod standard_source_tests {
+    use super::*;
+
+    #[test]
+    fn core_declarations_reproduce_pinned_source_sb_83() {
+        let destination = Path::new(env!("CARGO_MANIFEST_DIR")).join("mir/std-declarations.json");
+        let registry: toml::Value = toml::from_str(include_str!("../../mir/std.toml")).unwrap();
+        let pin = registry["rust_src_xz_sha256"].as_str().unwrap();
+        if let Some(root) = std::env::var_os("UORUST_CORE_SOURCE_ROOT") {
+            let archive = std::env::var_os("UORUST_CORE_SOURCE_ARCHIVE")
+                .expect("source archive required for provenance");
+            assert_eq!(crate::project::sha(&std::fs::read(&archive).unwrap()), pin);
+            let checked=std::process::Command::new("python3").args(["-c",r#"
+import pathlib,sys,tarfile,hashlib
+root=pathlib.Path(sys.argv[1]); checked=0; expected=set()
+with tarfile.open(sys.argv[2], 'r:xz') as archive:
+ for entry in archive:
+  marker='/library/core/src/'
+  if entry.isfile() and marker in entry.name:
+   relative=entry.name.split(marker,1)[1]
+   expected.add(relative)
+   actual=root/'library/core/src'/relative
+   assert actual.is_file(),relative
+   assert hashlib.sha256(actual.read_bytes()).digest()==hashlib.sha256(archive.extractfile(entry).read()).digest(),relative
+   checked+=1
+assert checked>100
+actual={str(p.relative_to(root/'library/core/src')) for p in (root/'library/core/src').rglob('*.rs') if p.is_file()}
+assert actual=={p for p in expected if p.endswith('.rs')}, 'unregistered or missing Rust source'
+"#]).arg(&root).arg(&archive).status().unwrap();
+            assert!(
+                checked.success(),
+                "Rust source differs from its exact pinned archive"
+            );
+            let declarations = core_decls(Path::new(&root));
+            assert!(declarations.structs.len() > 100);
+            let declarations_sha256 =
+                crate::project::sha(&serde_json::to_vec(&declarations).unwrap());
+            let source = StandardDeclarations {
+                spec: "uorust/compiler-library-declarations/1".into(),
+                toolchain: super::super::spec::TOOLCHAIN.into(),
+                source_sha256: pin.into(),
+                declarations_sha256,
+                declarations,
+            };
+            let bytes = serde_json::to_vec_pretty(&source).unwrap();
+            if std::env::var_os("UORUST_WRITE_SPEC").is_some() {
+                std::fs::write(&destination, &bytes).unwrap();
+            }
+            assert_eq!(std::fs::read(&destination).unwrap(), bytes);
+        }
+        let source: StandardDeclarations =
+            serde_json::from_slice(&std::fs::read(destination).unwrap()).unwrap();
+        assert_eq!(source.spec, "uorust/compiler-library-declarations/1");
+        assert_eq!(source.toolchain, super::super::spec::TOOLCHAIN);
+        assert_eq!(source.source_sha256, pin);
+        assert_eq!(
+            source.declarations_sha256,
+            crate::project::sha(&serde_json::to_vec(&source.declarations).unwrap())
+        );
+        assert!(source.declarations.structs.len() > 100);
+    }
+}
+
+
+#[cfg(test)]
+mod standard_interface_tests {
+    use super::*;
+    use crate::lift::Ty;
+
+    #[test]
+    fn library_schema_import_keeps_closed_owned_interfaces_sb_83() {
+        let request = vec!["std::ops::Range<i32>".into()];
+        let mut types = Types::default();
+        import_standard_schemas(&mut types, &request, &BTreeSet::new());
+        let Ty::Named(name) = super::super::lower::ty(&request[0], &types).unwrap() else {
+            panic!("range schema missing")
+        };
+        assert_eq!(
+            types.structs[&name],
+            vec![
+                ("start".into(), Ty::Signed(Some(32))),
+                ("endValue".into(), Ty::Signed(Some(32)))
+            ]
+        );
+        let Ty::Named(error) = super::super::lower::ty("core::fmt::Error", &types).unwrap() else {
+            panic!("unit schema missing")
+        };
+        assert_eq!(
+            crate::lift::struct_value(&error, &[], &types),
+            format!("(ctor {error}.mk)")
+        );
+        assert!(!types.core);
+        let mut collision = Types::default();
+        collision.structs.insert(name.clone(), Vec::new());
+        import_standard_schemas(&mut collision, &request, &[name].into());
+        assert!(super::super::lower::ty(&request[0], &collision).is_err());
+        let mut generic = Types::default();
+        generic.generic.insert("T".into(), Ty::Param("t".into()));
+        import_standard_schemas(
+            &mut generic,
+            &[
+                "core::ops::Range<T>".into(),
+                "workspace::ops::Range<i32>".into(),
+            ],
+            &BTreeSet::new(),
+        );
+        assert!(super::super::lower::ty("core::ops::Range<T>", &generic).is_err());
+        assert!(super::super::lower::ty("workspace::ops::Range<i32>", &generic).is_err());
+        let source = standard_declarations();
+        let range = source
+            .structs
+            .iter()
+            .find(|s| s.path == "ops::range::Range")
+            .unwrap()
+            .clone();
+        for mode in 0..3 {
+            let mut source = source.clone();
+            match mode {
+                0 => {
+                    source.conditional.insert(range.path.clone());
+                }
+                1 => source.structs.push(range.clone()),
+                _ => {
+                    source.ambiguous_uses.insert(("ops".into(), "Range".into()));
+                }
+            }
+            let mut refused = Types::default();
+            import_declaration_schemas(&mut refused, &request, &BTreeSet::new(), &source);
+            assert!(
+                super::super::lower::ty(&request[0], &refused).is_err(),
+                "schema ambiguity mode {mode}"
+            );
+        }
+    }
+}

@@ -919,3 +919,10 @@ Feature: engine
     When source bodies read those aliases in local and nested annotations
     Then they use the same bounded substitution as signatures and fields
     But generic parameters lexical shadows incompatible arity and unverified archives gain no alias reading
+
+  @SB-83 @build
+  Scenario: Compiler-library type schemas reuse their source declaration graph
+    Given closed standard-library types in captured native MIR and the exact pinned Rust source archive
+    When the existing declaration instancer imports their reachable schemas
+    Then native construction and field reads retain the compiler-owned fields and carriers
+    But incompatible, conditional and unbound schemas cannot acquire a model

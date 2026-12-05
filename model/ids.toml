@@ -970,3 +970,9 @@ id = "SC-01"
 level = "build"
 suite = "engine"
 statement = "Source type annotations reuse the existing checksum-bound alias graph and scoped name identities for recursive alias substitution, while generic parameters, lexical shadows, incompatible alias arity and unverified archives remain protected"
+
+[[id]]
+id = "SB-83"
+level = "build"
+suite = "engine"
+statement = "Native type interfaces import closed compiler-library declaration schemas from the exact pinned Rust source archive through the existing core declaration instancer; incompatible, conditional, ambiguous and unbound schemas remain refused without adding operation semantics"
