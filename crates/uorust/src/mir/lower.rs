@@ -267,6 +267,8 @@ fn closure_call_abi(
 /// needs.
 #[derive(Clone, Debug)]
 pub(crate) struct Lowered {
+    /// A reached compiler-library body requires an explicit outcome candidate.
+    pub(crate) library_outcomes: bool,
     pub(crate) decls: Vec<Decl>,
     pub(crate) calls: BTreeSet<String>,
     pub(crate) types: BTreeSet<Ty>,
@@ -574,6 +576,7 @@ fn natural_regions(body: &IrBody) -> Lift<BTreeMap<IrBlockId, BTreeSet<IrBlockId
 }
 
 struct Fun<'a, 'c> {
+    library_outcomes: bool,
     cx: &'a Cx<'c>,
     body: &'a IrBody,
     name: String,
@@ -1057,7 +1060,9 @@ fn lower_outcomes(cx: &Cx<'_>, body: &IrBody, name: &str) -> Lift<Lowered> {
     {
         return Err(kind("TerminatorKind::Return", "a panic outcome needs an admitted returned-borrow interface"));
     }
-    if !outcome_required(cx, body) {
+    if !outcome_required(cx, body)
+        && !lower(cx, body, name).is_ok_and(|normal| normal.library_outcomes)
+    {
         return Err(kind("TerminatorKind::Assert", "no compiler assertion or outcome dependency exit"));
     }
     lower_mode(cx, body, name, true)
@@ -1279,6 +1284,7 @@ pub(crate) fn lower_outcome_bridge(
     for (name, d) in normal.aux {
         outcome.aux.entry(name).or_insert(d);
     }
+    outcome.library_outcomes |= normal.library_outcomes;
     outcome.calls.extend(normal.calls);
     outcome.types.extend(normal.types);
     outcome.types.extend(optional.mentions());
@@ -1329,6 +1335,7 @@ fn lower_in(cx: &Cx<'_>, body: &IrBody, name: &str, memory: bool, outcomes: bool
         return Err(kind(MEMORY_KIND, "panic outcomes need an admitted heap-state interface"));
     }
     let mut f = Fun {
+        library_outcomes: false,
         cx,
         body,
         name: name.to_string(),
@@ -1583,6 +1590,7 @@ fn lower_in(cx: &Cx<'_>, body: &IrBody, name: &str, memory: bool, outcomes: bool
     };
     f.decls.push(main);
     Ok(Lowered {
+        library_outcomes: f.library_outcomes,
         decls: f.decls,
         calls: f.calls,
         types: f.types,
@@ -4546,6 +4554,7 @@ impl Fun<'_, '_> {
             lower(&cx, body, &name).map_err(|r| kind(k, &format!("{path}: {}", r.detail())))?;
         let t = ty(&body.locals[0], self.cx.types)?;
         self.types.extend(lowered.types.iter().cloned());
+        self.library_outcomes |= lowered.library_outcomes;
         self.calls.extend(lowered.calls.iter().cloned());
         if let (
             [Decl::Definition {
@@ -6511,6 +6520,7 @@ impl Fun<'_, '_> {
             for (n, d) in lowered.aux {
                 self.aux.entry(n).or_insert(d);
             }
+            self.library_outcomes |= lowered.library_outcomes;
             self.calls.extend(lowered.calls);
             self.types.extend(lowered.types);
         }
@@ -6790,6 +6800,7 @@ impl Fun<'_, '_> {
                         for (n, d) in lowered.aux {
                             self.aux.entry(n).or_insert(d);
                         }
+                        self.library_outcomes |= lowered.library_outcomes;
                         self.calls.extend(lowered.calls);
                         self.types.extend(lowered.types);
                     }
@@ -8363,6 +8374,7 @@ impl Fun<'_, '_> {
                 "compiler dependency ABI differs from its lowered body",
             ));
         }
+        self.library_outcomes |= lowered.library_outcomes;
         self.calls.extend(lowered.calls);
         self.types.extend(lowered.types);
         for declaration in lowered.decls {
@@ -8389,16 +8401,16 @@ impl Fun<'_, '_> {
     ) -> Lift<Called> {
         let k = spec::MirTerminatorKind::Call.path();
         let refuse = |why: &str| kind(k, &format!("compiler library {}: {why}", inst.path));
-        // Do not route around the separate identity-bound outcome bridge.
-        if self.outcomes {
-            return Err(refuse("library outcome interface needs isolated qualification"));
-        }
+        // The alternate ABI is built only while an explicit outcome trial
+        // is lowering its identity-bound proof input.
         let normalized = super::parse::unspanned(&super::parse::dumped(&inst.text));
         let body = super::parse::bodies(&normalized).into_iter().next()
             .ok_or_else(|| refuse("captured body does not read"))?;
         if body.locals.first().is_some_and(|t| mut_target(t).is_some()) {
             return Err(refuse("returned borrow needs an admitted backward interface"));
         }
+        let direct_outcome = body.blocks.iter().any(|b| matches!(b.terminator, IrTerminator::Assert { .. }));
+        self.library_outcomes |= direct_outcome;
         if args.len() != body.arity || texts.len() != args.len() {
             return Err(refuse("captured arity differs"));
         }
@@ -8434,8 +8446,8 @@ impl Fun<'_, '_> {
         }
         let carriers: Vec<_> = args.iter().map(|(_, t)| t).collect();
         let name = format!("compilerLibrary{}", crate::project::sha(format!(
-            "compiler-library-instance/2\0{}\0{}\0{:?}\0{:?}\0{:?}\0{:?}",
-            inst.path, inst.text, inst.bound, carriers, dt, self.cx.layouts
+            "compiler-library-instance/3\0{}\0{}\0{:?}\0{:?}\0{:?}\0{:?}\0{}",
+            inst.path, inst.text, inst.bound, carriers, dt, self.cx.layouts, self.outcomes
         ).as_bytes()));
         if self.cx.active.contains(&name) || self.name == name || self.cx.taken.contains(&name) {
             return Err(refuse("recursive or reserved instance"));
@@ -8467,8 +8479,15 @@ impl Fun<'_, '_> {
             cx.compiler_definitions = &empty_definitions;
             cx.closures = &empty_consts;
             cx.residual_closures = &empty_consts;
-            let lowered = lower(&cx, &body, &name)
+            let normal = lower(&cx, &body, &name)
                 .map_err(|r| refuse(&r.detail()))?;
+            let requires_outcome = direct_outcome || normal.library_outcomes;
+            self.library_outcomes |= requires_outcome;
+            let lowered = if self.outcomes && requires_outcome {
+                lower_outcomes(&cx, &body, &name).map_err(|r| refuse(&r.detail()))?
+            } else {
+                normal
+            };
             for d in lowered.decls.into_iter().chain(lowered.aux.into_values()) {
                 let key = d.name().to_string();
                 if self.aux.get(&key).is_some_and(|prior| crate::lex::render_decl(prior) != crate::lex::render_decl(&d)) {
@@ -8476,6 +8495,7 @@ impl Fun<'_, '_> {
                 }
                 self.aux.insert(key, d);
             }
+            self.library_outcomes |= lowered.library_outcomes;
             self.calls.extend(lowered.calls);
             self.types.extend(lowered.types);
         }
@@ -8486,6 +8506,39 @@ impl Fun<'_, '_> {
             return Err(refuse("open compiler instance"));
         }
         let (parameters, result) = (parameters.clone(), result.clone());
+        if self.outcomes {
+            let positions: Vec<_> = threaded(&body.locals, body.arity, false, &scope)
+                .into_iter().map(|i| i - 1).collect();
+            let state: Vec<Ty> = positions.iter().map(|&i| args.get(i).map(|(_, t)| t.clone()))
+                .collect::<Option<_>>().ok_or_else(|| refuse("missing threaded carrier"))?;
+            let outcome = Ty::Outcome(Box::new(dt.clone()), Box::new(Ty::Str));
+            let full = threaded_result(&outcome, &state, self.cx.types);
+            let emitted_outcome = result == full.render()
+                && full == threaded_result(&outcome, &state, &scope);
+            if emitted_outcome {
+                if memory.is_some() || parameters.len() != args.len()
+                    || parameters.iter().zip(args).any(|((_, p), (_, t))| *p != t.render())
+                {
+                    return Err(refuse("outcome dependency has incompatible state or parameter ABI"));
+                }
+                self.library_outcomes = true;
+                self.calls.insert(name.clone());
+                self.mention(&outcome);
+                self.mention(&full);
+                let values = args.iter().map(|(v, _)| v.as_str()).collect::<Vec<_>>();
+                let term = if values.is_empty() { name } else { format!("({name} {})", values.join(" ")) };
+                return Ok(Called {
+                    outcomes: true,
+                    threads: (!positions.is_empty()).then_some((full, positions)),
+                    ..Called::value(term)
+                });
+            }
+            // An instance without an outcome exit may use its unchanged
+            // normal interface. A direct assertion must never be erased.
+            if direct_outcome {
+                return Err(refuse("missing emitted outcome interface"));
+            }
+        }
         self.instance_called(&name, &inst.path, &body, &parameters, &result, args, dt, memory)
     }
 
@@ -8541,6 +8594,7 @@ impl Fun<'_, '_> {
             for (n, d) in lowered.aux {
                 self.aux.entry(n).or_insert(d);
             }
+            self.library_outcomes |= lowered.library_outcomes;
             self.calls.extend(lowered.calls);
             self.types.extend(lowered.types);
         }
@@ -8674,6 +8728,7 @@ impl Fun<'_, '_> {
                         for (n, d) in lowered.aux {
                             self.aux.entry(n).or_insert(d);
                         }
+                        self.library_outcomes |= lowered.library_outcomes;
                         self.calls.extend(lowered.calls);
                         self.types.extend(lowered.types);
                     }
@@ -8753,6 +8808,7 @@ impl Fun<'_, '_> {
             for (n, d) in lowered.aux {
                 self.aux.entry(n).or_insert(d);
             }
+            self.library_outcomes |= lowered.library_outcomes;
             self.calls.extend(lowered.calls);
             self.types.extend(lowered.types);
         }
@@ -12941,6 +12997,7 @@ fn unit() -> () {
             backward: false,
         };
         let f = Fun {
+            library_outcomes: false,
             cx: &cx,
             body: &body,
             name: "unit".to_string(),

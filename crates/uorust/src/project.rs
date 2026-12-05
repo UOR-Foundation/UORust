@@ -5930,6 +5930,7 @@ fn outcome_candidate_listing(
     // actually invokes, but not the discarded normal ABI of an alternate.
     let root_names: BTreeSet<_> = bridge.outcome_roots.iter().map(String::as_str).collect();
     let outcome_only = crate::mir::lower::Lowered {
+        library_outcomes: bridge.lowered.library_outcomes,
         decls: bridge.lowered.decls.iter()
             .filter(|d| root_names.contains(d.name())).cloned().collect(),
         aux: bridge.lowered.aux.iter()
@@ -7288,7 +7289,7 @@ fn mir_lift(
                         let alternate = lower::Cx {
                             callees: &direct, compiler_bindings: &bindings, ..normal
                         };
-                        if !lower::outcome_required(&alternate, provider_body) {
+                        if !t.lowered.library_outcomes && !lower::outcome_required(&alternate, provider_body) {
                             continue;
                         }
                         let interface = callees.get(&t.path)?;
@@ -10558,6 +10559,7 @@ mod tests {
             mutual: None,
         };
         let model = |name: &str, body: &str, calls: &[&str]| Lowered {
+            library_outcomes: false,
             decls: vec![def(name, body)],
             calls: calls.iter().map(|s| s.to_string()).collect(),
             types: BTreeSet::new(),
