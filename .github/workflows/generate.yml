@@ -74,6 +74,10 @@ jobs:
           mkdir -p target/qualification-evidence
           printf 'paired=%s\ngenerate=%s\n' "$PAIRED" "$GENERATE" >target/qualification-evidence/outcomes.txt
           git status --porcelain --untracked-files=all >target/qualification-evidence/status.txt
+          # Include newly generated, nonignored files in the patch. This only
+          # changes the ephemeral runner index; no commit or push is made.
+          git add -N -- CONFORMANCE.md README.md app model brand crates xtask frontier.toml lift-verdicts.toml
+          git diff --name-only "$CANDIDATE" >target/qualification-evidence/changed-paths.txt
           git diff --stat "$CANDIDATE" >target/qualification-evidence/generated.stat
           git diff --binary "$CANDIDATE" >target/qualification-evidence/generated.patch
           # Preserve raw generated projects, verdicts, logs and source identities;
