@@ -92,79 +92,83 @@ impl RustType {
     /// against `depth`, the aliases left to expand along one path, so a
     /// cycle of aliases ends.
     pub(crate) fn expanded(&self, aliases: &BTreeMap<String, Alias>, depth: usize) -> RustType {
+        self.expand_aliases(aliases, depth, false).unwrap_or_else(|| self.clone())
+    }
+
+    /// Local annotations use the same substitution kernel, but cannot
+    /// restart expansion on a malformed alias or one left by a cycle.
+    pub(crate) fn expanded_annotation(&self, aliases: &BTreeMap<String, Alias>) -> Option<RustType> {
+        self.expand_aliases(aliases, aliases.len(), true)
+    }
+
+    fn expand_aliases(&self, aliases: &BTreeMap<String, Alias>, depth: usize, checked: bool) -> Option<RustType> {
         if let TypeKind::Path { qself: false, path } = &self.kind {
+            if checked && (path.segments.len() != 1 || path.text.trim_start().starts_with("::"))
+                && path.segments.last().is_some_and(|last| aliases.contains_key(&last.ident))
+            {
+                return None;
+            }
             if let [one] = path.segments.as_slice() {
-                if depth > 0 {
-                    if let Some(alias) = aliases.get(&one.ident) {
-                        let args: Vec<RustType> = match &one.arguments {
-                            PathArguments::AngleBracketed(args) => args
-                                .iter()
-                                .filter_map(|a| match a {
-                                    GenericArgument::Type(t) => Some(t.clone()),
-                                    GenericArgument::Other(_) => None,
-                                })
-                                .collect(),
-                            _ => Vec::new(),
-                        };
-                        if args.len() == alias.params.len() {
-                            let bound: BTreeMap<String, RustType> =
-                                alias.params.iter().cloned().zip(args).collect();
-                            return alias.to.substituted(&bound).expanded(aliases, depth - 1);
+                if let Some(alias) = aliases.get(&one.ident) {
+                    let args: Vec<RustType> = match &one.arguments {
+                        PathArguments::AngleBracketed(args) => {
+                            if checked && args.iter().any(|a| !matches!(a, GenericArgument::Type(_))) {
+                                return None;
+                            }
+                            args.iter().filter_map(|a| match a {
+                                GenericArgument::Type(t) => Some(t.clone()),
+                                GenericArgument::Other(_) => None,
+                            }).collect()
                         }
+                        PathArguments::None => Vec::new(),
+                        PathArguments::Parenthesized if checked => return None,
+                        _ => Vec::new(),
+                    };
+                    if depth > 0 && args.len() == alias.params.len() {
+                        let bound: BTreeMap<String, RustType> =
+                            alias.params.iter().cloned().zip(args).collect();
+                        return alias.to.substituted(&bound).expand_aliases(aliases, depth - 1, checked);
                     }
+                    if checked { return None; }
                 }
             }
         }
-        let inner = |t: &RustType| Box::new(t.expanded(aliases, depth));
+        let inner = |t: &RustType| t.expand_aliases(aliases, depth, checked).map(Box::new);
         let kind = match &self.kind {
-            TypeKind::Reference { mutable, elem } => TypeKind::Reference {
-                mutable: *mutable,
-                elem: inner(elem),
-            },
-            TypeKind::Slice(t) => TypeKind::Slice(inner(t)),
-            TypeKind::Array(t, n) => TypeKind::Array(inner(t), n.clone()),
-            TypeKind::Fn(ins, out) => {
-                TypeKind::Fn(ins.iter().map(|t| *inner(t)).collect(), inner(out))
-            }
-            TypeKind::Paren(t) => TypeKind::Paren(inner(t)),
-            TypeKind::Tuple(ts) => {
-                TypeKind::Tuple(ts.iter().map(|t| t.expanded(aliases, depth)).collect())
-            }
+            TypeKind::Reference { mutable, elem } => TypeKind::Reference { mutable: *mutable, elem: inner(elem)? },
+            TypeKind::Slice(t) => TypeKind::Slice(inner(t)?),
+            TypeKind::Array(t, n) => TypeKind::Array(inner(t)?, n.clone()),
+            TypeKind::Fn(ins, out) => TypeKind::Fn(
+                ins.iter().map(|t| t.expand_aliases(aliases, depth, checked)).collect::<Option<Vec<_>>>()?,
+                inner(out)?,
+            ),
+            TypeKind::Paren(t) => TypeKind::Paren(inner(t)?),
+            TypeKind::Tuple(ts) => TypeKind::Tuple(
+                ts.iter().map(|t| t.expand_aliases(aliases, depth, checked)).collect::<Option<Vec<_>>>()?,
+            ),
             TypeKind::Path { qself, path } => TypeKind::Path {
                 qself: *qself,
                 path: Path {
-                    segments: path
-                        .segments
-                        .iter()
-                        .map(|s| PathSegment {
-                            ident: s.ident.clone(),
-                            arguments: match &s.arguments {
-                                PathArguments::AngleBracketed(args) => {
-                                    PathArguments::AngleBracketed(
-                                        args.iter()
-                                            .map(|a| match a {
-                                                GenericArgument::Type(t) => GenericArgument::Type(
-                                                    t.expanded(aliases, depth),
-                                                ),
-                                                other => other.clone(),
-                                            })
-                                            .collect(),
-                                    )
-                                }
-                                other => other.clone(),
-                            },
-                        })
-                        .collect(),
+                    segments: path.segments.iter().map(|s| {
+                        let arguments = match &s.arguments {
+                            PathArguments::AngleBracketed(args) => PathArguments::AngleBracketed(
+                                args.iter().map(|a| match a {
+                                    GenericArgument::Type(t) => t.expand_aliases(aliases, depth, checked).map(GenericArgument::Type),
+                                    other => Some(other.clone()),
+                                }).collect::<Option<Vec<_>>>()?,
+                            ),
+                            other => other.clone(),
+                        };
+                        Some(PathSegment { ident: s.ident.clone(), arguments })
+                    }).collect::<Option<Vec<_>>>()?,
                     text: path.text.clone(),
                 },
             },
             TypeKind::Other => TypeKind::Other,
         };
-        if kind == self.kind {
-            return self.clone();
-        }
+        if kind == self.kind { return Some(self.clone()); }
         let text = written(&kind);
-        RustType { text, kind }
+        Some(RustType { text, kind })
     }
 }
 

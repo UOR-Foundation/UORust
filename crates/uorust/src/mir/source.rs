@@ -477,6 +477,7 @@ pub(super) fn apply(
             block: &block,
             threads: None,
             fallible_states: Vec::new(),
+            annotation_aliases: Default::default(),
             imports: BTreeMap::from([(owner_name.clone(), owner.to_string())]),
             aliases: BTreeMap::new(),
             homonyms: BTreeMap::new(),

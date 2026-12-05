@@ -2301,6 +2301,8 @@ struct Ctx {
     return_states: Vec<String>,
     /// Direct fallible source calls under the current lexical resolution.
     fallible_calls: FallibleCalls,
+    /// The admitted source annotation aliases of this exact candidate.
+    annotation_aliases: std::sync::Arc<BTreeMap<String, rs::Alias>>,
     /// The LexLean name of the function being lifted, which its helpers extend.
     own: String,
     /// Rust local -> (LexLean name, type).
@@ -5490,6 +5492,7 @@ pub(crate) fn bind_model_call(
         result: sig.result.clone(),
         return_states: Vec::new(),
         fallible_calls: BTreeMap::new(),
+        annotation_aliases: Default::default(),
         own: "compilerDependency".into(),
         locals,
         tails: BTreeMap::new(),
@@ -11919,7 +11922,9 @@ fn let_stmt(
         rs::Pat::Ident(i) if i.subpat.is_none() && !i.by_ref => (i, None),
         rs::Pat::Type(pt) => match &*pt.pat {
             rs::Pat::Ident(i) if i.subpat.is_none() && !i.by_ref => {
-                (i, Some(env.types.ty(&pt.ty.localized(&ctx.imports))?))
+                let annotation = pt.ty.expanded_annotation(&ctx.annotation_aliases)
+                    .ok_or_else(|| Residue::Type(pt.ty.text.clone()))?;
+                (i, Some(env.types.ty(&annotation.localized(&ctx.imports))?))
             }
             other => return let_pattern(other, local, rest, env, ctx, acc, want),
         },
@@ -12608,6 +12613,7 @@ pub(crate) struct Candidate<'a> {
     pub(crate) threads: Option<String>,
     /// Direct fallible state exits, in parameter order. Source-only forwarding.
     pub(crate) fallible_states: Vec<String>,
+    pub(crate) annotation_aliases: std::sync::Arc<BTreeMap<String, rs::Alias>>,
     /// The `use` imports of its file: name -> the path it names.
     pub(crate) imports: BTreeMap<String, String>,
     /// How its file reads the names two of its crate's types share: each
@@ -12784,6 +12790,7 @@ fn lift_candidates(
                 result: c.result.clone(),
                 return_states: c.fallible_states.clone(),
                 fallible_calls: scoped_calls,
+                annotation_aliases: c.annotation_aliases.clone(),
                 locals: c
                     .params
                     .iter()
@@ -14024,6 +14031,7 @@ mod tests {
             result: Ty::Bool,
             return_states: Vec::new(),
             fallible_calls: BTreeMap::new(),
+        annotation_aliases: Default::default(),
             locals: BTreeMap::new(),
             tails: BTreeMap::new(),
             top: true,
@@ -14078,6 +14086,7 @@ mod tests {
             block: &block,
             threads: threaded_param(&sig),
             fallible_states: fallible_params(&sig),
+            annotation_aliases: Default::default(),
             imports: BTreeMap::from([("Sha256".to_string(), "sha2::Sha256".to_string())]),
             aliases: BTreeMap::new(),
             homonyms: BTreeMap::new(),
@@ -14181,6 +14190,7 @@ mod tests {
                 block,
                 threads: None,
                 fallible_states: Vec::new(),
+            annotation_aliases: Default::default(),
                 imports: BTreeMap::new(),
                 aliases: BTreeMap::new(),
                 homonyms,
@@ -14423,6 +14433,7 @@ mod tests {
                 Candidate {
                     generic: None, rust: sig.ident.clone(), name: camel(&[&sig.ident]),
                     params, result, block, threads: None, fallible_states: fallible_params(sig),
+                    annotation_aliases: Default::default(),
                     imports: BTreeMap::new(), aliases: BTreeMap::new(), homonyms: BTreeMap::new(),
                     called: sig.ident.clone(), formatter: None,
                 }
@@ -15923,6 +15934,7 @@ mod tests {
                     called: called.clone(),
                     threads: None,
                     fallible_states: Vec::new(),
+            annotation_aliases: Default::default(),
                     formatter: None,
                 }),
                 Err(r) => {
@@ -15972,6 +15984,7 @@ mod tests {
             called: format!("{owner}::fmt"),
             threads: None,
             fallible_states: Vec::new(),
+            annotation_aliases: Default::default(),
             formatter: Some("f".to_string()),
         };
         let out = lift_all(&[c], types, &pointer_widths(&[]), &BTreeSet::new());

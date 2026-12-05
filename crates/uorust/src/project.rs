@@ -4982,6 +4982,31 @@ fn behavior(
                         lift::threaded_param(sig)
                     },
                     fallible_states,
+                    // The existing alias inventory is file-wide. Until
+                    // it records declaration scopes and archive identities,
+                    // admit only an unambiguous single-root source graph.
+                    annotation_aliases: {
+                        let file = ctx.file(r);
+                        let package = &ws.packages[r.pkg];
+                        let words = identifiers(&f.tokens);
+                        let root = package.files.len() == 1 && file.module.is_empty()
+                            && file.scopes.len() == 1 && f.scope == 0
+                            && file.imports.is_empty()
+                            && !file.scopes[0].glob && !file.no_prelude
+                            && !macro_reachable(package, r.file)
+                            && shadowed(r).is_empty()
+                            && !f.tokens.contains('!')
+                            && !["type", "use", "mod", "struct", "enum", "union", "trait", "macro_rules"]
+                                .iter().any(|word| words.contains(*word));
+                        let graph = &type_aliases[r.pkg];
+                        if root && graph.keys().all(|name| {
+                            file.declared.iter().filter(|(_, n, _)| n == name).count() == 1
+                        }) {
+                            std::sync::Arc::new(graph.clone())
+                        } else {
+                            Default::default()
+                        }
+                    },
                     imports: ctx.file(r).imports.clone(),
                     aliases: fn_aliases(r),
                     homonyms: reads.call_reading(r),
@@ -5102,6 +5127,7 @@ fn behavior(
                     block,
                     threads: None,
                     fallible_states: Vec::new(),
+                    annotation_aliases: Default::default(),
                     imports,
                     aliases,
                     homonyms: {
