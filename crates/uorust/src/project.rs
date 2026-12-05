@@ -1051,6 +1051,30 @@ fn canonical_types(types: &Types) -> serde_json::Value {
     })
 }
 
+// Compiler query bindings change native carrier interpretation. Keep their
+// identity in the canonical proof scope without allowing map insertion order
+// to change the digest.
+#[cfg(test)]
+#[test]
+fn compiler_query_bindings_are_bound_in_proof_scope_sb_30() {
+    let digest = |scope: &Types| sha(canonical_json(&canonical_types(scope)).as_bytes());
+    let mut scope = Types::default();
+    let empty = digest(&scope);
+    scope.compiler_query_types.insert("query::Item".into(), Ty::Nat(Some(8)));
+    let word = digest(&scope);
+    assert_ne!(empty, word);
+    assert_eq!(canonical_types(&scope)["compiler_query_types"]["query::Item"], "nat(8)");
+    scope.compiler_query_types.insert("query::Item".into(), Ty::Bool);
+    assert_ne!(word, digest(&scope));
+    scope.compiler_query_types.insert("query::Other".into(), Ty::Str);
+    let mut reordered = Types::default();
+    reordered.compiler_query_types.insert("query::Other".into(), Ty::Str);
+    reordered.compiler_query_types.insert("query::Item".into(), Ty::Bool);
+    assert_eq!(digest(&scope), digest(&reordered));
+    reordered.compiler_query_types.remove("query::Other");
+    assert_ne!(digest(&scope), digest(&reordered));
+}
+
 /// The limits a projection's project files state, as a canonical document.
 fn canonical_limits(limits: &crate::limits::Limits) -> serde_json::Value {
     use serde_json::json;
