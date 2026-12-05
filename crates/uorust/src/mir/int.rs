@@ -68,7 +68,7 @@ pub(super) fn primitive_owner(owner: &str) -> Option<&str> {
     let (namespace, implementation) = owner.split_once("::")?;
     let primitive = implementation.strip_prefix("<impl ")?.strip_suffix('>')?;
     ((namespace == "num" || namespace == primitive)
-        && matches!(primitive, "i8" | "i16" | "i32" | "i64" | "i128" | "isize"
+        && matches!(primitive, "bool" | "char" | "str" | "i8" | "i16" | "i32" | "i64" | "i128" | "isize"
             | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f16" | "f32" | "f64" | "f128"))
         .then_some(primitive)
 }

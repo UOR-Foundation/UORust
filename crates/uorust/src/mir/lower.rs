@@ -9953,6 +9953,9 @@ pub(super) fn native_type(text: &str, types: &Types) -> Lift<Ty> {
     if let Some(primitive) = super::int::primitive_owner(original) {
         // The compiler-owned identity is not a workspace alias.
         return match primitive {
+            "bool" => Ok(Ty::Bool),
+            "char" => Ok(Ty::Scalar),
+            "str" => Ok(Ty::Str),
             "isize" => Ok(Ty::Signed(None)),
             "usize" => Ok(Ty::Nat(None)),
             p if p.starts_with('i') => Ok(Ty::Signed(Some(p[1..].parse().map_err(|_| Residue::Type(original.into()))?))),
@@ -12283,7 +12286,18 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         assert_eq!(ty("i32", &types), Ok(Ty::Bool));
         assert_eq!(ty("core::num::<impl i32>", &types), Ok(Ty::Signed(Some(32))));
         assert_eq!(ty("std::num::<impl usize>", &types), Ok(Ty::Nat(None)));
-        for path in ["workspace::num::<impl i32>", "core::num::<impl Workspace>", "core::f32::<impl f64>"] {
+        // Recover the nonnumeric primitive carriers from the historical port;
+        // explicit compiler owners must not resolve through workspace aliases.
+        for (primitive, carrier) in [("bool", Ty::Bool), ("char", Ty::Scalar), ("str", Ty::Str)] {
+            types.generic.insert(primitive.into(), Ty::Unit);
+            assert_eq!(ty(primitive, &types), Ok(Ty::Unit));
+            for prefix in ["", "core::", "std::"] {
+                let owner = format!("{prefix}{primitive}::<impl {primitive}>");
+                assert_eq!(ty(&owner, &types), Ok(carrier.clone()), "{owner}");
+            }
+        }
+        assert_eq!(super::super::int::primitive_owner("f64::<impl f64>"), Some("f64"));
+        for path in ["workspace::num::<impl i32>", "core::num::<impl Workspace>", "core::f32::<impl f64>", "workspace::char::<impl char>", "core::bool::<impl str>", "core::str::<impl bool>"] {
             assert!(ty(path, &Types::default()).is_err(), "{path}");
         }
     }
