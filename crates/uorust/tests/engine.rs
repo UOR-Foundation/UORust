@@ -9109,8 +9109,7 @@ pub fn threaded(mut n: u8, x: &mut u8) -> u8 {
             assert!(
                 declarations.iter().any(|d| {
                     let name = d.as_str().unwrap();
-                    name.starts_with("holds_")
-                        && behavior.contains(&format!("name: {name},"))
+                    name.starts_with("holds_") && behavior.contains(&format!("name: {name},"))
                 }),
                 "missing overflow evidence: {declarations:?}\n{behavior}"
             );
