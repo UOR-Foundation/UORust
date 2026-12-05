@@ -7597,7 +7597,12 @@ impl Fun<'_, '_> {
                     .intrinsic(link, &path, callee, &args, dt, st)
                     .map(Called::value);
             }
-            if let Some(inst) = link.instance(callee, texts, dest) {
+            let imported = if self.cx.core.is_none() {
+                link.imported_instance(callee, texts, dest)
+            } else {
+                link.instance(callee, texts, dest)
+            };
+            if let Some(inst) = imported {
                 if self.cx.core.is_none() {
                     return self.compiler_library_shared(link, inst, &args, texts, dest, dt, st.memory.as_deref());
                 }
@@ -7675,11 +7680,7 @@ impl Fun<'_, '_> {
                         .flatten()
                 });
                 if let Some(link) = library {
-                    let normalized: Vec<_> = texts.iter()
-                        .map(|t| t.as_deref().map(|t| link.decls.compiler_type(t)))
-                        .collect();
-                    let result = link.decls.compiler_type(dest);
-                    if let Some(inst) = link.instance(callee, &normalized, &result) {
+                    if let Some(inst) = link.imported_instance(callee, texts, dest) {
                         return self.compiler_library_shared(link, inst, &args, texts, dest, dt, st.memory.as_deref());
                     }
                 }
@@ -8434,6 +8435,35 @@ impl Fun<'_, '_> {
                 return Err(refuse("ambiguous compiler schema alias"));
             }
             scope.aliases.insert(canonical, name);
+        }
+        // Generic substitutions may carry a closed caller record through
+        // a library body. Import only its exact bound nominal identity and
+        // flat, value-only fields; never the caller's entire namespace.
+        for (_, bound) in &inst.bound {
+            let written = bound.trim_start_matches('&').trim_start_matches("mut ").trim();
+            let Ok(Ty::Named(name)) = ty(written, self.cx.types) else { continue };
+            if ty(written, &scope) == Ok(Ty::Named(name.clone())) {
+                continue;
+            }
+            let observed = args.iter().any(|(_, t)| *t == Ty::Named(name.clone()))
+                || *dt == Ty::Named(name.clone());
+            let Some(fields) = self.cx.types.structs.get(&name) else { continue };
+            let closed = fields.iter().all(|(_, field)| matches!(
+                field, Ty::Bool | Ty::Nat(Some(_)) | Ty::Signed(Some(_)) | Ty::Unit
+            ));
+            if !observed || !closed || self.cx.types.borrowing.contains_key(&name)
+                || self.cx.types.valid.contains_key(&name)
+                || written.starts_with("std::") || written.starts_with("core::")
+                || written.starts_with("alloc::")
+                || link.decls.structs.iter().any(|s| s.path == written
+                    || (!written.contains("::") && s.path.rsplit("::").next() == Some(written)))
+                || scope.structs.contains_key(&name) || scope.aliases.contains_key(written)
+            {
+                return Err(refuse("unbound or conflicting caller record substitution"));
+            }
+            scope.structs.insert(name.clone(), fields.clone());
+            scope.aliases.insert(written.to_string(), name.clone());
+            scope.native_views.insert(name.clone(), Ty::Named(name));
         }
         for (i, (_, actual)) in args.iter().enumerate() {
             let written = body.locals.get(i + 1).ok_or_else(|| refuse("missing parameter type"))?;

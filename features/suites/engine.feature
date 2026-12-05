@@ -941,3 +941,10 @@ Feature: engine
     Then shared native definitions agree with Rust across record and primitive interfaces
     And discovered library assertion dependencies reach the isolated outcome qualification without replacing normal admission
     But altered identities and unavailable or incompatible bodies cannot supply a definition
+
+  @SB-85 @build
+  Scenario: Compiler optimization preserves borrowed library state before lifting
+    Given compiler-library dependencies over closed native records
+    When the pinned compiler optimizes their source-bound MIR graph
+    Then native library calls preserve Rust return values and borrowed record updates
+    But incompatible producer or interface bindings cannot supply semantics

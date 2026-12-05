@@ -988,3 +988,9 @@ id = "SB-84"
 level = "build"
 suite = "engine"
 statement = "Native calls import compiler-library dependency closures from exact pinned compiler bodies through the existing library resolver and shared MIR lowering, propagating discovered library panic outcomes into identity-bound outcome qualification while preserving consumer carriers and producer identity; changed, ambiguous, unbound and incompatible library interfaces remain refused without operation-specific semantic models"
+
+[[id]]
+id = "SB-85"
+level = "build"
+suite = "engine"
+statement = "Compiler-library dependency bodies use the exact pinned compiler optimization stage through the existing resolver and native ABI, retaining typed borrowed record state without handwritten operation models; source, target, pass and producer mismatches remain refused"

@@ -755,6 +755,29 @@ impl CoreLink {
     /// A method MIR names by its impl's type, `<X as Trait>::m` or
     /// `<impl X>::m`, is the one method `m` of an impl whose signature the
     /// call's types instantiate.
+    pub(crate) fn imported_instance(
+        &self,
+        callee: &str,
+        texts: &[Option<String>],
+        dest: &str,
+    ) -> Option<Instance> {
+        // Preserve explicit foreign namespace refusal. Only standard roots
+        // or a relative call from an already bound compiler body reach here.
+        let name = callee.strip_prefix("std::").or_else(|| callee.strip_prefix("core::"))
+            .unwrap_or(callee);
+        let erased = super::lower::erase(name);
+        if !name.starts_with('<') && erased.contains("::")
+            && self.path(&erased).is_none()
+            && !callee.starts_with("std::") && !callee.starts_with("core::")
+        {
+            return None;
+        }
+        let name = self.decls.compiler_type(name);
+        let texts: Vec<_> = texts.iter().map(|t| t.as_deref().map(|t| self.decls.compiler_type(t))).collect();
+        let dest = self.decls.compiler_type(dest);
+        self.instance(&name, &texts, &dest)
+    }
+
     pub(crate) fn instance(
         &self,
         callee: &str,
@@ -1439,7 +1462,8 @@ struct CompilerLibrary {
     graph: CoreLink,
 }
 
-const COMPILER_FLAGS: &str = "--edition=2024 --crate-type=lib --emit=metadata -Coverflow-checks=on -Cdebug-assertions=off -Zmir-include-spans=on";
+const COMPILER_PASS: &str = "runtime-optimized.after";
+const COMPILER_FLAGS: &str = "--edition=2024 --crate-type=lib --emit=mir -Coverflow-checks=on -Cdebug-assertions=off -Zmir-include-spans=on -Zmir-opt-level=4 -Zalways-encode-mir";
 
 fn compiler_library() -> Option<&'static CompilerLibrary> {
     static LIBRARY: std::sync::OnceLock<Option<CompilerLibrary>> = std::sync::OnceLock::new();
@@ -1470,7 +1494,7 @@ impl CompilerLibrary {
                 .lines()
                 .any(|line| line == format!("release: {}", self.toolchain))
             && self.flags == COMPILER_FLAGS
-            && self.pass == "ElaborateBoxDerefs.before"
+            && self.pass == COMPILER_PASS
             && self.target == "x86_64-unknown-linux-gnu"
             && super::layout::DataLayout::parse(&self.target, &self.data_layout).is_ok()
             && self.graph.root.is_none()
@@ -1554,7 +1578,7 @@ assert actual==expected, 'unregistered or missing source'
             let mut texts = Vec::new();
             for path in crate::embed::dir_paths(Path::new(&raw)).unwrap() {
                 if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                    n.starts_with("core.") && n.ends_with("ElaborateBoxDerefs.before.mir")
+                    n.starts_with("core.") && n.ends_with(&format!("{COMPILER_PASS}.mir"))
                 }) {
                     let text = crate::embed::read_plain_dump(&path)
                         .unwrap()
@@ -1634,7 +1658,7 @@ assert actual==expected, 'unregistered or missing source'
                 target: target.into(),
                 data_layout: layout["data-layout"].as_str().unwrap().into(),
                 flags: COMPILER_FLAGS.into(),
-                pass: "ElaborateBoxDerefs.before".into(),
+                pass: COMPILER_PASS.into(),
                 graph_sha256: crate::project::sha(&serde_json::to_vec(&graph).unwrap()),
                 graph,
             };
@@ -1679,9 +1703,9 @@ assert actual==expected, 'unregistered or missing source'
         source.flags.push_str(" -Cdebug-assertions=on");
         assert!(!source.valid());
         source.flags = COMPILER_FLAGS.into();
-        source.pass = "runtime-optimized.after".into();
-        assert!(!source.valid());
         source.pass = "ElaborateBoxDerefs.before".into();
+        assert!(!source.valid());
+        source.pass = COMPILER_PASS.into();
         source.target = "aarch64-unknown-linux-gnu".into();
         assert!(!source.valid());
         source.target = "x86_64-unknown-linux-gnu".into();
@@ -1702,6 +1726,9 @@ mod compiler_dependency_resolution_tests {
     #[test]
     fn compiler_library_reexports_bind_closed_interfaces_sb_84() {
         let graph = &compiler_library().expect("valid pinned graph").graph;
+        let args = [Some("&mut i32".into()), Some("i32".into())];
+        assert!(graph.imported_instance("std::mem::replace::<i32>", &args, "i32").is_some());
+        assert!(graph.imported_instance("consumer::mem::replace::<i32>", &args, "i32").is_none());
         let text = graph.decls.compiler_type("&std::ops::Range<i32>");
         assert_eq!(text, "&ops::range::Range<i32>");
         assert!(graph.instance("std::ops::Range::is_empty", &[Some(text)], "bool").is_some());
