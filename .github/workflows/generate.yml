@@ -1,6 +1,10 @@
-# Qualification-only branch workflow. Never merge this file into delivery/main.
+# Qualification-only branch workflow. Never merge into delivery/main.
+# One authorized successor push, bound to the previous workflow revision.
 name: generate
 on:
+  push:
+    branches: [qualification/one-big-beautiful-push]
+    paths: ['.github/workflows/generate.yml']
   workflow_dispatch:
     inputs:
       export:
@@ -14,20 +18,26 @@ concurrency:
   cancel-in-progress: false
 jobs:
   collect:
-    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && inputs.export == false
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && ((github.event_name == 'push' && github.event.before == '85b7e36850ab097cc52df581f9499bfe60869262') || (github.event_name == 'workflow_dispatch' && inputs.export == false))
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [paired, generate]
+    name: qualify / ${{ matrix.lane }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
-      CANDIDATE: 2c39cf63ced9ab48d8655ed3189db9951e9c636a
+      CANDIDATE: 3d46f64720fe8ced97b2f72ff610308672fe97f9
       BASE: f4332bf073b45ec8c9fda44ca98deff353cdb37f
+      LANE: ${{ matrix.lane }}
     steps:
-      - name: Check out immutable delivery source, not the workflow branch
+      - name: Check out the immutable delivery revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ env.CANDIDATE }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Bind the exact source and current main
+      - name: Bind source, base, SDK and lane
         shell: bash
         run: |
           set -euo pipefail
@@ -37,6 +47,16 @@ jobs:
           mkdir -p target/qualification-evidence target/qual-cargo-home
           git rev-parse HEAD HEAD^{tree} origin/main >target/qualification-evidence/identity.txt
           sha256sum prismpm.lock rust-toolchain.toml >target/qualification-evidence/locks.sha256
+          printf 'lane=%s\nrun=%s\nattempt=%s\nworkflow=%s\n' "$LANE" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" >target/qualification-evidence/producer.txt
+      - name: Cheap release-model regression gate before the SDK
+        if: matrix.lane == 'generate'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B scripts/self-model/test_release_model.py -v 2>&1 | tee target/qualification-evidence/release-model-tests.log
+      - name: Check differential collector syntax before the SDK
+        if: matrix.lane == 'paired'
+        run: python3 -I -c 'import ast,pathlib; ast.parse(pathlib.Path("docs/plans/fixtures/sb22-differential.py").read_text())'
       - name: Reserve disk
         run: |
           set -euo pipefail
@@ -44,61 +64,51 @@ jobs:
             sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
           fi
           df -h / /var/lib/docker
-      - name: Prepare the dependency cache once
+      - name: Fetch pinned dependencies for offline comparison
+        if: matrix.lane == 'paired'
         shell: bash
         run: |
           set -euo pipefail
           scripts/ci/sdk.sh 'export CARGO_HOME="$PWD/target/qual-cargo-home"; cargo fetch --locked' 2>&1 | tee target/qualification-evidence/fetch.log
-      - name: Collect paired SB-22 proof and performance evidence
+      - name: Collect paired SB-22 evidence
+        if: matrix.lane == 'paired'
         id: paired
         shell: bash
-        continue-on-error: true
         run: |
           set -euo pipefail
           scripts/ci/sdk.sh 'export CARGO_HOME="$PWD/target/qual-cargo-home" CARGO_NET_OFFLINE=true; python3 docs/plans/fixtures/sb22-differential.py target/qual-sb22-paired --paired' 2>&1 | tee target/qualification-evidence/paired.log
-      - name: Run canonical generation without publishing
+      - name: Canonical generation without publication
+        if: matrix.lane == 'generate'
         id: generate
         shell: bash
-        continue-on-error: true
         run: |
           set -euo pipefail
           scripts/ci/sdk.sh 'export CARGO_HOME="$PWD/target/qual-cargo-home" UORUST_MIR_TARGET_DIR="$PWD/target/qual-generation-mir-build"; just generate' 2>&1 | tee target/qualification-evidence/generate.log
-      - name: Retain generated changes and raw evidence
+      - name: Retain lane-specific evidence
         if: always()
-        shell: bash
         env:
           PAIRED: ${{ steps.paired.outcome }}
           GENERATE: ${{ steps.generate.outcome }}
+        shell: bash
         run: |
           set -euo pipefail
           mkdir -p target/qualification-evidence
           printf 'paired=%s\ngenerate=%s\n' "$PAIRED" "$GENERATE" >target/qualification-evidence/outcomes.txt
           git status --porcelain --untracked-files=all >target/qualification-evidence/status.txt
-          # Include newly generated, nonignored files in the patch. This only
-          # changes the ephemeral runner index; no commit or push is made.
-          git add -N -- CONFORMANCE.md README.md app model brand crates xtask frontier.toml lift-verdicts.toml
-          git diff --name-only "$CANDIDATE" >target/qualification-evidence/changed-paths.txt
-          git diff --stat "$CANDIDATE" >target/qualification-evidence/generated.stat
-          git diff --binary "$CANDIDATE" >target/qualification-evidence/generated.patch
-          # Preserve raw generated projects, verdicts, logs and source identities;
-          # omit large reproducible source exports and intermediate build trees.
-          if [[ -d target/qual-sb22-paired ]]; then
+          if [[ "$LANE" == generate ]]; then
+            git add -N -- CONFORMANCE.md README.md app model brand crates xtask frontier.toml lift-verdicts.toml
+            git diff --name-only "$CANDIDATE" >target/qualification-evidence/changed-paths.txt
+            git diff --stat "$CANDIDATE" >target/qualification-evidence/generated.stat
+            git diff --binary "$CANDIDATE" >target/qualification-evidence/generated.patch
+          elif [[ -d target/qual-sb22-paired ]]; then
             tar --exclude='*-tree' --exclude='source.tar' --exclude='build' --exclude='target' -czf target/qualification-evidence/paired.tar.gz -C target qual-sb22-paired
           fi
           cat target/qualification-evidence/outcomes.txt >>"$GITHUB_STEP_SUMMARY"
-      - name: Upload revision-bound qualification artifacts
+      - name: Upload exact lane evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: one-big-beautiful-push-${{ github.run_id }}-${{ github.run_attempt }}
+          name: one-big-beautiful-push-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/qualification-evidence
           if-no-files-found: error
           retention-days: 7
-      - name: Fail closed on incomplete evidence
-        if: always()
-        env:
-          PAIRED: ${{ steps.paired.outcome }}
-          GENERATE: ${{ steps.generate.outcome }}
-        run: |
-          test "$PAIRED" = success
-          test "$GENERATE" = success
