@@ -7721,6 +7721,16 @@ impl Fun<'_, '_> {
         match self.std_instance(callee, &args, texts, dest, dt, memory.as_deref())? {
             Some(called) => Ok(called),
             None => {
+                // Primitive standard trait dispatch must pass the stronger owner
+                // gate; do not fall back to the generic graph resolver on refusal.
+                if super::link::primitive_trait_query(callee) {
+                    if self.cx.types.std_paths {
+                        if let Some((owner, inst)) = super::link::primitive_trait_instance(callee, texts, dest, self.cx.layouts) {
+                            return self.compiler_library_shared(owner, inst, &args, texts, dest, dt, memory.as_deref());
+                        }
+                    }
+                    return Err(kind(k, "primitive trait implementation is not uniquely source/target bound"));
+                }
                 // Preserve established providers. Only captured compiler-owned
                 // paths may open the pinned library graph from a workspace.
                 let owned = ["std::", "core::", "alloc::", "<std::", "<core::", "<alloc::"]

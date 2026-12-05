@@ -2992,6 +2992,52 @@ fn standard_declarations() -> Option<&'static CoreDecls> {
     }).as_ref()
 }
 
+/// Recovered from the pinned UE-127 declaration snapshot (PR #11 cb2cfc02).
+/// The historical list has its own digest and is separate from graph serialization.
+pub(crate) fn standard_self_result(path: &str, method: &str) -> bool {
+    const SLOTS: &[&str] = &[
+        "clone::Clone::clone",
+        "cmp::Ord::clamp",
+        "cmp::Ord::max",
+        "cmp::Ord::min",
+        "default::Default::default",
+        "intrinsics::fallback::CarrylessMul::carryless_mul",
+        "intrinsics::fallback::DisjointBitOr::disjoint_bitor",
+        "intrinsics::fallback::FunnelShift::unchecked_funnel_shl",
+        "intrinsics::fallback::FunnelShift::unchecked_funnel_shr",
+        "iter::range::Step::backward",
+        "iter::range::Step::backward_unchecked",
+        "iter::range::Step::forward",
+        "iter::range::Step::forward_unchecked",
+        "num::imp::dec2flt::Lemire::from_u64",
+        "num::imp::dec2flt::Lemire::pow10_fast_path",
+        "num::imp::flt2dec::decoder::DecodableFloat::min_pos_norm_value",
+        "num::imp::traits::FloatExt::from_u64_bits",
+        "ops::try_trait::Try::from_output",
+        "pat::RangePattern::sub_one",
+    ];
+    const DIGEST: &str = "3324a699562ff7faf84e3018417eb095d7ff12389e8ea1a4b4abc4989be2dec7";
+    const SOURCE: &str = "e9a1e616d04c6845895c827a178b9227f7c7199f3f4a80af81ab3aff7b80156b";
+    let valid = || -> Option<bool> {
+        let source = standard_declarations()?;
+        let registry: toml::Value = toml::from_str(include_str!("../../mir/std.toml")).ok()?;
+        Some(registry.get("rust_src_xz_sha256")?.as_str()? == SOURCE
+            && super::spec::TOOLCHAIN == "1.97.1"
+            && crate::project::sha(&serde_json::to_vec(SLOTS).ok()?) == DIGEST
+            && source.traits.contains(path)
+            && SLOTS.binary_search(&format!("{path}::{method}").as_str()).is_ok())
+    };
+    valid().unwrap_or(false)
+}
+
+/// A primitive trait provider must be unambiguously named by the graph,
+/// not merely share a last segment with a foreign trait.
+pub(crate) fn unique_trait_leaf(source: &CoreDecls, path: &str) -> bool {
+    let leaf = path.rsplit("::").next().unwrap_or(path);
+    source.traits.contains(path)
+        && source.traits.iter().filter(|p| p.rsplit("::").next() == Some(leaf)).count() == 1
+}
+
 /// Import exact closed record schemas; operation semantics remain in the
 /// existing source/native translators and standard models.
 pub(crate) fn import_standard_schemas(

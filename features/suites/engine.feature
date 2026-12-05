@@ -991,3 +991,10 @@ Feature: engine
     When the source identity resolver selects one registered implementation
     Then the imported body reuses that implementation through its admitted native interface
     But foreign ambiguous and incompatible identities remain refused
+
+@SC-08 @build
+  Scenario: A primitive receiver selects its compiler-owned implementation
+    Given a qualified standard trait call whose receiver is a primitive
+    When the target-matched compiler graph binds its concrete implementation
+    Then UORust can present the implementation to the ordinary SDK trial
+    But an unrelated trait with the same method name cannot use that implementation

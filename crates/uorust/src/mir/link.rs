@@ -1659,6 +1659,44 @@ pub(crate) fn compiler_library_for(
     source.matches(layouts).then_some(&source.graph)
 }
 
+/// Select a concrete primitive implementation only from the validated target graph.
+/// A macro's wildcard owner needs an independently recorded Self result witness.
+pub(crate) fn primitive_trait_query(callee: &str) -> bool {
+    super::identity::parts(callee).is_some_and(|(_, owner, reference)| {
+        crate::lift::PRIMITIVE_TYPES.contains(&owner.as_str())
+            && (reference.starts_with("std::") || reference.starts_with("core::"))
+    })
+}
+
+pub(crate) fn primitive_trait_instance(
+    callee: &str,
+    texts: &[Option<String>],
+    dest: &str,
+    layouts: &[super::layout::DataLayout],
+) -> Option<(&'static CoreLink, Instance)> {
+    if !primitive_trait_query(callee) { return None; }
+    let link = compiler_library_for(layouts)?;
+    let (method, owner, reference) = link.decls.dispatch_reference("", callee)?;
+    let path = reference.strip_prefix("core::")?;
+    if path.contains('<') || !super::core::unique_trait_leaf(&link.decls, path) { return None; }
+    let leaf = path.rsplit("::").next()?;
+    let instance = link.imported_instance(callee, texts, dest)?;
+    let (_, span) = instance.path.rsplit_once("<impl at ")?;
+    let (span, _) = span.split_once('>')?;
+    let (trait_name, ty) = link.impls.get(span)?;
+    if trait_name.as_deref() != Some(leaf) { return None; }
+    if ty != &owner {
+        let result = instance.text.lines().find_map(|line| {
+            line.strip_prefix("fn ")?.rsplit_once(") -> ")?.1.strip_suffix(" {")
+        })?;
+        if ty != "_" || dest != owner || result != owner
+            || !link.wild.get(span).is_some_and(|owners| owners.contains(&owner))
+            || !super::core::standard_self_result(path, &method)
+        { return None; }
+    }
+    Some((link, instance))
+}
+
 #[cfg(test)]
 mod compiler_library_tests {
     use super::*;
@@ -1975,6 +2013,30 @@ assert actual==expected, 'unregistered or missing source'
 #[cfg(test)]
 mod compiler_dependency_resolution_tests {
     use super::*;
+
+    #[test]
+    fn primitive_trait_binding_checks_path_owner_result_and_target_sc_08() {
+        let source = compiler_library().expect("validated compiler graph");
+        let layout = super::super::layout::DataLayout::parse(&source.target, &source.data_layout).unwrap();
+        let query = "<u64 as std::default::Default>::default";
+        let pick = |call, dest| primitive_trait_instance(call, &[], dest, std::slice::from_ref(&layout));
+        let (_, instance) = pick(query, "u64").expect("scalar impl with Self result");
+        assert!(instance.text.lines().any(|line| line.starts_with("fn ") && line.ends_with(") -> u64 {")));
+        assert!(pick(query, "u32").is_none());
+        for name in [
+            "<u64 as local::default::Default>::default",
+            "<u64 as core::foreign::Default>::default",
+            "<Consumer as std::default::Default>::default",
+            "<u64 as std::default::Default<u32>>::default",
+        ] {
+            assert!(pick(name, "u64").is_none(), "{name}");
+        }
+        assert!(primitive_trait_instance(query, &[], "u64", &[]).is_none());
+        let other = super::super::layout::DataLayout::parse("other-target", &source.data_layout).unwrap();
+        assert!(primitive_trait_instance(query, &[], "u64", &[other]).is_none());
+        assert!(super::super::core::standard_self_result("default::Default", "default"));
+        assert!(!super::super::core::standard_self_result("default::Default", "other"));
+    }
 
     #[test]
     fn compiler_library_reexports_bind_closed_interfaces_sb_84() {

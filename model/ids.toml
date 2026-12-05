@@ -1030,3 +1030,9 @@ id = "SB-99"
 level = "build"
 suite = "engine"
 statement = "Imported compiler generic bodies retain concrete consumer trait dispatch through the existing source type identity resolver and method index, importing already admitted definitions with exact ABI checks while foreign ambiguous and incompatible identities remain refused"
+
+[[id]]
+id = "SC-08"
+level = "build"
+suite = "engine"
+statement = "A qualified standard trait call on a primitive receiver may import its unique concrete implementation from the target-matched compiler library, retaining trait ownership, type bindings and the normal proof boundary"
