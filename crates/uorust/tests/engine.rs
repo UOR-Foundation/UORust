@@ -8738,3 +8738,41 @@ impl Holder {
     assert_foreign(&without);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+// Held SB-22: the requirement remains unregistered until qualification.
+#[test]
+fn packed_loop_state_preserves_payload_and_requires_sdk_proof() {
+    let dir = scratch("sb22-held-packed-state", &[
+        ("Cargo.toml", "[package]\nname = \"loop_scope\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n"),
+        ("src/lib.rs", "pub fn carried(mut n: u8, x: bool) -> bool { while n > 0 { n -= 1; } x }\n"),
+        ("src/bin/vectors.rs", "fn main() { for n in 0..=255u8 { for x in [false, true] { assert_eq!(loop_scope::carried(n, x), x); } } }\n"),
+    ]);
+    let native = std::process::Command::new("cargo")
+        .args(["run", "--offline", "--quiet", "--bin", "vectors"])
+        .current_dir(&dir)
+        .output()
+        .expect("native vectors");
+    assert!(native.status.success(), "{:?}", native);
+    let dumps = dumped(&dir, "sb22-held-packed-state");
+    let mut opts = options("loop_scope");
+    opts.mir = Some(mir_options(
+        dumps.clone(), Default::default(), uorust::mir::Trial::All,
+    ));
+    let trial = uorust::project_workspace(&dir, &opts).expect("trial projection");
+    let behavior = text(&trial, "src/Behavior.lex.tex");
+    let start = behavior.find("name: decreases_").expect("decrease evidence");
+    let header = behavior[start..].split("statement:").next().unwrap();
+    assert!(header.contains("loopState"), "{header}");
+    assert!(!header.contains(": Bool"), "{header}");
+    assert!(behavior.contains("(project loopState item"), "{behavior}");
+    let cache = dir.join("verdicts.toml");
+    let summary = uorust::mir::prove(
+        &dir, &options("loop_scope"), &dumps, &cache, &dir.join("trial"), 1,
+    ).expect("SDK proof");
+    assert_eq!(summary.refused, 0, "{summary:?}");
+    assert!(summary.proved >= 1, "{summary:?}");
+    opts.mir = Some(mir_options(dumps, verdicts(&cache), uorust::mir::Trial::Off));
+    let admitted = uorust::project_workspace(&dir, &opts).expect("normal admission");
+    assert!(lifted_functions(&admitted).contains(&"loop_scope::carried".to_string()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
