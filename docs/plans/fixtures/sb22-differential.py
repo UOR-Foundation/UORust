@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 
@@ -122,6 +123,44 @@ def run(args, cwd, log, env):
     return result.stdout.decode(errors="replace")
 
 
+def verify_export(root, tree, sha, report, env, phase):
+    """Verify the exported tracked bytes and executable modes against Git."""
+    manifest = run(["git", "-c", f"safe.directory={root}", "ls-tree",
+                    "-r", "-z", "--full-tree", sha], root,
+                   report / (phase + "-tree.log"), env)
+    count = 0
+    for entry in manifest.split("\0"):
+        if not entry:
+            continue
+        metadata, name = entry.split("\t", 1)
+        mode, kind, expected = metadata.split()
+        path = tree / name
+        if kind != "blob":
+            raise SystemExit(f"unsupported tracked object {kind}: {name}")
+        if mode == "120000":
+            if not path.is_symlink():
+                raise SystemExit(f"missing tracked symlink: {name}")
+            data = os.fsencode(os.readlink(path))
+            actual = hashlib.sha1(b"blob " + str(len(data)).encode()
+                                  + b"\0" + data).hexdigest()
+        else:
+            if path.is_symlink() or not path.is_file() or mode not in ("100644", "100755"):
+                raise SystemExit(f"missing or unsupported tracked file: {name}")
+            executable = bool(path.stat().st_mode & stat.S_IXUSR)
+            if executable != (mode == "100755"):
+                raise SystemExit(f"tracked mode mismatch: {name}")
+            h = hashlib.sha1()
+            h.update(b"blob " + str(path.stat().st_size).encode() + b"\0")
+            with path.open("rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    h.update(block)
+            actual = h.hexdigest()
+        if actual != expected:
+            raise SystemExit(f"tracked blob mismatch: {name}: {actual} != {expected}")
+        count += 1
+    (report / (phase + "-verified.txt")).write_text(f"{sha}: {count} tracked blobs verified\n")
+
+
 def main():
     root = Path.cwd().resolve()
     if len(sys.argv) != 2:
@@ -136,7 +175,8 @@ def main():
     run(["rustc", "-Vv"], root, out / "rustc.log", env)
     run(["cargo", "-V"], root, out / "cargo.log", env)
     for sha in (BASE, CANDIDATE):
-        run(["git", "cat-file", "-e", sha + "^{commit}"], root,
+        run(["git", "-c", f"safe.directory={root}", "cat-file", "-e",
+             sha + "^{commit}"], root,
             out / (sha[:8] + ".identity.log"), env)
     fixture = out / "fixture"
     (fixture / "src").mkdir(parents=True)
@@ -156,10 +196,19 @@ def main():
         report = out / label
         report.mkdir()
         tree = out / (label + "-tree")
-        run(["git", "worktree", "add", "--detach", str(tree), sha], root,
-            report / "worktree.log", env)
-        run(["git", "rev-parse", "HEAD", "HEAD^{tree}"], tree,
+        # Read only from the original Git object store. All writes stay
+        # beneath target/; the source .git may be owned by another UID.
+        git = ["git", "-c", f"safe.directory={root}"]
+        run(git + ["rev-parse", sha, sha + "^{tree}"], root,
             report / "revision.log", env)
+        archive = report / "source.tar"
+        run(git + ["archive", "--format=tar", f"--output={archive}", sha],
+            root, report / "archive.log", env)
+        (report / "archive.sha256").write_text(digest(archive) + "\n")
+        tree.mkdir()
+        run(["tar", "-xf", str(archive), "-C", str(tree)], root,
+            report / "extract.log", env)
+        verify_export(root, tree, sha, report, env, "before")
         probe = tree / "crates/uorust/tests/sb22_differential_probe.rs"
         if probe.exists():
             raise SystemExit("probe path already exists")
@@ -194,7 +243,7 @@ def main():
                 report / (phase + ".log"), dict(phase_env, SB22_PHASE=phase))
         # Evidence is deliberately retained; only remove our untracked probe.
         probe.unlink()
-        run(["git", "status", "--porcelain"], tree, report / "status.log", env)
+        verify_export(root, tree, sha, report, env, "after")
     print(f"Raw evidence collected in {out}; compare trial/Behavior, candidate "
           "catalogues, verdicts, admitted frontier, and measure.log before disposition.")
 
