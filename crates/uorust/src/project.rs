@@ -6071,6 +6071,8 @@ struct Translation {
     name: String,
     lowered: crate::mir::lower::Lowered,
     digest: String,
+    /// Local canonical digest, retained so dependency rebinding never hashes a prior aggregate.
+    local_digest: String,
     scope_context_sha256: String,
 }
 
@@ -6963,6 +6965,7 @@ fn mir_lift(
                 name: name.to_string(),
                 lowered,
                 digest: sha(canonical_json(&document).as_bytes()),
+                local_digest: sha(canonical_json(&document).as_bytes()),
                 scope_context_sha256,
             }
         };
@@ -7124,32 +7127,35 @@ fn mir_lift(
         // its transitive native dependencies (SB-30). A lowering change can
         // alter a callee while its stable Rust name and its caller's own
         // text stay the same; sorted closures also cover recursive groups.
-        let digests: BTreeMap<String, String> = done
-            .keys()
-            .map(|name| {
-                let mut pending = vec![name.clone()];
-                let mut closure = BTreeSet::new();
-                while let Some(next) = pending.pop() {
-                    if let Some(body) = done.get(&next) {
-                        if closure.insert(next) {
-                            pending.extend(
-                                body.lowered
-                                    .calls
-                                    .iter()
-                                    .filter(|n| done.contains_key(*n))
-                                    .cloned(),
-                            );
+        let bind_digests = |done: &mut BTreeMap<String, Translation>| {
+            let digests: BTreeMap<String, String> = done
+                .keys()
+                .map(|name| {
+                    let mut pending = vec![name.clone()];
+                    let mut closure = BTreeSet::new();
+                    while let Some(next) = pending.pop() {
+                        if let Some(body) = done.get(&next) {
+                            if closure.insert(next) {
+                                pending.extend(
+                                    body.lowered
+                                        .calls
+                                        .iter()
+                                        .filter(|n| done.contains_key(*n))
+                                        .cloned(),
+                                );
+                            }
                         }
                     }
-                }
-                let dependencies: BTreeMap<_, _> =
-                    closure.iter().map(|n| (n, &done[n].digest)).collect();
-                (name.clone(), native_digest(proof_context, &dependencies))
-            })
-            .collect();
-        for (name, digest) in digests {
-            done.get_mut(&name).expect("translation key").digest = digest;
-        }
+                    let dependencies: BTreeMap<_, _> =
+                        closure.iter().map(|n| (n, &done[n].local_digest)).collect();
+                    (name.clone(), native_digest(proof_context, &dependencies))
+                })
+                .collect();
+            for (name, digest) in digests {
+                done.get_mut(&name).expect("translation key").digest = digest;
+            }
+        };
+        bind_digests(&mut done);
         // Admission: a verdict of the digest, or the trial; then every
         // translation a translation calls must be admitted too.
         let mut admitted: BTreeMap<String, bool> = BTreeMap::new();
@@ -7158,42 +7164,106 @@ fn mir_lift(
         // A translation that calls one the path could not translate, directly
         // or through others, is never admitted, whatever its verdict: that
         // callee is its cause, and it is not put on trial.
-        let mut blocked: BTreeMap<String, String> = BTreeMap::new();
-        loop {
-            let mut changed = false;
-            for t in done.values() {
-                if blocked.contains_key(&t.name) {
-                    continue;
+        let blocked_providers = |done: &BTreeMap<String, Translation>| {
+            let mut blocked: BTreeMap<String, String> = BTreeMap::new();
+            loop {
+                let mut changed = false;
+                for t in done.values() {
+                    if blocked.contains_key(&t.name) {
+                        continue;
+                    }
+                    let stopped = t.lowered.calls.iter().find(|c| {
+                        translations.contains_key(*c)
+                            && (!done.contains_key(*c) || blocked.contains_key(*c))
+                    });
+                    if let Some(c) = stopped {
+                        blocked.insert(t.name.clone(), translations[c].clone());
+                        changed = true;
+                    }
                 }
-                let stopped = t.lowered.calls.iter().find(|c| {
-                    translations.contains_key(*c)
-                        && (!done.contains_key(*c) || blocked.contains_key(*c))
-                });
-                if let Some(c) = stopped {
-                    blocked.insert(t.name.clone(), translations[c].clone());
-                    changed = true;
+                if !changed {
+                    break;
                 }
             }
-            if !changed {
-                break;
-            }
-        }
+            blocked
+        };
+        let mut blocked = blocked_providers(&done);
         let mut enums = library_enums.clone();
         enums.extend(scopes.values()
             .flat_map(|scope| {
                 scope.path_enum_types.values()
                     .filter_map(|name| Some((name.clone(), scope.enums.get(name)?.clone())))
             }));
-        let planned = if options.trial != crate::mir::Trial::Off
+        let plan_contexts = |done: &BTreeMap<String, Translation>, blocked: &BTreeMap<String, String>| if options.trial != crate::mir::Trial::Off
             || options.verdicts.rows.values().any(|v| v.model_context_sha256.is_some())
             || options.verdicts.history.iter().any(|(_, v)| v.model_context_sha256.is_some())
         {
             planned_proof_contexts(
-                proof_inputs, &done, &blocked, &enums, options, &ctx.limits, &ctx.name,
+                proof_inputs, done, blocked, &enums, options, &ctx.limits, &ctx.name,
             )
         } else {
             BTreeMap::new()
         };
+        let mut planned = plan_contexts(&done, &blocked);
+        // SC-07: only an exact, rooted SDK refusal may select another normal
+        // representation. The separate outcome trial is never a selector.
+        if dumps.has_alternates() && !matches!(&options.trial, crate::mir::Trial::Outcome(_)) {
+            let mut replacements = BTreeMap::new();
+            for (r, name, body) in &todo {
+                let Some(primary) = done.get(name) else { continue };
+                if recoveries.contains_key(r) || blocked.contains_key(name)
+                    || pass.multi.contains(&primary.path) || primary.lowered.abi.is_none()
+                { continue; }
+                let Some((model, _)) = planned.get(name) else { continue; };
+                let Some(verdict) = options.verdicts.exact_rooted(
+                    &primary.kappa, &primary.path, &primary.digest, model,
+                ) else { continue; };
+                let Decision::Refused(reason) = &verdict.status else { continue; };
+                let Some((alternate, before, after)) = pair_of(*r, body) else { continue; };
+                if before == after || !compatible_flow(*r, alternate) { continue; }
+                let Ok(lowered) = lower::lower(&context(*r), alternate, name) else { continue; };
+                if lowered.abi != primary.lowered.abi
+                    || lowered.library_outcomes != primary.lowered.library_outcomes
+                    || !lowered.calls.is_subset(&primary.lowered.calls)
+                { continue; }
+                let other = translation(*r, name, lowered);
+                if other.local_digest == primary.local_digest { continue; }
+                replacements.insert(name.clone(), (other, *r, reason.clone(), before.clone(), after.clone(), model.clone()));
+            }
+            if !replacements.is_empty() {
+                let mut originals = BTreeMap::new();
+                let mut receipts = BTreeMap::new();
+                for (name, (other, r, reason, before, after, primary_model)) in replacements {
+                    let primary = done.insert(name.clone(), other).expect("selected primary");
+                    originals.insert(name.clone(), primary);
+                    receipts.insert(name, (r, reason, before, after, primary_model));
+                }
+                // Rebind every consumer, not just the replacement. No cached
+                // digest or primary proof can decide the new reachable model.
+                bind_digests(&mut done);
+                let next_blocked = blocked_providers(&done);
+                let next_planned = plan_contexts(&done, &next_blocked);
+                let valid = receipts.iter().all(|(name, (_, _, _, _, primary_model))| {
+                    !next_blocked.contains_key(name)
+                        && done[name].digest != originals[name].digest
+                        && next_planned.get(name).is_some_and(|(model, _)| model != primary_model)
+                });
+                if valid {
+                    for (_, (r, reason, before, after, _)) in receipts {
+                        recoveries.insert(r, (format!("mir::Verdict: {reason}"), before, after));
+                    }
+                    blocked = next_blocked;
+                    planned = next_planned;
+                } else {
+                    // A batch with an unbound or unchanged alternate remains
+                    // entirely on its original provider graph.
+                    for (name, primary) in originals {
+                        done.insert(name, primary);
+                    }
+                    bind_digests(&mut done);
+                }
+            }
+        }
         for t in done.values() {
             if let Some(callee) = blocked.get(&t.name) {
                 causes.insert(

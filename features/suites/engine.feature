@@ -1012,3 +1012,10 @@ Feature: engine
     When its earlier compiler providers cannot supply the call
     Then the native projector can select its source-bound std body
     But a foreign owner cannot borrow that body
+
+@SC-07 @build
+  Scenario: An SDK refusal selects a different compiler model
+    Given a native translation with a pinned alternative compiler body
+    When the SDK refuses the current model at its exact input binding
+    Then the alternative with the same native interface has its own SDK trial
+    But a refusal from a different model cannot select the alternative

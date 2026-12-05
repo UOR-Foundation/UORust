@@ -152,6 +152,26 @@ impl Verdicts {
             .then_some(first)
     }
 
+    /// A representation selector is stricter than ordinary rooted reuse:
+    /// it requires both the current full digest and the exact rooted model.
+    /// A historical decision can select the pair after the alternate is proved,
+    /// but conflicting exact observations cannot select it.
+    pub(crate) fn exact_rooted(
+        &self, kappa: &str, function: &str, digest: &str, context: &str,
+    ) -> Option<&Verdict> {
+        let matches = |v: &Verdict| v.function == function
+            && v.binds(digest)
+            && v.model_context_sha256.as_deref() == Some(context)
+            && v.matches_rooted(digest, Some(context));
+        if let Some(active) = self.rows.get(kappa).filter(|v| matches(v)) {
+            return Some(active);
+        }
+        let mut prior = self.history.iter()
+            .filter(|(key, v)| key == kappa && matches(v)).map(|(_, v)| v);
+        let first = prior.next()?;
+        prior.all(|v| v.status == first.status && v.axioms == first.axioms).then_some(first)
+    }
+
     /// Read the register at `path`; an absent file is an empty register.
     pub fn read(path: &Path) -> Result<Verdicts, UorustError> {
         if !path.is_file() {

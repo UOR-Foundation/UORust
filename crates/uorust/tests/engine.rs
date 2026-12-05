@@ -8540,3 +8540,92 @@ fn compiler_constants_reuse_complete_factory_capture_sc_02() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn exact_proof_residue_selects_compiler_representation_sc_07() {
+    use uorust::mir::verdict::{Decision, Verdict, Verdicts};
+    let dir = scratch("compiler-proof-residue", &[
+        ("Cargo.toml", "[package]\nname=\"proof_pair\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),
+        ("src/lib.rs", "pub fn choose(mut x:u32)->u32 { let a=3u32; if a==0 {x=!x;} x }\n"),
+        (".cargo/config.toml","[build]\nrustflags=[\"-Zmir-opt-level=4\"]\n")
+    ]);
+    let dump = dumped(&dir, "proof-pair");
+    let candidate = |register: Verdicts| {
+        let mut opts = options("proof_pair");
+        opts.mir = Some(mir_options(dump.clone(), register, uorust::mir::Trial::All));
+        let files = uorust::project_workspace(&dir, &opts).unwrap();
+        text(&files, uorust::mir::CANDIDATES)
+            .parse::<toml::Table>()
+            .unwrap()["candidate"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["function"].as_str() == Some("proof_pair::choose"))
+            .expect("native function in the compiler register")
+            .clone()
+    };
+    let primary = candidate(Verdicts::default());
+    let kappa = primary["kappa"].as_str().unwrap();
+    let refused = Verdict {
+        function: "proof_pair::choose".into(),
+        digest: primary["digest"].as_str().unwrap().into(),
+        model_context_sha256: Some(primary["planned_model_context_sha256"].as_str().unwrap().into()),
+        status: Decision::Refused("planted SDK refusal".into()),
+        axioms: Default::default(),
+    };
+    let mut cache = Verdicts::default();
+    cache.rows.insert(kappa.into(), refused.clone());
+    let recovered = candidate(cache.clone());
+    assert_ne!(
+        recovered["planned_model_context_sha256"], primary["planned_model_context_sha256"],
+        "refused model remained selected"
+    );
+    assert!(recovered["primary_residue"]
+        .as_str()
+        .unwrap()
+        .contains("planted SDK refusal"));
+    assert_eq!(recovered["trial"].as_bool(), Some(true));
+    assert_ne!(recovered["digest"], primary["digest"]);
+    assert!(recovered["primary_mir_sha256"].as_str().is_some());
+    assert!(recovered["runtime_mir_sha256"].as_str().is_some());
+    let mut unrooted = cache.clone();
+    unrooted.rows.get_mut(kappa).unwrap().model_context_sha256 = None;
+    assert!(candidate(unrooted).get("primary_residue").is_none());
+    let mut wrong_digest = cache.clone();
+    let row = wrong_digest.rows.get_mut(kappa).unwrap();
+    let (scheme, _) = row.digest.split_once(':').unwrap();
+    row.digest = format!("{scheme}:{}", "a".repeat(64));
+    assert!(candidate(wrong_digest).get("primary_residue").is_none());
+    let mut wrong_owner = cache.clone();
+    wrong_owner.rows.get_mut(kappa).unwrap().function = "proof_pair::other".into();
+    assert_eq!(candidate(wrong_owner), primary);
+    let mut conflicting = Verdicts::default();
+    conflicting.history.push((kappa.into(), refused.clone()));
+    let mut contradict = refused.clone();
+    contradict.status = Decision::Proved;
+    conflicting.history.push((kappa.into(), contradict));
+    assert_eq!(candidate(conflicting), primary);
+    let path = dir.join("verdicts.toml");
+    std::fs::write(&path, cache.to_text()).unwrap();
+    let proof = uorust::mir::prove(
+        &dir,
+        &options("proof_pair"),
+        &dump,
+        &path,
+        &dir.join("trial"),
+        4,
+    )
+    .unwrap();
+    assert_eq!((proof.proved, proof.refused), (1, 0), "{proof:?}");
+    let actual = verdicts(&path);
+    assert_eq!(actual.rows[kappa].status, Decision::Proved);
+    assert!(actual.history.iter().any(|(key, row)| key == kappa && row == &refused));
+    let mut opts = options("proof_pair");
+    opts.mir = Some(mir_options(dump.clone(), actual, uorust::mir::Trial::Off));
+    let final_files = uorust::project_workspace(&dir, &opts).unwrap();
+    assert!(frontier_rows(&final_files, "lifted").iter().any(|row|
+        row["function"].as_str() == Some("proof_pair::choose")));
+    cache.rows.get_mut(kappa).unwrap().model_context_sha256 = Some("0".repeat(64));
+    assert_eq!(candidate(cache), primary);
+    std::fs::remove_dir_all(dir).unwrap();
+}
