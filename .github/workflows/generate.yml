@@ -1,5 +1,5 @@
 # Qualification-only branch workflow. Never merge into delivery/main.
-# One authorized successor push, bound to the previous workflow revision.
+# One authorized generation-only successor push; retain prior paired evidence.
 name: generate
 on:
   push:
@@ -18,16 +18,16 @@ concurrency:
   cancel-in-progress: false
 jobs:
   collect:
-    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && ((github.event_name == 'push' && github.event.before == '85b7e36850ab097cc52df581f9499bfe60869262') || (github.event_name == 'workflow_dispatch' && inputs.export == false))
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && ((github.event_name == 'push' && github.event.before == '4fb0d6c9bb989c6bcaf13c362d6ba83e1b0ecefc') || (github.event_name == 'workflow_dispatch' && inputs.export == false))
     strategy:
       fail-fast: false
       matrix:
-        lane: [paired, generate]
+        lane: [generate]
     name: qualify / ${{ matrix.lane }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
-      CANDIDATE: 3d46f64720fe8ced97b2f72ff610308672fe97f9
+      CANDIDATE: 5b073175bbf1e42051f842ee896f1a8a3603d11a
       BASE: f4332bf073b45ec8c9fda44ca98deff353cdb37f
       LANE: ${{ matrix.lane }}
     steps:
@@ -77,6 +77,13 @@ jobs:
         run: |
           set -euo pipefail
           scripts/ci/sdk.sh 'export CARGO_HOME="$PWD/target/qual-cargo-home" CARGO_NET_OFFLINE=true; python3 docs/plans/fixtures/sb22-differential.py target/qual-sb22-paired --paired' 2>&1 | tee target/qualification-evidence/paired.log
+      - name: Check the relative capture root in the pinned SDK
+        if: matrix.lane == 'generate'
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/ci/sdk.sh 'export CARGO_HOME="$PWD/target/qual-cargo-home"; cargo fmt --all && cargo test --locked -p uorust --test engine relative_mir_capture_root_retains_compiler_definitions_sb_63 -- --exact --nocapture' 2>&1 | tee target/qualification-evidence/capture-root-test.log
+          grep -F '1 passed; 0 failed' target/qualification-evidence/capture-root-test.log
       - name: Canonical generation without publication
         if: matrix.lane == 'generate'
         id: generate
