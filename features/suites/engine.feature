@@ -962,3 +962,10 @@ Feature: engine
     When their callee argument types and destination are unchanged
     Then name normalization and body inference run once for each complete cached query
     But changed query fields and distinct graph owners retain independent results
+
+  @SB-91 @build
+  Scenario: Imported compiler bodies close their record dependencies
+    Given consumer and canonical paths for closed compiler record dependencies
+    When an imported body introduces another closed compiler-owned record
+    Then the strict schema importer retains exact identities and complete declarations
+    But foreign ambiguous and unbound schemas remain refused

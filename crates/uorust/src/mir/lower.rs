@@ -8468,6 +8468,13 @@ impl Fun<'_, '_> {
             scope.aliases.insert(written.to_string(), name.clone());
             scope.native_views.insert(name.clone(), Ty::Named(name));
         }
+        // Import only closed compiler-owned local dependencies into this
+        // isolated scope. A schema introduced here travels with its proof.
+        let mut module = split_path(&inst.path);
+        module.pop();
+        if module.last().is_some_and(|part| part.starts_with("<impl")) { module.pop(); }
+        let module = module.join("::");
+        super::core::import_compiler_schemas(&mut scope, &body.locals, self.cx.taken, &link.decls, &module);
         for (i, (_, actual)) in args.iter().enumerate() {
             let written = body.locals.get(i + 1).ok_or_else(|| refuse("missing parameter type"))?;
             if ty(written, &scope).as_ref() != Ok(actual) {
@@ -8503,12 +8510,7 @@ impl Fun<'_, '_> {
             cx.library = Some(link);
             cx.core = None;
             cx.krate = link.library_origin().unwrap_or("core").into();
-            let mut module = split_path(&inst.path);
-            module.pop();
-            if module.last().is_some_and(|part| part.starts_with("<impl")) {
-                module.pop();
-            }
-            cx.library_module = module.join("::");
+            cx.library_module = module.clone();
             cx.compiler_scope = "";
             cx.callees = &empty;
             cx.consts = &empty_consts;
@@ -8529,7 +8531,24 @@ impl Fun<'_, '_> {
             } else {
                 normal
             };
-            for d in lowered.decls.into_iter().chain(lowered.aux.into_values()) {
+            let compared: BTreeSet<_> = scope.enums.keys().cloned().collect();
+            let mut emitted = BTreeSet::new();
+            let mut schemas = Vec::new();
+            for ty in &lowered.types {
+                for reached in ty.mentions() {
+                    if let Ty::Named(ref n) = reached {
+                        if scope.structs.contains_key(n) && !self.cx.types.structs.contains_key(n) {
+                            crate::project::type_decls(&reached, &scope, &compared, &mut emitted, &mut schemas);
+                        }
+                    }
+                }
+            }
+            // Existing declarations are supplied by the consumer's type
+            // kernel, not emitted a second time by this imported scope.
+            schemas.retain(|d| !self.cx.types.structs.contains_key(d.name())
+                && !self.cx.types.enums.contains_key(d.name())
+                && !self.cx.types.datas.contains_key(d.name()));
+            for d in schemas.into_iter().chain(lowered.decls).chain(lowered.aux.into_values()) {
                 let key = d.name().to_string();
                 if self.aux.get(&key).is_some_and(|prior| crate::lex::render_decl(prior) != crate::lex::render_decl(&d)) {
                     return Err(refuse("conflicting imported declaration"));

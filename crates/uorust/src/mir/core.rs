@@ -1647,6 +1647,9 @@ impl Instances<'_> {
     /// The declared path `path` names from core's root, through the `use`
     /// names that re-export it.
     fn canonical(&self, path: &str, depth: usize) -> Option<String> {
+        if self.strict && self.decls.ambiguous_aliases.contains(path) {
+            return None;
+        }
         if self.by.contains_key(path)
             || self.decls.traits.contains(path)
             || self.decls.unions.contains(path)
@@ -1799,7 +1802,7 @@ impl Instances<'_> {
     /// The lifted name of the declared type `path` at `args`, each of its
     /// fields' types lifted first.
     fn instance(&mut self, path: &str, args: &[&str], types: &mut Types) -> Option<String> {
-        let key = format!("{path}<{}>", args.join(","));
+        let key = self.rooted("", &format!("{path}<{}>", args.join(",")), 0);
         if let Some(n) = self.done.get(&key) {
             return n.clone();
         }
@@ -2004,12 +2007,18 @@ impl Instances<'_> {
             let Some(declared) = self.printed(path) else {
                 continue;
             };
-            if let Some(n) = self.instance(&declared, &args, types) {
+            let canonical = self.rooted("", &c, 0);
+            let existing = types.aliases.get(&canonical).filter(|name| {
+                types.native_views.get(*name) == Some(&lift::Ty::Named((*name).clone()))
+                    && types.structs.contains_key(*name)
+            }).cloned();
+            if let Some(n) = existing.or_else(|| self.instance(&declared, &args, types)) {
                 types
                     .aliases
                     .entry(super::lower::without_lifetimes(&c))
                     .or_insert_with(|| n.clone());
-                types.aliases.entry(c.clone()).or_insert(n);
+                types.aliases.entry(c.clone()).or_insert_with(|| n.clone());
+                types.aliases.entry(canonical).or_insert(n);
             }
         }
     }
@@ -2963,6 +2972,30 @@ pub(crate) fn import_standard_schemas(
     }
 }
 
+/// Only a compiler-owned body can request unprefixed canonical schemas.
+pub(crate) fn import_compiler_schemas(
+    types: &mut Types, requested: &[String], reserved: &BTreeSet<String>,
+    source: &CoreDecls, module: &str,
+) {
+    let mut roots = BTreeSet::new();
+    for text in requested {
+        let normalized = source.compiler_type_in(module, text);
+        let mut parts = Vec::new();
+        components(&normalized, &mut parts);
+        for component in parts {
+            if super::lower::native_type(&component, types).is_ok() { continue; }
+            let path = component.split('<').next().unwrap_or(&component).trim_end_matches("::");
+            if source.structs.iter().filter(|s| s.path == path).count() == 1
+                && !source.conditional.contains(path)
+                && !source.ambiguous_aliases.contains(path)
+            {
+                roots.insert(format!("core::{component}"));
+            }
+        }
+    }
+    import_declaration_schemas(types, &roots.into_iter().collect::<Vec<_>>(), reserved, source);
+}
+
 fn import_declaration_schemas(
     types: &mut Types,
     requested: &[String],
@@ -3003,6 +3036,25 @@ fn import_declaration_schemas(
     // Library fields are read in the declaration owner's scope, never
     // through a same-spelled workspace alias or open generic parameter.
     let mut imported = Types { core: true, ..Types::default() };
+    // Carry only previously admitted compiler record aliases whose canonical
+    // names resolve through this declaration graph, never arbitrary caller names.
+    for (written, name) in &types.aliases {
+        if types.native_views.get(name) != Some(&lift::Ty::Named(name.clone())) { continue; }
+        let canonical = source.compiler_type(written);
+        let path = canonical.split('<').next().unwrap_or(&canonical).trim_end_matches("::");
+        if source.structs.iter().filter(|s| s.path == path).count() != 1
+            || source.conditional.contains(path) || source.ambiguous_aliases.contains(path) { continue; }
+        // The canonical generated name must be the record owner's name.
+        let mut segments = vec!["core"];
+        segments.extend(path.split("::"));
+        let prefix = crate::lex::pascal(&segments);
+        if name != &prefix && !name.starts_with(&prefix) { continue; }
+        if let Some(fields) = types.structs.get(name) {
+            imported.structs.insert(name.clone(), fields.clone());
+            imported.native_views.insert(name.clone(), lift::Ty::Named(name.clone()));
+            imported.aliases.insert(canonical, name.clone());
+        }
+    }
     let mut published = BTreeMap::new();
     let old_names: BTreeSet<_> = types
         .structs
@@ -3034,10 +3086,11 @@ fn import_declaration_schemas(
                 .or_else(|| imported.aliases.get(&key))
                 .cloned();
             if let Some(name) =
-                name.filter(|name| !old_names.contains(name) && imported.structs.contains_key(name))
+                name.filter(|name| imported.structs.contains_key(name))
             {
                 published.insert(component.clone(), name.clone());
                 published.insert(super::lower::without_lifetimes(&component), name.clone());
+                published.insert(source.compiler_type(&component), name.clone());
                 imported
                     .native_views
                     .insert(name.clone(), lift::Ty::Named(name));
@@ -3054,11 +3107,21 @@ fn import_declaration_schemas(
             .native_views
             .insert(name.clone(), lift::Ty::Named(name.clone()));
     }
-    types.structs.extend(imported.structs);
-    types.enums.extend(imported.enums);
-    types.borrowing.extend(imported.borrowing);
-    types.valid.extend(imported.valid);
-    types.native_views.extend(imported.native_views);
+    for (name, fields) in imported.structs {
+        types.structs.entry(name).or_insert(fields);
+    }
+    for (name, variants) in imported.enums {
+        types.enums.entry(name).or_insert(variants);
+    }
+    for (name, binding) in imported.borrowing {
+        types.borrowing.entry(name).or_insert(binding);
+    }
+    for (name, validity) in imported.valid {
+        types.valid.entry(name).or_insert(validity);
+    }
+    for (name, view) in imported.native_views {
+        types.native_views.entry(name).or_insert(view);
+    }
     for (path, name) in published {
         types.aliases.entry(path).or_insert(name);
     }
@@ -3290,4 +3353,80 @@ mod standard_interface_tests {
         );
         assert!(super::super::lower::ty("workspace::ops::Range<u32>", &foreign).is_err());
     }
+}
+
+#[cfg(test)]
+mod canonical_dependency_tests {
+    use super::*;
+    #[test]
+    fn compiler_records_keep_canonical_dependency_identities_sb_91() {
+        let source = standard_declarations().expect("pinned declarations");
+        let consumer = "std::iter::Rev<std::ops::Range<u32>>";
+        let canonical = source.compiler_type(consumer);
+        assert_eq!(
+            canonical,
+            "iter::adapters::rev::Rev<ops::range::Range<u32>>"
+        );
+        let mut types = Types::default();
+        import_standard_schemas(&mut types, &[consumer.into()], &BTreeSet::new());
+        let external = super::super::lower::ty(consumer, &types);
+        let internal = super::super::lower::ty(&canonical, &types);
+        assert!(
+            external.is_ok() && internal.is_ok(),
+            "consumer/canonical schema mismatch: {external:?} / {internal:?}"
+        );
+        assert_eq!(external.unwrap(), internal.unwrap());
+        let mut dependency = Types::default();
+        import_compiler_schemas(
+            &mut dependency,
+            std::slice::from_ref(&canonical),
+            &BTreeSet::new(),
+            source,
+            "",
+        );
+        assert!(
+            super::super::lower::ty(&canonical, &dependency).is_ok(),
+            "imported body dependency missing"
+        );
+        for input in [
+            "consumer::iter::Rev<std::ops::Range<u32>>",
+            "iter::adapters::rev::Rev<T>",
+        ] {
+            let mut refused = Types::default();
+            import_compiler_schemas(&mut refused, &[input.into()], &BTreeSet::new(), source, "");
+            assert!(
+                super::super::lower::ty(input, &refused).is_err(),
+                "unowned or open schema admitted: {input}"
+            );
+        }
+        for mode in 0..3 {
+            let mut changed = source.clone();
+            match mode {
+                0 => {
+                    changed
+                        .conditional
+                        .insert("iter::adapters::rev::Rev".into());
+                }
+                1 => {
+                    let schema = changed
+                        .structs
+                        .iter()
+                        .find(|s| s.path == "iter::adapters::rev::Rev")
+                        .unwrap()
+                        .clone();
+                    changed.structs.push(schema);
+                }
+                _ => {
+                    changed.ambiguous_uses.insert(("iter".into(), "Rev".into()));
+                }
+            }
+            let mut refused = Types::default();
+            import_compiler_schemas(&mut refused, &[consumer.into()], &BTreeSet::new(), &changed, "");
+            assert!(
+                super::super::lower::ty(consumer, &refused).is_err(),
+                "ambiguous compiler schema admitted: {mode}"
+            );
+        }
+    }
+
 }
