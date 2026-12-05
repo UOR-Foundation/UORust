@@ -3144,6 +3144,15 @@ pub(crate) fn standard_self_result(path: &str, method: &str) -> bool {
 
 /// A primitive trait provider must be unambiguously named by the graph,
 /// not merely share a last segment with a foreign trait.
+/// Refuse colliding leaf names and conditional schemas when a retained
+/// std capture attempts to bind a method through its declaration table.
+pub(crate) fn unique_compiler_record(source: &CoreDecls, path: &str) -> bool {
+    let leaf = path.rsplit("::").next().unwrap_or(path);
+    let mut records = source.structs.iter().filter(|s| s.path.rsplit("::").next() == Some(leaf));
+    records.next().is_some_and(|s| s.path == path && !source.conditional.contains(path))
+        && records.next().is_none()
+}
+
 pub(crate) fn unique_trait_leaf(source: &CoreDecls, path: &str) -> bool {
     let leaf = path.rsplit("::").next().unwrap_or(path);
     source.traits.contains(path)

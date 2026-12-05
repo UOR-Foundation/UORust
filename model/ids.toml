@@ -1042,3 +1042,9 @@ id = "SC-02"
 level = "build"
 suite = "engine"
 statement = "Compiler constant dependencies reuse the complete exact Factory core capture and existing native kernels under their owning source and target graph, with source-verified unconditional default providers and foreign override target and capture controls"
+
+[[id]]
+id = "SC-12"
+level = "build"
+suite = "engine"
+statement = "Qualified standard-library calls may draw on the retained std compiler capture at its exact source and target binding, preserving prior providers and refusing foreign owners"

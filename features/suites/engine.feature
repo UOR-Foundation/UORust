@@ -1005,3 +1005,10 @@ Feature: engine
     When a closed query names a source-verified unconditional constant provider
     Then its body and dependencies use the existing native kernels in their owning graph
     But foreign overridable mismatched-target and changed-capture bindings remain refused
+
+@SC-12 @build
+  Scenario: A dependency is owned by the standard library
+    Given a qualified call whose body is in the pinned std compiler capture
+    When its earlier compiler providers cannot supply the call
+    Then the native projector can select its source-bound std body
+    But a foreign owner cannot borrow that body
