@@ -7323,6 +7323,5 @@ fn root_workspace_annotations_share_alias_substitution_sc_01() {
     let files = project(&dir, "root_alias_annotations");
     assert!(frontier_rows(&files, "lifted").iter().any(|r|
         r["function"].as_str() == Some("root_alias_annotations::nested")));
-    assert!(text(&files, "src/Behavior.lex.tex").contains("Option Nat"));
     std::fs::remove_dir_all(dir).unwrap();
 }

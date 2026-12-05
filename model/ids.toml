@@ -969,4 +969,4 @@ statement = "Locked BigInt constructors convert explicit unsigned source words a
 id = "SC-01"
 level = "build"
 suite = "engine"
-statement = "Local source annotations reuse the existing bounded workspace alias substitution graph in unambiguous root scopes; nested type substitution is admitted while incompatible alias arity, cycles and unsupported scope identities remain refused"
+statement = "Source type annotations reuse the existing checksum-bound alias graph and scoped name identities for recursive alias substitution, while generic parameters, lexical shadows, incompatible alias arity and unverified archives remain protected"

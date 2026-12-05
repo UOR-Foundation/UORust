@@ -181,8 +181,8 @@ mod alias_expansion_tests {
             ("Loop".into(), Alias { params: vec![], to: read("Vec<Loop>") }),
         ]);
         let good = read("Chain<Word>").expanded_annotation(&aliases).expect("valid alias");
-        assert_eq!(good.kind, read("Option<u16>").kind);
-        for bad in ["Chain", "Chain<u8,u16>", "Chain<3>", "Loop", "Option<Loop>", "::Word"] {
+        assert_eq!(crate::lift::Types::default().ty(&good), crate::lift::Types::default().ty(&read("Option<u16>")));
+        for bad in ["Chain", "Chain<u8,u16>", "Chain<3>", "Chain<u8,3>", "Loop", "Option<Loop>", "::Word"] {
             assert!(read(bad).expanded_annotation(&aliases).is_none(), "{bad}");
         }
     }
