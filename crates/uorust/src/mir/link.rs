@@ -1493,6 +1493,12 @@ impl CompilerLibrary {
     }
 }
 
+/// The exact producer binding of an immutable imported graph.
+pub(crate) fn compiler_library_identity(link: &CoreLink) -> Option<&'static str> {
+    let source = compiler_library()?;
+    std::ptr::eq(&source.graph, link).then_some(source.graph_sha256.as_str())
+}
+
 /// The complete source-owned graph only at its captured target layout.
 pub(crate) fn compiler_library_for(
     layouts: &[super::layout::DataLayout],

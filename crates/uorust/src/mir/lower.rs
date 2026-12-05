@@ -8445,9 +8445,11 @@ impl Fun<'_, '_> {
             return Err(refuse("result carrier differs from compiler declaration"));
         }
         let carriers: Vec<_> = args.iter().map(|(_, t)| t).collect();
+        let producer = super::link::compiler_library_identity(link)
+            .ok_or_else(|| refuse("unbound compiler-library producer"))?;
         let name = format!("compilerLibrary{}", crate::project::sha(format!(
-            "compiler-library-instance/3\0{}\0{}\0{:?}\0{:?}\0{:?}\0{:?}\0{}",
-            inst.path, inst.text, inst.bound, carriers, dt, self.cx.layouts, self.outcomes
+            "compiler-library-instance/4\0{}\0{}\0{}\0{:?}\0{:?}\0{:?}\0{:?}\0{}",
+            producer, inst.path, inst.text, inst.bound, carriers, dt, self.cx.layouts, self.outcomes
         ).as_bytes()));
         if self.cx.active.contains(&name) || self.name == name || self.cx.taken.contains(&name) {
             return Err(refuse("recursive or reserved instance"));

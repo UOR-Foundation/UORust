@@ -7481,3 +7481,194 @@ fn main(){for (a,b) in [(i32::MIN,i32::MAX),(-7,3),(0,0),(12345,-67890)] {for en
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn native_library_bodies_reuse_compiler_graph_sb_84() {
+    let dir=scratch("native-library-bodies", &[
+      ("Cargo.toml", "[package]\nname=\"library_bodies\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),
+      ("src/lib.rs",r#"
+pub fn read(a:i32,b:i32,end:bool)->u32 {
+ let mut n=1u8;while n>0 {n-=1;}
+ let range=a..b;
+ if end {range.is_empty() as u32} else {a.midpoint(b) as u32}
+}
+"#),
+      ("src/bin/vectors.rs",r#"
+fn main(){for (a,b) in [(i32::MIN,i32::MAX),(-7,3),(0,0),(12345,-67890)] {for end in [false,true] {println!("{} {} {end}|{}",a as u32,b as u32,library_bodies::read(a,b,end));}}}
+"#),
+    ]);
+    let rust = std::process::Command::new("cargo")
+        .args(["run", "--offline", "--quiet", "--bin", "vectors"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        rust.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rust.stderr)
+    );
+    let dumps = dumped(&dir, "native-library-bodies");
+    let mut probe = options("library_bodies");
+    probe.mir = Some(mir_options(
+        dumps.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let proposed = uorust::project_workspace(&dir, &probe).unwrap();
+    assert!(
+        residue_detail(&proposed, "library_bodies::read").is_none(),
+        "{:?}",
+        residue_detail(&proposed, "library_bodies::read")
+    );
+    let cache = dir.join("verdicts.toml");
+    uorust::mir::prove(
+        &dir,
+        &options("library_bodies"),
+        &dumps,
+        &cache,
+        &dir.join("trial"),
+        8,
+    )
+    .unwrap();
+    let mut opts = options("library_bodies");
+    opts.mir = Some(mir_options(
+        dumps,
+        verdicts(&cache),
+        uorust::mir::Trial::Off,
+    ));
+    let files = uorust::project_workspace(&dir, &opts).unwrap();
+    let rows = frontier_rows(&files, "lifted");
+    let row = rows
+        .iter()
+        .find(|r| r["function"].as_str() == Some("library_bodies::read"));
+    assert!(
+        row.is_some(),
+        "{:?}",
+        residue_detail(&files, "library_bodies::read")
+    );
+    let name = row.unwrap()["definition"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("Behavior::")
+        .unwrap();
+    let decisions = verdicts(&cache);
+    let policy = decisions
+        .rows
+        .values()
+        .find(|v| v.function == "library_bodies::read")
+        .and_then(|v| v.axioms.get(name))
+        .cloned()
+        .unwrap_or_default();
+    let module = text(&files, "src/Behavior.lex.tex");
+    let definition = module
+        .split("definition{")
+        .find(|block| block.contains(&format!("name: {name},")))
+        .expect("lifted definition");
+    assert!(definition.contains("result: Nat,"));
+    assert!(module.contains("compilerLibrary"), "the captured graph must actually supply a definition");
+    let mut vectors = String::new();
+    for (i, line) in String::from_utf8(rust.stdout).unwrap().lines().enumerate() {
+        let (arg, value) = line.split_once('|').unwrap();
+        let observed = format!("({name} {arg})");
+        vectors.push_str(&format!("theorem{{name:libraryBodyVector{i},parameters:[],statement:({observed} = {value}),proof:decide{{}},axioms:[{}]}}\n",policy.join(", ")));
+    }
+    let out = dir.join("projection");
+    uorust::write(&out, &files).unwrap();
+    let body = text(&files, "src/Behavior.lex.tex").replace(
+        "\\end{semanticmodule}",
+        &format!("{vectors}\\end{{semanticmodule}}"),
+    );
+    let file = out.join("src/Behavior.lex.tex");
+    std::fs::write(&file, &body).unwrap();
+    let verify = || {
+        std::process::Command::new("lexlean")
+            .args([
+                "verify",
+                "src/Behavior.lex.tex",
+                "--diagnostic-format",
+                "json",
+            ])
+            .current_dir(&out)
+            .output()
+            .unwrap()
+    };
+    let checked = verify();
+    assert!(
+        checked.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let good = vectors
+        .lines()
+        .find(|line| line.contains("name:libraryBodyVector0,"))
+        .unwrap();
+    let bad = good.replace(" = 0)", " = 1)");
+    assert_ne!(good, bad);
+    let wrong = body.replacen(good, &bad, 1);
+    assert_ne!(wrong, body);
+    std::fs::write(&file, wrong).unwrap();
+    let rejected = verify();
+    assert!(
+        !rejected.status.success() && String::from_utf8_lossy(&rejected.stdout).contains("LLV7002")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+
+#[test]
+fn native_library_effects_reach_only_explicit_outcome_trial_sb_84() {
+    use uorust::mir::{Trial, verdict::Verdicts};
+    let dir = scratch("library-effects", &[
+        ("Cargo.toml", "[package]\nname=\"library_effects\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),
+        ("src/lib.rs", r#"
+pub fn leaf(a:i32,b:i32)->u32 {
+ let mut n=1u8;while n>0 {n=n.wrapping_sub(1);}
+ a.midpoint(b) as u32
+}
+pub fn relay(a:i32,b:i32)->u32 {
+ let mut n=1u8;while n>0 {n=n.wrapping_sub(1);}
+ leaf(a,b)
+}
+"#),
+    ]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"]).current_dir(&dir).output().unwrap();
+    assert!(lock.status.success());
+    let dumps = dumped(&dir, "library-effects");
+    let project = |trial| {
+        let mut opts = options("library_effects");
+        opts.mir = Some(mir_options(dumps.clone(), Verdicts::default(), trial));
+        uorust::project_workspace(&dir, &opts).unwrap()
+    };
+    let all = project(Trial::All);
+    let listing = text(&all, uorust::mir::CANDIDATES);
+    assert!(!listing.contains("[[outcome_candidate]]"));
+    let candidates = listed_candidates(&listing);
+    assert!(text(&all, "src/Behavior.lex.tex").contains("compilerLibrary"));
+    let wrong = project(Trial::Outcome("f".repeat(64)));
+    assert!(!text(&wrong, uorust::mir::CANDIDATES).contains("[[outcome_candidate]]"));
+    for function in ["library_effects::leaf", "library_effects::relay"] {
+        let (_, key, digest) = candidates.iter().find(|(f, _, _)| f == function)
+            .unwrap_or_else(|| panic!("{function}: {:?}", residue_detail(&all, function)));
+        let selected = project(Trial::Outcome(key.clone()));
+        let doc: toml::Value = toml::from_str(&text(&selected, uorust::mir::CANDIDATES)).unwrap();
+        let rows = doc["outcome_candidate"].as_array().expect("identity-bound library outcome candidate");
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row["source_kappa"].as_str(), Some(key.as_str()));
+        assert_eq!(row["original_digest"].as_str(), Some(digest.as_str()));
+        let computed = row["outcome_input"].as_str().unwrap();
+        assert!(computed.contains("compilerLibrary") && computed.contains("Result.error"));
+        assert!(!computed.contains("nativeEquivalent"));
+        if function.ends_with("::relay") {
+            assert!(computed.contains("nativeProviderOutcome"));
+        }
+        assert!(row["equivalence_input"].as_str().unwrap().contains("nativeEquivalent"));
+        assert!(!lifted_functions(&selected).contains(&function.to_string()));
+        assert!(selected.get("src/Behavior.lex.tex")
+            .is_none_or(|v| !String::from_utf8_lossy(v).contains("nativeOutcome")));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+

@@ -933,3 +933,11 @@ Feature: engine
     When the pinned declaration importer binds its native interface
     Then its constructor and field reads retain the authoritative declared field order
     And native models retain priority while ambiguous unbound and foreign schemas cannot acquire a native schema
+
+  @SB-84 @build
+  Scenario: Native calls reuse the pinned compiler-library body graph
+    Given native calls into the exact compiler-library dependency graph
+    When the existing library resolver instantiates reachable compiler bodies
+    Then shared native definitions agree with Rust across record and primitive interfaces
+    And discovered library assertion dependencies reach the isolated outcome qualification without replacing normal admission
+    But altered identities and unavailable or incompatible bodies cannot supply a definition
