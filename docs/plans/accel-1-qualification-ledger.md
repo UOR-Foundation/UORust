@@ -125,7 +125,7 @@ implementation freeze and owner go-ahead.
 | Q15 | SDK `uorust prove` verdicts for new MIR-path lowerings (R2 literal constants, R3, lane I) | SDK | DEFERRED to Q1 |
 | Q16 | UE-28 export currency if model or foreign sources change | SDK | VERIFY at Q1 |
 | Q17 | Library route: fixture library generate; `lift::refused` re-proof; vv library step | SDK | DEFERRED to Q1/Q2 |
-| Q18 | #11 ID reconciliation through SB/SC | staging | IN PROGRESS: see `reconcile-11.md` |
+| Q18 | #11 ID reconciliation through SB/SC | staging | Equivalence sign-off accepted 2026-12-04; SB-22 hold and SB-01 test-count reconciliation outstanding; see `reconcile-11.md` |
 | Q19 | UE-16 admission of two residue rows whose details embed closure line numbers (embedding_keys, words) | SDK | OPEN; the remedy is an owner UE-16 design decision, not code repositioning (196c2ca3 not merged) |
 | Q20 | `just self-model-write` for `app/src/Guide.lex.tex`, `Quality.lex.tex`, `System.lex.tex` | SDK | DEFERRED to Q1 |
 | Q21 | C47 provider authentication, attempt-specific artifact custody, replay protection, PR-only App authority and all nine writer paths; actual protected delivery/readback | provider / owner | OPEN; CI-08 and proposed CI-09 local components are not live delivery |
@@ -404,3 +404,9 @@ and is reconciled at qualification.
   `mir/int.rs`. D-1204-31 applies.
 - Not established: whether `the_prover_keeps_a_decided_register_ue_17`
   fails before the merge (lexlean is not installed here).
+
+### Q18 owner decision (2026-12-04)
+
+Owner decision, 2026-12-04 (Q18): Authorize Q18 equivalence acceptance for SB-01 → UE-21, SB-06 → UE-44, and SB-07 → UE-45. For SB-01, accept the existing explicit column non-behavior declaration policy, retaining the documented reason, movement records, line-movement refusal and lifting identity safeguards. Reconcile the historical test-count discrepancy during consolidated qualification. Preserve all mandatory regression, SDK, frontier, conformance and independent review obligations. Do not duplicate the equivalent requirements in the SB/SC registry. Retain the historical denominator of 115 and preserve SB-40's authorized retirement.
+
+Coverage at this checkpoint: 110 unique registered SB/SC requirements, 3 accepted equivalents, 1 held implementation, 1 retired; 115 historical total. Source coverage by registration/equivalence: 113/115. Integrated historical baseline 51/115 unchanged. Do not count this decision as a passed executable gate. The isolated SB-22 branch is not admitted. Reconcile the historical 17 vs 16 located tests on the frozen candidate; preserve all applicable Q1–Q22 obligations.

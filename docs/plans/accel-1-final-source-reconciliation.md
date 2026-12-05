@@ -1,6 +1,6 @@
 # Final source reconciliation and qualification preparation
 
-Status: static reconciliation only; not owner acceptance, implementation freeze, or qualification.
+Status: Q18 equivalence mappings accepted by owner; implementation freeze and qualification remain outstanding. The source observations below are static.
 
 ## Exact identities
 
@@ -16,14 +16,20 @@ Status: static reconciliation only; not owner acceptance, implementation freeze,
 
 | Reservation | Existing row | Fresh evidence | Disposition |
 |---|---|---|---|
-| SB-01 / source UE-21 | UE-21 | All 16 located historical named figures.rs tests have a matching name among 30 current tests. 13 bodies textually identical; three adapted as below. Candidate and staging figures.rs share blob 42e49c51503dd9ad1c02f370bbff2b93c68dcdad. | Recommend equivalence; owner sign-off pending |
-| SB-06 / source UE-26 | UE-44 | Inert literal and raw-string resources, malformed probe and genuine tracked reader controls identical after ID and temp-path rename. | Recommend equivalence; owner sign-off pending |
-| SB-07 / source UE-27 | UE-45 | One::empty(true), Two::empty(false), and Other::empty refusal retained; adds unqualified empty refusal, library-root owner and reader-local shared crate-name controls. | Recommend equivalence; owner sign-off pending |
+| SB-01 / source UE-21 | UE-21 | All 16 located historical named figures.rs tests have a matching name among 30 current tests. 13 bodies textually identical; three adapted as below. Candidate and staging figures.rs share blob 42e49c51503dd9ad1c02f370bbff2b93c68dcdad. | Owner accepted equivalence; qualification pending |
+| SB-06 / source UE-26 | UE-44 | Inert literal and raw-string resources, malformed probe and genuine tracked reader controls identical after ID and temp-path rename. | Owner accepted equivalence; qualification pending |
+| SB-07 / source UE-27 | UE-45 | One::empty(true), Two::empty(false), and Other::empty refusal retained; adds unqualified empty refusal, library-root owner and reader-local shared crate-name controls. | Owner accepted equivalence; qualification pending |
 | SB-40 / source UE-62 | D-1204-6 | Existing CI-06/CI-08 and governance authority retained; no duplicate delivery policy. | Retired, do not reuse |
 
-SB-01 detail: the three changed bodies are figures_a_rewrite_names_the_figure_and_a_second_changes_nothing_ue_21, figures_what_cannot_be_placed_is_refused_with_its_reason_ue_21 and figures_tracked_every_reading_the_source_shows_is_refused_ue_21. The first two use rewrite_undeclared (wrapper passes None for the declaration to rewrite_text and returns the same text/count/refusals); the latter two expand the column diagnostic. Current UE-21 explicitly permits column movement only under a declared not-behaviour rule, with a reason, recorded movement and continued line-movement refusal; it also extends lift/identity controls. Equivalence is conditional on accepting that existing explicit declaration policy, not on silently treating the older blanket wording as identical.
+SB-01 detail: the three changed bodies are figures_a_rewrite_names_the_figure_and_a_second_changes_nothing_ue_21, figures_what_cannot_be_placed_is_refused_with_its_reason_ue_21 and figures_tracked_every_reading_the_source_shows_is_refused_ue_21. The first two use rewrite_undeclared (wrapper passes None for the declaration to rewrite_text and returns the same text/count/refusals); the latter two expand the column diagnostic. Current UE-21 explicitly permits column movement only under a declared not-behaviour rule, with a reason, recorded movement and continued line-movement refusal; it also extends lift/identity controls. The owner explicitly accepted this existing declaration policy on 2026-12-04; this is not a claim that the older blanket wording is identical.
 
 Discrepancy: previous reconcile-11.md reports 17 historical source tests; this extraction found 16 named UE-21 functions in historical figures.rs. No missing named test was found among those 16. Resolve the count discrepancy and compare helper behaviour during executable acceptance; do not infer an unlocated test passed.
+
+### Owner acceptance
+
+Owner decision, 2026-12-04 (Q18): Authorize Q18 equivalence acceptance for SB-01 → UE-21, SB-06 → UE-44, and SB-07 → UE-45. For SB-01, accept the existing explicit column non-behavior declaration policy, retaining the documented reason, movement records, line-movement refusal and lifting identity safeguards. Reconcile the historical test-count discrepancy during consolidated qualification. Preserve all mandatory regression, SDK, frontier, conformance and independent review obligations. Do not duplicate the equivalent requirements in the SB/SC registry. Retain the historical denominator of 115 and preserve SB-40's authorized retirement.
+
+Accounting: 110 registered SB/SC IDs + 3 accepted staging equivalents = 113/115 source requirements covered by registration or accepted equivalence (98.3%); 1 held SB-22, 1 retired SB-40. Historical integrated baseline remains 51/115. No equivalence is promoted to integrated qualification by this decision.
 
 ## SB-22 / source UE-44 (D-1204-29)
 
@@ -42,7 +48,7 @@ Port constraints:
 
 ## Consolidated campaign preflight
 
-1. Resolve Q18 equivalence sign-off and SB-22 hold. Preserve SB-40 retirement. Review any remaining historical #45, provider and translator dependencies in existing ledger; do not conflate #11 coverage with complete product scope.
+1. Preserve the accepted Q18 equivalences, reconcile the historical test-count discrepancy during qualification, and resolve the SB-22 hold. Preserve SB-40 retirement. Review any remaining historical #45, provider and translator dependencies in existing ledger; do not conflate #11 coverage with complete product scope.
 2. Capture exact head/tree, current main and staging, lock, actual SDK/toolchain/container identities. Reconcile any drift; no concurrent shared staging writer.
 3. On the isolated cumulative candidate: cargo fmt --all -- --check, cargo check --workspace --all-targets --all-features --locked, targeted regressions and cargo test -p uorust --lib --locked twice, repository conformance, and clippy as defined by Justfile. Keep actual failures and repair source; no fabricated passes or blanket allowance. SDK-specific stale generated failures only as specifically recorded by the ledger.
 4. Freeze S0 only after source and host gates. Follow the canonical ledger section 2: just generate (generator-owned changes only), exact S1 identity, pinned SDK just vv, strict UE-16/UE-18/VR-01 comparisons, certification plan and applicable certified output, final F requalification. Preserve historical verdict evidence and require exact rooted admission. No source relocation or transferable ratchet allowance.

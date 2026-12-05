@@ -85,3 +85,7 @@ reservations rather than shifting later IDs. Preserve original authorship,
 map test suffixes and scenarios consistently, and generate all derived
 outputs through canonical tooling. No admission, scope waiver, or
 ratchet exception follows from this inventory.
+
+### Q18 accepted equivalence mappings (2026-12-04)
+
+Owner accepted SB-01 → UE-21, SB-06 → UE-44, and SB-07 → UE-45. These are historical mappings, not available IDs for reallocation and not additional SB/SC rows. SB-01 retains the explicit documented column non-behavior declaration, movement records, line-movement refusal and lifting identity; resolve the test-count discrepancy during qualification. Keep 115 historical slots and SB-40 retired. All acceptance gates remain in force. See accel-1-final-source-reconciliation.md.
