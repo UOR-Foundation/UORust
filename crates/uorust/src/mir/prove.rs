@@ -371,6 +371,9 @@ fn catalogue_selection(rows: &[Trialled], trial: &Trial, register: &Verdicts) ->
         .collect()
 }
 
+/// A scoped verifier package and its exact candidate catalogue.
+type ScopedTrial = (BTreeMap<String, Vec<u8>>, Vec<Trialled>);
+
 /// The initial model is immutable. A cache slice can propose verifier work,
 /// not admit it. A changed projection, refusal or ambiguous policy falls
 /// back to the ordinary fresh-projection path.
@@ -380,7 +383,7 @@ fn catalogue_trial(
     trial: &Trial,
     register: &Verdicts,
     learned: &BTreeMap<String, BTreeMap<String, Vec<String>>>,
-) -> Option<(BTreeMap<String, Vec<u8>>, Vec<Trialled>)> {
+) -> Option<ScopedTrial> {
     let selected = catalogue_selection(rows, trial, register);
     let roots: Vec<_> = selected
         .iter()
@@ -411,9 +414,7 @@ fn catalogue_trial(
 }
 
 /// Scope a fresh projection once and keep its exact candidate identities.
-fn scoped_trial(
-    mut files: BTreeMap<String, Vec<u8>>,
-) -> Result<(BTreeMap<String, Vec<u8>>, Vec<Trialled>), UorustError> {
+fn scoped_trial(mut files: BTreeMap<String, Vec<u8>>) -> Result<ScopedTrial, UorustError> {
     let all = candidates(&files)?;
     let roots: Vec<String> = all
         .iter()

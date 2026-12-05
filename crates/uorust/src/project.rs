@@ -5972,13 +5972,16 @@ fn planned_proof_contexts(
             let mut reached = BTreeSet::new();
             // Include native bodies reached through function values as well as
             // the explicit MIR call graph.
-            pending.extend(done.iter().filter_map(|(n, body)| {
-                body.lowered
-                    .decls
-                    .iter()
-                    .any(|d| closure.names.contains(d.name()))
-                    .then(|| n.clone())
-            }));
+            pending.extend(
+                done.iter()
+                    .filter(|(_, body)| {
+                        body.lowered
+                            .decls
+                            .iter()
+                            .any(|d| closure.names.contains(d.name()))
+                    })
+                    .map(|(n, _)| n.clone()),
+            );
             while let Some(next) = pending.pop() {
                 if reached.insert(next.clone()) {
                     let body = done.get(&next)?;
@@ -6113,6 +6116,13 @@ fn outcome_bindings(
         .collect()
 }
 
+/// Original question identity carried by an isolated outcome candidate.
+struct OutcomeSource<'a> {
+    kappa: &'a str,
+    path: &'a str,
+    digest: &'a str,
+}
+
 /// Assemble isolated proof inputs with the normal schema and declaration
 /// emitter. No bridge declaration is added to the ordinary Behavior
 /// module, and no bridge identity is a function-register question.
@@ -6120,9 +6130,7 @@ fn outcome_candidate_listing(
     inputs: &BehaviorProofInputs<'_>,
     bridge: &crate::mir::lower::OutcomeBridge,
     enums: &BTreeMap<String, Vec<String>>,
-    source_kappa: &str,
-    source_path: &str,
-    original_digest: &str,
+    source: OutcomeSource<'_>,
     limit: usize,
     providers: &BTreeMap<String, &crate::mir::lower::Lowered>,
 ) -> Option<String> {
@@ -6190,7 +6198,7 @@ fn outcome_candidate_listing(
     };
     Some(format!(
         "\n[[outcome_candidate]]\nsource_kappa = {}\nsource_function = {}\noriginal_digest = {}\nidentity = {}\noutcome_input_sha256 = {}\nequivalence_input_sha256 = {}\noutcome_input = {}\nequivalence_input = {}\n",
-        toml_string(source_kappa), toml_string(source_path), toml_string(original_digest),
+        toml_string(source.kappa), toml_string(source.path), toml_string(source.digest),
         toml_string(&identity), toml_string(&outcome_digest),
         toml_string(&equivalence_digest), toml_string(&outcome.text),
         toml_string(&equivalence.text),
@@ -7917,9 +7925,11 @@ fn mir_lift(
                         proof_inputs,
                         &bridge,
                         &out.enums,
-                        key,
-                        &ctx.path(*r),
-                        &done[name].digest,
+                        OutcomeSource {
+                            kappa: key,
+                            path: &ctx.path(*r),
+                            digest: &done[name].digest,
+                        },
                         ctx.limits.max_file_bytes,
                         &providers,
                     )
