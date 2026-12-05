@@ -2656,6 +2656,12 @@ impl Fun<'_, '_> {
             .as_ref()
             .and_then(|(_, ls)| ls.first().copied());
         if let Some(l) = shrinking {
+            if lp.packet.is_some() || argument.is_some() {
+                return Err(kind(
+                    "TerminatorKind::Goto",
+                    "a packed loop cannot use an invariant fallback measure",
+                ));
+            }
             let Some(Val::V(after, _)) = st.env.get(&l) else {
                 return Err(kind(
                     "TerminatorKind::Goto",
@@ -2711,6 +2717,15 @@ impl Fun<'_, '_> {
             (Some((ty, state, old)), Some(argument)) => {
                 if self.scope.as_slice() != [(state.clone(), ty.clone())] {
                     return Err(kind("TerminatorKind::Goto", "a loop packet outside its scope"));
+                }
+                let expected_ty = Ty::Tuple(lp.live.iter().map(|(_, _, t)| t.clone()).collect());
+                let projections: BTreeMap<_, _> = lp.live.iter().enumerate()
+                    .map(|(i, (_, name, _))| (name.clone(), lift::tuple_item(ty, state, i)))
+                    .collect();
+                if *ty != expected_ty || projections.len() != lp.live.len()
+                    || measure != stdlib::substitute(old, &projections)
+                {
+                    return Err(kind("TerminatorKind::Goto", "a mismatched packed entry measure"));
                 }
                 let mut replacements = BTreeMap::new();
                 let mut values = Vec::new();
@@ -13445,6 +13460,87 @@ fn unit() -> () {
             boundary: None,
         };
         run(&f)
+    }
+
+    // Exercise the actual decrease emitter, not a parallel arithmetic model.
+    // All malformed packets must be refused before emitting a theorem.
+    #[test]
+    fn packed_decrease_rejects_swapped_fields_and_wrong_measure() {
+        let mir = r#"fn packet(_1: u8, _2: u8) -> u8 {
+ let mut _0: u8;
+ let mut _3: bool;
+ bb0: {
+ goto -> bb1;
+ }
+ bb1: {
+ _3 = Lt(copy _1, copy _2);
+ switchInt(move _3) -> [0: bb3, otherwise: bb2];
+ }
+ bb2: {
+ _1 = Add(copy _1, const 1_u8);
+ goto -> bb1;
+ }
+ bb3: {
+ _0 = copy _1;
+ return;
+ }
+}"#;
+        let body = super::super::parse::bodies(mir).remove(0);
+        with_fun(&Types::default(), |prototype| {
+            let byte = Ty::Nat(Some(8));
+            let carrier = Ty::Tuple(vec![byte.clone(), byte.clone()]);
+            let lp = Loop {
+                name: "packetLoop".into(),
+                live: vec![(1, "count".into(), byte.clone()), (2, "ceiling".into(), byte.clone())],
+                dictionaries: Vec::new(), carried: Vec::new(), memory: None,
+                invariants: Vec::new(), new: None, boundary: None,
+                packet: Some((carrier.clone(), "loopState".into(),
+                    "(prim subtract ceiling count : Nat)".into())),
+            };
+            let measure = "(prim subtract (project loopState item1) (project loopState item0) : Nat)";
+            let state = State {
+                inside: Some(1),
+                env: BTreeMap::from([
+                    (1, Val::V("nextCount".into(), byte.clone())),
+                    (2, Val::V("nextCeiling".into(), byte.clone())),
+                ]),
+                path: vec![MirStep::If("(nextCount <? nextCeiling)".into(), true)],
+                ..State::default()
+            };
+            let good = lift::tuple_value(&carrier, &["nextCount".into(), "nextCeiling".into()]);
+            let swapped = lift::tuple_value(&carrier, &["nextCeiling".into(), "nextCount".into()]);
+            let make = || {
+                let mut f = Fun { body: &body, ..(*prototype).clone() };
+                f.find_loops().unwrap();
+                f.scope = vec![("loopState".into(), carrier.clone())];
+                f.measure = Some((measure.into(), Vec::new()));
+                f
+            };
+            let mut valid = make();
+            valid.decreases(1, &lp, &state, Some(&good)).unwrap();
+            assert_eq!(valid.evidence.len(), 1);
+            let proof = crate::lex::render_decl(&valid.evidence[0]);
+            assert!(proof.contains(&good) && proof.contains(measure)
+                && proof.contains("nextCount <? nextCeiling"), "{proof}");
+            for argument in [Some(swapped.as_str()), None] {
+                let mut f = make();
+                assert!(f.decreases(1, &lp, &state, argument).is_err());
+                assert!(f.evidence.is_empty());
+            }
+            let mut wrong = make();
+            wrong.measure = Some(("(prim subtract (project loopState item0) (project loopState item1) : Nat)".into(), Vec::new()));
+            assert!(wrong.decreases(1, &lp, &state, Some(&good)).is_err());
+            assert!(wrong.evidence.is_empty());
+            let mut fallback = make();
+            fallback.measure = Some(("nextCount".into(), vec![1]));
+            assert!(fallback.decreases(1, &lp, &state, Some(&good)).is_err());
+            assert!(fallback.evidence.is_empty());
+            let mut mistyped = state.clone();
+            mistyped.env.insert(1, Val::V("nextCount".into(), Ty::Nat(Some(16))));
+            let mut f = make();
+            assert!(f.decreases(1, &lp, &mistyped, Some(&good)).is_err());
+            assert!(f.evidence.is_empty());
+        });
     }
 
     /// The lifted `check_aggregate_fields` decides every construction as
