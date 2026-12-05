@@ -36,7 +36,7 @@ pub(crate) mod definitions;
 mod generate;
 pub(crate) mod identity;
 mod codec;
-mod int;
+pub(crate) mod int;
 mod intrinsic;
 pub(crate) mod ir;
 mod prove;

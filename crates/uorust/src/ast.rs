@@ -87,6 +87,47 @@ pub(crate) struct RustType {
 }
 
 impl RustType {
+    /// Nominal paths of this type and its type arguments, retaining their
+    /// complete qualified names. Do not treat an associated type's trait
+    /// suffix as an independent nominal type.
+    pub(crate) fn paths(&self) -> Vec<String> {
+        let mut paths = Vec::new();
+        match &self.kind {
+            TypeKind::Reference { elem, .. }
+            | TypeKind::Slice(elem)
+            | TypeKind::Array(elem, _)
+            | TypeKind::Paren(elem) => paths.extend(elem.paths()),
+            TypeKind::Fn(inputs, output) => {
+                for input in inputs {
+                    paths.extend(input.paths());
+                }
+                paths.extend(output.paths());
+            }
+            TypeKind::Tuple(items) => {
+                for item in items {
+                    paths.extend(item.paths());
+                }
+            }
+            TypeKind::Path { qself, path } => {
+                if !qself && !path.segments.is_empty() {
+                    paths.push(path.segments.iter().map(|s| s.ident.as_str())
+                        .collect::<Vec<_>>().join("::"));
+                }
+                for segment in &path.segments {
+                    if let PathArguments::AngleBracketed(args) = &segment.arguments {
+                        for arg in args {
+                            if let GenericArgument::Type(ty) = arg {
+                                paths.extend(ty.paths());
+                            }
+                        }
+                    }
+                }
+            }
+            TypeKind::Other => {}
+        }
+        paths
+    }
+
     /// The type with every alias of `aliases` it names replaced by what the
     /// alias stands for. An alias may name another; each expansion counts
     /// against `depth`, the aliases left to expand along one path, so a

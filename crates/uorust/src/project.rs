@@ -994,6 +994,7 @@ fn canonical_types(types: &Types) -> serde_json::Value {
         outside,
         paths_open,
         generic,
+        compiler_query_types,
         native_views,
         impls,
     } = types;
@@ -1044,6 +1045,7 @@ fn canonical_types(types: &Types) -> serde_json::Value {
         "outside": outside,
         "paths_open": paths_open,
         "generic": generic.iter().map(|(name, t)| (name, canonical_ty(t))).collect::<BTreeMap<_, _>>(),
+        "compiler_query_types": compiler_query_types.iter().map(|(name, t)| (name, canonical_ty(t))).collect::<BTreeMap<_, _>>(),
         "native_views": native_views.iter().map(|(name, t)| (name, canonical_ty(t))).collect::<BTreeMap<_, _>>(),
         "impls": impls.iter().map(|((tr, ty, method), key)| json!([tr, ty, method, key])).collect::<Vec<_>>(),
     })

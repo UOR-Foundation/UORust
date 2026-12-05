@@ -489,6 +489,15 @@ pub(crate) fn shard(
             types: &types,
             source_sigs: &BTreeMap::new(),
             widths,
+            // A census knows the captured width only when its single declared
+            // target and recorded layout agree. Never infer it from the host.
+            captured_source_width: match (widths, layouts) {
+                ([(width, targets)], [layout])
+                    if targets.as_slice() == [layout.target.as_str()]
+                        && *width == layout.pointer.0
+                        && matches!(*width, 16 | 32 | 64) => Some(*width),
+                _ => None,
+            },
             callees: &callees,
             constants: &BTreeMap::new(),
             compiler_scope: "",

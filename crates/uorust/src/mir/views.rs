@@ -153,6 +153,11 @@ mod tests {
         assert!(!types.native_views.contains_key("Incomplete"));
         assert!(touches("&Outer", &types));
         assert!(!touches("&bool", &types));
+        assert_eq!(
+            written("(&crate::model::Outer, Option<Box<Inner>>, [u8; 4])").paths(),
+            ["crate::model::Outer", "Option", "Box", "Inner", "u8"].map(str::to_string)
+        );
+        assert!(!touches("&other::Outer", &types));
         let mut changed = shapes.clone();
         changed.get_mut("Inner").unwrap()[1].1 = written("Box<dyn AnotherService>");
         types.native_views.clear();
