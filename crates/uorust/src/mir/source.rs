@@ -79,7 +79,9 @@ pub(super) fn type_model(text: &str, types: &Types) -> Option<Ty> {
 /// must independently establish the conversion at each boundary.
 pub(super) fn representation(text: &str, types: &Types) -> Option<Ty> {
     let syntax: syn::Type = syn::parse_str(&text.replace("::<", "<")).ok()?;
-    if super::views::borrows_mutably(&crate::convert::ty(&syntax)) { return None; }
+    if super::views::borrows_mutably(&crate::convert::ty(&syntax)) {
+        return None;
+    }
     let reading = source_type(text, types)?;
     (value_interface(&reading, types) && reading.parameters().is_empty()).then_some(reading)
 }
@@ -87,7 +89,9 @@ pub(super) fn representation(text: &str, types: &Types) -> Option<Ty> {
 fn primitive_trait(callee: &str) -> Option<(String, String)> {
     let (q, method) = callee.strip_prefix('<')?.rsplit_once(">::")?;
     let (owner, path) = q.split_once(" as ")?;
-    if !lift::PRIMITIVE_TYPES.contains(&owner) { return None; }
+    if !lift::PRIMITIVE_TYPES.contains(&owner) {
+        return None;
+    }
     let allowed = match path {
         "std::cmp::Ord" | "core::cmp::Ord" => matches!(method, "min" | "max" | "clamp"),
         "std::clone::Clone" | "core::clone::Clone" => method == "clone",
@@ -100,18 +104,26 @@ fn registry_operator(callee: &str, types: &Types) -> Option<(String, &'static st
     let (q, method) = callee.strip_prefix('<')?.rsplit_once(">::")?;
     let (owner, path) = q.split_once(" as ")?;
     let (namespace, trait_name) = path.rsplit_once("::")?;
-    if !matches!(namespace, "std::ops" | "core::ops" | "core::ops::arith") { return None; }
+    if !matches!(namespace, "std::ops" | "core::ops" | "core::ops::arith") {
+        return None;
+    }
     let operator = match (trait_name, method) {
-        ("Add", "add") => "+", ("Sub", "sub") => "-", ("Mul", "mul") => "*",
+        ("Add", "add") => "+",
+        ("Sub", "sub") => "-",
+        ("Mul", "mul") => "*",
         _ => return None,
     };
     let mut syntax: syn::Type = syn::parse_str(owner).ok()?;
     while let syn::Type::Reference(reference) = syntax {
-        if reference.mutability.is_some() { return None; }
+        if reference.mutability.is_some() {
+            return None;
+        }
         syntax = *reference.elem;
     }
     let owner = quote::quote!(#syntax).to_string().replace(' ', "");
-    if !matches!(types.registered(&owner)?, Ty::Unbounded | Ty::Ratio) { return None; }
+    if !matches!(types.registered(&owner)?, Ty::Unbounded | Ty::Ratio) {
+        return None;
+    }
     Some((owner, operator))
 }
 
@@ -210,7 +222,9 @@ fn value_interface(ty: &Ty, types: &Types) -> bool {
                             next.extend(more);
                         }
                     }
-                } else if name.starts_with("Prelude::") && types.model_declared(&Ty::Named(name.clone())) {
+                } else if name.starts_with("Prelude::")
+                    && types.model_declared(&Ty::Named(name.clone()))
+                {
                     // The source reader admits SDK-owned value schemas;
                     // allocation references carry identity rather than
                     // mutable contents.
@@ -277,19 +291,31 @@ pub(super) fn pointer_sized(ty: &Ty, types: &Types) -> bool {
     let mut pending = vec![ty.clone()];
     let mut seen = BTreeSet::new();
     while let Some(ty) = pending.pop() {
-        if !seen.insert(ty.clone()) { continue; }
+        if !seen.insert(ty.clone()) {
+            continue;
+        }
         match ty {
             Ty::Nat(None) | Ty::Signed(None) | Ty::Integer(None) => return true,
             Ty::Option(t) | Ty::List(t) | Ty::Set(t, _) => pending.push(*t),
-            Ty::Outcome(a,b) | Ty::Map(a,b,_) => { pending.push(*a); pending.push(*b); }
+            Ty::Outcome(a, b) | Ty::Map(a, b, _) => {
+                pending.push(*a);
+                pending.push(*b);
+            }
             Ty::Tuple(ts) | Ty::Pair(ts) => pending.extend(ts),
-            Ty::Fn(ins,out) => { pending.extend(ins); pending.push(*out); }
+            Ty::Fn(ins, out) => {
+                pending.extend(ins);
+                pending.push(*out);
+            }
             Ty::Named(name) => {
                 if let Some(fields) = types.structs.get(&name) {
-                    pending.extend(fields.iter().map(|(_,t)| t.clone()));
+                    pending.extend(fields.iter().map(|(_, t)| t.clone()));
                 }
                 if let Some(variants) = types.datas.get(&name) {
-                    pending.extend(variants.iter().flat_map(|(_,fields)| fields.iter().map(|(_,t)| t.clone())));
+                    pending.extend(
+                        variants
+                            .iter()
+                            .flat_map(|(_, fields)| fields.iter().map(|(_, t)| t.clone())),
+                    );
                 }
             }
             _ => {}
@@ -300,12 +326,24 @@ pub(super) fn pointer_sized(ty: &Ty, types: &Types) -> bool {
 
 /// Do not reinterpret a captured narrow word as a wider portable word.
 /// The active capture must agree with the entire native width contract.
-pub(super) fn source_widths(target: Option<u32>, native: &[(u32, Vec<String>)]) -> Option<Vec<(u32, Vec<String>)>> {
+pub(super) fn source_widths(
+    target: Option<u32>,
+    native: &[(u32, Vec<String>)],
+) -> Option<Vec<(u32, Vec<String>)>> {
     let width = target?;
-    if !matches!(width, 16 | 32 | 64) || native.is_empty() || native.iter().any(|(bits,_)| *bits != width) {
+    if !matches!(width, 16 | 32 | 64)
+        || native.is_empty()
+        || native.iter().any(|(bits, _)| *bits != width)
+    {
         return None;
     }
-    Some(vec![(width, native.iter().flat_map(|(_, targets)| targets.iter().cloned()).collect())])
+    Some(vec![(
+        width,
+        native
+            .iter()
+            .flat_map(|(_, targets)| targets.iter().cloned())
+            .collect(),
+    )])
 }
 
 /// Source semantics may transport a native word or source-bound abstract value
@@ -346,11 +384,19 @@ fn literal_empty_kernel(decls: &[Decl], name: &str, result: &Ty) -> bool {
     };
     let empty = format!("(nil {element})");
     let mut matching = decls.iter().filter(|decl| decl.name() == name);
-    let Some(Decl::Definition { parameters, result: returned, body: crate::lex::Expr::Flat(body), .. }) = matching.next() else {
+    let Some(Decl::Definition {
+        parameters,
+        result: returned,
+        body: crate::lex::Expr::Flat(body),
+        ..
+    }) = matching.next()
+    else {
         return false;
     };
-    matching.next().is_none() && parameters.is_empty()
-        && *returned == result.render() && *body == empty
+    matching.next().is_none()
+        && parameters.is_empty()
+        && *returned == result.render()
+        && *body == empty
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -364,7 +410,9 @@ pub(super) fn apply(
     taken: &BTreeSet<String>,
     name: &str,
 ) -> Option<Imported> {
-    if !types.std_paths && !types.core { return None; }
+    if !types.std_paths && !types.core {
+        return None;
+    }
     let registry = registry_operator(callee, types);
     let (owner, method) = if let Some((owner, _)) = &registry {
         (owner.clone(), String::new())
@@ -378,14 +426,19 @@ pub(super) fn apply(
     // Preserve existing closed source imports exactly. The parametric route
     // may abstract structural leaves but cannot reinterpret a nominal schema.
     let closed = carriers().all(|t| value_interface(t, types));
-    let admissible = |t: &Ty| generic_environment(t, types)
-        && interface_parts(t).1.iter().all(|name| value_interface(&Ty::Named(name.clone()), types));
+    let admissible = |t: &Ty| {
+        generic_environment(t, types)
+            && interface_parts(t)
+                .1
+                .iter()
+                .all(|name| value_interface(&Ty::Named(name.clone()), types))
+    };
     let ordinary_result = closed || admissible(result);
     if !closed && args.iter().any(|(_, t)| !admissible(t)) {
         return None;
     }
-    if !ordinary_result && (!args.is_empty()
-        || !matches!(result, Ty::List(_) | Ty::Set(..) | Ty::Map(..)))
+    if !ordinary_result
+        && (!args.is_empty() || !matches!(result, Ty::List(_) | Ty::Set(..) | Ty::Map(..)))
     {
         return None;
     }
@@ -412,17 +465,24 @@ pub(super) fn apply(
         }
     }
     let mut bindings = BTreeMap::new();
-    let modeled: Vec<Ty> = args.iter().map(|(_, t)| parameterize(t, &mut bindings)).collect();
+    let modeled: Vec<Ty> = args
+        .iter()
+        .map(|(_, t)| parameterize(t, &mut bindings))
+        .collect();
     let modeled_result = parameterize(result, &mut bindings);
     let generic = (!bindings.is_empty()).then(|| lift::Generic {
         types: bindings.values().cloned().collect(),
         reads: BTreeMap::new(),
         dictionary: Vec::new(),
     });
-    let params: Vec<_> = modeled.iter().enumerate().map(|(i, t)| {
-        let name = format!("modelArg{i}");
-        (name.clone(), name, t.clone())
-    }).collect();
+    let params: Vec<_> = modeled
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let name = format!("modelArg{i}");
+            (name.clone(), name, t.clone())
+        })
+        .collect();
     let arguments: Vec<_> = params
         .iter()
         .enumerate()
@@ -456,10 +516,15 @@ pub(super) fn apply(
     let owner_name = owner_path.path.segments.last()?.ident.to_string();
     let mut calls = Vec::new();
     if let Some((_, operator)) = registry {
-        if args.len() != 2 || args.iter().any(|(_, ty)| *ty != owner_type) { return None; }
+        if args.len() != 2 || args.iter().any(|(_, ty)| *ty != owner_type) {
+            return None;
+        }
         calls.push(format!("{} {operator} {}", arguments[0], arguments[1]));
     } else {
-        if args.first().is_some_and(|(_, receiver)| *receiver == owner_type) {
+        if args
+            .first()
+            .is_some_and(|(_, receiver)| *receiver == owner_type)
+        {
             calls.push(format!("modelArg0.{method}({})", arguments[1..].join(", ")));
         }
         // The source binder owns the operation's semantics.
@@ -532,14 +597,22 @@ mod tests {
     #[test]
     fn imported_model_dependencies_require_actual_types_sb_60() {
         let mut types = Types::default();
-        types.datas.insert("Payload".into(), vec![("Wrapped".into(), vec![(None, Ty::Bool)])]);
+        types.datas.insert(
+            "Payload".into(),
+            vec![("Wrapped".into(), vec![(None, Ty::Bool)])],
+        );
         let named = |name: &str| Ty::Named(name.into());
         let nested = Ty::List(Box::new(named("Payload")));
         assert!(types.model_declared(&nested));
         assert!(types.model_declared(&named("Prelude::RcCellRef")));
         assert!(types.model_declared(&named("Prelude::JsonValue")));
         assert!(value_interface(&named("Prelude::RcCellRef"), &types));
-        for name in ["Prelude::textCode", "Prelude::Missing", "Other::RcCellRef", "Missing"] {
+        for name in [
+            "Prelude::textCode",
+            "Prelude::Missing",
+            "Other::RcCellRef",
+            "Missing",
+        ] {
             assert!(!types.model_declared(&named(name)), "{name}");
             assert!(!value_interface(&named(name), &types), "{name}");
         }
@@ -557,15 +630,30 @@ mod tests {
         assert!(source_widths(Some(64), &[]).is_none());
     }
 
-
     #[test]
     fn represented_source_abi_refuses_mutable_and_unknown_types_sb_70() {
-        let types = Types { std_paths: true, ..Types::default() };
+        let types = Types {
+            std_paths: true,
+            ..Types::default()
+        };
         assert_eq!(representation("i128", &types), Some(Ty::Integer(Some(128))));
-        let args = [("a".into(), Ty::Integer(Some(128))), ("b".into(), Ty::Integer(Some(128)))];
+        let args = [
+            ("a".into(), Ty::Integer(Some(128))),
+            ("b".into(), Ty::Integer(Some(128))),
+        ];
         let texts = [Some("i128".into()), Some("i128".into())];
         let result = Ty::Option(Box::new(Ty::Integer(Some(128))));
-        assert!(apply("core::num::<impl i128>::checked_add", &args, &texts, &result, &types, &[(64, vec![])], &BTreeSet::new(), "checkedModel").is_some());
+        assert!(apply(
+            "core::num::<impl i128>::checked_add",
+            &args,
+            &texts,
+            &result,
+            &types,
+            &[(64, vec![])],
+            &BTreeSet::new(),
+            "checkedModel"
+        )
+        .is_some());
         for text in ["&mut i128", "Option<&mut i128>", "UnknownPayload"] {
             assert!(representation(text, &types).is_none(), "{text}");
         }
@@ -573,10 +661,17 @@ mod tests {
 
     #[test]
     fn primitive_trait_selection_is_exact_sb_71() {
-        assert_eq!(primitive_trait("<i32 as std::cmp::Ord>::max"), Some(("i32".into(), "max".into())));
-        for path in ["<i32 as workspace::Ord>::max", "<i32 as std::cmp::PartialOrd>::max",
-            "<i32 as std::cmp::Ord>::clone", "<T as std::cmp::Ord>::max",
-            "<Option<i32> as std::cmp::Ord>::max"] {
+        assert_eq!(
+            primitive_trait("<i32 as std::cmp::Ord>::max"),
+            Some(("i32".into(), "max".into()))
+        );
+        for path in [
+            "<i32 as workspace::Ord>::max",
+            "<i32 as std::cmp::PartialOrd>::max",
+            "<i32 as std::cmp::Ord>::clone",
+            "<T as std::cmp::Ord>::max",
+            "<Option<i32> as std::cmp::Ord>::max",
+        ] {
             assert!(primitive_trait(path).is_none(), "{path}");
         }
     }
@@ -584,14 +679,19 @@ mod tests {
     #[test]
     fn registry_operator_requires_admitted_owner_and_exact_trait_sb_77() {
         let owner = "num_bigint::BigInt".to_string();
-        let types = Types { aliases: BTreeMap::from([(owner.clone(), owner.clone())]), ..Types::default() };
+        let types = Types {
+            aliases: BTreeMap::from([(owner.clone(), owner.clone())]),
+            ..Types::default()
+        };
         let call = "<&num_bigint::BigInt as std::ops::Mul>::mul";
         assert_eq!(registry_operator(call, &types), Some((owner, "*")));
         assert!(registry_operator(call, &Types::default()).is_none());
-        for path in ["<&num_bigint::BigInt as workspace::Mul>::mul",
+        for path in [
+            "<&num_bigint::BigInt as workspace::Mul>::mul",
             "<&mut num_bigint::BigInt as std::ops::Mul>::mul",
             "<&num_bigint::BigInt as std::ops::Mul>::add",
-            "<&workspace::BigInt as std::ops::Mul>::mul"] {
+            "<&workspace::BigInt as std::ops::Mul>::mul",
+        ] {
             assert!(registry_operator(path, &types).is_none(), "{path}");
         }
     }
@@ -600,20 +700,46 @@ mod tests {
     fn literal_empty_results_cannot_materialize_payloads_sb_96() {
         let result = Ty::List(Box::new(Ty::Named("Payload".into())));
         let make = |body: &str| Decl::Definition {
-            name: "model".into(), type_parameters: vec![], parameters: vec![],
-            result: result.render(), body: crate::lex::Expr::Flat(body.into()),
-            axioms: vec![], recursive: None, termination: None, mutual: None,
+            name: "model".into(),
+            type_parameters: vec![],
+            parameters: vec![],
+            result: result.render(),
+            body: crate::lex::Expr::Flat(body.into()),
+            axioms: vec![],
+            recursive: None,
+            termination: None,
+            mutual: None,
         };
-        assert!(literal_empty_kernel(&[make("(nil Payload)")], "model", &result));
-        assert!(!literal_empty_kernel(&[make("(cons item (nil Payload))")], "model", &result));
-        assert!(!literal_empty_kernel(&[make("(nil Other)")], "model", &result));
-        assert!(!literal_empty_kernel(&[make("(nil Payload)")], "other", &result));
+        assert!(literal_empty_kernel(
+            &[make("(nil Payload)")],
+            "model",
+            &result
+        ));
+        assert!(!literal_empty_kernel(
+            &[make("(cons item (nil Payload))")],
+            "model",
+            &result
+        ));
+        assert!(!literal_empty_kernel(
+            &[make("(nil Other)")],
+            "model",
+            &result
+        ));
+        assert!(!literal_empty_kernel(
+            &[make("(nil Payload)")],
+            "other",
+            &result
+        ));
         let mut input = make("(nil Payload)");
         if let Decl::Definition { parameters, .. } = &mut input {
             parameters.push(("xs".into(), result.render()));
         }
         assert!(!literal_empty_kernel(&[input], "model", &result));
-        assert!(!literal_empty_kernel(&[make("(nil Payload)"), make("(nil Payload)")], "model", &result));
+        assert!(!literal_empty_kernel(
+            &[make("(nil Payload)"), make("(nil Payload)")],
+            "model",
+            &result
+        ));
     }
 
     /// 38956ddd's recursive check, the oracle for the rewrite (SB-42).
@@ -821,7 +947,10 @@ mod tests {
             ],
             &[Some("Option<i8>".into()), None],
             &Ty::Option(Box::new(Ty::Bool)),
-            &Types { std_paths: true, ..Types::default() },
+            &Types {
+                std_paths: true,
+                ..Types::default()
+            },
             &[(64, vec!["test".into()])],
             &BTreeSet::new(),
             "transportedModel",
@@ -841,7 +970,10 @@ mod tests {
             &[("input".into(), option.clone())],
             &[Some("Option<i8>".into())],
             &word,
-            &Types { std_paths: true, ..Types::default() },
+            &Types {
+                std_paths: true,
+                ..Types::default()
+            },
             &[],
             &BTreeSet::new(),
             "unknownDefault"
@@ -852,7 +984,10 @@ mod tests {
             &[("input".into(), option.clone())],
             &[Some("&mut Option<i8>".into())],
             &option,
-            &Types { std_paths: true, ..Types::default() },
+            &Types {
+                std_paths: true,
+                ..Types::default()
+            },
             &[],
             &BTreeSet::new(),
             "lostMutation"
@@ -862,7 +997,10 @@ mod tests {
 
     #[test]
     fn source_semantic_calls_include_associated_forms_sb_59() {
-        let types = Types { std_paths: true, ..Types::default() };
+        let types = Types {
+            std_paths: true,
+            ..Types::default()
+        };
         let list = Ty::List(Box::new(Ty::Nat(Some(8))));
         let map = Ty::Map(Box::new(Ty::Nat(Some(8))), Box::new(Ty::Nat(Some(8))), true);
         for (path, result) in [
@@ -900,7 +1038,10 @@ mod tests {
 
     #[test]
     fn source_model_import_checks_recursive_schema_closure_sb_42() {
-        let mut types = Types { std_paths: true, ..Types::default() };
+        let mut types = Types {
+            std_paths: true,
+            ..Types::default()
+        };
         types.structs.insert(
             "Payload".into(),
             vec![
@@ -945,7 +1086,10 @@ mod tests {
 
     #[test]
     fn source_model_import_requires_exact_compiler_bindings_sb_42() {
-        let types = Types { std_paths: true, ..Types::default() };
+        let types = Types {
+            std_paths: true,
+            ..Types::default()
+        };
         let widths = [(64, Vec::new())];
         let taken = BTreeSet::new();
         let optional = Ty::Option(Box::new(Ty::Nat(Some(8))));

@@ -206,7 +206,9 @@ impl<'a> Cx<'a> {
     /// name supplies no provider), any other path by the path MIR prints,
     /// with the crate prefixed or as printed.
     fn callee(&self, path: &str) -> Option<&Callee> {
-        if self.library.is_some() { return None; }
+        if self.library.is_some() {
+            return None;
+        }
         // A path the question's bindings name (a qualified trait call, or a
         // free function of a literal path module, SC-04) binds that.
         let bound = self
@@ -226,7 +228,9 @@ impl<'a> Cx<'a> {
 /// exhaustive projection without a dominating variant test.
 fn singleton_schema(ty: &Ty, variant: &str, types: &Types) -> Option<Vec<Ty>> {
     let Ty::Named(owner) = ty else { return None };
-    let [(declared, fields)] = types.datas.get(owner)?.as_slice() else { return None };
+    let [(declared, fields)] = types.datas.get(owner)?.as_slice() else {
+        return None;
+    };
     if declared != variant || fields.iter().any(|(_, ty)| !ty.parameters().is_empty()) {
         return None;
     }
@@ -250,12 +254,22 @@ fn closure_call_abi(
     threaded_values: &[Ty],
     types: &Types,
 ) -> Lift<(bool, Ty)> {
-    let bad = || kind("TerminatorKind::Call", "a closure whose emitted state interface differs from the call");
+    let bad = || {
+        kind(
+            "TerminatorKind::Call",
+            "a closure whose emitted state interface differs from the call",
+        )
+    };
     let memory = super::memory::memory_ty();
     let takes_memory = parameters.len() == arguments.len() + 1
-        && parameters.last().is_some_and(|(_, t)| *t == memory.render());
+        && parameters
+            .last()
+            .is_some_and(|(_, t)| *t == memory.render());
     if parameters.len() != arguments.len() + usize::from(takes_memory)
-        || parameters.iter().zip(arguments).any(|((_, p), a)| *p != a.render())
+        || parameters
+            .iter()
+            .zip(arguments)
+            .any(|((_, p), a)| *p != a.render())
     {
         return Err(bad());
     }
@@ -293,14 +307,22 @@ pub(crate) struct NativeAbi {
 }
 
 fn imported_backward_abi(
-    abi: &NativeAbi, parameters: &[Ty], returned: &Ty, states: &[Ty], types: &Types,
+    abi: &NativeAbi,
+    parameters: &[Ty],
+    returned: &Ty,
+    states: &[Ty],
+    types: &Types,
 ) -> bool {
     let result = match states {
         [] => return false,
         [one] => one.clone(),
         several => types.tuple(several.to_vec()),
     };
-    !abi.memory && abi.parameters.iter().eq(parameters.iter().chain([returned]))
+    !abi.memory
+        && abi
+            .parameters
+            .iter()
+            .eq(parameters.iter().chain([returned]))
         && abi.result == result
 }
 
@@ -412,13 +434,19 @@ impl CallBinding {
             Expr::Match {
                 scrutinee,
                 arms: vec![Arm {
-                    pattern: format!("{}.Bound {}", self.frame.as_deref().expect("constructor frame"), self.name),
+                    pattern: format!(
+                        "{}.Bound {}",
+                        self.frame.as_deref().expect("constructor frame"),
+                        self.name
+                    ),
                     body: rest,
                 }],
             }
         } else {
             Expr::Let {
-                name: self.name, ty: self.ty.render(), value: Box::new(Expr::Flat(self.value)),
+                name: self.name,
+                ty: self.ty.render(),
+                value: Box::new(Expr::Flat(self.value)),
                 body: Box::new(rest),
             }
         }
@@ -427,7 +455,11 @@ impl CallBinding {
 
 enum CallFlow {
     Binding(CallBinding),
-    Outcome { binding: CallBinding, value: String, result: Ty },
+    Outcome {
+        binding: CallBinding,
+        value: String,
+        result: Ty,
+    },
 }
 
 /// A condition a branch establishes.
@@ -1082,20 +1114,37 @@ pub(crate) fn lower(cx: &Cx<'_>, body: &IrBody, name: &str) -> Lift<Lowered> {
 /// Explicit internal outcome model. The normal admission path never
 /// selects it; only an isolated, identity-bound qualification can.
 fn lower_outcomes(cx: &Cx<'_>, body: &IrBody, name: &str) -> Lift<Lowered> {
-    if body.has_cleanup || body.blocks.iter().any(|b| matches!(b.terminator, IrTerminator::Drop(_))) {
-        return Err(kind("TerminatorKind::Assert", "panic cleanup needs an admitted effect interface"));
+    if body.has_cleanup
+        || body
+            .blocks
+            .iter()
+            .any(|b| matches!(b.terminator, IrTerminator::Drop(_)))
+    {
+        return Err(kind(
+            "TerminatorKind::Assert",
+            "panic cleanup needs an admitted effect interface",
+        ));
     }
     let returned = body.locals.first().map(String::as_str).unwrap_or("").trim();
-    if cx.backward || returned == "!" || mut_target(returned).is_some()
-        || syn::parse_str::<syn::Type>(returned).ok()
+    if cx.backward
+        || returned == "!"
+        || mut_target(returned).is_some()
+        || syn::parse_str::<syn::Type>(returned)
+            .ok()
             .is_some_and(|t| super::views::borrows_mutably(&crate::convert::ty(&t)))
     {
-        return Err(kind("TerminatorKind::Return", "a panic outcome needs an admitted returned-borrow interface"));
+        return Err(kind(
+            "TerminatorKind::Return",
+            "a panic outcome needs an admitted returned-borrow interface",
+        ));
     }
     if !outcome_required(cx, body)
         && !lower(cx, body, name).is_ok_and(|normal| normal.library_outcomes)
     {
-        return Err(kind("TerminatorKind::Assert", "no compiler assertion or outcome dependency exit"));
+        return Err(kind(
+            "TerminatorKind::Assert",
+            "no compiler assertion or outcome dependency exit",
+        ));
     }
     lower_mode(cx, body, name, true)
 }
@@ -1114,13 +1163,31 @@ pub(crate) fn outcome_required(cx: &Cx<'_>, body: &IrBody) -> bool {
 /// Read an alternate interface from its actual declaration. Threaded
 /// positions are inherited only from the exact original value-state ABI.
 fn outcome_callee(normal: &Callee, decl: &Decl, types: &Types) -> Lift<Callee> {
-    let refuse = || kind("TerminatorKind::Call", "incompatible native outcome provider interface");
-    let Decl::Definition { name, parameters, result, type_parameters, .. } = decl else {
+    let refuse = || {
+        kind(
+            "TerminatorKind::Call",
+            "incompatible native outcome provider interface",
+        )
+    };
+    let Decl::Definition {
+        name,
+        parameters,
+        result,
+        type_parameters,
+        ..
+    } = decl
+    else {
         return Err(refuse());
     };
-    if normal.outcomes || normal.generic.is_some() || name == &normal.name
-        || !type_parameters.is_empty() || parameters.len() != normal.params.len()
-        || parameters.iter().zip(&normal.params).any(|((_, p), t)| *p != t.render())
+    if normal.outcomes
+        || normal.generic.is_some()
+        || name == &normal.name
+        || !type_parameters.is_empty()
+        || parameters.len() != normal.params.len()
+        || parameters
+            .iter()
+            .zip(&normal.params)
+            .any(|((_, p), t)| *p != t.render())
     {
         return Err(refuse());
     }
@@ -1129,8 +1196,11 @@ fn outcome_callee(normal: &Callee, decl: &Decl, types: &Types) -> Lift<Callee> {
         if positions.is_empty() || positions.windows(2).any(|p| p[0] >= p[1]) {
             return Err(refuse());
         }
-        let values: Vec<_> = positions.iter().map(|&i| normal.params.get(i).cloned())
-            .collect::<Option<_>>().ok_or_else(refuse)?;
+        let values: Vec<_> = positions
+            .iter()
+            .map(|&i| normal.params.get(i).cloned())
+            .collect::<Option<_>>()
+            .ok_or_else(refuse)?;
         if *full != threaded_result(&normal.result, &values, types) {
             return Err(refuse());
         }
@@ -1142,20 +1212,39 @@ fn outcome_callee(normal: &Callee, decl: &Decl, types: &Types) -> Lift<Callee> {
     if *result != expected.render() {
         return Err(refuse());
     }
-    Ok(Callee { name: name.clone(), outcomes: true, threads, ..normal.clone() })
+    Ok(Callee {
+        name: name.clone(),
+        outcomes: true,
+        threads,
+        ..normal.clone()
+    })
 }
 
 /// Construct just the alternate provider, without creating or presuming
 /// an equivalence verdict for its original interface.
 pub(crate) fn lower_outcome_provider(
-    cx: &Cx<'_>, body: &IrBody, normal: &Callee, name: &str,
+    cx: &Cx<'_>,
+    body: &IrBody,
+    normal: &Callee,
+    name: &str,
 ) -> Lift<(Callee, Lowered)> {
     if cx.taken.contains(name) || super::closure_type(body).is_some() {
-        return Err(kind("TerminatorKind::Call", "invalid native outcome provider identity"));
+        return Err(kind(
+            "TerminatorKind::Call",
+            "invalid native outcome provider identity",
+        ));
     }
     let model = lower_outcomes(cx, body, name)?;
-    let decl = model.decls.iter().find(|d| d.name() == name)
-        .ok_or_else(|| kind("TerminatorKind::Call", "missing native outcome provider declaration"))?;
+    let decl = model
+        .decls
+        .iter()
+        .find(|d| d.name() == name)
+        .ok_or_else(|| {
+            kind(
+                "TerminatorKind::Call",
+                "missing native outcome provider declaration",
+            )
+        })?;
     let interface = outcome_callee(normal, decl, cx.types)?;
     Ok((interface, model))
 }
@@ -1181,62 +1270,107 @@ pub(crate) fn lower_outcome_bridge(
 ) -> Lift<OutcomeBridge> {
     let refuse = |reason: &str| kind("TerminatorKind::Return", reason);
     if !super::verdict::valid_sha256(source_kappa) {
-        return Err(refuse("outcome conversion needs an exact source question identity"));
+        return Err(refuse(
+            "outcome conversion needs an exact source question identity",
+        ));
     }
     let normal = lower(cx, body, original)?;
     // Only closed, direct interfaces are convertible at this stage.
-    let Some(Decl::Definition { parameters, result, type_parameters, .. }) =
-        normal.decls.iter().find(|d| d.name() == original)
+    let Some(Decl::Definition {
+        parameters,
+        result,
+        type_parameters,
+        ..
+    }) = normal.decls.iter().find(|d| d.name() == original)
     else {
         return Err(refuse("missing original interface"));
     };
-    if !type_parameters.is_empty() || !cx.types.generic.is_empty()
+    if !type_parameters.is_empty()
+        || !cx.types.generic.is_empty()
         || parameters.len() != body.arity
         || super::closure_type(body).is_some()
         || parameters.iter().any(|(_, t)| t.contains('\''))
     {
         return Err(refuse("outcome conversion needs a closed direct interface"));
     }
-    let returned = ty(body.locals.first().ok_or_else(|| refuse("missing original result"))?, cx.types)?;
+    let returned = ty(
+        body.locals
+            .first()
+            .ok_or_else(|| refuse("missing original result"))?,
+        cx.types,
+    )?;
     let threads: Vec<Ty> = threaded(&body.locals, body.arity, false, cx.types)
-        .into_iter().map(|i| ty(&body.locals[i], cx.types)).collect::<Lift<_>>()?;
+        .into_iter()
+        .map(|i| ty(&body.locals[i], cx.types))
+        .collect::<Lift<_>>()?;
     let original_result = threaded_result(&returned, &threads, cx.types);
     let outcome_ty = Ty::Outcome(Box::new(returned.clone()), Box::new(Ty::Str));
     let outcome_result = threaded_result(&outcome_ty, &threads, cx.types);
     if *result != original_result.render() {
-        return Err(refuse("original result does not match the typed conversion"));
+        return Err(refuse(
+            "original result does not match the typed conversion",
+        ));
     }
-    let normal_bytes: Vec<String> = normal.aux.values().chain(&normal.decls)
-        .map(crate::lex::render_decl).collect();
-    let identity = crate::project::sha(serde_json::json!([
-        "uorust/native-outcome-bridge/1", source_kappa, &body.path, original, normal_bytes
-    ]).to_string().as_bytes());
+    let normal_bytes: Vec<String> = normal
+        .aux
+        .values()
+        .chain(&normal.decls)
+        .map(crate::lex::render_decl)
+        .collect();
+    let identity = crate::project::sha(
+        serde_json::json!([
+            "uorust/native-outcome-bridge/1",
+            source_kappa,
+            &body.path,
+            original,
+            normal_bytes
+        ])
+        .to_string()
+        .as_bytes(),
+    );
     let outcome_name = format!("nativeOutcome{identity}");
     let conversion_name = format!("nativeSuccess{identity}");
     let proof_name = format!("nativeEquivalent{identity}");
     let reserved = [&outcome_name, &conversion_name, &proof_name];
-    if reserved.iter().any(|n| cx.taken.contains(*n)
-        || normal.decls.iter().chain(normal.aux.values()).any(|d| d.name() == n.as_str()))
-    {
+    if reserved.iter().any(|n| {
+        cx.taken.contains(*n)
+            || normal
+                .decls
+                .iter()
+                .chain(normal.aux.values())
+                .any(|d| d.name() == n.as_str())
+    }) {
         return Err(refuse("outcome conversion identity collides"));
     }
     let mut outcome = lower_outcomes(outcome_cx, body, &outcome_name)?;
     let outcome_calls = outcome.calls.clone();
-    let outcome_roots = outcome.aux.keys().cloned()
+    let outcome_roots = outcome
+        .aux
+        .keys()
+        .cloned()
         .chain(outcome.decls.iter().map(|d| d.name().to_string()))
         .collect();
-    let Some(Decl::Definition { parameters: outcome_parameters, result: outcome_type, type_parameters, .. }) =
-        outcome.decls.iter().find(|d| d.name() == outcome_name)
+    let Some(Decl::Definition {
+        parameters: outcome_parameters,
+        result: outcome_type,
+        type_parameters,
+        ..
+    }) = outcome.decls.iter().find(|d| d.name() == outcome_name)
     else {
         return Err(refuse("missing computed outcome interface"));
     };
-    if outcome_parameters != parameters || *outcome_type != outcome_result.render()
+    if outcome_parameters != parameters
+        || *outcome_type != outcome_result.render()
         || !type_parameters.is_empty()
-        || outcome.decls.iter().chain(outcome.aux.values()).any(|d| {
-            d.name() == conversion_name || d.name() == proof_name
-        })
+        || outcome
+            .decls
+            .iter()
+            .chain(outcome.aux.values())
+            .any(|d| d.name() == conversion_name || d.name() == proof_name)
     {
-        return Err(refuse("computed outcome interface differs from its original binding"));
+        return Err(refuse(
+            "computed outcome interface differs from its original binding",
+        ));
     }
     let argument = |base: &str| {
         let mut name = base.to_string();
@@ -1252,7 +1386,14 @@ pub(crate) fn lower_outcome_bridge(
         if parameters.is_empty() {
             name.to_string()
         } else {
-            format!("({name} {})", parameters.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>().join(" "))
+            format!(
+                "({name} {})",
+                parameters
+                    .iter()
+                    .map(|(p, _)| p.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )
         }
     };
     let success = if threads.is_empty() {
@@ -1262,8 +1403,11 @@ pub(crate) fn lower_outcome_bridge(
         fields.extend((1..=threads.len()).map(|i| lift::tuple_item(&outcome_result, &value, i)));
         lift::tuple_value(&original_result, &fields)
     };
-    let scrutinee = if threads.is_empty() { value.clone() }
-        else { lift::tuple_item(&outcome_result, &value, 0) };
+    let scrutinee = if threads.is_empty() {
+        value.clone()
+    } else {
+        lift::tuple_item(&outcome_result, &value, 0)
+    };
     let optional = Ty::Option(Box::new(original_result.clone()));
     outcome.decls.push(Decl::Definition {
         name: conversion_name.clone(),
@@ -1277,17 +1421,27 @@ pub(crate) fn lower_outcome_bridge(
             body: Box::new(Expr::Match {
                 scrutinee,
                 arms: vec![
-                    Arm { pattern: format!("Result.ok {held}"), body: Expr::Flat(format!(
-                        "(ctor Option.some [{}] {success})", original_result.render()
-                    )) },
-                    Arm { pattern: format!("Result.error {failed}"), body: Expr::Flat(format!(
-                        "(ctor Option.none [{}])", original_result.render()
-                    )) },
+                    Arm {
+                        pattern: format!("Result.ok {held}"),
+                        body: Expr::Flat(format!(
+                            "(ctor Option.some [{}] {success})",
+                            original_result.render()
+                        )),
+                    },
+                    Arm {
+                        pattern: format!("Result.error {failed}"),
+                        body: Expr::Flat(format!(
+                            "(ctor Option.none [{}])",
+                            original_result.render()
+                        )),
+                    },
                 ],
             }),
         },
         axioms: Vec::new(),
-        recursive: None, termination: None, mutual: None,
+        recursive: None,
+        termination: None,
+        mutual: None,
     });
     // This is an obligation, not a receipt. In particular the equality
     // cannot hold for an input whose computed outcome is a panic.
@@ -1295,20 +1449,27 @@ pub(crate) fn lower_outcome_bridge(
         name: proof_name.clone(),
         type_parameters: Vec::new(),
         parameters: parameters.clone(),
-        statement: format!("({} = (ctor Option.some [{}] {}))",
-            call(&conversion_name), original_result.render(), call(original)),
+        statement: format!(
+            "({} = (ctor Option.some [{}] {}))",
+            call(&conversion_name),
+            original_result.render(),
+            call(original)
+        ),
         proof: format!("simplify{{definitions: [{conversion_name}, {outcome_name}, {original}]}}"),
         axioms: Vec::new(),
     });
     for d in normal.decls.iter().chain(normal.aux.values()) {
-        if outcome.decls.iter().chain(outcome.aux.values()).any(|o| o.name() == d.name()
-            && crate::lex::render_decl(o) != crate::lex::render_decl(d)) {
+        if outcome.decls.iter().chain(outcome.aux.values()).any(|o| {
+            o.name() == d.name() && crate::lex::render_decl(o) != crate::lex::render_decl(d)
+        }) {
             return Err(refuse("original and outcome declaration collision"));
         }
     }
     // The equivalence obligation references the original definition:
     // emit original definitions first, then the outcome and its bridge.
-    let mut original_decls: Vec<_> = normal.decls.into_iter()
+    let mut original_decls: Vec<_> = normal
+        .decls
+        .into_iter()
         .filter(|d| !outcome.decls.iter().any(|o| o.name() == d.name()))
         .collect();
     original_decls.append(&mut outcome.decls);
@@ -1321,13 +1482,25 @@ pub(crate) fn lower_outcome_bridge(
     outcome.types.extend(normal.types);
     outcome.types.extend(optional.mentions());
     outcome.types.insert(optional);
-    Ok(OutcomeBridge { lowered: outcome, identity, outcome_roots, outcome_calls, equivalence_root: proof_name })
+    Ok(OutcomeBridge {
+        lowered: outcome,
+        identity,
+        outcome_roots,
+        outcome_calls,
+        equivalence_root: proof_name,
+    })
 }
 
 fn lower_mode(cx: &Cx<'_>, body: &IrBody, name: &str, outcomes: bool) -> Lift<Lowered> {
     if !cx.types.generic.is_empty()
-        || body.locals.iter().any(|t| super::views::touches(t, cx.types))
-        || body.locals.iter().filter_map(|t| ty(t, cx.types).ok())
+        || body
+            .locals
+            .iter()
+            .any(|t| super::views::touches(t, cx.types))
+        || body
+            .locals
+            .iter()
+            .filter_map(|t| ty(t, cx.types).ok())
             .any(|t| !t.parameters().is_empty())
     {
         let mut pending = vec![0];
@@ -1364,7 +1537,10 @@ fn lower_mode(cx: &Cx<'_>, body: &IrBody, name: &str, outcomes: bool) -> Lift<Lo
 
 fn lower_in(cx: &Cx<'_>, body: &IrBody, name: &str, memory: bool, outcomes: bool) -> Lift<Lowered> {
     if outcomes && memory {
-        return Err(kind(MEMORY_KIND, "panic outcomes need an admitted heap-state interface"));
+        return Err(kind(
+            MEMORY_KIND,
+            "panic outcomes need an admitted heap-state interface",
+        ));
     }
     let mut f = Fun {
         library_outcomes: false,
@@ -1437,8 +1613,15 @@ fn lower_in(cx: &Cx<'_>, body: &IrBody, name: &str, memory: bool, outcomes: bool
             for entry in &frame.entries {
                 let name = f.fresh(Some(&entry.name), usize::MAX);
                 f.params.push((name.clone(), entry.ty.clone()));
-                if st.dictionaries.insert(entry.name.clone(), (name, entry.ty.clone())).is_some() {
-                    return Err(kind(spec::MirTerminatorKind::Call.path(), "duplicate dictionary slot"));
+                if st
+                    .dictionaries
+                    .insert(entry.name.clone(), (name, entry.ty.clone()))
+                    .is_some()
+                {
+                    return Err(kind(
+                        spec::MirTerminatorKind::Call.path(),
+                        "duplicate dictionary slot",
+                    ));
                 }
                 f.mention(&entry.ty);
             }
@@ -1622,7 +1805,11 @@ fn lower_in(cx: &Cx<'_>, body: &IrBody, name: &str, memory: bool, outcomes: bool
     };
     f.decls.push(main);
     Ok(Lowered {
-        abi: Some(NativeAbi { parameters: f.params.iter().map(|(_, ty)| ty.clone()).collect(), result, memory }),
+        abi: Some(NativeAbi {
+            parameters: f.params.iter().map(|(_, ty)| ty.clone()).collect(),
+            result,
+            memory,
+        }),
         library_outcomes: f.library_outcomes,
         decls: f.decls,
         calls: f.calls,
@@ -1827,7 +2014,10 @@ impl Fun<'_, '_> {
                     }
                 }
                 IrTerminator::Call {
-                    destination, args, callee, ..
+                    destination,
+                    args,
+                    callee,
+                    ..
                 } => {
                     for o in args {
                         for l in operand_reads(o) {
@@ -1986,7 +2176,10 @@ impl Fun<'_, '_> {
         }
         for slot in &lp.dictionaries {
             let (value, _) = st.dictionaries.get(slot).ok_or_else(|| {
-                kind("TerminatorKind::Goto", "a loop dictionary slot is unavailable")
+                kind(
+                    "TerminatorKind::Goto",
+                    "a loop dictionary slot is unavailable",
+                )
             })?;
             args.push(value.clone());
         }
@@ -2230,7 +2423,8 @@ impl Fun<'_, '_> {
         let mut dictionaries = Vec::new();
         for (slot, (_, ty)) in &entry.dictionaries {
             let name = self.fresh(Some(slot), usize::MAX);
-            st.dictionaries.insert(slot.clone(), (name.clone(), ty.clone()));
+            st.dictionaries
+                .insert(slot.clone(), (name.clone(), ty.clone()));
             dictionaries.push((slot.clone(), name, ty.clone()));
         }
         for l in live {
@@ -2284,7 +2478,11 @@ impl Fun<'_, '_> {
                     .map(|m| (m.clone(), super::memory::memory_ty())),
             )
             .chain(new.iter().cloned())
-            .chain(dictionaries.iter().map(|(_, name, ty)| (name.clone(), ty.clone())))
+            .chain(
+                dictionaries
+                    .iter()
+                    .map(|(_, name, ty)| (name.clone(), ty.clone())),
+            )
             .collect();
         // A loop whose header does not exit on an order of naturals: its
         // measure a natural every write in the loop makes smaller (`x / c`,
@@ -2421,9 +2619,9 @@ impl Fun<'_, '_> {
             }
         };
         let mut packet = None;
-        if let Some(mut candidate) = packet_base.filter(|_| {
-            invariants.is_empty() && measure.1.is_empty()
-        }) {
+        if let Some(mut candidate) =
+            packet_base.filter(|_| invariants.is_empty() && measure.1.is_empty())
+        {
             let ty = Ty::Tuple(params.iter().map(|(_, _, t)| t.clone()).collect());
             let state = candidate.fresh(Some("loopState"), 0);
             let mut packed = st.clone();
@@ -2445,9 +2643,9 @@ impl Fun<'_, '_> {
                 // original lowering unless their exact bytes agree.
                 let same_declarations = |a: &[Decl], b: &[Decl]| {
                     a.len() == b.len()
-                        && a.iter().zip(b).all(|(a, b)| {
-                            crate::lex::render_decl(a) == crate::lex::render_decl(b)
-                        })
+                        && a.iter()
+                            .zip(b)
+                            .all(|(a, b)| crate::lex::render_decl(a) == crate::lex::render_decl(b))
                 };
                 let same_aux = candidate.aux.len() == self.aux.len()
                     && candidate.aux.iter().all(|(name, decl)| {
@@ -2477,7 +2675,10 @@ impl Fun<'_, '_> {
         let lp = Loop {
             name: name.clone(),
             live: params.clone(),
-            dictionaries: dictionaries.iter().map(|(slot, _, _)| slot.clone()).collect(),
+            dictionaries: dictionaries
+                .iter()
+                .map(|(slot, _, _)| slot.clone())
+                .collect(),
             carried: carried.clone(),
             memory: memory.clone(),
             invariants: invariants.clone(),
@@ -2690,7 +2891,11 @@ impl Fun<'_, '_> {
     /// measure: the header's condition, evaluated at the call's arguments,
     /// against the same condition at the parameters.
     fn decreases(
-        &mut self, h: IrBlockId, lp: &Loop, st: &State, argument: Option<&str>,
+        &mut self,
+        h: IrBlockId,
+        lp: &Loop,
+        st: &State,
+        argument: Option<&str>,
     ) -> Lift<()> {
         let Some((measure, _)) = self.measure.clone() else {
             return Err(kind("TerminatorKind::Goto", "a loop without a measure"));
@@ -2770,16 +2975,26 @@ impl Fun<'_, '_> {
         let then = match (&lp.packet, argument) {
             (Some((ty, state, old)), Some(argument)) => {
                 if self.scope.as_slice() != [(state.clone(), ty.clone())] {
-                    return Err(kind("TerminatorKind::Goto", "a loop packet outside its scope"));
+                    return Err(kind(
+                        "TerminatorKind::Goto",
+                        "a loop packet outside its scope",
+                    ));
                 }
                 let expected_ty = Ty::Tuple(lp.live.iter().map(|(_, _, t)| t.clone()).collect());
-                let projections: BTreeMap<_, _> = lp.live.iter().enumerate()
+                let projections: BTreeMap<_, _> = lp
+                    .live
+                    .iter()
+                    .enumerate()
                     .map(|(i, (_, name, _))| (name.clone(), lift::tuple_item(ty, state, i)))
                     .collect();
-                if *ty != expected_ty || projections.len() != lp.live.len()
+                if *ty != expected_ty
+                    || projections.len() != lp.live.len()
                     || measure != stdlib::substitute(old, &projections)
                 {
-                    return Err(kind("TerminatorKind::Goto", "a mismatched packed entry measure"));
+                    return Err(kind(
+                        "TerminatorKind::Goto",
+                        "a mismatched packed entry measure",
+                    ));
                 }
                 let mut replacements = BTreeMap::new();
                 let mut values = Vec::new();
@@ -2796,13 +3011,24 @@ impl Fun<'_, '_> {
                 if argument != lift::tuple_value(ty, &values)
                     || then != stdlib::substitute(old, &replacements)
                 {
-                    return Err(kind("TerminatorKind::Goto", "a nonequivalent loop packet measure"));
+                    return Err(kind(
+                        "TerminatorKind::Goto",
+                        "a nonequivalent loop packet measure",
+                    ));
                 }
                 // Keep the SDK-exact application to the recursive argument.
-                stdlib::substitute(&measure, &BTreeMap::from([(state.clone(), argument.to_string())]))
+                stdlib::substitute(
+                    &measure,
+                    &BTreeMap::from([(state.clone(), argument.to_string())]),
+                )
             }
             (None, None) => then,
-            _ => return Err(kind("TerminatorKind::Goto", "a missing or unexpected loop packet")),
+            _ => {
+                return Err(kind(
+                    "TerminatorKind::Goto",
+                    "a missing or unexpected loop packet",
+                ))
+            }
         };
         let name = format!("decreases_{}_{}", lp.name, self.evidence.len());
         let statement = implication(&hypotheses(&st.path), &format!("({then} < {measure})"));
@@ -2900,30 +3126,53 @@ impl Fun<'_, '_> {
         for declaration in &declarations {
             let key = declaration.name();
             if self.cx.taken.contains(key)
-                || self.aux.get(key).is_some_and(|old| crate::lex::render_decl(old) != crate::lex::render_decl(declaration))
+                || self.aux.get(key).is_some_and(|old| {
+                    crate::lex::render_decl(old) != crate::lex::render_decl(declaration)
+                })
                 || (self.used.contains(key) && !self.aux.contains_key(key))
             {
-                return Err(kind(spec::MirTerminatorKind::Call.path(), "recursive call frame identity collision"));
+                return Err(kind(
+                    spec::MirTerminatorKind::Call.path(),
+                    "recursive call frame identity collision",
+                ));
             }
         }
         for declaration in declarations {
             self.used.insert(declaration.name().to_string());
-            self.aux.entry(declaration.name().to_string()).or_insert(declaration);
+            self.aux
+                .entry(declaration.name().to_string())
+                .or_insert(declaration);
         }
         Ok(name)
     }
 
     /// Install the binder and the real enclosing match hypothesis before
     /// any state update can produce evidence that refers to the binding.
-    fn bind_call_result(&mut self, name: String, ty: Ty, value: String, st: &mut State) -> Lift<CallBinding> {
-        let frame = if st.inside.is_some() { Some(self.call_binding_schema()?) } else { None };
-        let binding = CallBinding { name, ty, value, frame };
+    fn bind_call_result(
+        &mut self,
+        name: String,
+        ty: Ty,
+        value: String,
+        st: &mut State,
+    ) -> Lift<CallBinding> {
+        let frame = if st.inside.is_some() {
+            Some(self.call_binding_schema()?)
+        } else {
+            None
+        };
+        let binding = CallBinding {
+            name,
+            ty,
+            value,
+            frame,
+        };
         st.binders.push((binding.name.clone(), binding.ty.clone()));
         self.mention(&binding.ty);
         if let Some((scrutinee, constructor)) = binding.constructor() {
             st.path.push(MirStep::Match(scrutinee, constructor));
         } else {
-            st.facts.insert(format!("({} = {})", binding.name, binding.value));
+            st.facts
+                .insert(format!("({} = {})", binding.name, binding.value));
         }
         Ok(binding)
     }
@@ -2984,7 +3233,9 @@ impl Fun<'_, '_> {
                 }
                 let v = match st.env.get(&0) {
                     // A returned borrow is the value of the place it borrows.
-                    Some(Val::V(..) | Val::Mut(_) | Val::Disc(_) | Val::Guarded { .. }) => self.read(&whole, &st)?.0,
+                    Some(Val::V(..) | Val::Mut(_) | Val::Disc(_) | Val::Guarded { .. }) => {
+                        self.read(&whole, &st)?.0
+                    }
                     _ if self.ret == Ty::Unit => "()".into(),
                     _ => {
                         return Err(kind(
@@ -3040,10 +3291,18 @@ impl Fun<'_, '_> {
                     // this internal value-state interface. Pointer validity,
                     // coroutine and unknown assertion classes stay open.
                     use spec::MirAssertKind as A;
-                    if !matches!(k, A::BoundsCheck | A::Overflow | A::OverflowNeg
-                        | A::DivisionByZero | A::RemainderByZero)
-                    {
-                        return Err(kind(k.path(), "assertion outcome has no admitted panic interface"));
+                    if !matches!(
+                        k,
+                        A::BoundsCheck
+                            | A::Overflow
+                            | A::OverflowNeg
+                            | A::DivisionByZero
+                            | A::RemainderByZero
+                    ) {
+                        return Err(kind(
+                            k.path(),
+                            "assertion outcome has no admitted panic interface",
+                        ));
                     }
                     let mut success = st.clone();
                     success.path.push(MirStep::If(c.clone(), *expected));
@@ -3051,7 +3310,11 @@ impl Fun<'_, '_> {
                     panic.path.push(MirStep::If(c.clone(), !*expected));
                     let success = self.goto(*target, success)?;
                     let panic = self.panic_exit(&panic, *k)?;
-                    let (then, otherwise) = if *expected { (success, panic) } else { (panic, success) };
+                    let (then, otherwise) = if *expected {
+                        (success, panic)
+                    } else {
+                        (panic, success)
+                    };
                     return Ok(Expr::If {
                         condition: Box::new(Expr::Flat(c)),
                         then: Box::new(then),
@@ -3094,13 +3357,19 @@ impl Fun<'_, '_> {
                     return self.unreachable(&st, callee);
                 };
                 match self.call_into(destination, callee, args, *target, &mut st)? {
-                    Some(CallFlow::Outcome { binding, value, result }) => {
+                    Some(CallFlow::Outcome {
+                        binding,
+                        value,
+                        result,
+                    }) => {
                         let returned = self.fresh(Some("returned"), destination.local);
                         let reason = self.fresh(Some("panicReason"), destination.local);
                         let mut success = st.clone();
                         success.binders.push((returned.clone(), result.clone()));
-                        success.path.push(MirStep::Match(value.clone(),
-                            format!("(ctor Result.ok [{}, String] {returned})", result.render())));
+                        success.path.push(MirStep::Match(
+                            value.clone(),
+                            format!("(ctor Result.ok [{}, String] {returned})", result.render()),
+                        ));
                         self.write(destination, Val::V(returned.clone(), result), &mut success)?;
                         let success = self.goto(*target, success)?;
                         st.binders.push((reason.clone(), Ty::Str));
@@ -3108,8 +3377,14 @@ impl Fun<'_, '_> {
                         Ok(binding.wrap(Expr::Match {
                             scrutinee: value,
                             arms: vec![
-                                Arm { pattern: format!("Result.ok {returned}"), body: success },
-                                Arm { pattern: format!("Result.error {reason}"), body: failure },
+                                Arm {
+                                    pattern: format!("Result.ok {returned}"),
+                                    body: success,
+                                },
+                                Arm {
+                                    pattern: format!("Result.error {reason}"),
+                                    body: failure,
+                                },
                             ],
                         }))
                     }
@@ -3124,14 +3399,29 @@ impl Fun<'_, '_> {
     /// Assertion failure returns the same tracked mutable state as a normal
     /// exit, but with a compiler assertion-kind tag rather than a fake value.
     fn panic_exit(&mut self, st: &State, assertion: spec::MirAssertKind) -> Lift<Expr> {
-        self.outcome_exit(st, &toml::Value::String(assertion.path().into()).to_string())
+        self.outcome_exit(
+            st,
+            &toml::Value::String(assertion.path().into()).to_string(),
+        )
     }
 
     fn outcome_exit(&mut self, st: &State, reason: &str) -> Lift<Expr> {
-        let failure = format!("(ctor Result.error [{}, String] {reason})", self.ret.render());
+        let failure = format!(
+            "(ctor Result.error [{}, String] {reason})",
+            self.ret.render()
+        );
         let mut items = vec![failure];
         for local in self.threads() {
-            items.push(self.read(&IrPlace { local, projection: Vec::new() }, st)?.0);
+            items.push(
+                self.read(
+                    &IrPlace {
+                        local,
+                        projection: Vec::new(),
+                    },
+                    st,
+                )?
+                .0,
+            );
         }
         let value = if items.len() == 1 {
             items.remove(0)
@@ -3635,7 +3925,8 @@ impl Fun<'_, '_> {
             let Some(new) = updates.get(&i) else {
                 // A borrowed value no one reads again needs no new value,
                 // unless it holds a borrow of a place that lives on.
-                if !outcomes && !self.live_at(target).contains(&place.local)
+                if !outcomes
+                    && !self.live_at(target).contains(&place.local)
                     && !st.lends.contains_key(&place.local)
                 {
                     continue;
@@ -3652,15 +3943,22 @@ impl Fun<'_, '_> {
             self.write(&place, Val::V(new.clone(), vals[i].1.clone()), st)?;
         }
         if outcomes {
-            if !self.outcomes || guard.is_some() || backward.is_some() || memory
-                || !destination.projection.is_empty() || st.placed.contains_key(&destination.local)
+            if !self.outcomes
+                || guard.is_some()
+                || backward.is_some()
+                || memory
+                || !destination.projection.is_empty()
+                || st.placed.contains_key(&destination.local)
                 || st.lends.contains_key(&destination.local)
                 || mut_target(&dest_text).is_some()
-                || syn::parse_str::<syn::Type>(&dest_text).ok()
+                || syn::parse_str::<syn::Type>(&dest_text)
+                    .ok()
                     .is_some_and(|t| super::views::borrows_mutably(&crate::convert::ty(&t)))
             {
-                return Err(kind(spec::MirTerminatorKind::Call.path(),
-                    "a panic outcome needs a closed value-state destination"));
+                return Err(kind(
+                    spec::MirTerminatorKind::Call.path(),
+                    "a panic outcome needs a closed value-state destination",
+                ));
             }
             let (binding, value) = match binding {
                 Some(binding) => (binding, term),
@@ -3670,7 +3968,11 @@ impl Fun<'_, '_> {
                     (self.bind_call_result(name.clone(), ty, term, st)?, name)
                 }
             };
-            return Ok(Some(CallFlow::Outcome { binding, value, result: dt }));
+            return Ok(Some(CallFlow::Outcome {
+                binding,
+                value,
+                result: dt,
+            }));
         }
         let v = term;
         let value = match (guard, &dt) {
@@ -4411,9 +4713,10 @@ impl Fun<'_, '_> {
                     let lit = p
                         .strip_suffix(t.as_str())
                         .map(|l| l.strip_suffix('_').unwrap_or(l));
-                    let named = p.rsplit_once("::")
-                            .filter(|(owner, _)| super::int::primitive_owner(owner) == Some(t.as_str()))
-                            .map(|(_, literal)| literal);
+                    let named = p
+                        .rsplit_once("::")
+                        .filter(|(owner, _)| super::int::primitive_owner(owner) == Some(t.as_str()))
+                        .map(|(_, literal)| literal);
                     lit.or(named).and_then(|l| float::literal(*f, l)).is_some()
                 }) =>
             {
@@ -4424,8 +4727,11 @@ impl Fun<'_, '_> {
                         let lit = p
                             .strip_suffix(t.as_str())
                             .map(|l| l.strip_suffix('_').unwrap_or(l));
-                        let named = p.rsplit_once("::")
-                            .filter(|(owner, _)| super::int::primitive_owner(owner) == Some(t.as_str()))
+                        let named = p
+                            .rsplit_once("::")
+                            .filter(|(owner, _)| {
+                                super::int::primitive_owner(owner) == Some(t.as_str())
+                            })
                             .map(|(_, literal)| literal);
                         let term = lit.or(named).and_then(|l| float::literal(*f, l))?;
                         Some((term, Ty::Float(*f)))
@@ -4436,14 +4742,18 @@ impl Fun<'_, '_> {
                 // A primitive integer's `BITS`, `MAX` or `MIN`: `num::<impl
                 // u32>::MAX`, or a module's `i8::MIN`, from its own rule.
                 None if p.rsplit_once("::").is_some_and(|(o, _)| {
-                    let o = if super::int::primitive_owner(o).is_some() { o } else {
+                    let o = if super::int::primitive_owner(o).is_some() {
+                        o
+                    } else {
                         o.strip_prefix("core::").unwrap_or(o)
                     };
                     ty(o, self.cx.types).is_ok_and(|t| Int::of(&t, self.cx.widths).is_some())
                 }) =>
                 {
                     let (o, name) = p.rsplit_once("::").unwrap_or_default();
-                    let o = if super::int::primitive_owner(o).is_some() { o } else {
+                    let o = if super::int::primitive_owner(o).is_some() {
+                        o
+                    } else {
                         o.strip_prefix("core::").unwrap_or(o)
                     };
                     let t = ty(o, self.cx.types)?;
@@ -4477,9 +4787,7 @@ impl Fun<'_, '_> {
                 Some(body) => self.const_body(p, body),
                 // Source fallback only for a compiler constant operand in its
                 // own crate. A zero-argument function is never a constant.
-                None if matches!(c, IrConstant::Path(_))
-                    && self.source_constant(p).is_some() =>
-                {
+                None if matches!(c, IrConstant::Path(_)) && self.source_constant(p).is_some() => {
                     let constant = self.source_constant(p).expect("checked");
                     let name = constant.name.clone();
                     let result = constant.result.clone();
@@ -4490,20 +4798,40 @@ impl Fun<'_, '_> {
                 // A retained compiler constant is a dependency of the exact
                 // source/target graph, never a consumer callable or a guessed value.
                 None if (self.cx.types.std_paths || self.cx.library.is_some())
-                    && super::link::compiler_constant_for(p, self.cx.layouts, self.cx.semantics()).is_some() =>
+                    && super::link::compiler_constant_for(
+                        p,
+                        self.cx.layouts,
+                        self.cx.semantics(),
+                    )
+                    .is_some() =>
                 {
-                    let (graph, inst) = super::link::compiler_constant_for(p, self.cx.layouts, self.cx.semantics())
-                        .ok_or_else(|| kind(k, "compiler constant provider changed"))?;
+                    let (graph, inst) =
+                        super::link::compiler_constant_for(p, self.cx.layouts, self.cx.semantics())
+                            .ok_or_else(|| kind(k, "compiler constant provider changed"))?;
                     let normalized = super::parse::unspanned(&super::parse::dumped(&inst.text));
-                    let body = super::parse::bodies(&normalized).into_iter().next()
-                        .ok_or_else(|| kind(k, &format!("the constant item {p}, whose captured body does not read")))?;
+                    let body = super::parse::bodies(&normalized)
+                        .into_iter()
+                        .next()
+                        .ok_or_else(|| {
+                            kind(
+                                k,
+                                &format!(
+                                    "the constant item {p}, whose captured body does not read"
+                                ),
+                            )
+                        })?;
                     self.const_body_in(p, &body, Some(graph))
                 }
                 // Retain the existing census route. Imported qualified trait
                 // constants cannot bypass the captured source-provider gate.
                 None if (self.cx.library.is_none() || !p.starts_with('<'))
-                    && self.cx.semantics().and_then(|l| l.constant(p)).is_some() => {
-                    let inst = self.cx.semantics().and_then(|l| l.constant(p)).expect("checked");
+                    && self.cx.semantics().and_then(|l| l.constant(p)).is_some() =>
+                {
+                    let inst = self
+                        .cx
+                        .semantics()
+                        .and_then(|l| l.constant(p))
+                        .expect("checked");
                     let body = super::parse::bodies(&inst.text)
                         .into_iter()
                         .next()
@@ -4520,7 +4848,10 @@ impl Fun<'_, '_> {
                 // literals, other constant items, arithmetic and casts
                 // (which the compiler evaluated, so none overflows), or a
                 // `bool` literal.
-                None if self.cx.semantics().is_some_and(|l| l.decls.items.contains_key(p.as_str())) =>
+                None if self
+                    .cx
+                    .semantics()
+                    .is_some_and(|l| l.decls.items.contains_key(p.as_str())) =>
                 {
                     let decls = &self.cx.semantics().expect("checked").decls;
                     let (written, expr) = decls.items[p.as_str()].clone();
@@ -4646,7 +4977,10 @@ impl Fun<'_, '_> {
     fn source_constant(&self, path: &str) -> Option<&Constant> {
         let relative = format!("{}::{path}", self.cx.krate);
         let prefix = format!("{}::", self.cx.krate);
-        let explicit = path.starts_with(&prefix).then(|| self.cx.constants.get(path)).flatten();
+        let explicit = path
+            .starts_with(&prefix)
+            .then(|| self.cx.constants.get(path))
+            .flatten();
         match (self.cx.constants.get(&relative), explicit) {
             (Some(_), Some(_)) => None,
             (Some(value), None) | (None, Some(value)) => Some(value),
@@ -4665,7 +4999,8 @@ impl Fun<'_, '_> {
             .or_else(|| self.cx.callees.get(path))
             .cloned()
         {
-            if c.outcomes || c.generic.is_some()
+            if c.outcomes
+                || c.generic.is_some()
                 || c.threads.is_some()
                 || c.name == self.name
                 || c.params.is_empty()
@@ -4717,31 +5052,34 @@ impl Fun<'_, '_> {
             .collect();
         let arguments: Vec<_> = parameters.iter().map(|(n, _)| n.clone()).collect();
         let operands: Vec<_> = inputs
-                .iter()
-                .enumerate()
-                .map(|(i, _)| {
-                    (
-                        None,
-                        IrOperand::Copy(IrPlace {
-                            local: i + 1,
-                            projection: Vec::new(),
-                        }),
-                    )
-                })
-                .collect();
+            .iter()
+            .enumerate()
+            .map(|(i, _)| {
+                (
+                    None,
+                    IrOperand::Copy(IrPlace {
+                        local: i + 1,
+                        projection: Vec::new(),
+                    }),
+                )
+            })
+            .collect();
         let aggregate = IrAggregate::Adt(owner, Some(variant));
-        self.check_aggregate_fields(&aggregate, &target, &operands, &inputs).ok()?;
-        let body = self.aggregate(&aggregate, &target, &operands, arguments.clone()).ok()?;
+        self.check_aggregate_fields(&aggregate, &target, &operands, &inputs)
+            .ok()?;
+        let body = self
+            .aggregate(&aggregate, &target, &operands, arguments.clone())
+            .ok()?;
         let declaration = Decl::Definition {
-                    name: name.clone(),
-                    type_parameters: Vec::new(),
-                    parameters: parameters.clone(),
-                    result: target.render(),
-                    body: Expr::Flat(body),
-                    axioms: Vec::new(),
-                    recursive: None,
-                    termination: None,
-                    mutual: None,
+            name: name.clone(),
+            type_parameters: Vec::new(),
+            parameters: parameters.clone(),
+            result: target.render(),
+            body: Expr::Flat(body),
+            axioms: Vec::new(),
+            recursive: None,
+            termination: None,
+            mutual: None,
         };
         if self.aux.get(&name).is_some_and(|prior| {
             crate::lex::render_decl(prior) != crate::lex::render_decl(&declaration)
@@ -4769,7 +5107,10 @@ impl Fun<'_, '_> {
     }
 
     fn const_body_in(
-        &mut self, path: &str, body: &IrBody, graph: Option<&super::link::CoreLink>,
+        &mut self,
+        path: &str,
+        body: &IrBody,
+        graph: Option<&super::link::CoreLink>,
     ) -> Lift<(String, Ty)> {
         let k = spec::MirOperand::Constant.path();
         let segs: Vec<String> = super::parse::split_path(path)
@@ -4783,10 +5124,19 @@ impl Fun<'_, '_> {
         let name = if let Some(graph) = graph {
             let producer = super::link::compiler_library_identity(graph)
                 .ok_or_else(|| kind(k, "unbound compiler constant graph"))?;
-            format!("compilerConstant{}", crate::project::sha(format!(
-                "compiler-constant/1\0{}\0{}\0{}\0{:?}", producer, self.name, path, self.cx.layouts
-            ).as_bytes()))
-        } else { crate::lex::camel(&parts) };
+            format!(
+                "compilerConstant{}",
+                crate::project::sha(
+                    format!(
+                        "compiler-constant/1\0{}\0{}\0{}\0{:?}",
+                        producer, self.name, path, self.cx.layouts
+                    )
+                    .as_bytes()
+                )
+            )
+        } else {
+            crate::lex::camel(&parts)
+        };
         // A constant is active by its path too: its name holds the name
         // of the body that reads it, which grows as constants nest.
         let marker = format!("\u{0}{path}");
@@ -4799,7 +5149,11 @@ impl Fun<'_, '_> {
         let mut cx = self.cx.within(&active);
         // Imported constants use a closed library scope, not consumer definitions,
         // promoted constants, dictionaries, or source aliases.
-        let scope = Types { std_paths: true, floats: self.cx.types.floats.clone(), ..Types::default() };
+        let scope = Types {
+            std_paths: true,
+            floats: self.cx.types.floats.clone(),
+            ..Types::default()
+        };
         let empty_callees = BTreeMap::new();
         let empty_consts = BTreeMap::new();
         let empty_constants = BTreeMap::new();
@@ -4827,19 +5181,34 @@ impl Fun<'_, '_> {
             cx.closures = &empty_consts;
             cx.residual_closures = &empty_consts;
         }
-        let result_text = body.locals.first().ok_or_else(|| kind(k, "constant result type absent"))?;
+        let result_text = body
+            .locals
+            .first()
+            .ok_or_else(|| kind(k, "constant result type absent"))?;
         let t = ty(result_text, self.cx.types)?;
         let lowered =
             lower(&cx, body, &name).map_err(|r| kind(k, &format!("{path}: {}", r.detail())))?;
-        if graph.is_some() && (body.arity != 0 || lowered.library_outcomes
-            || !lowered.abi.as_ref().is_some_and(|abi| abi.parameters.is_empty() && !abi.memory && abi.result == t)
-            || ty(result_text, &scope).as_ref() != Ok(&t))
+        if graph.is_some()
+            && (body.arity != 0
+                || lowered.library_outcomes
+                || !lowered
+                    .abi
+                    .as_ref()
+                    .is_some_and(|abi| abi.parameters.is_empty() && !abi.memory && abi.result == t)
+                || ty(result_text, &scope).as_ref() != Ok(&t))
         {
-            return Err(kind(k, "compiler constant has an incompatible, fallible, or stateful native ABI"));
+            return Err(kind(
+                k,
+                "compiler constant has an incompatible, fallible, or stateful native ABI",
+            ));
         }
-        if graph.is_some() && lowered.decls.iter().chain(lowered.aux.values()).any(|d|
-            self.cx.taken.contains(d.name()) || self.aux.get(d.name()).is_some_and(|prior|
-                crate::lex::render_decl(prior) != crate::lex::render_decl(d)))
+        if graph.is_some()
+            && lowered.decls.iter().chain(lowered.aux.values()).any(|d| {
+                self.cx.taken.contains(d.name())
+                    || self.aux.get(d.name()).is_some_and(|prior| {
+                        crate::lex::render_decl(prior) != crate::lex::render_decl(d)
+                    })
+            })
         {
             return Err(kind(k, "conflicting compiler constant declaration"));
         }
@@ -4870,42 +5239,73 @@ impl Fun<'_, '_> {
     fn singleton_fields(&mut self, value: &str, ty: &Ty, variant: &str) -> Option<Vec<String>> {
         let Ty::Named(owner) = ty else { return None };
         let fields = singleton_schema(ty, variant, self.cx.types)?;
-        let digest = crate::project::sha(format!("singleton-projection/1\\0{owner}\\0{variant}\\0{fields:?}").as_bytes());
+        let digest = crate::project::sha(
+            format!("singleton-projection/1\\0{owner}\\0{variant}\\0{fields:?}").as_bytes(),
+        );
         let input = super::codec::binding(&format!("singletonValue{digest}"), self.cx.taken);
-        let names: Vec<_> = fields.iter().enumerate().map(|(i, _)|
-            super::codec::binding(&format!("singletonField{digest}_{i}"), self.cx.taken)).collect();
+        let names: Vec<_> = fields
+            .iter()
+            .enumerate()
+            .map(|(i, _)| {
+                super::codec::binding(&format!("singletonField{digest}_{i}"), self.cx.taken)
+            })
+            .collect();
         let constructor = format!("{owner}.{variant}");
         let term = ctor_term(ty, &constructor, &names);
-        let pattern = std::iter::once(constructor).chain(names.iter().cloned()).collect::<Vec<_>>().join(" ");
+        let pattern = std::iter::once(constructor)
+            .chain(names.iter().cloned())
+            .collect::<Vec<_>>()
+            .join(" ");
         let mut projections = Vec::new();
         let mut declarations = Vec::new();
         for (i, field) in fields.iter().enumerate() {
             let name = format!("mirSingletonProjection{digest}Field{i}");
             declarations.push(Decl::Definition {
-                name: name.clone(), type_parameters: vec![],
-                parameters: vec![(input.clone(), ty.render())], result: field.render(),
-                body: Expr::Match { scrutinee: input.clone(),
-                    arms: vec![Arm { pattern: pattern.clone(), body: Expr::Flat(names[i].clone()) }] },
-                axioms: vec![], recursive: None, termination: None, mutual: None,
+                name: name.clone(),
+                type_parameters: vec![],
+                parameters: vec![(input.clone(), ty.render())],
+                result: field.render(),
+                body: Expr::Match {
+                    scrutinee: input.clone(),
+                    arms: vec![Arm {
+                        pattern: pattern.clone(),
+                        body: Expr::Flat(names[i].clone()),
+                    }],
+                },
+                axioms: vec![],
+                recursive: None,
+                termination: None,
+                mutual: None,
             });
             declarations.push(Decl::Theorem {
-                name: format!("{name}Identity"), type_parameters: vec![],
-                parameters: names.iter().cloned().zip(fields.iter().map(Ty::render)).collect(),
+                name: format!("{name}Identity"),
+                type_parameters: vec![],
+                parameters: names
+                    .iter()
+                    .cloned()
+                    .zip(fields.iter().map(Ty::render))
+                    .collect(),
                 statement: format!("(({name} {term}) = {})", names[i]),
-                proof: "reflexivity{}".into(), axioms: vec![],
+                proof: "reflexivity{}".into(),
+                axioms: vec![],
             });
             projections.push(format!("({name} {value})"));
         }
         for declaration in &declarations {
             if self.cx.taken.contains(declaration.name())
-                || self.aux.get(declaration.name()).is_some_and(|prior| crate::lex::render_decl(prior) != crate::lex::render_decl(declaration)) {
+                || self.aux.get(declaration.name()).is_some_and(|prior| {
+                    crate::lex::render_decl(prior) != crate::lex::render_decl(declaration)
+                })
+            {
                 return None;
             }
         }
         for declaration in declarations {
             self.aux.insert(declaration.name().to_string(), declaration);
         }
-        for field in &fields { self.mention(field); }
+        for field in &fields {
+            self.mention(field);
+        }
         self.mention(ty);
         Some(projections)
     }
@@ -5104,10 +5504,12 @@ impl Fun<'_, '_> {
                     let ft = ty(fty, self.cx.types)?;
                     let stored = self.field_ty(&t, *i)?;
                     let field = self.field(&v, &t, *i)?;
-                    v = self.representation(&field, &stored, &ft).ok_or_else(|| kind(
-                        spec::MirProjectionElem::Field.path(),
-                        &format!("field representation {stored:?} cannot be read as {ft:?}"),
-                    ))?;
+                    v = self.representation(&field, &stored, &ft).ok_or_else(|| {
+                        kind(
+                            spec::MirProjectionElem::Field.path(),
+                            &format!("field representation {stored:?} cannot be read as {ft:?}"),
+                        )
+                    })?;
                     t = ft;
                     text = Some(fty.clone());
                 }
@@ -5127,8 +5529,13 @@ impl Fun<'_, '_> {
                         .and_then(|text| inhabited_variant(text))
                         .filter(|o| o.variant == variant && o.field.is_some())
                         .map(|_| vec![v.clone()]);
-                    let Some(names) = st.bound.get(&key).cloned().or(only)
-                        .or_else(|| self.singleton_fields(&v, &t, &variant)) else {
+                    let Some(names) = st
+                        .bound
+                        .get(&key)
+                        .cloned()
+                        .or(only)
+                        .or_else(|| self.singleton_fields(&v, &t, &variant))
+                    else {
                         return Err(kind(
                             spec::MirProjectionElem::Downcast.path(),
                             "a variant's field read outside a match on it",
@@ -5137,18 +5544,31 @@ impl Fun<'_, '_> {
                     match steps.next() {
                         Some(IrProjection::Field(i, fty)) => {
                             let ft = ty(fty, self.cx.types)?;
-                            let field = names.get(*i).cloned().ok_or_else(|| kind(
-                                spec::MirProjectionElem::Field.path(), "a field past the variant's",
-                            ))?;
+                            let field = names.get(*i).cloned().ok_or_else(|| {
+                                kind(
+                                    spec::MirProjectionElem::Field.path(),
+                                    "a field past the variant's",
+                                )
+                            })?;
                             let stored = if let Ty::Named(n) = &t {
-                                self.cx.types.datas.get(n)
+                                self.cx
+                                    .types
+                                    .datas
+                                    .get(n)
                                     .and_then(|vs| vs.iter().find(|(name, _)| name == &variant))
                                     .and_then(|(_, fields)| fields.get(*i))
                                     .map(|(_, ty)| ty.clone())
-                            } else { None };
-                            v = self.representation(&field, stored.as_ref().unwrap_or(&ft), &ft)
-                                .ok_or_else(|| kind(spec::MirProjectionElem::Field.path(),
-                                    "incompatible variant field carrier"))?;
+                            } else {
+                                None
+                            };
+                            v = self
+                                .representation(&field, stored.as_ref().unwrap_or(&ft), &ft)
+                                .ok_or_else(|| {
+                                    kind(
+                                        spec::MirProjectionElem::Field.path(),
+                                        "incompatible variant field carrier",
+                                    )
+                                })?;
                             t = ft;
                             prefix.projection.push(step.clone());
                             prefix.projection.push(IrProjection::Field(*i, fty.clone()));
@@ -5566,11 +5986,18 @@ impl Fun<'_, '_> {
                 // The admitted declaration, not the printed path's casing,
                 // decides a constructor's kind (SB-68).
                 let resolved = self.resolved_aggregate(agg, &t);
-                if let Some(expected) = self.aggregate_field_types(&resolved, &t, ops, &operand_types)? {
+                if let Some(expected) =
+                    self.aggregate_field_types(&resolved, &t, ops, &operand_types)?
+                {
                     if expected.len() != operand_types.len() {
-                        return Err(kind(spec::MirRvalue::Aggregate.path(), "aggregate field representation arity mismatch"));
+                        return Err(kind(
+                            spec::MirRvalue::Aggregate.path(),
+                            "aggregate field representation arity mismatch",
+                        ));
                     }
-                    for ((value, actual), expected) in vals.iter_mut().zip(&operand_types).zip(&expected) {
+                    for ((value, actual), expected) in
+                        vals.iter_mut().zip(&operand_types).zip(&expected)
+                    {
                         *value = self.representation(value, actual, expected).ok_or_else(|| kind(
                             spec::MirRvalue::Aggregate.path(), &format!("aggregate field {actual:?} cannot be stored as {expected:?}"),
                         ))?;
@@ -6383,44 +6810,94 @@ impl Fun<'_, '_> {
 
     #[allow(clippy::too_many_arguments)]
     fn represented_source_call(
-        &mut self, callee: &str, args: &[(String, Ty)], texts: &[Option<String>],
-        destination: &str, result: &Ty, name: &str,
+        &mut self,
+        callee: &str,
+        args: &[(String, Ty)],
+        texts: &[Option<String>],
+        destination: &str,
+        result: &Ty,
+        name: &str,
     ) -> Lift<Option<Called>> {
-        let Some(source_result) = super::source::representation(destination, self.cx.types) else { return Ok(None) };
-        if args.len() != texts.len() { return Ok(None); }
+        let Some(source_result) = super::source::representation(destination, self.cx.types) else {
+            return Ok(None);
+        };
+        if args.len() != texts.len() {
+            return Ok(None);
+        }
         let mut represented = Vec::new();
         for (i, ((_, native), text)) in args.iter().zip(texts).enumerate() {
-            let Some(text) = text.as_deref() else { return Ok(None) };
-            if ty(text, self.cx.types).ok().as_ref() != Some(native) { return Ok(None); }
-            let Some(source) = super::source::representation(text, self.cx.types) else { return Ok(None) };
-            represented.push((self.fresh(Some(&format!("sourceArgument{i}")), usize::MAX), source));
+            let Some(text) = text.as_deref() else {
+                return Ok(None);
+            };
+            if ty(text, self.cx.types).ok().as_ref() != Some(native) {
+                return Ok(None);
+            }
+            let Some(source) = super::source::representation(text, self.cx.types) else {
+                return Ok(None);
+            };
+            represented.push((
+                self.fresh(Some(&format!("sourceArgument{i}")), usize::MAX),
+                source,
+            ));
         }
-        if source_result == *result && args.iter().zip(&represented).all(|(a,b)| a.1 == b.1) { return Ok(None); }
+        if source_result == *result && args.iter().zip(&represented).all(|(a, b)| a.1 == b.1) {
+            return Ok(None);
+        }
         let pointer = super::source::pointer_sized(&source_result, self.cx.types)
-            || represented.iter().any(|(_, t)| super::source::pointer_sized(t, self.cx.types));
+            || represented
+                .iter()
+                .any(|(_, t)| super::source::pointer_sized(t, self.cx.types));
         let captured = if pointer {
-            let Some(widths) = super::source::source_widths(self.cx.captured_source_width, self.cx.widths) else { return Ok(None) };
+            let Some(widths) =
+                super::source::source_widths(self.cx.captured_source_width, self.cx.widths)
+            else {
+                return Ok(None);
+            };
             Some(widths)
-        } else { None };
+        } else {
+            None
+        };
         let widths = captured.as_deref().unwrap_or(self.cx.widths);
-        let Some(imported) = super::source::apply(callee, &represented, texts, &source_result,
-            self.cx.types, widths, self.cx.taken, name) else { return Ok(None) };
-        let bad = || kind(spec::MirTerminatorKind::Call.path(), "source semantic import has an incompatible representation");
+        let Some(imported) = super::source::apply(
+            callee,
+            &represented,
+            texts,
+            &source_result,
+            self.cx.types,
+            widths,
+            self.cx.taken,
+            name,
+        ) else {
+            return Ok(None);
+        };
+        let bad = || {
+            kind(
+                spec::MirTerminatorKind::Call.path(),
+                "source semantic import has an incompatible representation",
+            )
+        };
         let mut term = imported.term;
         for ((value, native), (binding, source)) in args.iter().zip(&represented).rev() {
             let converted = self.representation(value, native, source).ok_or_else(bad)?;
-            term = format!("(let {binding} : {} := {converted}; {term})", source.render());
+            term = format!(
+                "(let {binding} : {} := {converted}; {term})",
+                source.render()
+            );
         }
         for declaration in imported.decls {
             let name = declaration.name().to_string();
-            if self.aux.get(&name).is_some_and(|old| crate::lex::render_decl(old) != crate::lex::render_decl(&declaration)) {
+            if self.aux.get(&name).is_some_and(|old| {
+                crate::lex::render_decl(old) != crate::lex::render_decl(&declaration)
+            }) {
                 return Err(bad());
             }
             self.calls.insert(name.clone());
             self.aux.insert(name, declaration);
         }
         self.types.extend(imported.types);
-        let term = self.representation(&term, &source_result, result).ok_or_else(bad)?;
+        let term = self
+            .representation(&term, &source_result, result)
+            .ok_or_else(bad)?;
         Ok(Some(Called::value(term)))
     }
 
@@ -6428,32 +6905,59 @@ impl Fun<'_, '_> {
     /// Range obligations are emitted in that helper's own scope, not with
     /// free binders from a caller or recursive container branch.
     fn representation(&mut self, value: &str, from: &Ty, to: &Ty) -> Option<String> {
-        if storage_carrier(from, to) { return Some(value.into()); }
+        if storage_carrier(from, to) {
+            return Some(value.into());
+        }
         let codec_input = super::codec::binding("codecInput", self.cx.taken);
-        if let Some(converted) = super::codec::scalar(
-            &codec_input, from, to, self.cx.widths, self.cx.taken,
-        ) {
-            let identity = crate::project::sha(format!("integer-carrier/1\\0{from:?}\\0{to:?}\\0{}\\0{:?}", converted.value, converted.valid).as_bytes());
+        if let Some(converted) =
+            super::codec::scalar(&codec_input, from, to, self.cx.widths, self.cx.taken)
+        {
+            let identity = crate::project::sha(
+                format!(
+                    "integer-carrier/1\\0{from:?}\\0{to:?}\\0{}\\0{:?}",
+                    converted.value, converted.valid
+                )
+                .as_bytes(),
+            );
             let name = format!("mirIntegerCarrier{identity}");
-            if self.cx.taken.contains(&name) { return None; }
+            if self.cx.taken.contains(&name) {
+                return None;
+            }
             let parameters = vec![(codec_input, from.render())];
             let mut declarations = converted.declarations;
             for (i, statement) in converted.valid.into_iter().enumerate() {
                 declarations.push(Decl::Theorem {
-                    name: format!("{name}Valid{i}"), type_parameters: vec![],
-                    parameters: parameters.clone(), statement, proof: "linear_arithmetic{}".into(),
+                    name: format!("{name}Valid{i}"),
+                    type_parameters: vec![],
+                    parameters: parameters.clone(),
+                    statement,
+                    proof: "linear_arithmetic{}".into(),
                     axioms: vec!["Quot.sound".into(), "propext".into()],
                 });
             }
             declarations.push(Decl::Definition {
-                name: name.clone(), type_parameters: vec![], parameters, result: to.render(),
-                body: Expr::Flat(converted.value), axioms: vec!["Quot.sound".into(), "propext".into()],
-                recursive: None, termination: None, mutual: None,
+                name: name.clone(),
+                type_parameters: vec![],
+                parameters,
+                result: to.render(),
+                body: Expr::Flat(converted.value),
+                axioms: vec!["Quot.sound".into(), "propext".into()],
+                recursive: None,
+                termination: None,
+                mutual: None,
             });
             for d in &declarations {
-                if self.cx.taken.contains(d.name()) || self.aux.get(d.name()).is_some_and(|old| crate::lex::render_decl(old) != crate::lex::render_decl(d)) { return None; }
+                if self.cx.taken.contains(d.name())
+                    || self.aux.get(d.name()).is_some_and(|old| {
+                        crate::lex::render_decl(old) != crate::lex::render_decl(d)
+                    })
+                {
+                    return None;
+                }
             }
-            for d in declarations { self.aux.insert(d.name().to_string(), d); }
+            for d in declarations {
+                self.aux.insert(d.name().to_string(), d);
+            }
             self.mention(from);
             self.mention(to);
             self.calls.insert(name.clone());
@@ -6463,13 +6967,23 @@ impl Fun<'_, '_> {
         let input = super::codec::binding("carrierValue", self.cx.taken);
         let head = super::codec::binding("carrierHead", self.cx.taken);
         let tail = super::codec::binding("carrierTail", self.cx.taken);
-        let name = format!("mirStructuralCarrier{}", crate::project::sha(format!("structural-carrier/1\\0{from:?}\\0{to:?}\\0{input}\\0{head}\\0{tail}").as_bytes()));
-        if self.cx.taken.contains(&name) { return None; }
+        let name = format!(
+            "mirStructuralCarrier{}",
+            crate::project::sha(
+                format!("structural-carrier/1\\0{from:?}\\0{to:?}\\0{input}\\0{head}\\0{tail}")
+                    .as_bytes()
+            )
+        );
+        if self.cx.taken.contains(&name) {
+            return None;
+        }
         let mut recursive = None;
         let body = match (&from, &to) {
-            (Ty::Tuple(fs) | Ty::Pair(fs), Ty::Tuple(ts) | Ty::Pair(ts)) if fs.len() == ts.len() => {
+            (Ty::Tuple(fs) | Ty::Pair(fs), Ty::Tuple(ts) | Ty::Pair(ts))
+                if fs.len() == ts.len() =>
+            {
                 let mut items = Vec::new();
-                for (i, (f,t)) in fs.iter().zip(ts).enumerate() {
+                for (i, (f, t)) in fs.iter().zip(ts).enumerate() {
                     items.push(self.representation(&lift::tuple_item(&from, &input, i), f, t)?);
                 }
                 Expr::Flat(lift::tuple_value(&to, &items))
@@ -6477,35 +6991,72 @@ impl Fun<'_, '_> {
             (Ty::List(f), Ty::List(t)) => {
                 let item = self.representation(&head, f, t)?;
                 recursive = Some(input.clone());
-                Expr::Match { scrutinee: input.clone(), arms: vec![
-                    Arm { pattern: "List.nil".into(), body: Expr::Flat(format!("(nil {})", t.render())) },
-                    Arm { pattern: format!("List.cons {head} {tail}"), body: Expr::Flat(format!("(cons {item} ({name} {tail}))")) },
-                ]}
+                Expr::Match {
+                    scrutinee: input.clone(),
+                    arms: vec![
+                        Arm {
+                            pattern: "List.nil".into(),
+                            body: Expr::Flat(format!("(nil {})", t.render())),
+                        },
+                        Arm {
+                            pattern: format!("List.cons {head} {tail}"),
+                            body: Expr::Flat(format!("(cons {item} ({name} {tail}))")),
+                        },
+                    ],
+                }
             }
             (Ty::Option(f), Ty::Option(t)) => {
                 let item = self.representation(&head, f, t)?;
-                Expr::Match { scrutinee: input.clone(), arms: vec![
-                    Arm { pattern: "Option.none".into(), body: Expr::Flat(format!("(ctor Option.none [{}])", t.render())) },
-                    Arm { pattern: format!("Option.some {head}"), body: Expr::Flat(format!("(ctor Option.some [{}] {item})", t.render())) },
-                ]}
+                Expr::Match {
+                    scrutinee: input.clone(),
+                    arms: vec![
+                        Arm {
+                            pattern: "Option.none".into(),
+                            body: Expr::Flat(format!("(ctor Option.none [{}])", t.render())),
+                        },
+                        Arm {
+                            pattern: format!("Option.some {head}"),
+                            body: Expr::Flat(format!("(ctor Option.some [{}] {item})", t.render())),
+                        },
+                    ],
+                }
             }
-            (Ty::Outcome(f,fe), Ty::Outcome(t,te)) => {
+            (Ty::Outcome(f, fe), Ty::Outcome(t, te)) => {
                 let ok = self.representation(&head, f, t)?;
                 let err = self.representation(&head, fe, te)?;
                 let params = format!("[{}, {}]", t.render(), te.render());
-                Expr::Match { scrutinee: input.clone(), arms: vec![
-                    Arm { pattern: format!("Result.ok {head}"), body: Expr::Flat(format!("(ctor Result.ok {params} {ok})")) },
-                    Arm { pattern: format!("Result.error {head}"), body: Expr::Flat(format!("(ctor Result.error {params} {err})")) },
-                ]}
+                Expr::Match {
+                    scrutinee: input.clone(),
+                    arms: vec![
+                        Arm {
+                            pattern: format!("Result.ok {head}"),
+                            body: Expr::Flat(format!("(ctor Result.ok {params} {ok})")),
+                        },
+                        Arm {
+                            pattern: format!("Result.error {head}"),
+                            body: Expr::Flat(format!("(ctor Result.error {params} {err})")),
+                        },
+                    ],
+                }
             }
             _ => return None,
         };
         let declaration = Decl::Definition {
-            name: name.clone(), type_parameters: vec![], parameters: vec![(input, from.render())],
-            result: to.render(), body, axioms: vec!["Quot.sound".into(), "propext".into()],
-            recursive, termination: None, mutual: None,
+            name: name.clone(),
+            type_parameters: vec![],
+            parameters: vec![(input, from.render())],
+            result: to.render(),
+            body,
+            axioms: vec!["Quot.sound".into(), "propext".into()],
+            recursive,
+            termination: None,
+            mutual: None,
         };
-        if self.aux.get(&name).is_some_and(|old| crate::lex::render_decl(old) != crate::lex::render_decl(&declaration)) { return None; }
+        if self.aux.get(&name).is_some_and(|old| {
+            crate::lex::render_decl(old) != crate::lex::render_decl(&declaration)
+        }) {
+            return None;
+        }
         self.aux.insert(name.clone(), declaration);
         self.mention(&from);
         self.mention(&to);
@@ -6592,8 +7143,11 @@ impl Fun<'_, '_> {
     }
 
     fn check_aggregate_fields(
-        &self, agg: &IrAggregate, target: &Ty,
-        ops: &[(Option<String>, IrOperand)], actual: &[Ty],
+        &self,
+        agg: &IrAggregate,
+        target: &Ty,
+        ops: &[(Option<String>, IrOperand)],
+        actual: &[Ty],
     ) -> Lift<()> {
         let k = spec::MirRvalue::Aggregate.path();
         let expected = self.aggregate_field_types(agg, target, ops, actual)?;
@@ -7042,11 +7596,16 @@ impl Fun<'_, '_> {
                 ));
             }
             let positions: Vec<usize> = threads.iter().map(|l| l - 1).collect();
-            let rest: Vec<Ty> = threads.iter()
+            let rest: Vec<Ty> = threads
+                .iter()
                 .map(|l| if *l == 1 { et.clone() } else { at.clone() })
                 .collect();
-            let Some(Decl::Definition { parameters, result, type_parameters, .. }) =
-                self.aux.get(&name)
+            let Some(Decl::Definition {
+                parameters,
+                result,
+                type_parameters,
+                ..
+            }) = self.aux.get(&name)
             else {
                 return Err(kind(k, "a closure whose emitted definition is missing"));
             };
@@ -7054,7 +7613,12 @@ impl Fun<'_, '_> {
                 return Err(kind(k, "a closure with an unbound callable type parameter"));
             }
             let (takes_memory, full) = closure_call_abi(
-                parameters, result, &argument_types, dt, &rest, self.cx.types,
+                parameters,
+                result,
+                &argument_types,
+                dt,
+                &rest,
+                self.cx.types,
             )?;
             let returns_borrow = cb.locals.first().is_some_and(|t| {
                 threaded(&[String::new(), t.clone()], 1, false, self.cx.types).len() == 1
@@ -7141,7 +7705,8 @@ impl Fun<'_, '_> {
                 || ty(owner, self.cx.types).is_ok_and(|t| !t.parameters().is_empty())
             {
                 if let Some(frame) = self.cx.dictionary_frames.get(self.cx.compiler_scope) {
-                    if let Some(entry) = frame.calls.get(callee).and_then(|i| frame.entries.get(*i)) {
+                    if let Some(entry) = frame.calls.get(callee).and_then(|i| frame.entries.get(*i))
+                    {
                         let (dictionary, actual_ty) = st.dictionaries.get(&entry.name)
                             .ok_or_else(|| kind(k, "the admitted dictionary is unavailable in this callable interface"))?;
                         let Ty::Fn(inputs, output) = &entry.ty else {
@@ -7157,7 +7722,10 @@ impl Fun<'_, '_> {
                             }
                             values.push(value.clone());
                         }
-                        return Ok(Called::value(format!("(apply {dictionary} {})", values.join(" "))));
+                        return Ok(Called::value(format!(
+                            "(apply {dictionary} {})",
+                            values.join(" ")
+                        )));
                     }
                 }
                 return Err(kind(
@@ -7169,20 +7737,41 @@ impl Fun<'_, '_> {
         // Only a captured library body may ask the consumer frame for a method.
         // The callback returns a source definition, not a new proof admission.
         if self.cx.library.is_some() {
-            if let Some(c) = self.cx.consumer_dispatch.and_then(|dispatch| dispatch(callee, texts, dest)) {
-                if c.outcomes || c.generic.is_some() || c.threads.is_some() || self.outcomes
-                    || c.name == self.name || self.cx.active.contains(&c.name)
-                    || c.result != *dt || c.params.len() != args.len()
-                    || c.params.iter().zip(&args).any(|(p, (_, actual))| p != actual)
+            if let Some(c) = self
+                .cx
+                .consumer_dispatch
+                .and_then(|dispatch| dispatch(callee, texts, dest))
+            {
+                if c.outcomes
+                    || c.generic.is_some()
+                    || c.threads.is_some()
+                    || self.outcomes
+                    || c.name == self.name
+                    || self.cx.active.contains(&c.name)
+                    || c.result != *dt
+                    || c.params.len() != args.len()
+                    || c.params
+                        .iter()
+                        .zip(&args)
+                        .any(|(p, (_, actual))| p != actual)
                     || texts.iter().flatten().any(|t| t.contains("&mut "))
                     || dest.contains("&mut ")
                 {
-                    return Err(kind(k, "consumer trait dispatch has an unadmitted native interface"));
+                    return Err(kind(
+                        k,
+                        "consumer trait dispatch has an unadmitted native interface",
+                    ));
                 }
                 self.calls.insert(c.name.clone());
-                let values = args.iter().map(|(value, _)| value.as_str()).collect::<Vec<_>>();
-                let term = if values.is_empty() { format!("({})", c.name) }
-                    else { format!("({} {})", c.name, values.join(" ")) };
+                let values = args
+                    .iter()
+                    .map(|(value, _)| value.as_str())
+                    .collect::<Vec<_>>();
+                let term = if values.is_empty() {
+                    format!("({})", c.name)
+                } else {
+                    format!("({} {})", c.name, values.join(" "))
+                };
                 return Ok(Called::value(term));
             }
         }
@@ -7201,10 +7790,16 @@ impl Fun<'_, '_> {
             })
             .or_else(|| self.cx.callees.get(&erased).filter(|c| c.generic.is_some()))
         {
-            if c.outcomes && (!self.outcomes || c.generic.is_some() || c.result != *dt
-                || c.params.iter().zip(&args).any(|(p, (_, a))| p != a))
+            if c.outcomes
+                && (!self.outcomes
+                    || c.generic.is_some()
+                    || c.result != *dt
+                    || c.params.iter().zip(&args).any(|(p, (_, a))| p != a))
             {
-                return Err(kind(k, "a native panic outcome needs its exact caller interface"));
+                return Err(kind(
+                    k,
+                    "a native panic outcome needs its exact caller interface",
+                ));
             }
             if c.name == self.name {
                 return Err(kind(
@@ -7271,19 +7866,31 @@ impl Fun<'_, '_> {
                 self.calls.extend(calls);
                 return Ok(Called::value(term));
             }
-            if c.params.len() == args.len() && c.threads.is_none() && !c.outcomes
-                && !texts.iter().flatten().any(|t| t.contains("&mut ")) && !dest.contains("&mut ")
+            if c.params.len() == args.len()
+                && c.threads.is_none()
+                && !c.outcomes
+                && !texts.iter().flatten().any(|t| t.contains("&mut "))
+                && !dest.contains("&mut ")
                 && (c.result != *dt || c.params.iter().zip(&args).any(|(p, (_, a))| p != a))
             {
                 let c = c.clone();
                 let mut terms = Vec::new();
                 for (expected, (value, actual)) in c.params.iter().zip(&args) {
-                    terms.push(self.representation(value, actual, expected).ok_or_else(|| kind(k, "incompatible native argument carrier"))?);
+                    terms.push(
+                        self.representation(value, actual, expected)
+                            .ok_or_else(|| kind(k, "incompatible native argument carrier"))?,
+                    );
                 }
                 self.import_compiler_definition(&c)?;
                 self.calls.insert(c.name.clone());
-                let term = if terms.is_empty() { format!("({})", c.name) } else { format!("({} {})", c.name, terms.join(" ")) };
-                let term = self.representation(&term, &c.result, dt).ok_or_else(|| kind(k, "incompatible native return carrier"))?;
+                let term = if terms.is_empty() {
+                    format!("({})", c.name)
+                } else {
+                    format!("({} {})", c.name, terms.join(" "))
+                };
+                let term = self
+                    .representation(&term, &c.result, dt)
+                    .ok_or_else(|| kind(k, "incompatible native return carrier"))?;
                 return Ok(Called::value(term));
             }
             if c.params.len() != args.len()
@@ -7300,7 +7907,10 @@ impl Fun<'_, '_> {
             }
             if c.outcomes {
                 if self.cx.compiler_definitions.contains_key(&c.name) {
-                    return Err(kind(k, "an outcome dependency cannot import a normal compiler body"));
+                    return Err(kind(
+                        k,
+                        "an outcome dependency cannot import a normal compiler body",
+                    ));
                 }
             } else {
                 self.import_compiler_definition(c)?;
@@ -7319,7 +7929,8 @@ impl Fun<'_, '_> {
             });
         }
         // Compiler-owned numeric constructors share the source word fold.
-        let constructor = erased.strip_prefix('<')
+        let constructor = erased
+            .strip_prefix('<')
             .and_then(|s| s.rsplit_once(">::"))
             .and_then(|(owner, method)| {
                 let (on, tr) = owner.split_once(" as ")?;
@@ -7335,7 +7946,8 @@ impl Fun<'_, '_> {
                     return Ok(Called::value(value.clone()));
                 }
                 if matches!(input, Ty::Nat(_) | Ty::Signed(_))
-                    && (!matches!(input, Ty::Nat(None) | Ty::Signed(None)) || !self.cx.widths.is_empty())
+                    && (!matches!(input, Ty::Nat(None) | Ty::Signed(None))
+                        || !self.cx.widths.is_empty())
                 {
                     if let Some(word) = Int::of(input, self.cx.widths) {
                         if let Some(term) = word.width.and_then(|bits| {
@@ -7353,7 +7965,9 @@ impl Fun<'_, '_> {
             && *dt == Ty::Ratio
         {
             if let [(value, Ty::Unbounded)] = args.as_slice() {
-                if let Some((term, _)) = crate::registered::numeric_observation(&Ty::Ratio, "from_integer", value) {
+                if let Some((term, _)) =
+                    crate::registered::numeric_observation(&Ty::Ratio, "from_integer", value)
+                {
                     return Ok(Called::value(term));
                 }
             }
@@ -7459,11 +8073,11 @@ impl Fun<'_, '_> {
                 }) {
                     Some((on, m)) => Some((on.to_string(), String::new(), m.to_string())),
                     None => match segs.as_slice() {
-                    [on, m] => Some((on.to_string(), String::new(), m.to_string())),
-                    [on, imp, m] if *imp == format!("<impl {on}>") => {
-                        Some((on.to_string(), String::new(), m.to_string()))
-                    }
-                    _ => None,
+                        [on, m] => Some((on.to_string(), String::new(), m.to_string())),
+                        [on, imp, m] if *imp == format!("<impl {on}>") => {
+                            Some((on.to_string(), String::new(), m.to_string()))
+                        }
+                        _ => None,
                     },
                 },
             };
@@ -7510,8 +8124,13 @@ impl Fun<'_, '_> {
             }
         }
         if let [(value, input)] = args.as_slice() {
-            if let Some((term, guard)) = super::int::unary_method(&erased, value, input, dt, self.cx.widths) {
-                return Ok(Called { guard, ..Called::value(term) });
+            if let Some((term, guard)) =
+                super::int::unary_method(&erased, value, input, dt, self.cx.widths)
+            {
+                return Ok(Called {
+                    guard,
+                    ..Called::value(term)
+                });
             }
         }
         if let Some(v) = std_call(callee, &args, dt, self, st) {
@@ -7546,21 +8165,33 @@ impl Fun<'_, '_> {
         // name acquires a second, handwritten model here.
         let import_name = self.fresh(Some(&format!("{}SourceModel", self.name)), usize::MAX);
         let pointer_source = super::source::pointer_sized(dt, self.cx.types)
-            || model_args.iter().any(|(_, t)| super::source::pointer_sized(t, self.cx.types));
+            || model_args
+                .iter()
+                .any(|(_, t)| super::source::pointer_sized(t, self.cx.types));
         let captured_widths = if pointer_source {
             super::source::source_widths(self.cx.captured_source_width, self.cx.widths)
-        } else { None };
-        let owned_callee = self.cx.library.and_then(|link| link.source_callable(callee, &self.cx.library_module));
-        if let Some(imported) = (!pointer_source || captured_widths.is_some()).then(|| super::source::apply(
-            owned_callee.as_deref().unwrap_or(callee),
-            &model_args,
-            &model_texts,
-            dt,
-            self.cx.types,
-            captured_widths.as_deref().unwrap_or(self.cx.widths),
-            self.cx.taken,
-            &import_name,
-        )).flatten() {
+        } else {
+            None
+        };
+        let owned_callee = self
+            .cx
+            .library
+            .and_then(|link| link.source_callable(callee, &self.cx.library_module));
+        if let Some(imported) = (!pointer_source || captured_widths.is_some())
+            .then(|| {
+                super::source::apply(
+                    owned_callee.as_deref().unwrap_or(callee),
+                    &model_args,
+                    &model_texts,
+                    dt,
+                    self.cx.types,
+                    captured_widths.as_deref().unwrap_or(self.cx.widths),
+                    self.cx.taken,
+                    &import_name,
+                )
+            })
+            .flatten()
+        {
             self.types.extend(imported.types);
             for declaration in imported.decls {
                 let name = declaration.name().to_string();
@@ -7576,9 +8207,11 @@ impl Fun<'_, '_> {
         }
         // The immutable source ABI may differ from the compiler's native
         // carriers. Resolve the source operation before creating any codec.
-        if let Some(called) = self.represented_source_call(
-            callee, &model_args, &model_texts, dest, dt, &import_name,
-        )? { return Ok(called); }
+        if let Some(called) =
+            self.represented_source_call(callee, &model_args, &model_texts, dest, dt, &import_name)?
+        {
+            return Ok(called);
+        }
         // `Arguments::new(template, args)` of `format_args!`, where the
         // table models Arguments as its pieces: the template is the
         // constant `format_args!` writes, read here in core's own encoding
@@ -7915,7 +8548,15 @@ impl Fun<'_, '_> {
             };
             if let Some((owner, inst)) = imported {
                 if self.cx.core.is_none() {
-                    return self.compiler_library_shared(owner, inst, &args, texts, dest, dt, st.memory.as_deref());
+                    return self.compiler_library_shared(
+                        owner,
+                        inst,
+                        &args,
+                        texts,
+                        dest,
+                        dt,
+                        st.memory.as_deref(),
+                    );
                 }
                 let krate = self.cx.krate.clone();
                 let memory = st.memory.clone();
@@ -7985,31 +8626,59 @@ impl Fun<'_, '_> {
                 // gate; do not fall back to the generic graph resolver on refusal.
                 if super::link::primitive_trait_query(callee) {
                     if self.cx.types.std_paths {
-                        if let Some((owner, inst)) = super::link::primitive_trait_instance(callee, texts, dest, self.cx.layouts) {
-                            return self.compiler_library_shared(owner, inst, &args, texts, dest, dt, memory.as_deref());
+                        if let Some((owner, inst)) = super::link::primitive_trait_instance(
+                            callee,
+                            texts,
+                            dest,
+                            self.cx.layouts,
+                        ) {
+                            return self.compiler_library_shared(
+                                owner,
+                                inst,
+                                &args,
+                                texts,
+                                dest,
+                                dt,
+                                memory.as_deref(),
+                            );
                         }
                     }
-                    return Err(kind(k, "primitive trait implementation is not uniquely source/target bound"));
+                    return Err(kind(
+                        k,
+                        "primitive trait implementation is not uniquely source/target bound",
+                    ));
                 }
                 // Preserve established providers. Only captured compiler-owned
                 // paths may open the pinned library graph from a workspace.
-                let owned = ["std::", "core::", "alloc::", "<std::", "<core::", "<alloc::"]
-                    .iter().any(|root| callee.starts_with(root));
+                let owned = [
+                    "std::", "core::", "alloc::", "<std::", "<core::", "<alloc::",
+                ]
+                .iter()
+                .any(|root| callee.starts_with(root));
                 let library = self.cx.library.or_else(|| {
                     (owned && self.cx.types.std_paths)
                         .then(|| super::link::compiler_library_for(self.cx.layouts))
                         .flatten()
                 });
                 if let Some(link) = library {
-                    if let Some((owner, inst)) = link.imported_library_instance(callee, texts, dest) {
-                        return self.compiler_library_shared(owner, inst, &args, texts, dest, dt, st.memory.as_deref());
+                    if let Some((owner, inst)) = link.imported_library_instance(callee, texts, dest)
+                    {
+                        return self.compiler_library_shared(
+                            owner,
+                            inst,
+                            &args,
+                            texts,
+                            dest,
+                            dt,
+                            st.memory.as_deref(),
+                        );
                     }
                 }
                 Err(match unimplemented {
                     Some(why) => kind("Instantiation", &why),
                     None => kind(k, &erase(callee)),
                 })
-            },
+            }
         }
     }
 
@@ -8729,12 +9398,19 @@ impl Fun<'_, '_> {
         // The alternate ABI is built only while an explicit outcome trial
         // is lowering its identity-bound proof input.
         let normalized = super::parse::unspanned(&super::parse::dumped(&inst.text));
-        let body = super::parse::bodies(&normalized).into_iter().next()
+        let body = super::parse::bodies(&normalized)
+            .into_iter()
+            .next()
             .ok_or_else(|| refuse("captured body does not read"))?;
         let returns_borrow = body.locals.first().is_some_and(|t| mut_target(t).is_some());
-        let direct_outcome = body.blocks.iter().any(|b| matches!(b.terminator, IrTerminator::Assert { .. }));
+        let direct_outcome = body
+            .blocks
+            .iter()
+            .any(|b| matches!(b.terminator, IrTerminator::Assert { .. }));
         if returns_borrow && (self.outcomes || direct_outcome) {
-            return Err(refuse("returned borrow needs an admitted panic/state interface"));
+            return Err(refuse(
+                "returned borrow needs an admitted panic/state interface",
+            ));
         }
         self.library_outcomes |= direct_outcome;
         if args.len() != body.arity || texts.len() != args.len() {
@@ -8742,21 +9418,44 @@ impl Fun<'_, '_> {
         }
         // Import only captured interface schemas. A body that introduces a
         // new nominal dependency needs the shared declaration-closure work.
-        let requested: Vec<String> = texts.iter().flatten().cloned()
-            .chain(std::iter::once(dest.to_string())).collect();
-        let mut scope = Types { std_paths: true, floats: self.cx.types.floats.clone(), ..Types::default() };
+        let requested: Vec<String> = texts
+            .iter()
+            .flatten()
+            .cloned()
+            .chain(std::iter::once(dest.to_string()))
+            .collect();
+        let mut scope = Types {
+            std_paths: true,
+            floats: self.cx.types.floats.clone(),
+            ..Types::default()
+        };
         super::core::import_standard_schemas(&mut scope, &requested, &BTreeSet::new());
         // Both sides must own the same existing declaration, not just a
         // same-spelled native view. Internal dependencies are not assumed.
-        if scope.structs.iter().any(|(n, fields)| self.cx.types.structs.get(n) != Some(fields))
-            || scope.enums.iter().any(|(n, variants)| self.cx.types.enums.get(n) != Some(variants))
-            || scope.datas.iter().any(|(n, variants)| self.cx.types.datas.get(n) != Some(variants))
+        if scope
+            .structs
+            .iter()
+            .any(|(n, fields)| self.cx.types.structs.get(n) != Some(fields))
+            || scope
+                .enums
+                .iter()
+                .any(|(n, variants)| self.cx.types.enums.get(n) != Some(variants))
+            || scope
+                .datas
+                .iter()
+                .any(|(n, variants)| self.cx.types.datas.get(n) != Some(variants))
         {
-            return Err(refuse("compiler schema is not present in the consumer declaration scope"));
+            return Err(refuse(
+                "compiler schema is not present in the consumer declaration scope",
+            ));
         }
         for (written, name) in scope.aliases.clone() {
             let canonical = link.decls.compiler_type(&written);
-            if scope.aliases.get(&canonical).is_some_and(|prior| prior != &name) {
+            if scope
+                .aliases
+                .get(&canonical)
+                .is_some_and(|prior| prior != &name)
+            {
                 return Err(refuse("ambiguous compiler schema alias"));
             }
             scope.aliases.insert(canonical, name);
@@ -8765,24 +9464,40 @@ impl Fun<'_, '_> {
         // a library body. Import only its exact bound nominal identity and
         // flat, value-only fields; never the caller's entire namespace.
         for (_, bound) in &inst.bound {
-            let written = bound.trim_start_matches('&').trim_start_matches("mut ").trim();
-            let Ok(Ty::Named(name)) = ty(written, self.cx.types) else { continue };
+            let written = bound
+                .trim_start_matches('&')
+                .trim_start_matches("mut ")
+                .trim();
+            let Ok(Ty::Named(name)) = ty(written, self.cx.types) else {
+                continue;
+            };
             if ty(written, &scope) == Ok(Ty::Named(name.clone())) {
                 continue;
             }
             let observed = args.iter().any(|(_, t)| *t == Ty::Named(name.clone()))
                 || *dt == Ty::Named(name.clone());
-            let Some(fields) = self.cx.types.structs.get(&name) else { continue };
-            let closed = fields.iter().all(|(_, field)| matches!(
-                field, Ty::Bool | Ty::Nat(Some(_)) | Ty::Signed(Some(_)) | Ty::Unit | Ty::Str
-            ));
-            if !observed || !closed || self.cx.types.borrowing.contains_key(&name)
+            let Some(fields) = self.cx.types.structs.get(&name) else {
+                continue;
+            };
+            let closed = fields.iter().all(|(_, field)| {
+                matches!(
+                    field,
+                    Ty::Bool | Ty::Nat(Some(_)) | Ty::Signed(Some(_)) | Ty::Unit | Ty::Str
+                )
+            });
+            if !observed
+                || !closed
+                || self.cx.types.borrowing.contains_key(&name)
                 || self.cx.types.valid.contains_key(&name)
-                || written.starts_with("std::") || written.starts_with("core::")
+                || written.starts_with("std::")
+                || written.starts_with("core::")
                 || written.starts_with("alloc::")
-                || link.decls.structs.iter().any(|s| s.path == written
-                    || (!written.contains("::") && s.path.rsplit("::").next() == Some(written)))
-                || scope.structs.contains_key(&name) || scope.aliases.contains_key(written)
+                || link.decls.structs.iter().any(|s| {
+                    s.path == written
+                        || (!written.contains("::") && s.path.rsplit("::").next() == Some(written))
+                })
+                || scope.structs.contains_key(&name)
+                || scope.aliases.contains_key(written)
             {
                 return Err(refuse("unbound or conflicting caller record substitution"));
             }
@@ -8794,29 +9509,64 @@ impl Fun<'_, '_> {
         // isolated scope. A schema introduced here travels with its proof.
         let mut module = split_path(&inst.path);
         module.pop();
-        if module.last().is_some_and(|part| part.starts_with("<impl")) { module.pop(); }
+        if module.last().is_some_and(|part| part.starts_with("<impl")) {
+            module.pop();
+        }
         let module = module.join("::");
-        super::core::bind_compiler_caller_scope(self.cx.types, &mut scope, &link.decls,
-            texts.iter().filter_map(Option::as_deref).chain([dest]))?;
-        super::core::import_compiler_schemas(&mut scope, &body.locals, self.cx.taken, &link.decls, &module);
+        super::core::bind_compiler_caller_scope(
+            self.cx.types,
+            &mut scope,
+            &link.decls,
+            texts.iter().filter_map(Option::as_deref).chain([dest]),
+        )?;
+        super::core::import_compiler_schemas(
+            &mut scope,
+            &body.locals,
+            self.cx.taken,
+            &link.decls,
+            &module,
+        );
         for (i, (_, actual)) in args.iter().enumerate() {
-            let written = body.locals.get(i + 1).ok_or_else(|| refuse("missing parameter type"))?;
+            let written = body
+                .locals
+                .get(i + 1)
+                .ok_or_else(|| refuse("missing parameter type"))?;
             if ty(written, &scope).as_ref() != Ok(actual) {
-                return Err(refuse("parameter carrier differs from compiler declaration"));
+                return Err(refuse(
+                    "parameter carrier differs from compiler declaration",
+                ));
             }
         }
-        if body.locals.first().and_then(|t| ty(t, &scope).ok()).as_ref() != Some(dt) {
+        if body
+            .locals
+            .first()
+            .and_then(|t| ty(t, &scope).ok())
+            .as_ref()
+            != Some(dt)
+        {
             return Err(refuse("result carrier differs from compiler declaration"));
         }
         let carriers: Vec<_> = args.iter().map(|(_, t)| t).collect();
         let positions: Vec<_> = threaded(&body.locals, body.arity, false, &scope)
-            .into_iter().map(|i| i - 1).collect();
-        let rest: Vec<Ty> = positions.iter().map(|&i| args.get(i).map(|(_, t)| t.clone()))
-            .collect::<Option<_>>().ok_or_else(|| refuse("missing caller state carrier"))?;
-        if returns_borrow && (rest.is_empty()
-            || positions.iter().any(|&i| texts.get(i).and_then(Option::as_deref).and_then(mut_target).is_none())
-            || threaded(&body.locals, body.arity, false, self.cx.types)
-                != threaded(&body.locals, body.arity, false, &scope))
+            .into_iter()
+            .map(|i| i - 1)
+            .collect();
+        let rest: Vec<Ty> = positions
+            .iter()
+            .map(|&i| args.get(i).map(|(_, t)| t.clone()))
+            .collect::<Option<_>>()
+            .ok_or_else(|| refuse("missing caller state carrier"))?;
+        if returns_borrow
+            && (rest.is_empty()
+                || positions.iter().any(|&i| {
+                    texts
+                        .get(i)
+                        .and_then(Option::as_deref)
+                        .and_then(mut_target)
+                        .is_none()
+                })
+                || threaded(&body.locals, body.arity, false, self.cx.types)
+                    != threaded(&body.locals, body.arity, false, &scope))
         {
             return Err(refuse("returned borrow needs exact caller state positions"));
         }
@@ -8846,12 +9596,22 @@ impl Fun<'_, '_> {
             let empty_scopes = BTreeMap::new();
             let empty_definitions = BTreeMap::new();
             let parent_dispatch = self.cx.consumer_dispatch;
-            let origins = super::core::CallerTypes::new(&link.decls, requested.iter().map(String::as_str));
+            let origins =
+                super::core::CallerTypes::new(&link.decls, requested.iter().map(String::as_str));
             let dispatch = |callee: &str, inputs: &[Option<String>], result: &str| {
                 let (method, owner, reference) = link.decls.dispatch_reference(&module, callee)?;
-                if !origins.contains_owner(&owner) { return None; }
-                let callee = format!("<{} as {}>::{method}", origins.restore(&owner)?, origins.restore(&reference)?);
-                let inputs = inputs.iter().map(|text| text.as_deref().and_then(|text| origins.restore(text))).collect::<Vec<_>>();
+                if !origins.contains_owner(&owner) {
+                    return None;
+                }
+                let callee = format!(
+                    "<{} as {}>::{method}",
+                    origins.restore(&owner)?,
+                    origins.restore(&reference)?
+                );
+                let inputs = inputs
+                    .iter()
+                    .map(|text| text.as_deref().and_then(|text| origins.restore(text)))
+                    .collect::<Vec<_>>();
                 (parent_dispatch?)(&callee, &inputs, &origins.restore(result)?)
             };
             let mut cx = self.cx.within(&active);
@@ -8872,8 +9632,7 @@ impl Fun<'_, '_> {
             cx.compiler_definitions = &empty_definitions;
             cx.closures = &empty_consts;
             cx.residual_closures = &empty_consts;
-            let normal = lower(&cx, &body, &name)
-                .map_err(|r| refuse(&r.detail()))?;
+            let normal = lower(&cx, &body, &name).map_err(|r| refuse(&r.detail()))?;
             let requires_outcome = direct_outcome || normal.library_outcomes;
             self.library_outcomes |= requires_outcome;
             if returns_borrow && requires_outcome {
@@ -8887,8 +9646,13 @@ impl Fun<'_, '_> {
             if returns_borrow {
                 let expected = threaded_result(dt, &rest, &scope);
                 let exact_parameters: Vec<Ty> = args.iter().map(|(_, t)| t.clone()).collect();
-                let forward = lowered.abi.as_ref().ok_or_else(|| refuse("missing typed forward ABI"))?;
-                if forward.memory || forward.parameters != exact_parameters || forward.result != expected
+                let forward = lowered
+                    .abi
+                    .as_ref()
+                    .ok_or_else(|| refuse("missing typed forward ABI"))?;
+                if forward.memory
+                    || forward.parameters != exact_parameters
+                    || forward.result != expected
                     || expected != threaded_result(dt, &rest, self.cx.types)
                 {
                     return Err(refuse("incompatible returned-borrow forward ABI"));
@@ -8899,16 +9663,18 @@ impl Fun<'_, '_> {
                 backward_cx.backward = true;
                 let backward = lower(&backward_cx, &body, &back)
                     .map_err(|r| refuse(&format!("backward: {}", r.detail())))?;
-                if backward.library_outcomes || !backward.abi.as_ref().is_some_and(|abi|
-                    imported_backward_abi(abi, &exact_parameters, dt, &rest, &scope))
+                if backward.library_outcomes
+                    || !backward.abi.as_ref().is_some_and(|abi| {
+                        imported_backward_abi(abi, &exact_parameters, dt, &rest, &scope)
+                    })
                 {
                     return Err(refuse("incompatible returned-borrow backward ABI"));
                 }
                 // Do not silently overwrite a dependency from either direction.
                 for (key, declaration) in backward.aux {
-                    if lowered.aux.get(&key).is_some_and(|prior|
-                        crate::lex::render_decl(prior) != crate::lex::render_decl(&declaration))
-                    {
+                    if lowered.aux.get(&key).is_some_and(|prior| {
+                        crate::lex::render_decl(prior) != crate::lex::render_decl(&declaration)
+                    }) {
                         return Err(refuse("conflicting backward dependency"));
                     }
                     lowered.aux.insert(key, declaration);
@@ -8924,19 +9690,33 @@ impl Fun<'_, '_> {
                 for reached in ty.mentions() {
                     if let Ty::Named(ref n) = reached {
                         if scope.structs.contains_key(n) && !self.cx.types.structs.contains_key(n) {
-                            crate::project::type_decls(&reached, &scope, &compared, &mut emitted, &mut schemas);
+                            crate::project::type_decls(
+                                &reached,
+                                &scope,
+                                &compared,
+                                &mut emitted,
+                                &mut schemas,
+                            );
                         }
                     }
                 }
             }
             // Existing declarations are supplied by the consumer's type
             // kernel, not emitted a second time by this imported scope.
-            schemas.retain(|d| !self.cx.types.structs.contains_key(d.name())
-                && !self.cx.types.enums.contains_key(d.name())
-                && !self.cx.types.datas.contains_key(d.name()));
-            for d in schemas.into_iter().chain(lowered.decls).chain(lowered.aux.into_values()) {
+            schemas.retain(|d| {
+                !self.cx.types.structs.contains_key(d.name())
+                    && !self.cx.types.enums.contains_key(d.name())
+                    && !self.cx.types.datas.contains_key(d.name())
+            });
+            for d in schemas
+                .into_iter()
+                .chain(lowered.decls)
+                .chain(lowered.aux.into_values())
+            {
                 let key = d.name().to_string();
-                if self.aux.get(&key).is_some_and(|prior| crate::lex::render_decl(prior) != crate::lex::render_decl(&d)) {
+                if self.aux.get(&key).is_some_and(|prior| {
+                    crate::lex::render_decl(prior) != crate::lex::render_decl(&d)
+                }) {
                     return Err(refuse("conflicting imported declaration"));
                 }
                 self.aux.insert(key, d);
@@ -8945,7 +9725,13 @@ impl Fun<'_, '_> {
             self.calls.extend(lowered.calls);
             self.types.extend(lowered.types);
         }
-        let Some(Decl::Definition { parameters, result, type_parameters, .. }) = self.aux.get(&name) else {
+        let Some(Decl::Definition {
+            parameters,
+            result,
+            type_parameters,
+            ..
+        }) = self.aux.get(&name)
+        else {
             return Err(refuse("emitted definition missing"));
         };
         if !type_parameters.is_empty() {
@@ -8954,25 +9740,40 @@ impl Fun<'_, '_> {
         let (parameters, result) = (parameters.clone(), result.clone());
         if self.outcomes {
             let positions: Vec<_> = threaded(&body.locals, body.arity, false, &scope)
-                .into_iter().map(|i| i - 1).collect();
-            let state: Vec<Ty> = positions.iter().map(|&i| args.get(i).map(|(_, t)| t.clone()))
-                .collect::<Option<_>>().ok_or_else(|| refuse("missing threaded carrier"))?;
+                .into_iter()
+                .map(|i| i - 1)
+                .collect();
+            let state: Vec<Ty> = positions
+                .iter()
+                .map(|&i| args.get(i).map(|(_, t)| t.clone()))
+                .collect::<Option<_>>()
+                .ok_or_else(|| refuse("missing threaded carrier"))?;
             let outcome = Ty::Outcome(Box::new(dt.clone()), Box::new(Ty::Str));
             let full = threaded_result(&outcome, &state, self.cx.types);
-            let emitted_outcome = result == full.render()
-                && full == threaded_result(&outcome, &state, &scope);
+            let emitted_outcome =
+                result == full.render() && full == threaded_result(&outcome, &state, &scope);
             if emitted_outcome {
-                if memory.is_some() || parameters.len() != args.len()
-                    || parameters.iter().zip(args).any(|((_, p), (_, t))| *p != t.render())
+                if memory.is_some()
+                    || parameters.len() != args.len()
+                    || parameters
+                        .iter()
+                        .zip(args)
+                        .any(|((_, p), (_, t))| *p != t.render())
                 {
-                    return Err(refuse("outcome dependency has incompatible state or parameter ABI"));
+                    return Err(refuse(
+                        "outcome dependency has incompatible state or parameter ABI",
+                    ));
                 }
                 self.library_outcomes = true;
                 self.calls.insert(name.clone());
                 self.mention(&outcome);
                 self.mention(&full);
                 let values = args.iter().map(|(v, _)| v.as_str()).collect::<Vec<_>>();
-                let term = if values.is_empty() { name } else { format!("({name} {})", values.join(" ")) };
+                let term = if values.is_empty() {
+                    name
+                } else {
+                    format!("({name} {})", values.join(" "))
+                };
                 return Ok(Called {
                     outcomes: true,
                     threads: (!positions.is_empty()).then_some((full, positions)),
@@ -8986,23 +9787,44 @@ impl Fun<'_, '_> {
             }
         }
         if returns_borrow {
-            let Some(Decl::Definition { parameters: back_params, result: back_result, type_parameters, .. }) = self.aux.get(&back) else {
+            let Some(Decl::Definition {
+                parameters: back_params,
+                result: back_result,
+                type_parameters,
+                ..
+            }) = self.aux.get(&back)
+            else {
                 return Err(refuse("missing backward definition"));
             };
             let state = match rest.as_slice() {
                 [one] => one.clone(),
                 several => scope.tuple(several.to_vec()),
             };
-            if !type_parameters.is_empty() || back_params.iter().map(|(_, t)| t.clone())
-                .ne(args.iter().map(|(_, t)| t.render()).chain([dt.render()]))
+            if !type_parameters.is_empty()
+                || back_params
+                    .iter()
+                    .map(|(_, t)| t.clone())
+                    .ne(args.iter().map(|(_, t)| t.render()).chain([dt.render()]))
                 || *back_result != state.render()
-                || parameters.iter().map(|(_, t)| t.clone()).ne(args.iter().map(|(_, t)| t.render()))
+                || parameters
+                    .iter()
+                    .map(|(_, t)| t.clone())
+                    .ne(args.iter().map(|(_, t)| t.render()))
                 || result != threaded_result(dt, &rest, &scope).render()
             {
                 return Err(refuse("emitted returned-borrow ABI mismatch"));
             }
         }
-        let called = self.instance_called(&name, &inst.path, &body, &parameters, &result, args, dt, memory)?;
+        let called = self.instance_called(
+            &name,
+            &inst.path,
+            &body,
+            &parameters,
+            &result,
+            args,
+            dt,
+            memory,
+        )?;
         if returns_borrow && called.backward.is_none() {
             return Err(refuse("caller lens did not bind backward interface"));
         }
@@ -9309,8 +10131,10 @@ fn constructor_schema(path: &str, types: &Types) -> Option<(String, String, Ty, 
     }
     let (owner, variant) = path.rsplit_once("::")?;
     let target = ty(owner, types).ok()?;
-    if !target.parameters().is_empty() || !native_parameter(&target)
-        || !super::source::generic_environment(&target, types) {
+    if !target.parameters().is_empty()
+        || !native_parameter(&target)
+        || !super::source::generic_environment(&target, types)
+    {
         return None;
     }
     let standard = erase(owner);
@@ -9340,13 +10164,16 @@ fn constructor_schema(path: &str, types: &Types) -> Option<(String, String, Ty, 
             vec![(None, (**error).clone())]
         }
         (Ty::Named(name), _)
-            if !owner.contains("::") || owner == name || types.aliases.get(owner) == Some(name) => types
-            .datas
-            .get(name)?
-            .iter()
-            .find(|(name, _)| name == variant)?
-            .1
-            .clone(),
+            if !owner.contains("::") || owner == name || types.aliases.get(owner) == Some(name) =>
+        {
+            types
+                .datas
+                .get(name)?
+                .iter()
+                .find(|(name, _)| name == variant)?
+                .1
+                .clone()
+        }
         _ => return None,
     };
     if fields.is_empty()
@@ -9958,14 +10785,27 @@ pub(super) fn native_type(text: &str, types: &Types) -> Lift<Ty> {
             "str" => Ok(Ty::Str),
             "isize" => Ok(Ty::Signed(None)),
             "usize" => Ok(Ty::Nat(None)),
-            p if p.starts_with('i') => Ok(Ty::Signed(Some(p[1..].parse().map_err(|_| Residue::Type(original.into()))?))),
-            p if p.starts_with('u') => Ok(Ty::Nat(Some(p[1..].parse().map_err(|_| Residue::Type(original.into()))?))),
-            p => types.floats.get(p).copied().map(Ty::Float).ok_or_else(|| Residue::Type(original.into())),
+            p if p.starts_with('i') => Ok(Ty::Signed(Some(
+                p[1..].parse().map_err(|_| Residue::Type(original.into()))?,
+            ))),
+            p if p.starts_with('u') => Ok(Ty::Nat(Some(
+                p[1..].parse().map_err(|_| Residue::Type(original.into()))?,
+            ))),
+            p => types
+                .floats
+                .get(p)
+                .copied()
+                .map(Ty::Float)
+                .ok_or_else(|| Residue::Type(original.into())),
         };
     }
-    if original.rsplit_once("::").is_some_and(|(_, owner)| owner.starts_with("<impl ") && owner.ends_with('>'))
-        && !original.starts_with('&') && !original.starts_with('*')
-        && !original.starts_with('(') && !original.starts_with('[')
+    if original
+        .rsplit_once("::")
+        .is_some_and(|(_, owner)| owner.starts_with("<impl ") && owner.ends_with('>'))
+        && !original.starts_with('&')
+        && !original.starts_with('*')
+        && !original.starts_with('(')
+        && !original.starts_with('[')
     {
         return Err(Residue::Type(original.into()));
     }
@@ -10049,8 +10889,10 @@ pub(super) fn native_type(text: &str, types: &Types) -> Lift<Ty> {
             .into_iter()
             .map(str::trim)
             .find(|b| !b.starts_with('\'') && !matches!(*b, "Send" | "Sync" | "Unpin"));
-        if let Some(model) = trait_path.and_then(|p| stdlib::model_type(&format!("dyn {p}"), &[]))
-            .filter(|model| types.model_declared(model)) {
+        if let Some(model) = trait_path
+            .and_then(|p| stdlib::model_type(&format!("dyn {p}"), &[]))
+            .filter(|model| types.model_declared(model))
+        {
             return Ok(model);
         }
         return bad();
@@ -10334,14 +11176,20 @@ pub(super) fn native_type(text: &str, types: &Types) -> Lift<Ty> {
                 // In core's scope, a type the std table models, printed by
                 // its name alone.
                 if types.core {
-                    if let Some(m) = stdlib::model_type(n, &args).filter(|m| types.model_declared(m)) {
+                    if let Some(m) =
+                        stdlib::model_type(n, &args).filter(|m| types.model_declared(m))
+                    {
                         return Ok(m);
                     }
                 }
-                return std_printed(&segs, name, &args, types).ok_or_else(|| Residue::Type(t.to_string()));
+                return std_printed(&segs, name, &args, types)
+                    .ok_or_else(|| Residue::Type(t.to_string()));
             }
         }
-        _ => return std_printed(&segs, name, &args, types).ok_or_else(|| Residue::Type(t.to_string())),
+        _ => {
+            return std_printed(&segs, name, &args, types)
+                .ok_or_else(|| Residue::Type(t.to_string()))
+        }
     })
 }
 
@@ -11311,25 +12159,44 @@ mod tests {
     #[test]
     fn recursive_call_frames_preserve_one_evaluation_and_typed_binder_sb_61() {
         let binding = CallBinding {
-            name: "called".into(), ty: Ty::Bool, value: "(step input)".into(),
+            name: "called".into(),
+            ty: Ty::Bool,
+            value: "(step input)".into(),
             frame: Some("MirBoundValue".into()),
         };
-        assert_eq!(binding.constructor(), Some((
-            "(ctor MirBoundValue.Bound [Bool] (step input))".into(),
-            "(ctor MirBoundValue.Bound [Bool] called)".into(),
-        )));
+        assert_eq!(
+            binding.constructor(),
+            Some((
+                "(ctor MirBoundValue.Bound [Bool] (step input))".into(),
+                "(ctor MirBoundValue.Bound [Bool] called)".into(),
+            ))
+        );
         let rest = Expr::Flat("(recur called called)".into());
-        assert_eq!(binding.wrap(rest.clone()), Expr::Match {
-            scrutinee: "(ctor MirBoundValue.Bound [Bool] (step input))".into(),
-            arms: vec![Arm { pattern: "MirBoundValue.Bound called".into(), body: rest.clone() }],
-        });
+        assert_eq!(
+            binding.wrap(rest.clone()),
+            Expr::Match {
+                scrutinee: "(ctor MirBoundValue.Bound [Bool] (step input))".into(),
+                arms: vec![Arm {
+                    pattern: "MirBoundValue.Bound called".into(),
+                    body: rest.clone()
+                }],
+            }
+        );
         let outside = CallBinding {
-            name: "called".into(), ty: Ty::Bool, value: "(step input)".into(), frame: None,
+            name: "called".into(),
+            ty: Ty::Bool,
+            value: "(step input)".into(),
+            frame: None,
         };
-        assert_eq!(outside.wrap(rest.clone()), Expr::Let {
-            name: "called".into(), ty: "Bool".into(),
-            value: Box::new(Expr::Flat("(step input)".into())), body: Box::new(rest),
-        });
+        assert_eq!(
+            outside.wrap(rest.clone()),
+            Expr::Let {
+                name: "called".into(),
+                ty: "Bool".into(),
+                value: Box::new(Expr::Flat("(step input)".into())),
+                body: Box::new(rest),
+            }
+        );
     }
 
     #[test]
@@ -11359,16 +12226,29 @@ mod tests {
 }"#;
         let byte = Ty::Nat(Some(8));
         let full = threaded_result(&Ty::Unit, std::slice::from_ref(&byte), &Types::default());
-        let callees = BTreeMap::from([("pins::step".into(), Callee {
-            name: "stepState".into(), outcomes: false, method: None,
-            params: vec![byte], generic: None, result: Ty::Unit, threads: Some((full, vec![0])),
-        })]);
+        let callees = BTreeMap::from([(
+            "pins::step".into(),
+            Callee {
+                name: "stepState".into(),
+                outcomes: false,
+                method: None,
+                params: vec![byte],
+                generic: None,
+                result: Ty::Unit,
+                threads: Some((full, vec![0])),
+            },
+        )]);
         let lifted = lowered_test_with_callees(text, "pins", None, false, None, &callees).unwrap();
-        assert!(lifted.contains("MirBoundValue") && lifted.contains(".Bound called"), "{lifted}");
-        assert!(lifted.contains("decreases_") && lifted.contains("stepState"), "{lifted}");
+        assert!(
+            lifted.contains("MirBoundValue") && lifted.contains(".Bound called"),
+            "{lifted}"
+        );
+        assert!(
+            lifted.contains("decreases_") && lifted.contains("stepState"),
+            "{lifted}"
+        );
         assert!(!lifted.contains("(let called"), "{lifted}");
     }
-
 
     #[test]
     fn source_constant_abi_keeps_aggregate_and_mutability_guards_sb_75() {
@@ -11393,7 +12273,6 @@ mod tests {
         assert_eq!(ty("Self", &own), ty("Packet", &types));
         assert!(!constant_interface("Self", &result, &own));
     }
-
 
     /// `(x,)` where `x` is itself a tuple (the arguments std's MIR passes
     /// `FnOnce::call_once` for a closure of one tuple parameter): the
@@ -12214,7 +13093,11 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             backward: false,
         };
         let lowered = if let Some(kappa) = bridge {
-            let alternate = Cx { callees: alternate_callees, consumer_dispatch: None, ..cx.within(&active) };
+            let alternate = Cx {
+                callees: alternate_callees,
+                consumer_dispatch: None,
+                ..cx.within(&active)
+            };
             lower_outcome_bridge(&cx, &alternate, &body, &name, kappa).map(|b| b.lowered)
         } else if outcomes {
             lower_outcomes(&cx, &body, &name)
@@ -12234,25 +13117,54 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
     fn outcome_bridge_preserves_distinct_normal_and_alternate_dependencies_sb_74() {
         let text = "fn caller(_1: bool) -> u8 {\n let mut _0: u8;\n bb0: {\n _0 = partial(copy _1) -> [return: bb1, unwind continue];\n }\n bb1: {\n return;\n }\n}\n";
         let original = Callee {
-            name: "partialNormal".into(), outcomes: false, method: None,
-            params: vec![Ty::Bool], generic: None, result: Ty::Nat(Some(8)), threads: None,
+            name: "partialNormal".into(),
+            outcomes: false,
+            method: None,
+            params: vec![Ty::Bool],
+            generic: None,
+            result: Ty::Nat(Some(8)),
+            threads: None,
         };
-        let alternative = Callee { name: "partialOutcome".into(), outcomes: true, ..original.clone() };
+        let alternative = Callee {
+            name: "partialOutcome".into(),
+            outcomes: true,
+            ..original.clone()
+        };
         let normal = BTreeMap::from([("pins::partial".into(), original)]);
         let alternate = BTreeMap::from([("pins::partial".into(), alternative)]);
         let key = "a".repeat(64);
-        let bridge = lowered_test_with_interfaces(
-            text, "pins", None, true, Some(&key), &normal, &alternate,
-        ).unwrap();
-        assert!(bridge.contains("partialNormal") && bridge.contains("partialOutcome"), "{bridge}");
-        assert!(bridge.contains("Result.ok") && bridge.contains("Result.error"), "{bridge}");
+        let bridge =
+            lowered_test_with_interfaces(text, "pins", None, true, Some(&key), &normal, &alternate)
+                .unwrap();
+        assert!(
+            bridge.contains("partialNormal") && bridge.contains("partialOutcome"),
+            "{bridge}"
+        );
+        assert!(
+            bridge.contains("Result.ok") && bridge.contains("Result.error"),
+            "{bridge}"
+        );
         assert!(bridge.contains("nativeEquivalent"), "{bridge}");
         assert!(lowered_test_with_interfaces(
-            text, "pins", None, true, Some(&key), &normal, &normal,
-        ).is_err());
+            text,
+            "pins",
+            None,
+            true,
+            Some(&key),
+            &normal,
+            &normal,
+        )
+        .is_err());
         assert!(lowered_test_with_interfaces(
-            text, "pins", None, true, Some(&key), &alternate, &alternate,
-        ).is_err());
+            text,
+            "pins",
+            None,
+            true,
+            Some(&key),
+            &alternate,
+            &alternate,
+        )
+        .is_err());
     }
 
     #[test]
@@ -12260,12 +13172,24 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         let mut types = Types::default();
         let owner = Ty::Named("Packet".into());
         let fields = vec![(None, Ty::Int(8)), (None, Ty::Bool)];
-        types.datas.insert("Packet".into(), vec![("Only".into(), fields)]);
-        assert_eq!(singleton_schema(&owner, "Only", &types), Some(vec![Ty::Int(8), Ty::Bool]));
+        types
+            .datas
+            .insert("Packet".into(), vec![("Only".into(), fields)]);
+        assert_eq!(
+            singleton_schema(&owner, "Only", &types),
+            Some(vec![Ty::Int(8), Ty::Bool])
+        );
         assert!(singleton_schema(&owner, "Other", &types).is_none());
-        types.datas.get_mut("Packet").unwrap().push(("Other".into(), vec![]));
+        types
+            .datas
+            .get_mut("Packet")
+            .unwrap()
+            .push(("Other".into(), vec![]));
         assert!(singleton_schema(&owner, "Only", &types).is_none());
-        types.datas.insert("Packet".into(), vec![("Only".into(), vec![(None, Ty::Param("T".into()))])]);
+        types.datas.insert(
+            "Packet".into(),
+            vec![("Only".into(), vec![(None, Ty::Param("T".into()))])],
+        );
         assert!(singleton_schema(&owner, "Only", &types).is_none());
         assert!(singleton_schema(&Ty::Bool, "Only", &types).is_none());
     }
@@ -12276,7 +13200,10 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         assert!(!storage_carrier(&Ty::Nat(Some(8)), &Ty::Signed(Some(8))));
         assert!(!storage_carrier(&Ty::Nat(Some(8)), &Ty::Nat(Some(16))));
         assert!(!storage_carrier(&Ty::Bool, &Ty::Param("Payload".into())));
-        assert!(!storage_carrier(&Ty::Named("Left".into()), &Ty::Named("Right".into())));
+        assert!(!storage_carrier(
+            &Ty::Named("Left".into()),
+            &Ty::Named("Right".into())
+        ));
     }
 
     #[test]
@@ -12284,7 +13211,10 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         let mut types = Types::default();
         types.generic.insert("i32".into(), Ty::Bool);
         assert_eq!(ty("i32", &types), Ok(Ty::Bool));
-        assert_eq!(ty("core::num::<impl i32>", &types), Ok(Ty::Signed(Some(32))));
+        assert_eq!(
+            ty("core::num::<impl i32>", &types),
+            Ok(Ty::Signed(Some(32)))
+        );
         assert_eq!(ty("std::num::<impl usize>", &types), Ok(Ty::Nat(None)));
         // Recover the nonnumeric primitive carriers from the historical port;
         // explicit compiler owners must not resolve through workspace aliases.
@@ -12296,8 +13226,18 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 assert_eq!(ty(&owner, &types), Ok(carrier.clone()), "{owner}");
             }
         }
-        assert_eq!(super::super::int::primitive_owner("f64::<impl f64>"), Some("f64"));
-        for path in ["workspace::num::<impl i32>", "core::num::<impl Workspace>", "core::f32::<impl f64>", "workspace::char::<impl char>", "core::bool::<impl str>", "core::str::<impl bool>"] {
+        assert_eq!(
+            super::super::int::primitive_owner("f64::<impl f64>"),
+            Some("f64")
+        );
+        for path in [
+            "workspace::num::<impl i32>",
+            "core::num::<impl Workspace>",
+            "core::f32::<impl f64>",
+            "workspace::char::<impl char>",
+            "core::bool::<impl str>",
+            "core::str::<impl bool>",
+        ] {
             assert!(ty(path, &Types::default()).is_err(), "{path}");
         }
     }
@@ -12307,25 +13247,45 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         let types = Types::default();
         let byte = Ty::Nat(Some(8));
         let memory = super::super::memory::memory_ty();
-        let mut parameters = vec![("env".into(), Ty::Unit.render()), ("input".into(), byte.render())];
+        let mut parameters = vec![
+            ("env".into(), Ty::Unit.render()),
+            ("input".into(), byte.render()),
+        ];
         let args = vec![Ty::Unit, byte.clone()];
         let full = threaded_result(&byte, std::slice::from_ref(&memory), &types);
         parameters.push(("memory".into(), memory.render()));
-        let (takes_memory, result) = closure_call_abi(
-            &parameters, &full.render(), &args, &byte, &[], &types,
-        ).unwrap();
+        let (takes_memory, result) =
+            closure_call_abi(&parameters, &full.render(), &args, &byte, &[], &types).unwrap();
         assert!(takes_memory);
         assert_eq!(result, full);
         assert!(closure_call_abi(&parameters, &byte.render(), &args, &byte, &[], &types).is_err());
         let threaded = threaded_result(&byte, &[Ty::Unit, memory.clone()], &types);
-        assert_eq!(closure_call_abi(
-            &parameters, &threaded.render(), &args, &byte, &[Ty::Unit], &types,
-        ).unwrap(), (true, threaded));
+        assert_eq!(
+            closure_call_abi(
+                &parameters,
+                &threaded.render(),
+                &args,
+                &byte,
+                &[Ty::Unit],
+                &types,
+            )
+            .unwrap(),
+            (true, threaded)
+        );
         parameters.pop();
-        assert_eq!(closure_call_abi(
-            &parameters, &byte.render(), &args, &byte, &[], &types,
-        ).unwrap(), (false, byte.clone()));
-        assert!(closure_call_abi(&parameters, &byte.render(), &[Ty::Bool, byte.clone()], &byte, &[], &types).is_err());
+        assert_eq!(
+            closure_call_abi(&parameters, &byte.render(), &args, &byte, &[], &types,).unwrap(),
+            (false, byte.clone())
+        );
+        assert!(closure_call_abi(
+            &parameters,
+            &byte.render(),
+            &[Ty::Bool, byte.clone()],
+            &byte,
+            &[],
+            &types
+        )
+        .is_err());
         assert!(closure_call_abi(&parameters, &full.render(), &args, &byte, &[], &types).is_err());
     }
 
@@ -12333,17 +13293,32 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
     fn outcome_provider_abi_is_exact_and_threads_state_sb_74() {
         let byte = Ty::Nat(Some(8));
         let normal = Callee {
-            name: "normal".into(), outcomes: false, method: None,
-            params: vec![Ty::Bool, byte.clone()], generic: None, result: byte.clone(),
-            threads: Some((threaded_result(&byte, std::slice::from_ref(&byte), &Types::default()), vec![1])),
+            name: "normal".into(),
+            outcomes: false,
+            method: None,
+            params: vec![Ty::Bool, byte.clone()],
+            generic: None,
+            result: byte.clone(),
+            threads: Some((
+                threaded_result(&byte, std::slice::from_ref(&byte), &Types::default()),
+                vec![1],
+            )),
         };
         let expected = Ty::Outcome(Box::new(byte.clone()), Box::new(Ty::Str));
         let result = threaded_result(&expected, std::slice::from_ref(&byte), &Types::default());
         let definition = |result: String| Decl::Definition {
-            name: "alternate".into(), type_parameters: Vec::new(),
-            parameters: vec![("flag".into(), Ty::Bool.render()), ("state".into(), byte.render())],
-            result, body: Expr::Flat("unused".into()), axioms: Vec::new(),
-            recursive: None, termination: None, mutual: None,
+            name: "alternate".into(),
+            type_parameters: Vec::new(),
+            parameters: vec![
+                ("flag".into(), Ty::Bool.render()),
+                ("state".into(), byte.render()),
+            ],
+            result,
+            body: Expr::Flat("unused".into()),
+            axioms: Vec::new(),
+            recursive: None,
+            termination: None,
+            mutual: None,
         };
         let valid = definition(result.render());
         let alternative = outcome_callee(&normal, &valid, &Types::default()).unwrap();
@@ -12352,7 +13327,9 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         assert_eq!(alternative.result, byte);
         assert_eq!(alternative.threads, Some((result, vec![1])));
         assert!(!normal.outcomes);
-        assert!(outcome_callee(&normal, &definition(Ty::Bool.render()), &Types::default()).is_err());
+        assert!(
+            outcome_callee(&normal, &definition(Ty::Bool.render()), &Types::default()).is_err()
+        );
         let mut wrong = normal.clone();
         wrong.threads.as_mut().unwrap().1 = vec![2];
         assert!(outcome_callee(&wrong, &valid, &Types::default()).is_err());
@@ -12365,14 +13342,27 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         let byte = Ty::Nat(Some(8));
         let result = Ty::Outcome(Box::new(byte.clone()), Box::new(Ty::Str));
         let full = threaded_result(&result, std::slice::from_ref(&byte), &Types::default());
-        let callees = BTreeMap::from([("pins::partial".into(), Callee {
-            name: "partialOutcome".into(), outcomes: true, method: None,
-            params: vec![byte.clone(), byte.clone()], generic: None,
-            result: byte, threads: Some((full, vec![1])),
-        })]);
+        let callees = BTreeMap::from([(
+            "pins::partial".into(),
+            Callee {
+                name: "partialOutcome".into(),
+                outcomes: true,
+                method: None,
+                params: vec![byte.clone(), byte.clone()],
+                generic: None,
+                result: byte,
+                threads: Some((full, vec![1])),
+            },
+        )]);
         let lowered = lowered_test_with_callees(text, "pins", None, true, None, &callees).unwrap();
-        assert!(lowered.contains("Result.ok") && lowered.contains("Result.error"), "{lowered}");
-        assert!(lowered.contains("panicReason") && lowered.contains("item1"), "{lowered}");
+        assert!(
+            lowered.contains("Result.ok") && lowered.contains("Result.error"),
+            "{lowered}"
+        );
+        assert!(
+            lowered.contains("panicReason") && lowered.contains("item1"),
+            "{lowered}"
+        );
         assert!(lowered_test_with_callees(text, "pins", None, false, None, &callees).is_err());
         let mut wrong = callees.clone();
         wrong.get_mut("pins::partial").unwrap().result = Ty::Bool;
@@ -12388,8 +13378,12 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         assert!(bridge.contains("nativeEquivalent") && bridge.contains("theorem{"));
         assert!(bridge.contains("Result.error") && bridge.contains("Option.none"));
         assert!(bridge.contains("Option.some") && bridge.contains("item1"));
-        let changed = lowered_test_candidate(text, "pins", None, true, Some(&"b".repeat(64))).unwrap();
-        assert_ne!(bridge, changed, "distinct original questions never share an outcome identity");
+        let changed =
+            lowered_test_candidate(text, "pins", None, true, Some(&"b".repeat(64))).unwrap();
+        assert_ne!(
+            bridge, changed,
+            "distinct original questions never share an outcome identity"
+        );
         assert!(lowered_test_candidate(text, "pins", None, true, Some("bad")).is_err());
     }
 
@@ -12403,29 +13397,50 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         let opts = crate::Options {
             name: "outcome_bridge".into(),
             last_modified: "2026-11-11T00:00:00Z".into(),
-            advisories: None, mir: None, limits: None, embedding: None,
+            advisories: None,
+            mir: None,
+            limits: None,
+            embedding: None,
         };
         let base = crate::project_workspace(&root.join("tests/fixtures/thermostat"), &opts)
             .expect("SDK scaffold");
         for condition in ["true", "false"] {
             let text = format!("fn guard() -> u8 {{\n let mut _0: u8;\n bb0: {{\n assert(const {condition}, \"attempt to add with overflow\") -> [success: bb1, unwind continue];\n }}\n bb1: {{\n _0 = const 9_u8;\n return;\n }}\n}}\n");
-            let bridge = lowered_test_candidate(&text, "pins", None, true, Some(&"a".repeat(64))).unwrap();
-            let theorem = bridge.lines().find_map(|line| {
-                let name = line.trim().strip_prefix("name: nativeEquivalent")?.strip_suffix(',')?;
-                Some(format!("nativeEquivalent{name}"))
-            }).expect("equivalence theorem identity");
+            let bridge =
+                lowered_test_candidate(&text, "pins", None, true, Some(&"a".repeat(64))).unwrap();
+            let theorem = bridge
+                .lines()
+                .find_map(|line| {
+                    let name = line
+                        .trim()
+                        .strip_prefix("name: nativeEquivalent")?
+                        .strip_suffix(',')?;
+                    Some(format!("nativeEquivalent{name}"))
+                })
+                .expect("equivalence theorem identity");
             let mut files = base.clone();
             let original = std::str::from_utf8(&files["src/Behavior.lex.tex"]).unwrap();
             let (header, _) = original.split_once("\\begin{semanticmodule}").unwrap();
             let model = format!("{header}\\begin{{semanticmodule}}\n{bridge}\n\\end{{semanticmodule}}\n\\end{{lexlean}}\n");
-            let scoped = crate::lex::proof_closure(&model, &[theorem]).expect("isolated proof obligation");
+            let scoped =
+                crate::lex::proof_closure(&model, &[theorem]).expect("isolated proof obligation");
             files.insert("src/Behavior.lex.tex".into(), scoped.into_bytes());
-            let dir = std::env::temp_dir().join(format!("uorust-outcome-bridge-{}-{condition}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!(
+                "uorust-outcome-bridge-{}-{condition}",
+                std::process::id()
+            ));
             let _ = std::fs::remove_dir_all(&dir);
             crate::write(&dir, &files).expect("SDK project");
             let run = std::process::Command::new("lexlean")
-                .args(["verify", "src/Behavior.lex.tex", "--diagnostic-format", "json"])
-                .current_dir(&dir).output().expect("pinned SDK");
+                .args([
+                    "verify",
+                    "src/Behavior.lex.tex",
+                    "--diagnostic-format",
+                    "json",
+                ])
+                .current_dir(&dir)
+                .output()
+                .expect("pinned SDK");
             let receipt: serde_json::Value = serde_json::from_slice(&run.stdout).expect("SDK JSON");
             let _ = std::fs::remove_dir_all(&dir);
             if condition == "true" {
@@ -12444,18 +13459,32 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         let normal = lowered(text).unwrap();
         let outcome = lowered_test_mode(text, "pins", None, true).unwrap();
         assert!(!normal.contains("Result.error"));
-        assert!(outcome.contains("Result.ok") && outcome.contains("Result.error"), "{outcome}");
+        assert!(
+            outcome.contains("Result.ok") && outcome.contains("Result.error"),
+            "{outcome}"
+        );
         assert!(outcome.contains("7") && outcome.contains("9"), "{outcome}");
         let negated = text.replace("assert(copy _1,", "assert(!copy _1,");
         let reversed = lowered_test_mode(&negated, "pins", None, true).unwrap();
         assert_ne!(outcome, reversed, "assertion polarity matters");
         let unknown = text.replace("attempt to add with overflow", "unknown compiler assertion");
-        assert!(lowered_test_mode(&unknown, "pins", None, true).unwrap_err().detail()
+        assert!(lowered_test_mode(&unknown, "pins", None, true)
+            .unwrap_err()
+            .detail()
             .contains("no admitted panic interface"));
         let cleanup = text.replace("\n}\n", "\n bb2 (cleanup): {\n resume;\n }\n}\n");
-        assert!(lowered_test_mode(&cleanup, "pins", None, true).unwrap_err().detail().contains("cleanup"));
-        let no_assert = text.replace("assert(copy _1, \"attempt to add with overflow\") -> [success: bb1, unwind continue];", "goto -> bb1;");
-        assert!(lowered_test_mode(&no_assert, "pins", None, true).unwrap_err().detail().contains("no compiler assertion"));
+        assert!(lowered_test_mode(&cleanup, "pins", None, true)
+            .unwrap_err()
+            .detail()
+            .contains("cleanup"));
+        let no_assert = text.replace(
+            "assert(copy _1, \"attempt to add with overflow\") -> [success: bb1, unwind continue];",
+            "goto -> bb1;",
+        );
+        assert!(lowered_test_mode(&no_assert, "pins", None, true)
+            .unwrap_err()
+            .detail()
+            .contains("no compiler assertion"));
     }
 
     /// SC-03 (source UE-122 of PR #11, Alexander Flom, 53320728): a
@@ -12723,7 +13752,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 types: &types,
                 source_sigs: &BTreeMap::new(),
                 widths: &widths,
-            captured_source_width: None,
+                captured_source_width: None,
                 callees: &callees,
                 constants: &BTreeMap::new(),
                 compiler_scope: "scope",
@@ -12840,7 +13869,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 types: &types,
                 source_sigs: &BTreeMap::new(),
                 widths: &widths,
-            captured_source_width: None,
+                captured_source_width: None,
                 callees: &callees,
                 constants: &BTreeMap::new(),
                 compiler_scope: "",
@@ -13603,13 +14632,24 @@ fn unit() -> () {
             let carrier = Ty::Tuple(vec![byte.clone(), byte.clone()]);
             let lp = Loop {
                 name: "packetLoop".into(),
-                live: vec![(1, "count".into(), byte.clone()), (2, "ceiling".into(), byte.clone())],
-                dictionaries: Vec::new(), carried: Vec::new(), memory: None,
-                invariants: Vec::new(), new: None, boundary: None,
-                packet: Some((carrier.clone(), "loopState".into(),
-                    "(prim subtract ceiling count : Nat)".into())),
+                live: vec![
+                    (1, "count".into(), byte.clone()),
+                    (2, "ceiling".into(), byte.clone()),
+                ],
+                dictionaries: Vec::new(),
+                carried: Vec::new(),
+                memory: None,
+                invariants: Vec::new(),
+                new: None,
+                boundary: None,
+                packet: Some((
+                    carrier.clone(),
+                    "loopState".into(),
+                    "(prim subtract ceiling count : Nat)".into(),
+                )),
             };
-            let measure = "(prim subtract (project loopState item1) (project loopState item0) : Nat)";
+            let measure =
+                "(prim subtract (project loopState item1) (project loopState item0) : Nat)";
             let count = lift::tuple_item(&carrier, "loopState", 0);
             let ceiling = lift::tuple_item(&carrier, "loopState", 1);
             let next_count = format!("({count} + 1)");
@@ -13626,7 +14666,10 @@ fn unit() -> () {
             let good = lift::tuple_value(&carrier, &[next_count.clone(), ceiling.clone()]);
             let swapped = lift::tuple_value(&carrier, &[ceiling.clone(), next_count.clone()]);
             let make = || {
-                let mut f = Fun { body: &body, ..(*prototype).clone() };
+                let mut f = Fun {
+                    body: &body,
+                    ..(*prototype).clone()
+                };
                 f.find_loops().unwrap();
                 f.scope = vec![("loopState".into(), carrier.clone())];
                 f.measure = Some((measure.into(), Vec::new()));
@@ -13636,15 +14679,20 @@ fn unit() -> () {
             valid.decreases(1, &lp, &state, Some(&good)).unwrap();
             assert_eq!(valid.evidence.len(), 1);
             let proof = crate::lex::render_decl(&valid.evidence[0]);
-            assert!(proof.contains(&good) && proof.contains(measure)
-                && proof.contains(&guard), "{proof}");
+            assert!(
+                proof.contains(&good) && proof.contains(measure) && proof.contains(&guard),
+                "{proof}"
+            );
             for argument in [Some(swapped.as_str()), None] {
                 let mut f = make();
                 assert!(f.decreases(1, &lp, &state, argument).is_err());
                 assert!(f.evidence.is_empty());
             }
             let mut wrong = make();
-            wrong.measure = Some(("(prim subtract (project loopState item0) (project loopState item1) : Nat)".into(), Vec::new()));
+            wrong.measure = Some((
+                "(prim subtract (project loopState item0) (project loopState item1) : Nat)".into(),
+                Vec::new(),
+            ));
             assert!(wrong.decreases(1, &lp, &state, Some(&good)).is_err());
             assert!(wrong.evidence.is_empty());
             let mut fallback = make();
@@ -13652,7 +14700,9 @@ fn unit() -> () {
             assert!(fallback.decreases(1, &lp, &state, Some(&good)).is_err());
             assert!(fallback.evidence.is_empty());
             let mut mistyped = state.clone();
-            mistyped.env.insert(1, Val::V(next_count, Ty::Nat(Some(16))));
+            mistyped
+                .env
+                .insert(1, Val::V(next_count, Ty::Nat(Some(16))));
             let mut f = make();
             assert!(f.decreases(1, &lp, &mistyped, Some(&good)).is_err());
             assert!(f.evidence.is_empty());
@@ -13813,5 +14863,4 @@ mod compiler_backward_abi_tests {
         abi.result = input[0].clone();
         assert!(!imported_backward_abi(&abi, &input, &input[0], &[], &types));
     }
-
 }

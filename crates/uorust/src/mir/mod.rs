@@ -31,11 +31,11 @@ pub(crate) mod site;
 pub(crate) mod spec;
 pub(crate) mod trips;
 
+mod codec;
 pub(crate) mod definitions;
 #[cfg(test)]
 mod generate;
 pub(crate) mod identity;
-mod codec;
 pub(crate) mod int;
 mod intrinsic;
 pub(crate) mod ir;
@@ -50,7 +50,9 @@ mod std_vectors;
 pub(crate) mod stdlib;
 pub mod verdict;
 
-pub use prove::{proof_batches, prove, qualify_outcome, OutcomeQualification, Summary, DEFAULT_PROOF_BATCH_SIZE};
+pub use prove::{
+    proof_batches, prove, qualify_outcome, OutcomeQualification, Summary, DEFAULT_PROOF_BATCH_SIZE,
+};
 
 /// The toolchain the MIR path is pinned to, for the binary's scopes.
 pub const TOOLCHAIN: &str = spec::TOOLCHAIN;
@@ -433,7 +435,10 @@ pub(crate) struct Dumps {
 impl Dumps {
     pub(crate) fn source_width(&self) -> Option<u32> {
         let target = self.target.as_ref()?;
-        let mut matches = self.layouts.iter().filter(|layout| &layout.target == target);
+        let mut matches = self
+            .layouts
+            .iter()
+            .filter(|layout| &layout.target == target);
         let width = matches.next()?.pointer.0;
         (matches.next().is_none() && matches!(width, 16 | 32 | 64)).then_some(width)
     }
@@ -497,11 +502,16 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
     let configuration = dir.join(crate::shard::CONFIGURATION);
     if configuration.is_file() {
         let text = std::fs::read_to_string(&configuration).map_err(|e| io(&configuration, e))?;
-        let doc: toml::Table = toml::from_str(&text).map_err(|e: toml::de::Error| UorustError::Malformed {
-            path: configuration.clone(), reason: e.to_string(),
-        })?;
-        dumps.target = doc.get("target").and_then(toml::Value::as_str)
-            .filter(|target| !target.is_empty()).map(str::to_string);
+        let doc: toml::Table =
+            toml::from_str(&text).map_err(|e: toml::de::Error| UorustError::Malformed {
+                path: configuration.clone(),
+                reason: e.to_string(),
+            })?;
+        dumps.target = doc
+            .get("target")
+            .and_then(toml::Value::as_str)
+            .filter(|target| !target.is_empty())
+            .map(str::to_string);
     }
     let recorded = dir.join(LAYOUTS);
     if recorded.is_file() {
@@ -766,7 +776,11 @@ mod tests {
     fn captured_pointer_width_is_unique_and_bound_sb_72() {
         let layout = layout::DataLayout::parse("captured", "e-p:64:64").unwrap();
         let other = layout::DataLayout::parse("other", "e-p:32:32").unwrap();
-        let mut dumps = Dumps { target: Some("captured".into()), layouts: vec![layout.clone(), other], ..Dumps::default() };
+        let mut dumps = Dumps {
+            target: Some("captured".into()),
+            layouts: vec![layout.clone(), other],
+            ..Dumps::default()
+        };
         assert_eq!(dumps.source_width(), Some(64));
         dumps.target = Some("missing".into());
         assert_eq!(dumps.source_width(), None);
@@ -774,7 +788,6 @@ mod tests {
         dumps.layouts.push(layout);
         assert_eq!(dumps.source_width(), None);
     }
-
 
     /// SB-63 (source UE-85 of PR #11, Alexander Flom, 6239ba7b): a
     /// compiler-generated impl body (a derive's, whose span names no impl

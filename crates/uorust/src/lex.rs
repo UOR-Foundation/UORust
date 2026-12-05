@@ -69,7 +69,11 @@ fn module_syntax(text: &str) -> Result<ModuleSyntax<'_>, crate::UorustError> {
                 return Err(bad("unterminated string"));
             }
             tokens.push((at, i, ""));
-        } else if text[i..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+        } else if text[i..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+        {
             for ch in text[i..].chars() {
                 if !ch.is_alphanumeric() && ch != '_' {
                     break;
@@ -157,7 +161,14 @@ fn module_syntax(text: &str) -> Result<ModuleSyntax<'_>, crate::UorustError> {
         }
         blocks.push((first, pos, group));
     }
-    Ok(ModuleSyntax { start, finish, tokens, blocks, names, groups })
+    Ok(ModuleSyntax {
+        start,
+        finish,
+        tokens,
+        blocks,
+        names,
+        groups,
+    })
 }
 
 /// Only actual outer type declarations establish nominal type authority.
@@ -165,10 +176,15 @@ pub(crate) fn type_names(
     text: &str,
 ) -> Result<std::collections::BTreeSet<String>, crate::UorustError> {
     let module = module_syntax(text)?;
-    Ok(module.names.iter()
-        .filter(|(_, index)| matches!(
-            module.tokens[module.blocks[**index].0].2, "structure" | "inductive"
-        ))
+    Ok(module
+        .names
+        .iter()
+        .filter(|(_, index)| {
+            matches!(
+                module.tokens[module.blocks[**index].0].2,
+                "structure" | "inductive"
+            )
+        })
         .map(|(name, _)| (*name).to_string())
         .collect())
 }
@@ -183,8 +199,16 @@ pub(crate) fn declaration_at_line(text: &str, line: usize) -> Option<String> {
     let mut found = None;
     for (name, index) in syntax.names {
         let (first, last, _) = syntax.blocks[index];
-        let start = text[..syntax.tokens[first].0].bytes().filter(|b| *b == b'\n').count() + 1;
-        let end = text[..syntax.tokens[last - 1].1].bytes().filter(|b| *b == b'\n').count() + 1;
+        let start = text[..syntax.tokens[first].0]
+            .bytes()
+            .filter(|b| *b == b'\n')
+            .count()
+            + 1;
+        let end = text[..syntax.tokens[last - 1].1]
+            .bytes()
+            .filter(|b| *b == b'\n')
+            .count()
+            + 1;
         if (start..=end).contains(&line) {
             if found.is_some() {
                 return None;
@@ -197,22 +221,30 @@ pub(crate) fn declaration_at_line(text: &str, line: usize) -> Option<String> {
 
 /// Change only the outer policy field of exact named term declarations.
 pub(crate) fn with_axiom_policies(
-    text: &str, policies: &std::collections::BTreeMap<String, Vec<String>>,
+    text: &str,
+    policies: &std::collections::BTreeMap<String, Vec<String>>,
 ) -> Result<String, crate::UorustError> {
     let bad = |why: &str| crate::UorustError::Tool(format!("proof policy: {why}"));
     let module = module_syntax(text)?;
     let mut edits = Vec::new();
     for (name, axioms) in policies {
-        let index = *module.names.get(name.as_str()).ok_or_else(|| bad("missing declaration"))?;
+        let index = *module
+            .names
+            .get(name.as_str())
+            .ok_or_else(|| bad("missing declaration"))?;
         let (first, last, _) = module.blocks[index];
         if !matches!(module.tokens[first].2, "definition" | "theorem") {
             return Err(bad("policy does not name a term declaration"));
         }
-        if axioms.iter().any(|axiom| axiom.split('.').any(|part| {
-            let mut chars = part.chars();
-            !chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-                || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-        })) {
+        if axioms.iter().any(|axiom| {
+            axiom.split('.').any(|part| {
+                let mut chars = part.chars();
+                !chars
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                    || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+            })
+        }) {
             return Err(bad("invalid observed axiom identity"));
         }
         let policy = format!("[{}]", axioms.join(", "));
@@ -220,17 +252,24 @@ pub(crate) fn with_axiom_policies(
         let mut found = None;
         for pos in first + 1..last {
             let token = module.tokens[pos].2;
-            if depth == 1 && token == "axioms"
+            if depth == 1
+                && token == "axioms"
                 && module.tokens.get(pos + 1).map(|t| t.2) == Some(":")
             {
-                if found.is_some() { return Err(bad("duplicate policy field")); }
+                if found.is_some() {
+                    return Err(bad("duplicate policy field"));
+                }
                 let start = pos + 2;
                 if module.tokens.get(start).map(|t| t.2) != Some("[") {
                     return Err(bad("policy is not a list"));
                 }
-                let end = (start + 1..last).find(|i| module.tokens[*i].2 == "]")
+                let end = (start + 1..last)
+                    .find(|i| module.tokens[*i].2 == "]")
                     .ok_or_else(|| bad("unclosed policy list"))?;
-                if module.tokens[start + 1..end].iter().any(|t| matches!(t.2, "[" | "{" | "(")) {
+                if module.tokens[start + 1..end]
+                    .iter()
+                    .any(|t| matches!(t.2, "[" | "{" | "("))
+                {
                     return Err(bad("nested policy value"));
                 }
                 found = Some((module.tokens[start].0, module.tokens[end].1));
@@ -245,7 +284,11 @@ pub(crate) fn with_axiom_policies(
             edits.push((start, end, policy));
         } else if !axioms.is_empty() {
             let at = module.tokens[last - 1].0;
-            let comma = if module.tokens[last - 2].2 == "," { "" } else { "," };
+            let comma = if module.tokens[last - 2].2 == "," {
+                ""
+            } else {
+                ","
+            };
             edits.push((at, at, format!("{comma} axioms: {policy}")));
         }
     }
@@ -295,19 +338,38 @@ pub(crate) struct ProofModule<'a> {
 impl<'a> ProofModule<'a> {
     pub(crate) fn parse(text: &'a str) -> Result<Self, crate::UorustError> {
         let syntax = module_syntax(text)?;
-        let dependencies = syntax.blocks.iter().map(|(first, last, group)| {
-            let mut reached: std::collections::BTreeSet<usize> = syntax.tokens[*first..*last]
-                .iter().filter_map(|(_, _, token)| syntax.names.get(token).copied()).collect();
-            if let Some(group) = group { reached.extend(&syntax.groups[group]); }
-            reached.into_iter().collect()
-        }).collect();
-        Ok(Self { text, syntax, dependencies })
+        let dependencies = syntax
+            .blocks
+            .iter()
+            .map(|(first, last, group)| {
+                let mut reached: std::collections::BTreeSet<usize> = syntax.tokens[*first..*last]
+                    .iter()
+                    .filter_map(|(_, _, token)| syntax.names.get(token).copied())
+                    .collect();
+                if let Some(group) = group {
+                    reached.extend(&syntax.groups[group]);
+                }
+                reached.into_iter().collect()
+            })
+            .collect();
+        Ok(Self {
+            text,
+            syntax,
+            dependencies,
+        })
     }
 
     pub(crate) fn closure(&self, roots: &[String]) -> Result<ProofClosure, crate::UorustError> {
         use std::collections::BTreeSet;
         let bad = |reason: &str| crate::UorustError::Tool(format!("proof closure: {reason}"));
-        let ModuleSyntax { start, finish, tokens, blocks, names, .. } = &self.syntax;
+        let ModuleSyntax {
+            start,
+            finish,
+            tokens,
+            blocks,
+            names,
+            ..
+        } = &self.syntax;
         let text = self.text;
         let mut pending = Vec::new();
         for root in roots {
@@ -340,7 +402,10 @@ impl<'a> ProofModule<'a> {
             out.push('\n');
         }
         out.push_str(&text[*finish..]);
-        Ok(ProofClosure { text: out, names: retained })
+        Ok(ProofClosure {
+            text: out,
+            names: retained,
+        })
     }
 }
 
@@ -767,7 +832,11 @@ pub(crate) fn declaration_references(decl: &Decl) -> std::collections::BTreeSet<
             }
         }
         Decl::Definition {
-            parameters, result, body, termination, ..
+            parameters,
+            result,
+            body,
+            termination,
+            ..
         } => {
             read(&body.flat(), &mut references);
             if let Some((measure, evidence)) = termination {
@@ -784,7 +853,12 @@ pub(crate) fn declaration_references(decl: &Decl) -> std::collections::BTreeSet<
             }
             read(result, &mut references);
         }
-        Decl::Theorem { parameters, statement, proof, .. } => {
+        Decl::Theorem {
+            parameters,
+            statement,
+            proof,
+            ..
+        } => {
             read(statement, &mut references);
             read(proof, &mut references);
             for (name, _) in parameters {
@@ -1263,8 +1337,14 @@ pub(crate) fn render_decl(decl: &Decl) -> String {
                 broken_proof,
             ];
             if !type_parameters.is_empty() {
-                flat.insert(1, format!("type_parameters: [{}]", type_parameters.join(", ")));
-                broken.insert(1, format!("  type_parameters: [{}]", type_parameters.join(", ")));
+                flat.insert(
+                    1,
+                    format!("type_parameters: [{}]", type_parameters.join(", ")),
+                );
+                broken.insert(
+                    1,
+                    format!("  type_parameters: [{}]", type_parameters.join(", ")),
+                );
             }
             if !axioms.is_empty() {
                 flat.push(format!("axioms: [{}]", axioms.join(", ")));
@@ -1400,7 +1480,6 @@ theorem{name: Claim, parameters: [], statement: true, proof: decide{}}
         assert!(type_names(&text.replace("structure{", "opaque{")).is_err());
     }
 
-
     #[test]
     fn proof_closure_keeps_transitive_types_and_mutual_groups_sb_31() {
         let text = r#"\begin{semanticmodule}
@@ -1440,10 +1519,22 @@ inductive{name: Payload, constructors: [{name: Item, fields: []}]}
         assert!(edited.contains("axioms: [Classical.choice]"));
         assert!(with_axiom_policies(&edited, &policies).is_ok());
         for name in ["unknown", "Payload"] {
-            assert!(with_axiom_policies(text, &std::collections::BTreeMap::from([(name.into(), vec![])])).is_err());
+            assert!(with_axiom_policies(
+                text,
+                &std::collections::BTreeMap::from([(name.into(), vec![])])
+            )
+            .is_err());
         }
-        assert!(with_axiom_policies(text, &std::collections::BTreeMap::from([("root".into(), vec!["bad]".into()])])).is_err());
-        assert!(with_axiom_policies(&text.replace("axioms: [Old]", "axioms: [Old], axioms: [Other]"), &policies).is_err());
+        assert!(with_axiom_policies(
+            text,
+            &std::collections::BTreeMap::from([("root".into(), vec!["bad]".into()])])
+        )
+        .is_err());
+        assert!(with_axiom_policies(
+            &text.replace("axioms: [Old]", "axioms: [Old], axioms: [Other]"),
+            &policies
+        )
+        .is_err());
     }
 
     #[test]
@@ -1458,7 +1549,10 @@ definition{name: hidden, result: Nat, body: 2}
         assert_eq!(index.dependencies.len(), 4);
         for _ in 0..4 {
             let root = index.closure(&["root".into()]).unwrap();
-            assert_eq!(root.names, std::collections::BTreeSet::from(["root".into(), "leaf".into(), "sibling".into()]));
+            assert_eq!(
+                root.names,
+                std::collections::BTreeSet::from(["root".into(), "leaf".into(), "sibling".into()])
+            );
             assert!(root.text.contains("é🦀 hidden"));
             assert!(!root.text.contains("definition{name: hidden,"));
             assert_eq!(index.closure(&["hidden".into()]).unwrap().names.len(), 1);
@@ -1479,7 +1573,10 @@ definition{name: unrelated, result: Nat, body: 2}
         let indexed = ProofModule::parse(text).unwrap();
         let closure = indexed.closure(&roots).unwrap();
         let independent = indexed.closure(&["unrelated".into()]).unwrap();
-        assert_eq!(independent.names, std::collections::BTreeSet::from(["unrelated".into()]));
+        assert_eq!(
+            independent.names,
+            std::collections::BTreeSet::from(["unrelated".into()])
+        );
         assert_eq!(closure.text, indexed.closure(&roots).unwrap().text);
         assert_eq!(
             closure.names,
@@ -1488,9 +1585,15 @@ definition{name: unrelated, result: Nat, body: 2}
         assert_eq!(closure.text, proof_closure(text, &roots).unwrap());
         assert!(closure.text.contains("name: unrelated,"));
         let edited = text.replace("body: 2", "body: 3");
-        assert_eq!(closure.text, rooted_proof_closure(&edited, &roots).unwrap().text);
+        assert_eq!(
+            closure.text,
+            rooted_proof_closure(&edited, &roots).unwrap().text
+        );
         let edited = text.replace("body: 0", "body: 4");
-        assert_ne!(closure.text, rooted_proof_closure(&edited, &roots).unwrap().text);
+        assert_ne!(
+            closure.text,
+            rooted_proof_closure(&edited, &roots).unwrap().text
+        );
         let malformed = text.replace("name: αβ,", "name: α β,");
         assert!(rooted_proof_closure(&malformed, &roots).is_err());
         let malformed = text.replace("name: αβ,", "name: !,");
@@ -1512,7 +1615,6 @@ definition{name: hidden, result: Nat, body: 0}
         let duplicate = text.replace("name: hidden", "name: root");
         assert!(proof_closure(&duplicate, &["root".into()]).is_err());
     }
-
 
     #[test]
     fn generic_binding_follows_dependencies_and_ignores_literals_sb_45() {

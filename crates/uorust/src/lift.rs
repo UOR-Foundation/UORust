@@ -351,7 +351,12 @@ mod place_write_model;
 /// A struct value from its fields in declaration order: a record, or the
 /// constructor `mk` of a struct of a recursive family.
 pub(crate) fn struct_value(name: &str, fields: &[(&String, String)], types: &Types) -> String {
-    if fields.is_empty() && types.enums.get(name).is_some_and(|v| v.as_slice() == ["mk"]) {
+    if fields.is_empty()
+        && types
+            .enums
+            .get(name)
+            .is_some_and(|v| v.as_slice() == ["mk"])
+    {
         return format!("(ctor {name}.mk)");
     }
     if types.boxed(name) {
@@ -630,7 +635,9 @@ enum Stop {
 const PENDING: char = '\u{1}';
 
 /// The strongly connected components of a graph, each one set.
-pub(crate) fn strong_components(graph: &BTreeMap<String, BTreeSet<String>>) -> Vec<BTreeSet<String>> {
+pub(crate) fn strong_components(
+    graph: &BTreeMap<String, BTreeSet<String>>,
+) -> Vec<BTreeSet<String>> {
     let reach = |start: &String| {
         let mut seen = BTreeSet::new();
         let mut stack: Vec<&String> = graph.get(start).into_iter().flatten().collect();
@@ -1267,7 +1274,10 @@ impl Types {
         };
         let resolved = self.aliases.get(bare).map(String::as_str).unwrap_or(bare);
         if !bare.starts_with(FROZEN_TYPE_PREFIX) && resolved.starts_with(FROZEN_TYPE_PREFIX) {
-            self.aliases.get(resolved).cloned().unwrap_or_else(|| resolved.to_string())
+            self.aliases
+                .get(resolved)
+                .cloned()
+                .unwrap_or_else(|| resolved.to_string())
         } else {
             resolved.to_string()
         }
@@ -1281,7 +1291,10 @@ impl Types {
             std::sync::OnceLock::new();
         let prelude = PRELUDE_TYPES.get_or_init(|| {
             crate::lex::type_names(PRELUDE_SOURCE).ok().map(|names| {
-                names.into_iter().map(|name| format!("{PRELUDE}::{name}")).collect()
+                names
+                    .into_iter()
+                    .map(|name| format!("{PRELUDE}::{name}"))
+                    .collect()
             })
         });
         ty.mentions().iter().all(|mentioned| match mentioned {
@@ -1554,9 +1567,7 @@ impl Types {
     /// Admit a fallible state-returning free function separately from the
     /// ordinary source ABI. Each mutable input is read as its borrowed
     /// value and is appended to the result in original parameter order.
-    pub(crate) fn fallible_signature(
-        &self, sig: &rs::Signature,
-    ) -> Option<Lift<(Vec<Param>, Ty)>> {
+    pub(crate) fn fallible_signature(&self, sig: &rs::Signature) -> Option<Lift<(Vec<Param>, Ty)>> {
         let states = fallible_params(sig);
         if states.is_empty() {
             return None;
@@ -1564,10 +1575,17 @@ impl Types {
         let mut read = sig.clone();
         for input in &mut read.inputs {
             if let rs::FnArg::Typed(p) = input {
-                if let rs::TypeKind::Reference { mutable: true, elem } = &p.ty.kind {
+                if let rs::TypeKind::Reference {
+                    mutable: true,
+                    elem,
+                } = &p.ty.kind
+                {
                     p.ty = rs::RustType {
                         text: format!("&{}", elem.text),
-                        kind: rs::TypeKind::Reference { mutable: false, elem: elem.clone() },
+                        kind: rs::TypeKind::Reference {
+                            mutable: false,
+                            elem: elem.clone(),
+                        },
                     };
                 }
             }
@@ -1578,7 +1596,9 @@ impl Types {
             }
             let mut items = vec![result];
             for state in &states {
-                let (_, _, ty) = params.iter().find(|(rust, _, _)| rust == state)
+                let (_, _, ty) = params
+                    .iter()
+                    .find(|(rust, _, _)| rust == state)
                     .ok_or_else(|| Residue::Form("missing mutable parameter".into()))?;
                 items.push(ty.clone());
             }
@@ -1760,18 +1780,30 @@ pub(crate) fn threaded_param(sig: &rs::Signature) -> Option<String> {
 
 /// The direct fallible ABI has only named mutable free-function parameters.
 pub(crate) fn fallible_params(sig: &rs::Signature) -> Vec<String> {
-    let Some(output) = &sig.output else { return Vec::new() };
-    let rs::TypeKind::Path { qself: false, path } = &output.kind else { return Vec::new() };
-    if !path.segments.last().is_some_and(|p| matches!(p.ident.as_str(), "Option" | "Result")) {
+    let Some(output) = &sig.output else {
+        return Vec::new();
+    };
+    let rs::TypeKind::Path { qself: false, path } = &output.kind else {
+        return Vec::new();
+    };
+    if !path
+        .segments
+        .last()
+        .is_some_and(|p| matches!(p.ident.as_str(), "Option" | "Result"))
+    {
         return Vec::new();
     }
     let mut states = Vec::new();
     for input in &sig.inputs {
         match input {
             rs::FnArg::Receiver { .. } => return Vec::new(),
-            rs::FnArg::Typed(p) if matches!(p.ty.kind, rs::TypeKind::Reference { mutable: true, .. }) => {
+            rs::FnArg::Typed(p)
+                if matches!(p.ty.kind, rs::TypeKind::Reference { mutable: true, .. }) =>
+            {
                 match &*p.pat {
-                    rs::Pat::Ident(i) if !i.by_ref && i.subpat.is_none() => states.push(i.ident.clone()),
+                    rs::Pat::Ident(i) if !i.by_ref && i.subpat.is_none() => {
+                        states.push(i.ident.clone())
+                    }
                     _ => return Vec::new(),
                 }
             }
@@ -1784,11 +1816,16 @@ pub(crate) fn fallible_params(sig: &rs::Signature) -> Vec<String> {
 /// A separately scoped source-only ABI, never an ordinary value signature.
 type FallibleCalls = BTreeMap<String, (Sig, Vec<usize>)>;
 
-fn forwarded_call<'a>(e: &'a rs::RustExpr, calls: &'a FallibleCalls)
-    -> Option<(&'a rs::ExprCall, &'a Sig, &'a [usize], String)>
-{
-    let rs::RustExpr::Call(call) = e else { return None };
-    let rs::RustExpr::Path(p) = &*call.func else { return None };
+fn forwarded_call<'a>(
+    e: &'a rs::RustExpr,
+    calls: &'a FallibleCalls,
+) -> Option<(&'a rs::ExprCall, &'a Sig, &'a [usize], String)> {
+    let rs::RustExpr::Call(call) = e else {
+        return None;
+    };
+    let rs::RustExpr::Path(p) = &*call.func else {
+        return None;
+    };
     let key = p.get_ident()?;
     if &p.text != key {
         return None;
@@ -1799,9 +1836,12 @@ fn forwarded_call<'a>(e: &'a rs::RustExpr, calls: &'a FallibleCalls)
 
 /// Only distinct whole caller states may occupy mutable parameter slots.
 /// Other arguments must not read or borrow any of those states.
-fn forwarded_states(call: &rs::ExprCall, sig: &Sig, positions: &[usize], states: &[String])
-    -> Lift<Vec<String>>
-{
+fn forwarded_states(
+    call: &rs::ExprCall,
+    sig: &Sig,
+    positions: &[usize],
+    states: &[String],
+) -> Lift<Vec<String>> {
     let refused = || Residue::Form("unsupported fallible state forwarding".into());
     if call.args.len() != sig.params.len() {
         return Err(refused());
@@ -1809,8 +1849,12 @@ fn forwarded_states(call: &rs::ExprCall, sig: &Sig, positions: &[usize], states:
     let mut actual = Vec::new();
     for (index, arg) in call.args.iter().enumerate() {
         if positions.contains(&index) {
-            let rs::RustExpr::Path(p) = arg else { return Err(refused()) };
-            let Some(name) = p.get_ident() else { return Err(refused()) };
+            let rs::RustExpr::Path(p) = arg else {
+                return Err(refused());
+            };
+            let Some(name) = p.get_ident() else {
+                return Err(refused());
+            };
             if &p.text != name || !states.contains(name) || actual.contains(name) {
                 return Err(refused());
             }
@@ -1832,7 +1876,9 @@ fn fallible_body(stmts: &[rs::Stmt], ctx: &Ctx) -> Lift<Vec<rs::Stmt>> {
         if let rs::Stmt::Local(l) = stmt {
             if let Some(init) = &l.init {
                 if let rs::RustExpr::Try(inner) = &*init.expr {
-                    if let Some((call, sig, positions, _)) = forwarded_call(inner, &ctx.fallible_calls) {
+                    if let Some((call, sig, positions, _)) =
+                        forwarded_call(inner, &ctx.fallible_calls)
+                    {
                         forwarded_states(call, sig, positions, states)?;
                         if states.iter().any(|name| pat_binds(&l.pat, name)) {
                             return Err(Residue::Form("forwarded state shadow".into()));
@@ -1851,24 +1897,37 @@ fn fallible_body(stmts: &[rs::Stmt], ctx: &Ctx) -> Lift<Vec<rs::Stmt>> {
     };
     for stmt in prefix {
         let admitted = match stmt {
-            rs::Stmt::Local(l) => matches!(&l.pat, rs::Pat::Ident(i) if !i.by_ref && i.subpat.is_none())
-                && l.init.as_ref().is_some_and(|init| init.diverge.is_none() && match &*init.expr {
-                    rs::RustExpr::Try(inner) => !leaves_in(inner),
-                    value => !leaves_in(value),
-                }),
+            rs::Stmt::Local(l) => {
+                matches!(&l.pat, rs::Pat::Ident(i) if !i.by_ref && i.subpat.is_none())
+                    && l.init.as_ref().is_some_and(|init| {
+                        init.diverge.is_none()
+                            && match &*init.expr {
+                                rs::RustExpr::Try(inner) => !leaves_in(inner),
+                                value => !leaves_in(value),
+                            }
+                    })
+            }
             rs::Stmt::Expr(e, true) => written(e).is_some() && !leaves_in(e),
             _ => false,
         };
         if !admitted {
-            return Err(Residue::Form("fallible state body outside direct exit scope".into()));
+            return Err(Residue::Form(
+                "fallible state body outside direct exit scope".into(),
+            ));
         }
     }
-    let rs::Stmt::Expr(value, false) = tail else { return Err(Residue::Statements) };
+    let rs::Stmt::Expr(value, false) = tail else {
+        return Err(Residue::Statements);
+    };
     if leaves_in(value) {
         return Err(Residue::Form("nested fallible state exit".into()));
     }
     let mut items = vec![value.clone()];
-    items.extend(states.iter().map(|name| rs::RustExpr::Path(rs::Path::ident(name))));
+    items.extend(
+        states
+            .iter()
+            .map(|name| rs::RustExpr::Path(rs::Path::ident(name))),
+    );
     let mut body = prefix.to_vec();
     body.push(rs::Stmt::Expr(rs::RustExpr::Tuple(items), false));
     Ok(body)
@@ -4774,14 +4833,17 @@ fn path_call(
     // this scope. No last-segment fallback for a foreign qualified path.
     if let ([.., method], [arg]) = (segments.as_slice(), call_args.as_slice()) {
         let owner = match segments.as_slice() {
-            [owner, _] if !env.types.generic.contains_key(owner) =>
-                Some(env.types.resolve(owner)),
-            [krate, owner, _] if !env.types.paths_open || p.text.trim_start().starts_with("::") =>
-                Some(format!("{krate}::{owner}")),
+            [owner, _] if !env.types.generic.contains_key(owner) => Some(env.types.resolve(owner)),
+            [krate, owner, _] if !env.types.paths_open || p.text.trim_start().starts_with("::") => {
+                Some(format!("{krate}::{owner}"))
+            }
             _ => None,
         };
-        if method == "from" && owner.as_deref() == Some("num_bigint::BigInt")
-            && p.segments.iter().all(|seg| seg.arguments == rs::PathArguments::None)
+        if method == "from"
+            && owner.as_deref() == Some("num_bigint::BigInt")
+            && p.segments
+                .iter()
+                .all(|seg| seg.arguments == rs::PathArguments::None)
             && env.types.registered("num_bigint::BigInt") == Some(Ty::Unbounded)
         {
             // Restrict surface admission to named locals and explicitly
@@ -4792,20 +4854,28 @@ fn path_call(
                 _ => false,
             };
             if !explicit {
-                return Err(Residue::Form("numeric constructor requires explicit input type".into()));
+                return Err(Residue::Form(
+                    "numeric constructor requires explicit input type".into(),
+                ));
             }
             let ((value, ty), acc) = flat_of(arg, env, ctx, acc, None)?;
             if let Ty::Nat(bits) = ty {
                 if bits.is_none() && env.widths.is_empty() {
-                    return Err(Residue::Form("numeric constructor without captured word width".into()));
+                    return Err(Residue::Form(
+                        "numeric constructor without captured word width".into(),
+                    ));
                 }
                 let word = crate::mir::int::Int::of(&Ty::Nat(bits), &env.widths)
                     .and_then(|w| w.width)
                     .and_then(|bits| crate::registered::word_integer(&value, bits, false))
-                    .ok_or_else(|| Residue::Form("numeric constructor without one word width".into()))?;
+                    .ok_or_else(|| {
+                        Residue::Form("numeric constructor without one word width".into())
+                    })?;
                 return flat_lift(word, Ty::Unbounded, acc);
             }
-            return Err(Residue::Form("unsupported source numeric constructor input".into()));
+            return Err(Residue::Form(
+                "unsupported source numeric constructor input".into(),
+            ));
         }
     }
     let (known, acc) = std_call(&segments, &call_args, env, ctx, acc, want)?;
@@ -11928,7 +11998,9 @@ fn let_stmt(
         rs::Pat::Ident(i) if i.subpat.is_none() && !i.by_ref => (i, None),
         rs::Pat::Type(pt) => match &*pt.pat {
             rs::Pat::Ident(i) if i.subpat.is_none() && !i.by_ref => {
-                let annotation = pt.ty.expanded_annotation(&ctx.annotation_aliases)
+                let annotation = pt
+                    .ty
+                    .expanded_annotation(&ctx.annotation_aliases)
                     .ok_or_else(|| Residue::Type(pt.ty.text.clone()))?;
                 (i, Some(env.types.ty(&annotation.localized(&ctx.imports))?))
             }
@@ -12437,7 +12509,10 @@ fn question(
 ) -> Lift<((Expr, Ty), Acc)> {
     if !ctx.return_states.is_empty() {
         if let Some((call, sig, positions, key)) = forwarded_call(e, &ctx.fallible_calls) {
-            if ctx.locals.contains_key(&key) || ctx.closures.contains_key(&key) || sig.name == ctx.own {
+            if ctx.locals.contains_key(&key)
+                || ctx.closures.contains_key(&key)
+                || sig.name == ctx.own
+            {
                 return Err(Residue::Form("shadowed or recursive fallible call".into()));
             }
             let actual = forwarded_states(call, sig, positions, &ctx.return_states)?;
@@ -12467,20 +12542,44 @@ fn question(
                 let (next, name, after) = scope.bind(env, acc, state, ty.clone());
                 scope = next;
                 acc = after;
-                lets.push((name, ty.render(), tuple_item(&sig.result, &whole, index + 1)));
+                lets.push((
+                    name,
+                    ty.render(),
+                    tuple_item(&sig.result, &whole, index + 1),
+                ));
             }
             let ((body, rt), acc) = question_value(
-                tuple_item(&sig.result, &whole, 0), items[0].clone(),
-                ident, declared, rest, env, &scope, acc, want,
+                tuple_item(&sig.result, &whole, 0),
+                items[0].clone(),
+                ident,
+                declared,
+                rest,
+                env,
+                &scope,
+                acc,
+                want,
             )?;
-            let body = lets.into_iter().rev().fold(body, |body, (name, ty, value)| Expr::Let {
-                name, ty, value: Box::new(Expr::Flat(value)), body: Box::new(body),
-            });
-            return Ok(((Expr::Let {
-                name: whole, ty: sig.result.render(),
-                value: Box::new(Expr::Flat(format!("({})", args.join(" ")))),
-                body: Box::new(body),
-            }, rt), acc));
+            let body = lets
+                .into_iter()
+                .rev()
+                .fold(body, |body, (name, ty, value)| Expr::Let {
+                    name,
+                    ty,
+                    value: Box::new(Expr::Flat(value)),
+                    body: Box::new(body),
+                });
+            return Ok((
+                (
+                    Expr::Let {
+                        name: whole,
+                        ty: sig.result.render(),
+                        value: Box::new(Expr::Flat(format!("({})", args.join(" ")))),
+                        body: Box::new(body),
+                    },
+                    rt,
+                ),
+                acc,
+            ));
         }
     }
     let ((s, st), acc) = flat_of(e, env, &ctx.below(), acc, None)?;
@@ -12504,7 +12603,9 @@ fn question_value(
         &ctx.result
     } else {
         match &ctx.result {
-            Ty::Tuple(items) | Ty::Pair(items) if items.len() == ctx.return_states.len() + 1 => &items[0],
+            Ty::Tuple(items) | Ty::Pair(items) if items.len() == ctx.return_states.len() + 1 => {
+                &items[0]
+            }
             _ => return Err(Residue::Form("incomplete fallible state result".into())),
         }
     };
@@ -12570,7 +12671,9 @@ fn question_value(
     } else {
         let mut items = vec![early.1];
         for state in &ctx.return_states {
-            let (value, _) = ctx.locals.get(state)
+            let (value, _) = ctx
+                .locals
+                .get(state)
                 .ok_or_else(|| Residue::Form(format!("missing current state {state}")))?;
             items.push(value.clone());
         }
@@ -12747,22 +12850,37 @@ fn lift_candidates(
                 )
             })
             .collect();
-        let fallible_calls: FallibleCalls = candidates.iter()
-            .filter(|c| !failed.contains_key(&c.rust) && !c.fallible_states.is_empty()
-                && c.generic.is_none() && c.threads.is_none())
+        let fallible_calls: FallibleCalls = candidates
+            .iter()
+            .filter(|c| {
+                !failed.contains_key(&c.rust)
+                    && !c.fallible_states.is_empty()
+                    && c.generic.is_none()
+                    && c.threads.is_none()
+            })
             .filter_map(|c| {
-                let positions = c.fallible_states.iter().map(|state| {
-                    c.params.iter().position(|(rust, _, _)| rust == state)
-                }).collect::<Option<Vec<_>>>()?;
+                let positions = c
+                    .fallible_states
+                    .iter()
+                    .map(|state| c.params.iter().position(|(rust, _, _)| rust == state))
+                    .collect::<Option<Vec<_>>>()?;
                 if !positions.windows(2).all(|p| p[0] < p[1]) {
                     return None;
                 }
-                Some((c.rust.clone(), (Sig {
-                    name: c.name.clone(),
-                    params: c.params.iter().map(|(_, _, t)| t.clone()).collect(),
-                    result: c.result.clone(), generic: None,
-                }, positions)))
-            }).collect();
+                Some((
+                    c.rust.clone(),
+                    (
+                        Sig {
+                            name: c.name.clone(),
+                            params: c.params.iter().map(|(_, _, t)| t.clone()).collect(),
+                            result: c.result.clone(),
+                            generic: None,
+                        },
+                        positions,
+                    ),
+                ))
+            })
+            .collect();
         let mut env = Env {
             total,
             types: types.clone(),
@@ -12786,8 +12904,12 @@ fn lift_candidates(
             let mut scoped_calls = fallible_calls.clone();
             for (key, meant) in &c.homonyms {
                 match meant.as_ref().and_then(|m| fallible_calls.get(m)) {
-                    Some(call) => { scoped_calls.insert(key.clone(), call.clone()); }
-                    None => { scoped_calls.remove(key); }
+                    Some(call) => {
+                        scoped_calls.insert(key.clone(), call.clone());
+                    }
+                    None => {
+                        scoped_calls.remove(key);
+                    }
                 }
             }
             let ctx = Ctx {
@@ -12860,7 +12982,9 @@ fn lift_candidates(
                 if c.fallible_states.is_empty() {
                     block(stmts, &env, &ctx, Acc::default(), Some(&c.result))
                 } else if c.generic.is_some() || c.threads.is_some() {
-                    Err(Residue::Form("unsupported generic or mixed fallible state ABI".into()))
+                    Err(Residue::Form(
+                        "unsupported generic or mixed fallible state ABI".into(),
+                    ))
                 } else {
                     let body = fallible_body(stmts, &ctx)?;
                     block(&body, &env, &ctx, Acc::default(), Some(&c.result))
@@ -13887,7 +14011,9 @@ mod tests {
         let mut types = super::Types::default();
         let tag = format!("{}identity", super::FROZEN_TYPE_PREFIX);
         types.aliases.insert(tag.clone(), "Policy".into());
-        types.aliases.insert("Policy".into(), "registry::Policy".into());
+        types
+            .aliases
+            .insert("Policy".into(), "registry::Policy".into());
         types.aliases.insert("Self".into(), tag.clone());
         assert_eq!(types.resolve(&tag), "Policy");
         assert_eq!(types.resolve("Self<'a>"), "Policy");
@@ -13895,7 +14021,6 @@ mod tests {
         let missing = format!("{}missing", super::FROZEN_TYPE_PREFIX);
         assert_eq!(types.resolve(&missing), missing);
     }
-
 
     #[test]
     fn map_carriers_keep_closed_abi_and_transport_generic_instances_sb_49() {
@@ -14037,7 +14162,7 @@ mod tests {
             result: Ty::Bool,
             return_states: Vec::new(),
             fallible_calls: BTreeMap::new(),
-        annotation_aliases: Default::default(),
+            annotation_aliases: Default::default(),
             locals: BTreeMap::new(),
             tails: BTreeMap::new(),
             top: true,
@@ -14082,7 +14207,9 @@ mod tests {
         let f: syn::ItemFn = syn::parse_str(src).expect("parses");
         let sig = crate::convert::signature_of(&f.sig, Some(&f.block));
         let block = crate::convert::block(&f.block);
-        let (params, result) = types.fallible_signature(&sig).unwrap_or_else(|| types.signature(&sig, None))?;
+        let (params, result) = types
+            .fallible_signature(&sig)
+            .unwrap_or_else(|| types.signature(&sig, None))?;
         let c = Candidate {
             generic: None,
             rust: sig.ident.clone(),
@@ -14196,7 +14323,7 @@ mod tests {
                 block,
                 threads: None,
                 fallible_states: Vec::new(),
-            annotation_aliases: Default::default(),
+                annotation_aliases: Default::default(),
                 imports: BTreeMap::new(),
                 aliases: BTreeMap::new(),
                 homonyms,
@@ -14410,13 +14537,19 @@ mod tests {
             "fn f(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { a.flag = true; b.flag = true; let y = x?; a.flag = y; Some(y) }",
             &types,
         ).expect("direct threaded Option");
-        assert!(option.contains("item0 := (ctor Option.none [Bool]), item1 := a1, item2 := b1"), "{option}");
+        assert!(
+            option.contains("item0 := (ctor Option.none [Bool]), item1 := a1, item2 := b1"),
+            "{option}"
+        );
         assert!(option.contains("item1 := a2, item2 := b1"), "{option}");
         let result = lift(
             "fn f(a: &mut State, x: Result<bool, bool>) -> Result<bool, bool> { a.flag = true; let y = x?; a.flag = y; Ok(y) }",
             &types,
         ).expect("direct threaded Result");
-        assert!(result.contains("Result.error") && result.contains("item1 := a1"), "{result}");
+        assert!(
+            result.contains("Result.error") && result.contains("item1 := a1"),
+            "{result}"
+        );
         for src in [
             "fn f(a: &mut State, x: Option<bool>) -> Option<bool> { let other = a; other.flag = true; let y = x?; Some(y) }",
             "fn f(a: &mut State, x: Result<bool, bool>) -> Result<bool, u8> { a.flag = true; let y = x?; Ok(y) }",
@@ -14432,21 +14565,46 @@ mod tests {
         let run = |caller: &str, callee: &str| {
             let parsed = [callee, caller].map(|src| {
                 let f: syn::ItemFn = syn::parse_str(src).expect("parses");
-                (crate::convert::signature_of(&f.sig, Some(&f.block)), crate::convert::block(&f.block))
+                (
+                    crate::convert::signature_of(&f.sig, Some(&f.block)),
+                    crate::convert::block(&f.block),
+                )
             });
-            let candidates: Vec<_> = parsed.iter().map(|(sig, block)| {
-                let (params, result) = types.fallible_signature(sig).expect("fallible").expect("signature");
-                Candidate {
-                    generic: None, rust: sig.ident.clone(), name: camel(&[&sig.ident]),
-                    params, result, block, threads: None, fallible_states: fallible_params(sig),
-                    annotation_aliases: Default::default(),
-                    imports: BTreeMap::new(), aliases: BTreeMap::new(), homonyms: BTreeMap::new(),
-                    called: sig.ident.clone(), formatter: None,
-                }
-            }).collect();
+            let candidates: Vec<_> = parsed
+                .iter()
+                .map(|(sig, block)| {
+                    let (params, result) = types
+                        .fallible_signature(sig)
+                        .expect("fallible")
+                        .expect("signature");
+                    Candidate {
+                        generic: None,
+                        rust: sig.ident.clone(),
+                        name: camel(&[&sig.ident]),
+                        params,
+                        result,
+                        block,
+                        threads: None,
+                        fallible_states: fallible_params(sig),
+                        annotation_aliases: Default::default(),
+                        imports: BTreeMap::new(),
+                        aliases: BTreeMap::new(),
+                        homonyms: BTreeMap::new(),
+                        called: sig.ident.clone(),
+                        formatter: None,
+                    }
+                })
+                .collect();
             let out = lift_all(&candidates, &types, &pointer_widths(&[]), &BTreeSet::new());
-            (out.failed, out.decls.iter().filter(|d| d.name() == "outer")
-                .map(crate::lex::render_decl).collect::<Vec<_>>().join("\n"))
+            (
+                out.failed,
+                out.decls
+                    .iter()
+                    .filter(|d| d.name() == "outer")
+                    .map(crate::lex::render_decl)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
         };
         let callee = "fn inner(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { a.flag = true; b.flag = false; let y = x?; Some(y) }";
         let (failed, body) = run(
@@ -14455,11 +14613,21 @@ mod tests {
         );
         assert!(failed.is_empty(), "{failed:?}");
         assert_eq!(body.matches("(inner b a x)").count(), 1, "{body}");
-        let b = body.find("let b1 : State := (project forwarded1 item1)").expect("callee first state");
-        let a = body.find("let a1 : State := (project forwarded1 item2)").expect("callee second state");
-        let outcome = body.find("(project forwarded1 item0)").expect("outcome projection");
+        let b = body
+            .find("let b1 : State := (project forwarded1 item1)")
+            .expect("callee first state");
+        let a = body
+            .find("let a1 : State := (project forwarded1 item2)")
+            .expect("callee second state");
+        let outcome = body
+            .find("(project forwarded1 item0)")
+            .expect("outcome projection");
         assert!(b < a && a < outcome, "{body}");
-        assert_eq!(body.matches("item1 := a1, item2 := b1").count(), 2, "{body}");
+        assert_eq!(
+            body.matches("item1 := a1, item2 := b1").count(),
+            2,
+            "{body}"
+        );
         assert!(body.contains("Option.none"), "{body}");
         let result_callee = "fn inner(a: &mut State, b: &mut State, x: Result<bool, bool>) -> Result<bool, bool> { a.flag = true; b.flag = false; let y = x?; Ok(y) }";
         let (failed, body) = run(
@@ -14468,7 +14636,11 @@ mod tests {
         );
         assert!(failed.is_empty(), "{failed:?}");
         assert!(body.contains("Result.error"), "{body}");
-        assert_eq!(body.matches("item1 := a1, item2 := b1").count(), 2, "{body}");
+        assert_eq!(
+            body.matches("item1 := a1, item2 := b1").count(),
+            2,
+            "{body}"
+        );
         for caller in [
             "fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let y = inner(a, a, x)?; Some(y) }",
             "fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let y = missing(a, b, x)?; Some(y) }",
@@ -15037,7 +15209,10 @@ mod tests {
         for bits in [8, 16, 32, 64, 128] {
             let source = format!("fn f(x: u{bits}) -> BigInt {{ BigInt::from(x) }}");
             let body = lift(&source, &types).expect("locked constructor");
-            assert!(body.contains(&format!("Prelude::wordToInteger {bits} ")), "{body}");
+            assert!(
+                body.contains(&format!("Prelude::wordToInteger {bits} ")),
+                "{body}"
+            );
             assert!(body.contains(&crate::mir::int::pow2(bits)), "{body}");
         }
         let source = "fn f(x: u8) -> BigInt { BigInt::from(x) }";
@@ -15940,7 +16115,7 @@ mod tests {
                     called: called.clone(),
                     threads: None,
                     fallible_states: Vec::new(),
-            annotation_aliases: Default::default(),
+                    annotation_aliases: Default::default(),
                     formatter: None,
                 }),
                 Err(r) => {

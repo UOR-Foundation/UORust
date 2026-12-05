@@ -21,9 +21,15 @@ struct InstanceQueries {
 }
 
 impl InstanceQueries {
-    fn lookup(&self, key: InstanceQuery, infer: impl FnOnce() -> Option<Instance>) -> Option<Instance> {
+    fn lookup(
+        &self,
+        key: InstanceQuery,
+        infer: impl FnOnce() -> Option<Instance>,
+    ) -> Option<Instance> {
         // A poisoned acceleration cache has no semantic authority.
-        let Ok(mut rows) = self.rows.lock() else { return infer() };
+        let Ok(mut rows) = self.rows.lock() else {
+            return infer();
+        };
         if let Some(value) = rows.get(&key) {
             return value.clone();
         }
@@ -91,39 +97,67 @@ impl CoreLink {
     pub(crate) fn source_callable(&self, callee: &str, module: &str) -> Option<String> {
         let origin = self.library_origin()?;
         let parts = split_path(callee);
-        if parts.len() < 2 || parts[0].starts_with('<')
+        if parts.len() < 2
+            || parts[0].starts_with('<')
             || matches!(parts[0], "std" | "core" | "alloc")
-        { return None; }
-        let owner = self.decls.compiler_type_in(module, &parts[..parts.len() - 1].join("::"));
+        {
+            return None;
+        }
+        let owner = self
+            .decls
+            .compiler_type_in(module, &parts[..parts.len() - 1].join("::"));
         let owner = owner.strip_prefix("crate::").unwrap_or(&owner);
         let path = owner.split('<').next()?.trim_end_matches("::");
-        let mut schemas = self.decls.structs.iter().filter(|schema| schema.path == path);
-        if schemas.next().is_none() || schemas.next().is_some()
+        let mut schemas = self
+            .decls
+            .structs
+            .iter()
+            .filter(|schema| schema.path == path);
+        if schemas.next().is_none()
+            || schemas.next().is_some()
             || !self.methods.contains(&format!("{path}::{}", parts.last()?))
-        { return None; }
+        {
+            return None;
+        }
         Some(format!("{origin}::{owner}::{}", parts.last()?))
     }
 
     /// Retain preferred graph; only absence permits another exact capture.
     pub(crate) fn imported_library_instance(
-        &self, callee: &str, texts: &[Option<String>], dest: &str,
+        &self,
+        callee: &str,
+        texts: &[Option<String>],
+        dest: &str,
     ) -> Option<(&CoreLink, Instance)> {
         if let Some(instance) = self.imported_instance(callee, texts, dest) {
             return Some((self, instance));
         }
-        if !["std::", "core::", "alloc::", "<std::", "<core::", "<alloc::"]
-            .iter().any(|prefix| callee.starts_with(prefix))
-        { return None; }
+        if ![
+            "std::", "core::", "alloc::", "<std::", "<core::", "<alloc::",
+        ]
+        .iter()
+        .any(|prefix| callee.starts_with(prefix))
+        {
+            return None;
+        }
         let preferred = compiler_library()?;
         let std_owner = callee.starts_with("std::") || callee.starts_with("<std::");
-        let sources = [Some(preferred), compiler_alloc_library()].into_iter().chain(
-            std_owner.then_some(()).into_iter().map(|()| compiler_std_library())
-        );
+        let sources = [Some(preferred), compiler_alloc_library()]
+            .into_iter()
+            .chain(
+                std_owner
+                    .then_some(())
+                    .into_iter()
+                    .map(|()| compiler_std_library()),
+            );
         for source in sources.flatten() {
-            if source.target != preferred.target || source.data_layout != preferred.data_layout
+            if source.target != preferred.target
+                || source.data_layout != preferred.data_layout
                 || source.compiler_commit != preferred.compiler_commit
                 || std::ptr::eq(self, &source.graph)
-            { continue; }
+            {
+                continue;
+            }
             if let Some(instance) = source.graph.imported_instance(callee, texts, dest) {
                 return Some((&source.graph, instance));
             }
@@ -839,10 +873,21 @@ impl CoreLink {
         dest: &str,
     ) -> Option<Instance> {
         // Only successfully validated immutable graph owners have caches.
-        for source in [CORE_LIBRARY.get(), ALLOC_LIBRARY.get(), CAPTURED_CORE_LIBRARY.get(), STD_LIBRARY.get()].into_iter().flatten().flatten() {
+        for source in [
+            CORE_LIBRARY.get(),
+            ALLOC_LIBRARY.get(),
+            CAPTURED_CORE_LIBRARY.get(),
+            STD_LIBRARY.get(),
+        ]
+        .into_iter()
+        .flatten()
+        .flatten()
+        {
             if std::ptr::eq(self, &source.graph) {
                 let key = (callee.to_string(), texts.to_vec(), dest.to_string());
-                return source.queries.lookup(key, || self.imported_instance_uncached(callee, texts, dest));
+                return source
+                    .queries
+                    .lookup(key, || self.imported_instance_uncached(callee, texts, dest));
             }
         }
         self.imported_instance_uncached(callee, texts, dest)
@@ -859,18 +904,29 @@ impl CoreLink {
         }
         // Preserve explicit foreign namespace refusal. Only standard roots
         // or a relative call from an already bound compiler body reach here.
-        let name = callee.strip_prefix("std::").or_else(|| callee.strip_prefix("core::"))
-            .or_else(|| (self.library_origin() == Some("alloc")).then(|| callee.strip_prefix("alloc::")).flatten())
+        let name = callee
+            .strip_prefix("std::")
+            .or_else(|| callee.strip_prefix("core::"))
+            .or_else(|| {
+                (self.library_origin() == Some("alloc"))
+                    .then(|| callee.strip_prefix("alloc::"))
+                    .flatten()
+            })
             .unwrap_or(callee);
         let erased = super::lower::erase(name);
-        if !name.starts_with('<') && erased.contains("::")
+        if !name.starts_with('<')
+            && erased.contains("::")
             && self.path(&erased).is_none()
-            && !callee.starts_with("std::") && !callee.starts_with("core::")
+            && !callee.starts_with("std::")
+            && !callee.starts_with("core::")
         {
             return None;
         }
         let name = self.decls.compiler_type(name);
-        let texts: Vec<_> = texts.iter().map(|t| t.as_deref().map(|t| self.decls.compiler_type(t))).collect();
+        let texts: Vec<_> = texts
+            .iter()
+            .map(|t| t.as_deref().map(|t| self.decls.compiler_type(t)))
+            .collect();
         let dest = self.decls.compiler_type(dest);
         self.instance(&name, &texts, &dest)
     }
@@ -878,7 +934,10 @@ impl CoreLink {
     /// A std capture is a last-resort provider, not a leaf-name oracle.
     /// Its internal relative calls must also bind a declaration or exact body.
     fn std_owner_matches(&self, callee: &str) -> bool {
-        if ["core::", "alloc::", "<core::", "<alloc::"].iter().any(|p| callee.starts_with(p)) {
+        if ["core::", "alloc::", "<core::", "<alloc::"]
+            .iter()
+            .any(|p| callee.starts_with(p))
+        {
             return false;
         }
         let erased = super::lower::erase(callee);
@@ -894,7 +953,9 @@ impl CoreLink {
             }
             owner
         } else {
-            let Some((owner, method)) = name.rsplit_once("::") else { return false; };
+            let Some((owner, method)) = name.rsplit_once("::") else {
+                return false;
+            };
             let canonical = self.decls.compiler_type(owner);
             if !self.methods.contains(&format!("{canonical}::{method}")) {
                 return false;
@@ -1410,8 +1471,12 @@ impl CoreLink {
         let (tr, name) = rest.rsplit_once(">::")?;
         let tr = self.decls.compiler_type(tr);
         let tr = super::lower::erase(&tr);
-        if self.library_origin().is_some() && !self.constant_defaults.contains(&tr) { return None; }
-        if !self.constant_defaults.is_empty() && !self.constant_defaults.contains(&tr) { return None; }
+        if self.library_origin().is_some() && !self.constant_defaults.contains(&tr) {
+            return None;
+        }
+        if !self.constant_defaults.is_empty() && !self.constant_defaults.contains(&tr) {
+            return None;
+        }
         let path = format!("{tr}::{name}");
         let [text] = self.bodies.get(&path)?.as_slice() else {
             return None;
@@ -1602,62 +1667,100 @@ const COMPILER_FLAGS: &str = "--edition=2024 --crate-type=lib --emit=mir -Coverf
 
 static CORE_LIBRARY: std::sync::OnceLock<Option<CompilerLibrary>> = std::sync::OnceLock::new();
 static ALLOC_LIBRARY: std::sync::OnceLock<Option<CompilerLibrary>> = std::sync::OnceLock::new();
-static CAPTURED_CORE_LIBRARY: std::sync::OnceLock<Option<CompilerLibrary>> = std::sync::OnceLock::new();
+static CAPTURED_CORE_LIBRARY: std::sync::OnceLock<Option<CompilerLibrary>> =
+    std::sync::OnceLock::new();
 static STD_LIBRARY: std::sync::OnceLock<Option<CompilerLibrary>> = std::sync::OnceLock::new();
 const STD_CAPTURE_SHA256: &str = "dae0b721f611faf5bf0b8cc0b43e49075539928d511c95c001189e2ad1de28f1";
-const CORE_CAPTURE_SHA256: &str = "334119c018e6e84ea3440e8170dedb1cd6f7ce75fa66353beea64d30d6d988a0";
+const CORE_CAPTURE_SHA256: &str =
+    "334119c018e6e84ea3440e8170dedb1cd6f7ce75fa66353beea64d30d6d988a0";
 
 fn compiler_library() -> Option<&'static CompilerLibrary> {
-    CORE_LIBRARY.get_or_init(|| {
-        let decoder =
-            flate2::read::GzDecoder::new(&include_bytes!("../../mir/std-library.json.gz")[..]);
-        let source: CompilerLibrary = serde_json::from_reader(decoder).ok()?;
-        (source.capture.is_none() && source.valid()).then_some(source)
-    }).as_ref()
+    CORE_LIBRARY
+        .get_or_init(|| {
+            let decoder =
+                flate2::read::GzDecoder::new(&include_bytes!("../../mir/std-library.json.gz")[..]);
+            let source: CompilerLibrary = serde_json::from_reader(decoder).ok()?;
+            (source.capture.is_none() && source.valid()).then_some(source)
+        })
+        .as_ref()
 }
 
-const ALLOC_CAPTURE_SHA256: &str = "ef74837fc93f97b02b3f53cf0fa3f30655d95557ba6ead6c1f8e3f04d6c933f7";
+const ALLOC_CAPTURE_SHA256: &str =
+    "ef74837fc93f97b02b3f53cf0fa3f30655d95557ba6ead6c1f8e3f04d6c933f7";
 
 fn compiler_alloc_library() -> Option<&'static CompilerLibrary> {
-    ALLOC_LIBRARY.get_or_init(|| {
-        let preferred = compiler_library()?;
-        let decoder = flate2::read::GzDecoder::new(&include_bytes!("../../mir/std-alloc-library.json.gz")[..]);
-        let mut source: CompilerLibrary = serde_json::from_reader(decoder).ok()?;
-        if source.capture.as_ref().is_none_or(|record| crate::project::sha(record.as_bytes()) != ALLOC_CAPTURE_SHA256) || !source.valid()
-            || source.compiler_commit != preferred.compiler_commit
-            || source.target != preferred.target || source.data_layout != preferred.data_layout
-        { return None; }
-        source.graph.origin = Some("alloc".into());
-        Some(source)
-    }).as_ref()
+    ALLOC_LIBRARY
+        .get_or_init(|| {
+            let preferred = compiler_library()?;
+            let decoder = flate2::read::GzDecoder::new(
+                &include_bytes!("../../mir/std-alloc-library.json.gz")[..],
+            );
+            let mut source: CompilerLibrary = serde_json::from_reader(decoder).ok()?;
+            if source
+                .capture
+                .as_ref()
+                .is_none_or(|record| crate::project::sha(record.as_bytes()) != ALLOC_CAPTURE_SHA256)
+                || !source.valid()
+                || source.compiler_commit != preferred.compiler_commit
+                || source.target != preferred.target
+                || source.data_layout != preferred.data_layout
+            {
+                return None;
+            }
+            source.graph.origin = Some("alloc".into());
+            Some(source)
+        })
+        .as_ref()
 }
 
 fn compiler_core_library() -> Option<&'static CompilerLibrary> {
-    CAPTURED_CORE_LIBRARY.get_or_init(|| {
-        let preferred = compiler_library()?;
-        let decoder = flate2::read::GzDecoder::new(&include_bytes!("../../mir/std-core-library.json.gz")[..]);
-        let mut source: CompilerLibrary = serde_json::from_reader(decoder).ok()?;
-        if source.capture.as_ref().is_none_or(|record| crate::project::sha(record.as_bytes()) != CORE_CAPTURE_SHA256)
-            || !source.valid() || source.compiler_commit != preferred.compiler_commit
-            || source.target != preferred.target || source.data_layout != preferred.data_layout
-        { return None; }
-        source.graph.origin = Some("core".into());
-        Some(source)
-    }).as_ref()
+    CAPTURED_CORE_LIBRARY
+        .get_or_init(|| {
+            let preferred = compiler_library()?;
+            let decoder = flate2::read::GzDecoder::new(
+                &include_bytes!("../../mir/std-core-library.json.gz")[..],
+            );
+            let mut source: CompilerLibrary = serde_json::from_reader(decoder).ok()?;
+            if source
+                .capture
+                .as_ref()
+                .is_none_or(|record| crate::project::sha(record.as_bytes()) != CORE_CAPTURE_SHA256)
+                || !source.valid()
+                || source.compiler_commit != preferred.compiler_commit
+                || source.target != preferred.target
+                || source.data_layout != preferred.data_layout
+            {
+                return None;
+            }
+            source.graph.origin = Some("core".into());
+            Some(source)
+        })
+        .as_ref()
 }
 
 fn compiler_std_library() -> Option<&'static CompilerLibrary> {
-    STD_LIBRARY.get_or_init(|| {
-        let preferred = compiler_library()?;
-        let decoder = flate2::read::GzDecoder::new(&include_bytes!("../../mir/std-std-library.json.gz")[..]);
-        let mut source: CompilerLibrary = serde_json::from_reader(decoder).ok()?;
-        if source.capture.as_ref().is_none_or(|record| crate::project::sha(record.as_bytes()) != STD_CAPTURE_SHA256)
-            || !source.valid() || source.compiler_commit != preferred.compiler_commit
-            || source.target != preferred.target || source.data_layout != preferred.data_layout
-        { return None; }
-        source.graph.origin = Some("std".into());
-        Some(source)
-    }).as_ref()
+    STD_LIBRARY
+        .get_or_init(|| {
+            let preferred = compiler_library()?;
+            let decoder = flate2::read::GzDecoder::new(
+                &include_bytes!("../../mir/std-std-library.json.gz")[..],
+            );
+            let mut source: CompilerLibrary = serde_json::from_reader(decoder).ok()?;
+            if source
+                .capture
+                .as_ref()
+                .is_none_or(|record| crate::project::sha(record.as_bytes()) != STD_CAPTURE_SHA256)
+                || !source.valid()
+                || source.compiler_commit != preferred.compiler_commit
+                || source.target != preferred.target
+                || source.data_layout != preferred.data_layout
+            {
+                return None;
+            }
+            source.graph.origin = Some("std".into());
+            Some(source)
+        })
+        .as_ref()
 }
 
 impl CompilerLibrary {
@@ -1672,7 +1775,9 @@ impl CompilerLibrary {
             STD_CAPTURE_SHA256 => "std",
             _ => return false,
         };
-        let Ok(record) = toml::from_str::<toml::Table>(record) else { return false };
+        let Ok(record) = toml::from_str::<toml::Table>(record) else {
+            return false;
+        };
         let field = |key: &str| record.get(key).and_then(toml::Value::as_str);
         self.flags == "uorust/library-mir/2"
             && self.pass == "ElaborateBoxDerefs.before"
@@ -1681,7 +1786,9 @@ impl CompilerLibrary {
             && field("source_sha256") == Some(self.source_sha256.as_str())
             && field("triple") == Some(self.target.as_str())
             && field("data_layout") == Some(self.data_layout.as_str())
-            && ["digest", "source_tree"].iter().all(|key| field(key).is_some_and(super::verdict::valid_sha256))
+            && ["digest", "source_tree"]
+                .iter()
+                .all(|key| field(key).is_some_and(super::verdict::valid_sha256))
     }
 
     fn valid(&self) -> bool {
@@ -1727,13 +1834,19 @@ impl CompilerLibrary {
 /// The exact producer binding of an immutable imported graph.
 pub(crate) fn compiler_library_identity(link: &CoreLink) -> Option<&'static str> {
     if let Some(source) = compiler_library() {
-        if std::ptr::eq(&source.graph, link) { return Some(source.graph_sha256.as_str()); }
+        if std::ptr::eq(&source.graph, link) {
+            return Some(source.graph_sha256.as_str());
+        }
     }
     if let Some(source) = compiler_alloc_library() {
-        if std::ptr::eq(&source.graph, link) { return Some(source.graph_sha256.as_str()); }
+        if std::ptr::eq(&source.graph, link) {
+            return Some(source.graph_sha256.as_str());
+        }
     }
     if let Some(source) = compiler_core_library() {
-        if std::ptr::eq(&source.graph, link) { return Some(source.graph_sha256.as_str()); }
+        if std::ptr::eq(&source.graph, link) {
+            return Some(source.graph_sha256.as_str());
+        }
     }
     let source = compiler_std_library()?;
     std::ptr::eq(&source.graph, link).then_some(source.graph_sha256.as_str())
@@ -1743,7 +1856,9 @@ pub(crate) fn compiler_library_identity(link: &CoreLink) -> Option<&'static str>
 pub(crate) fn compiler_library_for(
     layouts: &[super::layout::DataLayout],
 ) -> Option<&'static CoreLink> {
-    if layouts.is_empty() { return None; }
+    if layouts.is_empty() {
+        return None;
+    }
     let source = compiler_library()?;
     source.matches(layouts).then_some(&source.graph)
 }
@@ -1757,12 +1872,18 @@ pub(crate) fn compiler_constant_for(
     let (_, _, reference) = super::identity::parts(printed)?;
     let qualified = reference.starts_with("std::") || reference.starts_with("core::");
     let owned = from.is_some_and(|graph| compiler_library_identity(graph).is_some());
-    if !qualified && !owned { return None; }
+    if !qualified && !owned {
+        return None;
+    }
     let source = compiler_core_library()?;
-    if !source.matches(layouts) { return None; }
+    if !source.matches(layouts) {
+        return None;
+    }
     let (_, _, canonical) = source.graph.decls.dispatch_reference("", printed)?;
     let trait_path = canonical.strip_prefix("core::")?;
-    if trait_path.contains('<') || !source.graph.constant_defaults.contains(trait_path) { return None; }
+    if trait_path.contains('<') || !source.graph.constant_defaults.contains(trait_path) {
+        return None;
+    }
     let instance = source.graph.constant(printed)?;
     Some((&source.graph, instance))
 }
@@ -1782,25 +1903,41 @@ pub(crate) fn primitive_trait_instance(
     dest: &str,
     layouts: &[super::layout::DataLayout],
 ) -> Option<(&'static CoreLink, Instance)> {
-    if !primitive_trait_query(callee) { return None; }
+    if !primitive_trait_query(callee) {
+        return None;
+    }
     let link = compiler_library_for(layouts)?;
     let (method, owner, reference) = link.decls.dispatch_reference("", callee)?;
     let path = reference.strip_prefix("core::")?;
-    if path.contains('<') || !super::core::unique_trait_leaf(&link.decls, path) { return None; }
+    if path.contains('<') || !super::core::unique_trait_leaf(&link.decls, path) {
+        return None;
+    }
     let leaf = path.rsplit("::").next()?;
     let instance = link.imported_instance(callee, texts, dest)?;
     let (_, span) = instance.path.rsplit_once("<impl at ")?;
     let (span, _) = span.split_once('>')?;
     let (trait_name, ty) = link.impls.get(span)?;
-    if trait_name.as_deref() != Some(leaf) { return None; }
+    if trait_name.as_deref() != Some(leaf) {
+        return None;
+    }
     if ty != &owner {
         let result = instance.text.lines().find_map(|line| {
-            line.strip_prefix("fn ")?.rsplit_once(") -> ")?.1.strip_suffix(" {")
+            line.strip_prefix("fn ")?
+                .rsplit_once(") -> ")?
+                .1
+                .strip_suffix(" {")
         })?;
-        if ty != "_" || dest != owner || result != owner
-            || !link.wild.get(span).is_some_and(|owners| owners.contains(&owner))
+        if ty != "_"
+            || dest != owner
+            || result != owner
+            || !link
+                .wild
+                .get(span)
+                .is_some_and(|owners| owners.contains(&owner))
             || !super::core::standard_self_result(path, &method)
-        { return None; }
+        {
+            return None;
+        }
     }
     Some((link, instance))
 }
@@ -1918,17 +2055,23 @@ mod compiler_library_tests {
         assert!(source.valid());
     }
 
-
     #[test]
     fn bounded_query_cache_saturation_changes_work_only_sb_92() {
         let cache = InstanceQueries::default();
         for i in 0..4096 {
-            assert!(cache.lookup((format!("callee{i}"), vec![], "u8".into()), || None).is_none());
+            assert!(cache
+                .lookup((format!("callee{i}"), vec![], "u8".into()), || None)
+                .is_none());
         }
         let key = ("overflow".into(), vec![], "u8".into());
         let count = std::cell::Cell::new(0);
         for _ in 0..2 {
-            assert!(cache.lookup(key.clone(), || { count.set(count.get()+1); None }).is_none());
+            assert!(cache
+                .lookup(key.clone(), || {
+                    count.set(count.get() + 1);
+                    None
+                })
+                .is_none());
         }
         assert_eq!(count.get(), 2);
         assert_eq!(cache.rows.lock().unwrap().len(), 4096);
@@ -2108,13 +2251,18 @@ assert actual==expected, 'unregistered or missing source'
         source.target = "aarch64-unknown-linux-gnu".into();
         assert!(!source.valid());
         source.target = "x86_64-unknown-linux-gnu".into();
-        let exact = super::super::layout::DataLayout::parse(&source.target, &source.data_layout).unwrap();
+        let exact =
+            super::super::layout::DataLayout::parse(&source.target, &source.data_layout).unwrap();
         assert!(source.matches(std::slice::from_ref(&exact)));
         let mut wrong = exact.clone();
         wrong.target = "aarch64-unknown-linux-gnu".into();
         assert!(!source.matches(&[wrong]));
         assert!(compiler_library_for(&[]).is_none());
-        assert!(compiler_library().expect("valid pinned graph").graph.root.is_none());
+        assert!(compiler_library()
+            .expect("valid pinned graph")
+            .graph
+            .root
+            .is_none());
     }
 }
 
@@ -2125,11 +2273,16 @@ mod compiler_dependency_resolution_tests {
     #[test]
     fn primitive_trait_binding_checks_path_owner_result_and_target_sc_08() {
         let source = compiler_library().expect("validated compiler graph");
-        let layout = super::super::layout::DataLayout::parse(&source.target, &source.data_layout).unwrap();
+        let layout =
+            super::super::layout::DataLayout::parse(&source.target, &source.data_layout).unwrap();
         let query = "<u64 as std::default::Default>::default";
-        let pick = |call, dest| primitive_trait_instance(call, &[], dest, std::slice::from_ref(&layout));
+        let pick =
+            |call, dest| primitive_trait_instance(call, &[], dest, std::slice::from_ref(&layout));
         let (_, instance) = pick(query, "u64").expect("scalar impl with Self result");
-        assert!(instance.text.lines().any(|line| line.starts_with("fn ") && line.ends_with(") -> u64 {")));
+        assert!(instance
+            .text
+            .lines()
+            .any(|line| line.starts_with("fn ") && line.ends_with(") -> u64 {")));
         assert!(pick(query, "u32").is_none());
         for name in [
             "<u64 as local::default::Default>::default",
@@ -2140,28 +2293,52 @@ mod compiler_dependency_resolution_tests {
             assert!(pick(name, "u64").is_none(), "{name}");
         }
         assert!(primitive_trait_instance(query, &[], "u64", &[]).is_none());
-        let other = super::super::layout::DataLayout::parse("other-target", &source.data_layout).unwrap();
+        let other =
+            super::super::layout::DataLayout::parse("other-target", &source.data_layout).unwrap();
         assert!(primitive_trait_instance(query, &[], "u64", &[other]).is_none());
-        assert!(super::super::core::standard_self_result("default::Default", "default"));
-        assert!(!super::super::core::standard_self_result("default::Default", "other"));
+        assert!(super::super::core::standard_self_result(
+            "default::Default",
+            "default"
+        ));
+        assert!(!super::super::core::standard_self_result(
+            "default::Default",
+            "other"
+        ));
     }
 
     #[test]
     fn compiler_library_reexports_bind_closed_interfaces_sb_84() {
         let graph = &compiler_library().expect("valid pinned graph").graph;
         let args = [Some("&mut i32".into()), Some("i32".into())];
-        assert!(graph.imported_instance("std::mem::replace::<i32>", &args, "i32").is_some());
-        assert!(graph.imported_instance("consumer::mem::replace::<i32>", &args, "i32").is_none());
+        assert!(graph
+            .imported_instance("std::mem::replace::<i32>", &args, "i32")
+            .is_some());
+        assert!(graph
+            .imported_instance("consumer::mem::replace::<i32>", &args, "i32")
+            .is_none());
         let text = graph.decls.compiler_type("&std::ops::Range<i32>");
         assert_eq!(text, "&ops::range::Range<i32>");
-        assert!(graph.instance("std::ops::Range::is_empty", &[Some(text)], "bool").is_some());
-        assert!(graph.instance(
-            "core::num::<impl i32>::midpoint",
-            &[Some("i32".into()), Some("i32".into())],
-            "i32",
-        ).is_some());
-        assert_eq!(graph.decls.compiler_type("consumer::Range<i32>"), "consumer::Range<i32>");
-        assert!(graph.instance("std::ops::Range::is_empty", &[Some("&consumer::Range<i32>".into())], "bool").is_none());
+        assert!(graph
+            .instance("std::ops::Range::is_empty", &[Some(text)], "bool")
+            .is_some());
+        assert!(graph
+            .instance(
+                "core::num::<impl i32>::midpoint",
+                &[Some("i32".into()), Some("i32".into())],
+                "i32",
+            )
+            .is_some());
+        assert_eq!(
+            graph.decls.compiler_type("consumer::Range<i32>"),
+            "consumer::Range<i32>"
+        );
+        assert!(graph
+            .instance(
+                "std::ops::Range::is_empty",
+                &[Some("&consumer::Range<i32>".into())],
+                "bool"
+            )
+            .is_none());
     }
 }
 
@@ -2282,13 +2459,15 @@ trait Specialized {const FLAG:bool=true;} default impl<T> Specialized for T {}
         let source = load();
         assert!(source.valid());
         let callee = "<std::vec::Vec as std::default::Default>::default";
-        let (owner, instance) = compiler_library().expect("preferred capture")
+        let (owner, instance) = compiler_library()
+            .expect("preferred capture")
             .graph
             .imported_library_instance(callee, &[], "std::vec::Vec<u8>")
             .expect("captured alloc dependency");
         assert_eq!(owner.library_origin(), Some("alloc"));
         assert!(!instance.text.is_empty());
-        assert!(compiler_library().expect("preferred capture")
+        assert!(compiler_library()
+            .expect("preferred capture")
             .graph
             .imported_library_instance("foreign::vec::Vec::default", &[], "std::vec::Vec<u8>")
             .is_none());
@@ -2313,25 +2492,49 @@ trait Specialized {const FLAG:bool=true;} default impl<T> Specialized for T {}
     fn retained_std_dependency_preserves_ownership_sc_12() {
         let preferred = compiler_library().expect("preferred compiler capture");
         let source = compiler_std_library().expect("retained std capture");
-        let layout = super::super::layout::DataLayout::parse(&source.target, &source.data_layout).unwrap();
+        let layout =
+            super::super::layout::DataLayout::parse(&source.target, &source.data_layout).unwrap();
         assert!(source.valid() && source.matches(std::slice::from_ref(&layout)));
         assert!(!source.matches(&[]));
-        let other = super::super::layout::DataLayout::parse("other-target", &source.data_layout).unwrap();
+        let other =
+            super::super::layout::DataLayout::parse("other-target", &source.data_layout).unwrap();
         assert!(!source.matches(&[other]));
-        let (owner, instance) = preferred.graph.imported_library_instance("std::process::id", &[], "u32")
+        let (owner, instance) = preferred
+            .graph
+            .imported_library_instance("std::process::id", &[], "u32")
             .expect("the pinned std process body");
         assert_eq!(owner.library_origin(), Some("std"));
-        assert_eq!(compiler_library_identity(owner), Some(source.graph_sha256.as_str()));
+        assert_eq!(
+            compiler_library_identity(owner),
+            Some(source.graph_sha256.as_str())
+        );
         assert!(instance.text.contains("sys::process::") || instance.text.contains("getpid"));
         // The body can be selected, but an external effect is not thereby admitted.
-        for path in ["core::process::id", "foreign::process::id", "std::other::process::id", "std::process::id_extra"] {
-            assert!(source.graph.imported_instance(path, &[], "u32").is_none(), "{path}");
+        for path in [
+            "core::process::id",
+            "foreign::process::id",
+            "std::other::process::id",
+            "std::process::id_extra",
+        ] {
+            assert!(
+                source.graph.imported_instance(path, &[], "u32").is_none(),
+                "{path}"
+            );
         }
-        let (owner, _) = preferred.graph.imported_library_instance("std::mem::replace::<i32>",
-            &[Some("&mut i32".into()), Some("i32".into())], "i32").expect("preferred provider");
+        let (owner, _) = preferred
+            .graph
+            .imported_library_instance(
+                "std::mem::replace::<i32>",
+                &[Some("&mut i32".into()), Some("i32".into())],
+                "i32",
+            )
+            .expect("preferred provider");
         assert!(std::ptr::eq(owner, &preferred.graph));
         let load = || -> CompilerLibrary {
-            serde_json::from_reader(flate2::read::GzDecoder::new(&include_bytes!("../../mir/std-std-library.json.gz")[..])).unwrap()
+            serde_json::from_reader(flate2::read::GzDecoder::new(
+                &include_bytes!("../../mir/std-std-library.json.gz")[..],
+            ))
+            .unwrap()
         };
         let mut changed = load();
         changed.capture.as_mut().unwrap().push_str("\n# changed");
@@ -2345,17 +2548,27 @@ trait Specialized {const FLAG:bool=true;} default impl<T> Specialized for T {}
     fn captured_library_graph_reproduces_factory_input_sb_95() {
         let Some(dumps) = std::env::var_os("UORUST_CAPTURED_LIBRARY_MIR") else {
             assert!(compiler_alloc_library().expect("retained capture").valid());
-            assert!(compiler_core_library().expect("retained core capture").valid());
-            assert!(compiler_std_library().expect("retained std capture").valid());
+            assert!(compiler_core_library()
+                .expect("retained core capture")
+                .valid());
+            assert!(compiler_std_library()
+                .expect("retained std capture")
+                .valid());
             return;
         };
         let root = std::env::var_os("UORUST_CAPTURED_LIBRARY_SOURCE").expect("pinned source root");
         let root = std::path::Path::new(&root);
         let dumps = std::path::Path::new(&dumps);
-        let capture = std::fs::read_to_string(dumps.join(crate::registry::library::RECORD)).unwrap();
+        let capture =
+            std::fs::read_to_string(dumps.join(crate::registry::library::RECORD)).unwrap();
         let record: toml::Table = toml::from_str(&capture).unwrap();
         let krate = record["crate"].as_str().unwrap();
-        let expected = match krate { "core" => CORE_CAPTURE_SHA256, "alloc" => ALLOC_CAPTURE_SHA256, "std" => STD_CAPTURE_SHA256, _ => panic!("unregistered capture") };
+        let expected = match krate {
+            "core" => CORE_CAPTURE_SHA256,
+            "alloc" => ALLOC_CAPTURE_SHA256,
+            "std" => STD_CAPTURE_SHA256,
+            _ => panic!("unregistered capture"),
+        };
         assert_eq!(crate::project::sha(capture.as_bytes()), expected);
         assert_eq!(
             crate::registry::library::digest(dumps).unwrap(),
@@ -2387,7 +2600,15 @@ trait Specialized {const FLAG:bool=true;} default impl<T> Specialized for T {}
         }
         assert_eq!(texts.len() as i64, record["files"].as_integer().unwrap());
         let mut graph = CoreLink::new(
-            super::super::core::library_decls(root, match krate { "core" => &["core"], "alloc" => &["core", "alloc"], "std" => &["core", "alloc", "std"], _ => panic!("unregistered capture") }),
+            super::super::core::library_decls(
+                root,
+                match krate {
+                    "core" => &["core"],
+                    "alloc" => &["core", "alloc"],
+                    "std" => &["core", "alloc", "std"],
+                    _ => panic!("unregistered capture"),
+                },
+            ),
             root,
             &root.join(format!("library/{krate}/src")),
             texts.iter().map(|(n, t)| (n.as_str(), t)),
@@ -2414,8 +2635,8 @@ trait Specialized {const FLAG:bool=true;} default impl<T> Specialized for T {}
         };
         assert!(source.valid());
         let bytes = serde_json::to_vec(&source).unwrap();
-        let destination =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("mir/std-{krate}-library.json.gz"));
+        let destination = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("mir/std-{krate}-library.json.gz"));
         if std::env::var_os("UORUST_WRITE_SPEC").is_some() {
             use std::io::Write;
             let mut encoder = flate2::GzBuilder::new()

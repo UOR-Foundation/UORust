@@ -94,21 +94,36 @@ fn mathematical_source(value: &str, bits: u32, reserved: &BTreeSet<String>) -> C
         format!("(if ((prim remainder (prim quotient {word} {divisor} 0 : Nat) 2 0 : Nat) =? 0) then (0 : Int) else ({weight} : Int))")
     }).collect();
     while parts.len() > 1 {
-        parts = parts.chunks(2).map(|pair| match pair {
-            [a,b] => format!("(prim subtract {a} (prim negate {b} : Int) : Int)"),
-            [a] => a.clone(),
-            _ => unreachable!(),
-        }).collect();
+        parts = parts
+            .chunks(2)
+            .map(|pair| match pair {
+                [a, b] => format!("(prim subtract {a} (prim negate {b} : Int) : Int)"),
+                [a] => a.clone(),
+                _ => unreachable!(),
+            })
+            .collect();
     }
-    let body = format!("(let {word} : Nat := (prim remainder {raw} {modulus} 0 : Nat); {})", parts[0]);
-    let name = format!("mirMathematicalSource{}", crate::project::sha(format!("{bits}\\0{body}").as_bytes()));
+    let body = format!(
+        "(let {word} : Nat := (prim remainder {raw} {modulus} 0 : Nat); {})",
+        parts[0]
+    );
+    let name = format!(
+        "mirMathematicalSource{}",
+        crate::project::sha(format!("{bits}\\0{body}").as_bytes())
+    );
     Converted {
         value: format!("({name} {value})"),
         valid: vec![],
         declarations: vec![Decl::Definition {
-            name, type_parameters: vec![], parameters: vec![(raw, "Nat".into())],
-            result: "Int".into(), body: Expr::Flat(body), axioms: vec![],
-            recursive: None, termination: None, mutual: None,
+            name,
+            type_parameters: vec![],
+            parameters: vec![(raw, "Nat".into())],
+            result: "Int".into(),
+            body: Expr::Flat(body),
+            axioms: vec![],
+            recursive: None,
+            termination: None,
+            mutual: None,
         }],
     }
 }
@@ -116,11 +131,13 @@ fn mathematical_source(value: &str, bits: u32, reserved: &BTreeSet<String>) -> C
 /// Normalize only matching structural families; never change collection order.
 pub(super) fn structural_pair(from: &Ty, to: &Ty) -> Option<(Ty, Ty)> {
     Some(match (from, to) {
-        (Ty::Map(_, _, a), Ty::Map(_, _, b)) if a == b =>
-            (Ty::List(Box::new(from.entry())), Ty::List(Box::new(to.entry()))),
-        (Ty::Set(a, x), Ty::Set(b, y)) if x == y =>
-            (Ty::List(a.clone()), Ty::List(b.clone())),
-        (Ty::List(_), Ty::List(_)) | (Ty::Option(_), Ty::Option(_))
+        (Ty::Map(_, _, a), Ty::Map(_, _, b)) if a == b => (
+            Ty::List(Box::new(from.entry())),
+            Ty::List(Box::new(to.entry())),
+        ),
+        (Ty::Set(a, x), Ty::Set(b, y)) if x == y => (Ty::List(a.clone()), Ty::List(b.clone())),
+        (Ty::List(_), Ty::List(_))
+        | (Ty::Option(_), Ty::Option(_))
         | (Ty::Outcome(..), Ty::Outcome(..))
         | (Ty::Pair(_) | Ty::Tuple(_), Ty::Pair(_) | Ty::Tuple(_)) => (from.clone(), to.clone()),
         _ => return None,
@@ -173,7 +190,9 @@ pub(super) fn scalar(
     // as mathematical source integers. The declared Rust width still binds
     // the conversion; reverse conversion uses the separate SDK bit kernel.
     if let Ty::Int(bits) = from {
-        if !matches!(to, Ty::Signed(Some(target)) if target == bits) { return None; }
+        if !matches!(to, Ty::Signed(Some(target)) if target == bits) {
+            return None;
+        }
         return scalar(
             &format!("(prim to_int {value} : Int)"),
             &Ty::Integer(Some(*bits)),
@@ -184,8 +203,10 @@ pub(super) fn scalar(
     }
     if let Ty::Signed(_) = from {
         let word = super::int::Int::of(from, widths)?;
-        if source_width(to, widths)? != word.width? || !matches!(word.held, 8 | 16 | 32 | 64 | 128)
-            || matches!(from, Ty::Signed(None)) != matches!(to, Ty::Integer(None)) {
+        if source_width(to, widths)? != word.width?
+            || !matches!(word.held, 8 | 16 | 32 | 64 | 128)
+            || matches!(from, Ty::Signed(None)) != matches!(to, Ty::Integer(None))
+        {
             return None;
         }
         return Some(mathematical_source(value, word.held, reserved));
@@ -194,8 +215,10 @@ pub(super) fn scalar(
         return None;
     };
     let word = super::int::Int::of(to, widths)?;
-    if source_width(from, widths)? != word.width? || !matches!(word.held, 8 | 16 | 32 | 64 | 128)
-        || matches!(from, Ty::Integer(None)) != matches!(to, Ty::Signed(None)) {
+    if source_width(from, widths)? != word.width?
+        || !matches!(word.held, 8 | 16 | 32 | 64 | 128)
+        || matches!(from, Ty::Integer(None)) != matches!(to, Ty::Signed(None))
+    {
         return None;
     }
     let modulus = super::int::pow2(word.held);
@@ -236,13 +259,30 @@ mod tests {
     #[test]
     fn mathematical_word_codecs_require_exact_width_sb_34() {
         let widths = [(64, vec![])];
-        for (source, native) in [(Ty::Integer(Some(128)), Ty::Signed(Some(128))), (Ty::Integer(None), Ty::Signed(None))] {
+        for (source, native) in [
+            (Ty::Integer(Some(128)), Ty::Signed(Some(128))),
+            (Ty::Integer(None), Ty::Signed(None)),
+        ] {
             let forward = scalar("input", &source, &native, &widths, &BTreeSet::new()).unwrap();
             assert!(!forward.valid.is_empty());
             assert!(scalar("input", &native, &source, &widths, &BTreeSet::new()).is_some());
         }
-        assert!(scalar("input", &Ty::Integer(None), &Ty::Signed(None), &[(32, vec![]), (64, vec![])], &BTreeSet::new()).is_none());
-        assert!(scalar("input", &Ty::Integer(Some(128)), &Ty::Signed(Some(64)), &widths, &BTreeSet::new()).is_none());
+        assert!(scalar(
+            "input",
+            &Ty::Integer(None),
+            &Ty::Signed(None),
+            &[(32, vec![]), (64, vec![])],
+            &BTreeSet::new()
+        )
+        .is_none());
+        assert!(scalar(
+            "input",
+            &Ty::Integer(Some(128)),
+            &Ty::Signed(Some(64)),
+            &widths,
+            &BTreeSet::new()
+        )
+        .is_none());
     }
 
     #[test]
@@ -257,16 +297,38 @@ mod tests {
             assert_eq!(reverse.declarations.len(), 1);
             assert!(crate::lex::render_decl(&reverse.declarations[0]).contains("prim bit_or"));
         }
-        assert!(scalar("value", &Ty::Nat(Some(8)), &Ty::Signed(Some(8)), &widths, &BTreeSet::new()).is_none());
-        assert!(scalar("value", &Ty::Signed(Some(8)), &Ty::Int(16), &widths, &BTreeSet::new()).is_none());
+        assert!(scalar(
+            "value",
+            &Ty::Nat(Some(8)),
+            &Ty::Signed(Some(8)),
+            &widths,
+            &BTreeSet::new()
+        )
+        .is_none());
+        assert!(scalar(
+            "value",
+            &Ty::Signed(Some(8)),
+            &Ty::Int(16),
+            &widths,
+            &BTreeSet::new()
+        )
+        .is_none());
     }
 
     #[test]
     fn structural_carriers_preserve_container_kind_and_order_sb_54() {
         let a = Ty::Signed(Some(8));
         let b = Ty::Int(8);
-        assert!(structural_pair(&Ty::List(Box::new(a.clone())), &Ty::List(Box::new(b.clone()))).is_some());
-        assert!(structural_pair(&Ty::Set(Box::new(a.clone()), true), &Ty::Set(Box::new(b.clone()), false)).is_none());
+        assert!(structural_pair(
+            &Ty::List(Box::new(a.clone())),
+            &Ty::List(Box::new(b.clone()))
+        )
+        .is_some());
+        assert!(structural_pair(
+            &Ty::Set(Box::new(a.clone()), true),
+            &Ty::Set(Box::new(b.clone()), false)
+        )
+        .is_none());
         assert!(structural_pair(&Ty::Option(Box::new(a)), &Ty::List(Box::new(b))).is_none());
     }
 }

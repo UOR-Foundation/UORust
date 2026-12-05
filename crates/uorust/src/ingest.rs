@@ -2815,7 +2815,6 @@ mod nested {impl super::Owner {pub const OUTSIDE:u8=11;}}
         assert_eq!(names, ["Owner::VALUE"]);
     }
 
-
     /// A doc's summary is its first paragraph on one line, without code
     /// and link marks.
     #[test]

@@ -75,7 +75,8 @@ impl Verdict {
     /// bypass a recorded rooted binding. The caller supplies an identity
     /// derived from the actual reachable proof input.
     pub fn matches_rooted(&self, digest: &str, model: Option<&str>) -> bool {
-        if !current_digest(&self.digest) || !current_digest(digest)
+        if !current_digest(&self.digest)
+            || !current_digest(digest)
             || model.is_some_and(|value| !valid_sha256(value))
         {
             return false;
@@ -108,7 +109,9 @@ impl Verdict {
 
 pub(crate) fn valid_sha256(value: &str) -> bool {
     value.len() == 64
-        && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn current_digest(value: &str) -> bool {
@@ -138,17 +141,24 @@ impl Verdicts {
     /// compatible current-scheme binding. An active exact decision takes
     /// precedence; disagreeing historical observations require redecision.
     pub(crate) fn matching(
-        &self, kappa: &str, function: &str, digest: &str, context: Option<&str>,
+        &self,
+        kappa: &str,
+        function: &str,
+        digest: &str,
+        context: Option<&str>,
     ) -> Option<&Verdict> {
         let matches = |v: &Verdict| v.function == function && v.matches_rooted(digest, context);
         if let Some(active) = self.rows.get(kappa).filter(|v| matches(v)) {
             return Some(active);
         }
-        let mut prior = self.history.iter()
+        let mut prior = self
+            .history
+            .iter()
             .filter(|(key, v)| key == kappa && matches(v))
             .map(|(_, v)| v);
         let first = prior.next()?;
-        prior.all(|v| v.status == first.status && v.axioms == first.axioms)
+        prior
+            .all(|v| v.status == first.status && v.axioms == first.axioms)
             .then_some(first)
     }
 
@@ -157,19 +167,30 @@ impl Verdicts {
     /// A historical decision can select the pair after the alternate is proved,
     /// but conflicting exact observations cannot select it.
     pub(crate) fn exact_rooted(
-        &self, kappa: &str, function: &str, digest: &str, context: &str,
+        &self,
+        kappa: &str,
+        function: &str,
+        digest: &str,
+        context: &str,
     ) -> Option<&Verdict> {
-        let matches = |v: &Verdict| v.function == function
-            && v.binds(digest)
-            && v.model_context_sha256.as_deref() == Some(context)
-            && v.matches_rooted(digest, Some(context));
+        let matches = |v: &Verdict| {
+            v.function == function
+                && v.binds(digest)
+                && v.model_context_sha256.as_deref() == Some(context)
+                && v.matches_rooted(digest, Some(context))
+        };
         if let Some(active) = self.rows.get(kappa).filter(|v| matches(v)) {
             return Some(active);
         }
-        let mut prior = self.history.iter()
-            .filter(|(key, v)| key == kappa && matches(v)).map(|(_, v)| v);
+        let mut prior = self
+            .history
+            .iter()
+            .filter(|(key, v)| key == kappa && matches(v))
+            .map(|(_, v)| v);
         let first = prior.next()?;
-        prior.all(|v| v.status == first.status && v.axioms == first.axioms).then_some(first)
+        prior
+            .all(|v| v.status == first.status && v.axioms == first.axioms)
+            .then_some(first)
     }
 
     /// Read the register at `path`; an absent file is an empty register.
@@ -241,7 +262,8 @@ impl Verdicts {
             let model_context_sha256 = row
                 .get("model_context_sha256")
                 .map(|value| {
-                    let value = value.as_str()
+                    let value = value
+                        .as_str()
                         .ok_or_else(|| bad("a model context binding is not a string".into()))?;
                     if !valid_sha256(value) || !current_digest(&digest) {
                         return Err(bad("invalid rooted model binding or digest scheme".into()));
@@ -251,7 +273,8 @@ impl Verdicts {
                 .transpose()?;
             let mut axioms = BTreeMap::new();
             if let Some(value) = row.get("axioms") {
-                let table = value.as_table()
+                let table = value
+                    .as_table()
                     .ok_or_else(|| bad("axioms are not a table".into()))?;
                 for (decl, list) in table {
                     let list = list
@@ -260,8 +283,11 @@ impl Verdicts {
                     axioms.insert(
                         decl.clone(),
                         list.iter()
-                            .map(|item| item.as_str().map(str::to_string)
-                                .ok_or_else(|| bad(format!("axiom of {decl} is not a string"))))
+                            .map(|item| {
+                                item.as_str()
+                                    .map(str::to_string)
+                                    .ok_or_else(|| bad(format!("axiom of {decl} is not a string")))
+                            })
                             .collect::<Result<Vec<_>, _>>()?,
                     );
                 }
@@ -277,9 +303,14 @@ impl Verdicts {
                 },
             ))
         };
-        let active = doc.get("verdict").map(|value| {
-            value.as_array().ok_or_else(|| bad("active verdicts are not an array".into()))
-        }).transpose()?;
+        let active = doc
+            .get("verdict")
+            .map(|value| {
+                value
+                    .as_array()
+                    .ok_or_else(|| bad("active verdicts are not an array".into()))
+            })
+            .transpose()?;
         for row in active.into_iter().flatten() {
             let (kappa, verdict) = read(row)?;
             if out.rows.insert(kappa.clone(), verdict).is_some() {
@@ -326,7 +357,10 @@ fn row_text(out: &mut String, table: &str, kappa: &str, v: &Verdict) {
         verdict_quoted(&v.digest)
     ));
     if let Some(model) = &v.model_context_sha256 {
-        out.push_str(&format!("model_context_sha256 = {}\n", verdict_quoted(model)));
+        out.push_str(&format!(
+            "model_context_sha256 = {}\n",
+            verdict_quoted(model)
+        ));
     }
     match &v.status {
         Decision::Proved => out.push_str("status = \"proved\"\n"),
@@ -394,7 +428,10 @@ mod tests {
         register.rows.insert("key".into(), verdict.clone());
         register.history.push(("old".into(), verdict));
         let text = register.to_text();
-        assert_eq!(Verdicts::parse(Path::new("v.toml"), &text).unwrap(), register);
+        assert_eq!(
+            Verdicts::parse(Path::new("v.toml"), &text).unwrap(),
+            register
+        );
         assert!(Verdicts::parse(Path::new("v.toml"), &text.replace(&rooted, "invalid")).is_err());
     }
 
@@ -422,7 +459,9 @@ mod tests {
     fn rooted_replacement_preserves_history_at_the_same_digest_sb_46() {
         let digest = format!("{DIGEST_SCHEME}:{}", "a".repeat(64));
         let mut original = row(&digest, Decision::Proved);
-        original.axioms.insert("root".into(), vec!["propext".into()]);
+        original
+            .axioms
+            .insert("root".into(), vec!["propext".into()]);
         assert!(!original.matches_rooted(&digest, Some("bad")));
         assert!(original.observe_rooted(&digest, &"b".repeat(64)));
         let mut replacement = row(&digest, Decision::Refused("new diagnostic".into()));
@@ -433,8 +472,13 @@ mod tests {
         register.record("key".into(), replacement);
         assert_eq!(register.history, [("key".into(), original)]);
         let text = register.to_text();
-        assert_eq!(Verdicts::parse(Path::new("v.toml"), &text).unwrap(), register);
-        assert!(Verdicts::parse(Path::new("v.toml"), &text.replace(&digest, &"a".repeat(64))).is_err());
+        assert_eq!(
+            Verdicts::parse(Path::new("v.toml"), &text).unwrap(),
+            register
+        );
+        assert!(
+            Verdicts::parse(Path::new("v.toml"), &text.replace(&digest, &"a".repeat(64))).is_err()
+        );
     }
 
     #[test]
@@ -455,19 +499,31 @@ mod tests {
         let mut register = Verdicts::parse(Path::new("v.toml"), &bytes).unwrap();
         for _ in 0..4 {
             assert_eq!(register.matching("key", "c::f", &a, Some(&c)), Some(&first));
-            assert_eq!(register.matching("key", "c::f", &b, Some(&d)), Some(&second));
+            assert_eq!(
+                register.matching("key", "c::f", &b, Some(&d)),
+                Some(&second)
+            );
         }
         assert_eq!(register.to_text(), bytes);
         assert!(register.matching("key", "other::f", &a, Some(&c)).is_none());
         assert!(register.matching("key", "c::f", &a, None).is_none());
-        assert!(register.matching("key", "c::f", &a, Some(&"e".repeat(64))).is_none());
+        assert!(register
+            .matching("key", "c::f", &a, Some(&"e".repeat(64)))
+            .is_none());
         let mut conflict = first.clone();
         conflict.status = Decision::Refused("conflict".into());
         register.history.push(("key".into(), conflict));
         assert!(register.matching("key", "c::f", &a, Some(&c)).is_none());
-        assert_eq!(register.matching("key", "c::f", &b, Some(&d)), Some(&second));
-        register.history.push(("key".into(), row(&"a".repeat(64), Decision::Proved)));
-        assert!(register.matching("key", "c::f", &a, Some(&"e".repeat(64))).is_none());
+        assert_eq!(
+            register.matching("key", "c::f", &b, Some(&d)),
+            Some(&second)
+        );
+        register
+            .history
+            .push(("key".into(), row(&"a".repeat(64), Decision::Proved)));
+        assert!(register
+            .matching("key", "c::f", &a, Some(&"e".repeat(64)))
+            .is_none());
     }
 
     #[test]
@@ -525,11 +581,9 @@ mod tests {
         register.rows.insert("k".into(), row("d", Decision::Proved));
         let text = register.to_text();
         let active = text.split_once("[[verdict]]").expect("active table").1;
-        assert!(Verdicts::parse(
-            Path::new("v.toml"),
-            &format!("{text}\n[[verdict]]{active}")
-        )
-        .is_err());
+        assert!(
+            Verdicts::parse(Path::new("v.toml"), &format!("{text}\n[[verdict]]{active}")).is_err()
+        );
         assert!(Verdicts::parse(
             Path::new("v.toml"),
             "spec = \"uorust/verdicts/1\"\nsuperseded = true\n"

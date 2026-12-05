@@ -227,9 +227,13 @@ impl Notes {
     /// and its registry-dependency diagnostic, not a less useful MIR residue.
     fn put_native(&mut self, path: String, row: Row, lift: bool) {
         if self.foreign.contains_key(&path) {
-            if !lift || !matches!(&row, Row::Lifted(..))
-                || self.multi.contains(&path) || self.effects.contains_key(&path)
-            { return; }
+            if !lift
+                || !matches!(&row, Row::Lifted(..))
+                || self.multi.contains(&path)
+                || self.effects.contains_key(&path)
+            {
+                return;
+            }
             self.foreign.remove(&path);
         }
         self.put(path, row, lift);
@@ -450,7 +454,16 @@ pub(crate) fn project(
     // active verdict, so this cannot grow into an unbounded retry.
     loop {
         let mut rejected = BTreeSet::new();
-        let result = project_attempt(ws, syntax, &current, dumps, limits, part, records, &mut rejected);
+        let result = project_attempt(
+            ws,
+            syntax,
+            &current,
+            dumps,
+            limits,
+            part,
+            records,
+            &mut rejected,
+        );
         if rejected.is_empty() {
             return result;
         }
@@ -584,7 +597,8 @@ fn project_attempt(
     }
     let security = security(&ctx, options);
     let mir = dumps.zip(options.mir.as_ref());
-    let (behavior, candidates, rooted_admissions) = behavior(&ctx, syntax, &resolver, &mut notes, mir);
+    let (behavior, candidates, rooted_admissions) =
+        behavior(&ctx, syntax, &resolver, &mut notes, mir);
     let supply = supply(&ctx);
     // What a library package offers by Rust's own rule: its `pub` functions.
     let public: BTreeSet<String> = ctx
@@ -746,8 +760,10 @@ fn project_attempt(
     }
     // An explicit outcome qualification can have no ordinary lifted
     // Behavior declarations. Its scratch verifier still has this root.
-    if matches!(options.mir.as_ref().map(|m| &m.trial), Some(crate::mir::Trial::Outcome(_)))
-        && !entrypoints.iter().any(|p| p == "src/Behavior.lex.tex")
+    if matches!(
+        options.mir.as_ref().map(|m| &m.trial),
+        Some(crate::mir::Trial::Outcome(_))
+    ) && !entrypoints.iter().any(|p| p == "src/Behavior.lex.tex")
     {
         entrypoints.push("src/Behavior.lex.tex".into());
     }
@@ -1060,16 +1076,29 @@ fn compiler_query_bindings_are_bound_in_proof_scope_sb_30() {
     let digest = |scope: &Types| sha(canonical_json(&canonical_types(scope)).as_bytes());
     let mut scope = Types::default();
     let empty = digest(&scope);
-    scope.compiler_query_types.insert("query::Item".into(), Ty::Nat(Some(8)));
+    scope
+        .compiler_query_types
+        .insert("query::Item".into(), Ty::Nat(Some(8)));
     let word = digest(&scope);
     assert_ne!(empty, word);
-    assert_eq!(canonical_types(&scope)["compiler_query_types"]["query::Item"], "nat(8)");
-    scope.compiler_query_types.insert("query::Item".into(), Ty::Bool);
+    assert_eq!(
+        canonical_types(&scope)["compiler_query_types"]["query::Item"],
+        "nat(8)"
+    );
+    scope
+        .compiler_query_types
+        .insert("query::Item".into(), Ty::Bool);
     assert_ne!(word, digest(&scope));
-    scope.compiler_query_types.insert("query::Other".into(), Ty::Str);
+    scope
+        .compiler_query_types
+        .insert("query::Other".into(), Ty::Str);
     let mut reordered = Types::default();
-    reordered.compiler_query_types.insert("query::Other".into(), Ty::Str);
-    reordered.compiler_query_types.insert("query::Item".into(), Ty::Bool);
+    reordered
+        .compiler_query_types
+        .insert("query::Other".into(), Ty::Str);
+    reordered
+        .compiler_query_types
+        .insert("query::Item".into(), Ty::Bool);
     assert_eq!(digest(&scope), digest(&reordered));
     reordered.compiler_query_types.remove("query::Other");
     assert_ne!(digest(&scope), digest(&reordered));
@@ -4014,13 +4043,23 @@ fn behavior(
     // neither the types nor the `use` bindings of the module around it, and
     // gives the module around it none of its own.
     let frozen = |lex: &str| format!("{}{}", lift::FROZEN_TYPE_PREFIX, sha(lex.as_bytes()));
-    let known_names: BTreeSet<String> = ws.packages.iter().flat_map(|package| {
-        package.files.iter().flat_map(|file| {
-            file.declared.iter().map(|(_, name, _)| name.clone())
-                .chain(file.scopes.iter().flat_map(|scope| scope.uses.iter().map(|(name, _)| name.clone())))
+    let known_names: BTreeSet<String> = ws
+        .packages
+        .iter()
+        .flat_map(|package| {
+            package.files.iter().flat_map(|file| {
+                file.declared.iter().map(|(_, name, _)| name.clone()).chain(
+                    file.scopes
+                        .iter()
+                        .flat_map(|scope| scope.uses.iter().map(|(name, _)| name.clone())),
+                )
+            })
         })
-    }).collect();
-    let local_lex: BTreeSet<&str> = lexes.iter().flat_map(|named| named.values().map(String::as_str)).collect();
+        .collect();
+    let local_lex: BTreeSet<&str> = lexes
+        .iter()
+        .flat_map(|named| named.values().map(String::as_str))
+        .collect();
     let mut qualified_overlays = BTreeMap::new();
     let mut overlays: BTreeMap<(usize, usize, usize), BTreeMap<String, String>> = BTreeMap::new();
     for (pkg, package) in ws.packages.iter().enumerate() {
@@ -4117,25 +4156,49 @@ fn behavior(
                 // through the existing visibility-aware module resolver before
                 // localization can shorten them to an unrelated bare name.
                 let read = &syntax.files[&file.rel];
-                let fields = file.structs.iter().zip(&read.structs)
+                let fields = file
+                    .structs
+                    .iter()
+                    .zip(&read.structs)
                     .filter(|(st, _)| st.scope == scope)
                     .flat_map(|(_, fs)| fs.iter().map(|(_, ty)| ty.text.as_str()));
-                let variants = file.enums.iter().zip(&read.enums)
+                let variants = file
+                    .enums
+                    .iter()
+                    .zip(&read.enums)
                     .filter(|(e, _)| e.scope == scope)
-                    .flat_map(|(_, vs)| vs.iter().flat_map(|(_, fs)| fs.iter().map(|(_, ty)| ty.text.as_str())));
-                let signatures = file.fns.iter().filter(|f| f.scope == scope).map(|f| f.signature.as_str());
+                    .flat_map(|(_, vs)| {
+                        vs.iter()
+                            .flat_map(|(_, fs)| fs.iter().map(|(_, ty)| ty.text.as_str()))
+                    });
+                let signatures = file
+                    .fns
+                    .iter()
+                    .filter(|f| f.scope == scope)
+                    .map(|f| f.signature.as_str());
                 let written: Vec<&str> = fields.chain(variants).chain(signatures).collect();
-                let mut qualified: BTreeMap<String, String> = names.iter()
+                let mut qualified: BTreeMap<String, String> = names
+                    .iter()
                     .filter(|(path, lex)| path.contains("::") && local_lex.contains(lex.as_str()))
-                    .map(|(path, lex)| (path.clone(), frozen(lex))).collect();
-                for path in written.iter().flat_map(|text| shared_path_uses(text, &known_names))
-                    .filter_map(|(_, path)| path).collect::<BTreeSet<_>>() {
-                    if let Some((p, t, m, n)) = resolver.declared_type_path(pkg, file.target, &reader, &path) {
+                    .map(|(path, lex)| (path.clone(), frozen(lex)))
+                    .collect();
+                for path in written
+                    .iter()
+                    .flat_map(|text| shared_path_uses(text, &known_names))
+                    .filter_map(|(_, path)| path)
+                    .collect::<BTreeSet<_>>()
+                {
+                    if let Some((p, t, m, n)) =
+                        resolver.declared_type_path(pkg, file.target, &reader, &path)
+                    {
                         if let Some(lex) = lexes.get(p).and_then(|named| named.get(&(t, m, n))) {
                             qualified.insert(path.clone(), frozen(lex));
                             names.insert(path, lex.clone());
                         }
-                    } else if path.starts_with("crate::") || path.starts_with("self::") || path.starts_with("super::") {
+                    } else if path.starts_with("crate::")
+                        || path.starts_with("self::")
+                        || path.starts_with("super::")
+                    {
                         // An unresolved explicitly local path cannot acquire a
                         // same-spelled declaration through localization.
                         let missing = format!("@type_unknown_{}", sha(path.as_bytes()));
@@ -4143,12 +4206,17 @@ fn behavior(
                         names.insert(path, missing);
                     }
                 }
-                let words: BTreeSet<&str> = written.iter()
+                let words: BTreeSet<&str> = written
+                    .iter()
                     .flat_map(|text| text.split(|c: char| !c.is_alphanumeric() && c != '_'))
-                    .filter(|word| known_names.contains(*word)).collect();
+                    .filter(|word| known_names.contains(*word))
+                    .collect();
                 for word in words {
                     if resolver.external_glob_type(pkg, file.target, &reader, word) {
-                        names.insert(word.to_string(), format!("@type_unknown_{}", sha(word.as_bytes())));
+                        names.insert(
+                            word.to_string(),
+                            format!("@type_unknown_{}", sha(word.as_bytes())),
+                        );
                     }
                 }
                 qualified_overlays.insert((pkg, fi, scope), qualified);
@@ -4210,7 +4278,11 @@ fn behavior(
                 |fi: usize, scope: usize, blind: &BTreeSet<String>, t: &crate::ast::RustType| {
                     let overlay = &overlays[&(pkg, fi, scope)];
                     let imports = &package.files[fi].imports;
-                    let t = expanded(pkg, &t.qualified(&qualified_overlays[&(pkg, fi, scope)]).localized(imports));
+                    let t = expanded(
+                        pkg,
+                        &t.qualified(&qualified_overlays[&(pkg, fi, scope)])
+                            .localized(imports),
+                    );
                     t.renamed(&blinded(overlay, Some(blind)))
                 };
             let mut structs: Fields = d
@@ -4504,10 +4576,15 @@ fn behavior(
             // A root declaration with a primitive spelling remains a
             // declaration. Core's own captured formats are never replaced.
             for primitive in ["f32", "f64"] {
-                let declared = package.files.iter().filter(|file| file.target == target)
-                    .any(|file| file.declared.iter().any(|(at, name, _)| {
-                        name == primitive && file.item_module(*at).is_empty()
-                    }));
+                let declared = package
+                    .files
+                    .iter()
+                    .filter(|file| file.target == target)
+                    .any(|file| {
+                        file.declared.iter().any(|(at, name, _)| {
+                            name == primitive && file.item_module(*at).is_empty()
+                        })
+                    });
                 if !declared {
                     if let Some(format) = crate::mir::float::Format::primitive(primitive) {
                         scope.floats.entry(primitive.to_string()).or_insert(format);
@@ -4526,11 +4603,14 @@ fn behavior(
             }
             // Only complete, target-local declared shapes are eligible.
             // Use the already scope-resolved field readings, not raw suffixes.
-            let local: BTreeSet<_> = lexes[pkg].iter()
+            let local: BTreeSet<_> = lexes[pkg]
+                .iter()
                 .filter(|((t, _, _), _)| *t == target)
                 .map(|(_, name)| name.clone())
                 .collect();
-            let shapes: Fields = parts[pkg].structs.iter()
+            let shapes: Fields = parts[pkg]
+                .structs
+                .iter()
                 .filter(|(name, _)| local.contains(*name))
                 .map(|(name, fields)| (name.clone(), fields.clone()))
                 .collect();
@@ -4959,7 +5039,8 @@ fn behavior(
             (None, _) if display => Err(Residue::Signature(
                 "a Display impl whose formatter is not a plain parameter".to_string(),
             )),
-            _ if generic.is_none() && owner.is_none() => types.fallible_signature(sig)
+            _ if generic.is_none() && owner.is_none() => types
+                .fallible_signature(sig)
                 .unwrap_or_else(|| types.signature(sig, owner.as_ref())),
             _ => types.signature(sig, owner.as_ref()),
         };
@@ -5005,7 +5086,9 @@ fn behavior(
                 }
                 let fallible_states = if generic.is_none() && owner.is_none() {
                     lift::fallible_params(sig)
-                } else { Vec::new() };
+                } else {
+                    Vec::new()
+                };
                 candidates.push(Candidate {
                     generic,
                     rust,
@@ -5031,19 +5114,34 @@ fn behavior(
                         let file = ctx.file(r);
                         let package = &ws.packages[r.pkg];
                         let words = identifiers(&f.tokens);
-                        let root = package.files.len() == 1 && file.module.is_empty()
-                            && file.scopes.len() == 1 && f.scope == 0
+                        let root = package.files.len() == 1
+                            && file.module.is_empty()
+                            && file.scopes.len() == 1
+                            && f.scope == 0
                             && file.imports.is_empty()
-                            && !file.scopes[0].glob && !file.no_prelude
+                            && !file.scopes[0].glob
+                            && !file.no_prelude
                             && !macro_reachable(package, r.file)
                             && shadowed(r).is_empty()
                             && !f.tokens.contains('!')
-                            && !["type", "use", "mod", "struct", "enum", "union", "trait", "macro_rules"]
-                                .iter().any(|word| words.contains(*word));
+                            && ![
+                                "type",
+                                "use",
+                                "mod",
+                                "struct",
+                                "enum",
+                                "union",
+                                "trait",
+                                "macro_rules",
+                            ]
+                            .iter()
+                            .any(|word| words.contains(*word));
                         let graph = &type_aliases[r.pkg];
-                        if root && graph.keys().all(|name| {
-                            file.declared.iter().filter(|(_, n, _)| n == name).count() == 1
-                        }) {
+                        if root
+                            && graph.keys().all(|name| {
+                                file.declared.iter().filter(|(_, n, _)| n == name).count() == 1
+                            })
+                        {
                             std::sync::Arc::new(graph.clone())
                         } else {
                             Default::default()
@@ -5371,10 +5469,9 @@ fn behavior(
             .filter(|(key, _)| out.divergences.get(*key).is_none_or(Vec::is_empty))
             .map(|(key, sig)| (key.clone(), sig.clone()))
             .collect();
-        for c in candidates
-            .iter()
-            .filter(|c| c.fallible_states.is_empty() && (c.generic.is_none() || exact.contains_key(&c.rust)))
-        {
+        for c in candidates.iter().filter(|c| {
+            c.fallible_states.is_empty() && (c.generic.is_none() || exact.contains_key(&c.rust))
+        }) {
             if let (true, Some(&r)) = (
                 out.decls.iter().any(|d| d.name() == c.name),
                 names.get(&c.rust),
@@ -5450,7 +5547,9 @@ fn behavior(
     for package in &ws.packages {
         for target in &package.targets {
             if matches!(target.kind, TargetKind::Lib | TargetKind::Bin) {
-                *crate_targets.entry(target.name.replace('-', "_")).or_insert(0usize) += 1;
+                *crate_targets
+                    .entry(target.name.replace('-', "_"))
+                    .or_insert(0usize) += 1;
             }
         }
     }
@@ -5464,19 +5563,30 @@ fn behavior(
         } else {
             format!("{krate}::{module}::{rust}")
         };
-        let binding = model_sigs[pkg].get(&key).filter(|sig| {
-            sig.params.is_empty() && sig.generic.is_none()
-                && crate::mir::lower::constant_interface(
-                    &written, &sig.result, constant_types(pkg, fi, scope, &rust),
-                )
-        }).map(|sig| crate::mir::lower::Constant {
-            name: sig.name.clone(),
-            result: sig.result.clone(),
-        });
-        constant_bindings.entry(path).and_modify(|value| *value = None).or_insert(binding);
+        let binding = model_sigs[pkg]
+            .get(&key)
+            .filter(|sig| {
+                sig.params.is_empty()
+                    && sig.generic.is_none()
+                    && crate::mir::lower::constant_interface(
+                        &written,
+                        &sig.result,
+                        constant_types(pkg, fi, scope, &rust),
+                    )
+            })
+            .map(|sig| crate::mir::lower::Constant {
+                name: sig.name.clone(),
+                result: sig.result.clone(),
+            });
+        constant_bindings
+            .entry(path)
+            .and_modify(|value| *value = None)
+            .or_insert(binding);
     }
-    let constants = constant_bindings.into_iter()
-        .filter_map(|(path, value)| Some((path, value?))).collect();
+    let constants = constant_bindings
+        .into_iter()
+        .filter_map(|(path, value)| Some((path, value?)))
+        .collect();
     // The MIR path, for every function the surface lift left as residue.
     let mut listing = None;
     let mut translated = Vec::new();
@@ -5526,7 +5636,13 @@ fn behavior(
         rooted_admissions = out.rooted_admissions;
     }
     decls = behavior_declarations(
-        decls, lifted, translated, &types, &mentioned, &ordered, path_enum_schemas,
+        decls,
+        lifted,
+        translated,
+        &types,
+        &mentioned,
+        &ordered,
+        path_enum_schemas,
     );
     // Closed assertions of tests over lifted functions are theorems.
     let mut theorems = BTreeSet::new();
@@ -5626,13 +5742,20 @@ fn mismatched_rooted_admissions(
     if admissions.is_empty() {
         return BTreeSet::new();
     }
-    let indexed = written.iter()
+    let indexed = written
+        .iter()
         .find(|(path, _)| path == "src/Behavior.lex.tex")
         .and_then(|(_, text)| crate::lex::ProofModule::parse(text).ok());
-    admissions.iter().filter(|admission| {
-        indexed.as_ref().and_then(|module| module.closure(&admission.roots).ok())
-            .is_none_or(|closure| sha(closure.text.as_bytes()) != admission.closure_sha256)
-    }).map(|admission| admission.kappa.clone()).collect()
+    admissions
+        .iter()
+        .filter(|admission| {
+            indexed
+                .as_ref()
+                .and_then(|module| module.closure(&admission.roots).ok())
+                .is_none_or(|closure| sha(closure.text.as_bytes()) != admission.closure_sha256)
+        })
+        .map(|admission| admission.kappa.clone())
+        .collect()
 }
 
 #[cfg(test)]
@@ -5646,14 +5769,21 @@ definition{name: b, result: Nat, body: 2}
     let admission = |key: &str| {
         let roots = vec![key.to_string()];
         let closure_sha256 = sha(module.closure(&roots).unwrap().text.as_bytes());
-        RootedAdmission { kappa: key.to_string(), roots, closure_sha256 }
+        RootedAdmission {
+            kappa: key.to_string(),
+            roots,
+            closure_sha256,
+        }
     };
     let admissions = vec![admission("a"), admission("b")];
     let path = "src/Behavior.lex.tex".to_string();
     let unchanged = vec![(path.clone(), text.to_string())];
     assert!(mismatched_rooted_admissions(&unchanged, &admissions).is_empty());
     let changed = vec![(path.clone(), text.replace("body: 2", "body: 3"))];
-    assert_eq!(mismatched_rooted_admissions(&changed, &admissions), BTreeSet::from(["b".into()]));
+    assert_eq!(
+        mismatched_rooted_admissions(&changed, &admissions),
+        BTreeSet::from(["b".into()])
+    );
     let malformed = vec![(path, "not a module".into())];
     let both = BTreeSet::from(["a".into(), "b".into()]);
     assert_eq!(mismatched_rooted_admissions(&malformed, &admissions), both);
@@ -5772,7 +5902,8 @@ fn planned_proof_contexts(
     limits: &crate::limits::Limits,
     project_name: &str,
 ) -> BTreeMap<String, (String, String)> {
-    let selected: BTreeMap<_, _> = done.keys()
+    let selected: BTreeMap<_, _> = done
+        .keys()
         .map(|name| (name.clone(), !blocked.contains_key(name)))
         .collect();
     let mut order = Vec::new();
@@ -5791,7 +5922,8 @@ fn planned_proof_contexts(
         &mentioned,
         inputs.ordered,
         path_enum_schemas.clone(),
-    )).render();
+    ))
+    .render();
     let Ok(indexed) = crate::lex::ProofModule::parse(&module) else {
         return BTreeMap::new();
     };
@@ -5820,52 +5952,72 @@ fn planned_proof_contexts(
             auxiliary.entry(d.name().to_string()).or_insert(text);
         }
     }
-    done.iter().filter_map(|(name, t)| {
-        if blocked.contains_key(name) {
-            return None;
-        }
-        let roots: Vec<String> = t.lowered.aux.keys().cloned()
-            .chain(t.lowered.decls.iter().map(|d| d.name().to_string()))
-            .collect();
-        let closure = indexed.closure(&roots).ok()?;
-        if conflicts.iter().any(|n| closure.names.contains(n)) {
-            return None;
-        }
-        let mut pending = vec![name.clone()];
-        let mut reached = BTreeSet::new();
-        // Include native bodies reached through function values as well as
-        // the explicit MIR call graph.
-        pending.extend(done.iter().filter_map(|(n, body)| {
-            body.lowered.decls.iter().any(|d| closure.names.contains(d.name()))
-                .then(|| n.clone())
-        }));
-        while let Some(next) = pending.pop() {
-            if reached.insert(next.clone()) {
-                let body = done.get(&next)?;
-                if blocked.contains_key(&next) {
-                    return None;
-                }
-                pending.extend(body.lowered.calls.iter()
-                    .filter(|n| done.contains_key(*n)).cloned());
+    done.iter()
+        .filter_map(|(name, t)| {
+            if blocked.contains_key(name) {
+                return None;
             }
-        }
-        let readings: Vec<_> = reached.iter().map(|n| {
-            let body = &done[n];
-            serde_json::json!({
-                "name": n,
-                "scope_sha256": body.scope_context_sha256,
-                "types": body.lowered.types.iter().map(canonical_ty).collect::<Vec<_>>(),
-            })
-        }).collect();
-        let closure_sha256 = sha(closure.text.as_bytes());
-        let document = serde_json::json!({
-            "context": static_context,
-            "closure_sha256": closure_sha256,
-            "declarations": closure.names,
-            "readings": readings,
-        });
-        Some((name.clone(), (sha(canonical_json(&document).as_bytes()), closure_sha256)))
-    }).collect()
+            let roots: Vec<String> = t
+                .lowered
+                .aux
+                .keys()
+                .cloned()
+                .chain(t.lowered.decls.iter().map(|d| d.name().to_string()))
+                .collect();
+            let closure = indexed.closure(&roots).ok()?;
+            if conflicts.iter().any(|n| closure.names.contains(n)) {
+                return None;
+            }
+            let mut pending = vec![name.clone()];
+            let mut reached = BTreeSet::new();
+            // Include native bodies reached through function values as well as
+            // the explicit MIR call graph.
+            pending.extend(done.iter().filter_map(|(n, body)| {
+                body.lowered
+                    .decls
+                    .iter()
+                    .any(|d| closure.names.contains(d.name()))
+                    .then(|| n.clone())
+            }));
+            while let Some(next) = pending.pop() {
+                if reached.insert(next.clone()) {
+                    let body = done.get(&next)?;
+                    if blocked.contains_key(&next) {
+                        return None;
+                    }
+                    pending.extend(
+                        body.lowered
+                            .calls
+                            .iter()
+                            .filter(|n| done.contains_key(*n))
+                            .cloned(),
+                    );
+                }
+            }
+            let readings: Vec<_> = reached
+                .iter()
+                .map(|n| {
+                    let body = &done[n];
+                    serde_json::json!({
+                        "name": n,
+                        "scope_sha256": body.scope_context_sha256,
+                        "types": body.lowered.types.iter().map(canonical_ty).collect::<Vec<_>>(),
+                    })
+                })
+                .collect();
+            let closure_sha256 = sha(closure.text.as_bytes());
+            let document = serde_json::json!({
+                "context": static_context,
+                "closure_sha256": closure_sha256,
+                "declarations": closure.names,
+                "readings": readings,
+            });
+            Some((
+                name.clone(),
+                (sha(canonical_json(&document).as_bytes()), closure_sha256),
+            ))
+        })
+        .collect()
 }
 
 /// Collect exact native providers for an isolated outcome proof. Internal
@@ -5907,7 +6059,9 @@ fn outcome_dependency_closure(
     let mut reached = BTreeSet::new();
     let mut provider_order = Vec::new();
     let mut pending: Vec<_> = collect(root, &mut declarations, &mut order, &mut types)?
-        .into_iter().map(|name| (name, false)).collect();
+        .into_iter()
+        .map(|name| (name, false))
+        .collect();
     while let Some((name, exiting)) = pending.pop() {
         if exiting {
             active.remove(&name);
@@ -5927,11 +6081,18 @@ fn outcome_dependency_closure(
         }
         let dependencies = collect(provider, &mut declarations, &mut order, &mut types)?;
         pending.push((name, true));
-        pending.extend(dependencies.into_iter().map(|dependency| (dependency, false)));
+        pending.extend(
+            dependencies
+                .into_iter()
+                .map(|dependency| (dependency, false)),
+        );
     }
     // Preserve original declaration and mutual-member order. The shared
     // Behavior emitter then places dependencies before their users.
-    let ordered = order.into_iter().map(|name| declarations.remove(&name)).collect::<Option<Vec<_>>>()?;
+    let ordered = order
+        .into_iter()
+        .map(|name| declarations.remove(&name))
+        .collect::<Option<Vec<_>>>()?;
     Some((ordered, types, provider_order))
 }
 
@@ -5941,9 +6102,15 @@ fn outcome_bindings(
     original: &BTreeMap<String, crate::mir::lower::Callee>,
     alternatives: &BTreeMap<String, crate::mir::lower::Callee>,
 ) -> BTreeMap<String, crate::mir::lower::Callee> {
-    original.iter().map(|(path, callee)| {
-        (path.clone(), alternatives.get(&callee.name).unwrap_or(callee).clone())
-    }).collect()
+    original
+        .iter()
+        .map(|(path, callee)| {
+            (
+                path.clone(),
+                alternatives.get(&callee.name).unwrap_or(callee).clone(),
+            )
+        })
+        .collect()
 }
 
 /// Assemble isolated proof inputs with the normal schema and declaration
@@ -5964,9 +6131,15 @@ fn outcome_candidate_listing(
     let mut mentioned = inputs.mentioned.clone();
     mentioned.extend(dependency_types);
     let module = behavior_module(behavior_declarations(
-        inputs.initial.to_vec(), inputs.source.to_vec(), native, inputs.types,
-        &mentioned, inputs.ordered, enums.clone(),
-    )).render();
+        inputs.initial.to_vec(),
+        inputs.source.to_vec(),
+        native,
+        inputs.types,
+        &mentioned,
+        inputs.ordered,
+        enums.clone(),
+    ))
+    .render();
     let indexed = crate::lex::ProofModule::parse(&module).ok()?;
     // The outcome proof includes the obligations of every provider it
     // actually invokes, but not the discarded normal ABI of an alternate.
@@ -5974,18 +6147,29 @@ fn outcome_candidate_listing(
     let outcome_only = crate::mir::lower::Lowered {
         abi: None,
         library_outcomes: bridge.lowered.library_outcomes,
-        decls: bridge.lowered.decls.iter()
-            .filter(|d| root_names.contains(d.name())).cloned().collect(),
-        aux: bridge.lowered.aux.iter()
+        decls: bridge
+            .lowered
+            .decls
+            .iter()
+            .filter(|d| root_names.contains(d.name()))
+            .cloned()
+            .collect(),
+        aux: bridge
+            .lowered
+            .aux
+            .iter()
             .filter(|(n, _)| root_names.contains(n.as_str()))
-            .map(|(n, d)| (n.clone(), d.clone())).collect(),
+            .map(|(n, d)| (n.clone(), d.clone()))
+            .collect(),
         calls: bridge.outcome_calls.clone(),
         types: BTreeSet::new(),
     };
     let (outcome_decls, _, _) = outcome_dependency_closure(&outcome_only, providers)?;
     let roots: Vec<_> = outcome_decls.iter().map(|d| d.name().to_string()).collect();
     let outcome = indexed.closure(&roots).ok()?;
-    let equivalence = indexed.closure(std::slice::from_ref(&bridge.equivalence_root)).ok()?;
+    let equivalence = indexed
+        .closure(std::slice::from_ref(&bridge.equivalence_root))
+        .ok()?;
     if outcome.text.len() > limit || equivalence.text.len() > limit {
         return None;
     }
@@ -5997,9 +6181,12 @@ fn outcome_candidate_listing(
         bridge.identity.clone()
     } else {
         sha(canonical_json(&serde_json::json!([
-            "uorust/native-outcome-dependencies/1", bridge.identity,
-            outcome_digest, equivalence_digest,
-        ])).as_bytes())
+            "uorust/native-outcome-dependencies/1",
+            bridge.identity,
+            outcome_digest,
+            equivalence_digest,
+        ]))
+        .as_bytes())
     };
     Some(format!(
         "\n[[outcome_candidate]]\nsource_kappa = {}\nsource_function = {}\noriginal_digest = {}\nidentity = {}\noutcome_input_sha256 = {}\nequivalence_input_sha256 = {}\noutcome_input = {}\nequivalence_input = {}\n",
@@ -6042,15 +6229,23 @@ fn native_declarations(
     let mut body_decls = Vec::new();
     for n in order {
         let t = &done[n];
-        let row = options.verdicts.rows.get(&t.kappa)
+        let row = options
+            .verdicts
+            .rows
+            .get(&t.kappa)
             .filter(|v| v.function == t.path);
         // Planning may replay old policies as hints only. Final emission
         // uses them as a decision's evidence only after the rooted match.
         let matched = options.verdicts.matching(
-            &t.kappa, &t.path, &t.digest,
-            planned.and_then(|m| m.get(n)).map(|(model, _)| model.as_str()),
+            &t.kappa,
+            &t.path,
+            &t.digest,
+            planned
+                .and_then(|m| m.get(n))
+                .map(|(model, _)| model.as_str()),
         );
-        let learned = matched.map(|v| v.axioms.clone())
+        let learned = matched
+            .map(|v| v.axioms.clone())
             .or_else(|| options.learned.get(&t.kappa).cloned())
             .or_else(|| {
                 if planned.is_none() {
@@ -6127,20 +6322,34 @@ fn compiler_method(
     r: FnRef,
 ) -> Option<crate::mir::identity::Method> {
     let f = ctx.func(r);
-    let method = crate::mir::identity::Method::new(f.owner.as_ref()?, f.trait_ref.as_ref()?, &f.name, |text| {
-        resolver.source_type_identity((r.pkg, r.file, r.idx), text)
-    })?;
+    let method = crate::mir::identity::Method::new(
+        f.owner.as_ref()?,
+        f.trait_ref.as_ref()?,
+        &f.name,
+        |text| resolver.source_type_identity((r.pkg, r.file, r.idx), text),
+    )?;
     use quote::ToTokens;
-    let Ok(signature) = syn::parse_str::<syn::Signature>(&f.signature) else { return Some(method); };
-    let inputs = signature.inputs.iter().map(|p| match p {
-        syn::FnArg::Receiver(receiver) => match &receiver.kind {
-            syn::ReceiverKind::Value => "Self".into(),
-            syn::ReceiverKind::Reference(_, _, mutable) => if mutable.is_some() { "&mut Self" } else { "&Self" }.into(),
-            syn::ReceiverKind::Typed(_, ty) => ty.to_token_stream().to_string(),
-            _ => String::new(),
-        },
-        syn::FnArg::Typed(p) => p.ty.to_token_stream().to_string(),
-    }).collect::<Vec<_>>();
+    let Ok(signature) = syn::parse_str::<syn::Signature>(&f.signature) else {
+        return Some(method);
+    };
+    let inputs = signature
+        .inputs
+        .iter()
+        .map(|p| match p {
+            syn::FnArg::Receiver(receiver) => match &receiver.kind {
+                syn::ReceiverKind::Value => "Self".into(),
+                syn::ReceiverKind::Reference(_, _, mutable) => if mutable.is_some() {
+                    "&mut Self"
+                } else {
+                    "&Self"
+                }
+                .into(),
+                syn::ReceiverKind::Typed(_, ty) => ty.to_token_stream().to_string(),
+                _ => String::new(),
+            },
+            syn::FnArg::Typed(p) => p.ty.to_token_stream().to_string(),
+        })
+        .collect::<Vec<_>>();
     let result = match signature.output {
         syn::ReturnType::Default => "()".into(),
         syn::ReturnType::Type(_, t) => t.to_token_stream().to_string(),
@@ -6290,12 +6499,21 @@ fn mir_lift(
             }
             path_enums(ctx, dumps, at, &mut scope);
             let krate = ctx.ws.packages[at.0].targets[at.1].name.replace('-', "_");
-            let mut requested: Vec<_> = dumps.crates.get(&krate).into_iter()
+            let mut requested: Vec<_> = dumps
+                .crates
+                .get(&krate)
+                .into_iter()
                 .flat_map(|bodies| bodies.values())
-                .flat_map(|body| body.locals.iter().cloned()).collect();
-            requested.extend(dumps.closures.get(&krate).into_iter()
-                .flat_map(|bodies| bodies.values())
-                .flat_map(|body| body.locals.iter().cloned()));
+                .flat_map(|body| body.locals.iter().cloned())
+                .collect();
+            requested.extend(
+                dumps
+                    .closures
+                    .get(&krate)
+                    .into_iter()
+                    .flat_map(|bodies| bodies.values())
+                    .flat_map(|body| body.locals.iter().cloned()),
+            );
             crate::mir::core::import_standard_schemas(&mut scope, &requested, taken);
             (at, scope)
         })
@@ -6307,7 +6525,8 @@ fn mir_lift(
     let mut library_enums = BTreeMap::new();
     for scope in scopes.values() {
         for (name, reading) in &scope.native_views {
-            if reading != &Ty::Named(name.clone()) || taken.contains(name)
+            if reading != &Ty::Named(name.clone())
+                || taken.contains(name)
                 || !name.starts_with("Core")
             {
                 continue;
@@ -6457,25 +6676,56 @@ fn mir_lift(
     // SC-13: use the existing source refusal classifier, never a guessed
     // foreign spelling. Revisit only a unique compiler/source identity from
     // a pinned, source- and configuration-validated capture.
-    let foreign_candidates: BTreeSet<String> = notes.foreign.keys().filter(|path| {
-        if !dumps.catalogue_bound || dumps.target.is_none()
-            || notes.multi.contains(*path) || notes.effects.contains_key(*path)
-            || (!ctx.ws.targets.is_empty() && !dumps.target.as_ref().is_some_and(|t| ctx.ws.targets.contains(t)))
-        { return false; }
-        let Some(&r) = product.get(*path) else { return false; };
-        let Some(key) = definition_key(r) else { return false; };
-        if owners.get(&key) != Some(&Some(r)) { return false; }
-        let target_count = ctx.ws.packages.iter().flat_map(|p| &p.targets)
-            .filter(|t| t.name.replace('-', "_") == key.krate).count();
-        if target_count != 1 { return false; }
-        if key.impl_at.is_some() {
-            dumps.definitions.contains_key(&key)
-        } else {
-            let local = path.strip_prefix(&format!("{}::", key.krate)).unwrap_or(path);
-            dumps.crates.get(&key.krate).and_then(|rows| rows.get(local))
-                .is_some_and(|body| body.path == local)
-        }
-    }).cloned().collect();
+    let foreign_candidates: BTreeSet<String> = notes
+        .foreign
+        .keys()
+        .filter(|path| {
+            if !dumps.catalogue_bound
+                || dumps.target.is_none()
+                || notes.multi.contains(*path)
+                || notes.effects.contains_key(*path)
+                || (!ctx.ws.targets.is_empty()
+                    && !dumps
+                        .target
+                        .as_ref()
+                        .is_some_and(|t| ctx.ws.targets.contains(t)))
+            {
+                return false;
+            }
+            let Some(&r) = product.get(*path) else {
+                return false;
+            };
+            let Some(key) = definition_key(r) else {
+                return false;
+            };
+            if owners.get(&key) != Some(&Some(r)) {
+                return false;
+            }
+            let target_count = ctx
+                .ws
+                .packages
+                .iter()
+                .flat_map(|p| &p.targets)
+                .filter(|t| t.name.replace('-', "_") == key.krate)
+                .count();
+            if target_count != 1 {
+                return false;
+            }
+            if key.impl_at.is_some() {
+                dumps.definitions.contains_key(&key)
+            } else {
+                let local = path
+                    .strip_prefix(&format!("{}::", key.krate))
+                    .unwrap_or(path);
+                dumps
+                    .crates
+                    .get(&key.krate)
+                    .and_then(|rows| rows.get(local))
+                    .is_some_and(|body| body.path == local)
+            }
+        })
+        .cloned()
+        .collect();
     let candidates: Vec<String> = residue.iter().chain(&foreign_candidates).cloned().collect();
     let no_consts = BTreeMap::new();
     let mut reach: BTreeSet<String> = BTreeSet::new();
@@ -6567,14 +6817,22 @@ fn mir_lift(
             let body = if foreign_candidates.contains(&path) {
                 // An impl's exact source span, not an erased owner path,
                 // supplies its body. Free bodies retain the unique path.
-                definition_key(r).and_then(|key| if key.impl_at.is_some() {
-                    dumps.definitions.get(&key)
-                } else {
-                    dumps.crates.get(&krate).and_then(|rows| rows.get(&local))
-                        .filter(|body| body.path == local)
+                definition_key(r).and_then(|key| {
+                    if key.impl_at.is_some() {
+                        dumps.definitions.get(&key)
+                    } else {
+                        dumps
+                            .crates
+                            .get(&krate)
+                            .and_then(|rows| rows.get(&local))
+                            .filter(|body| body.path == local)
+                    }
                 })
             } else {
-                dumps.crates.get(&krate).and_then(|c| c.get(&local))
+                dumps
+                    .crates
+                    .get(&krate)
+                    .and_then(|c| c.get(&local))
                     .or_else(|| dumps.definitions.get(&definition_key(r)?))
             };
             let Some(body) = body else {
@@ -6584,7 +6842,10 @@ fn mir_lift(
             let base = base_name(r);
             let name = if foreign_candidates.contains(&path) {
                 // Do not rename already admitted ordinary native questions.
-                format!("nativeForeignView{}", crate::register::kappa(&path, &f.tokens))
+                format!(
+                    "nativeForeignView{}",
+                    crate::register::kappa(&path, &f.tokens)
+                )
             } else if families.get(&base).is_some_and(|&n| n > 1) {
                 let kappa = crate::register::kappa(&path, &f.tokens);
                 lift::local_name(&format!("{base}_{kappa}"))
@@ -6603,17 +6864,25 @@ fn mir_lift(
             let aliases = match crate::mir::flow::aliases(body, original) {
                 Ok(aliases) => aliases,
                 Err(reason) => {
-                    pass.put_native(path, Row::Residue(f.span.clone(), mir_residue(reason)), false);
+                    pass.put_native(
+                        path,
+                        Row::Residue(f.span.clone(), mir_residue(reason)),
+                        false,
+                    );
                     continue;
                 }
             };
-            let specialized = (!aliases.is_empty())
-                .then(|| crate::mir::flow::specialize(original, &aliases));
+            let specialized =
+                (!aliases.is_empty()).then(|| crate::mir::flow::specialize(original, &aliases));
             let base = specialized.as_ref().unwrap_or(original);
             let inferred = match crate::mir::flow::infer(body, base) {
                 Ok(inferred) => inferred,
                 Err(reason) => {
-                    pass.put_native(path, Row::Residue(f.span.clone(), mir_residue(reason)), false);
+                    pass.put_native(
+                        path,
+                        Row::Residue(f.span.clone(), mir_residue(reason)),
+                        false,
+                    );
                     continue;
                 }
             };
@@ -6623,10 +6892,12 @@ fn mir_lift(
             } else {
                 let key = (r.pkg, ctx.file(r).target, bindings, aliases);
                 flow_frames.insert(r, key.clone());
-                flow_environments.entry(key.clone()).or_insert_with(|| Types {
-                    generic: key.2.clone(),
-                    ..base.clone()
-                })
+                flow_environments
+                    .entry(key.clone())
+                    .or_insert_with(|| Types {
+                        generic: key.2.clone(),
+                        ..base.clone()
+                    })
             };
             // The lift's signature: its parameters (a `&mut T` as the `T` it
             // borrows), its forward result (`_0`'s type), the positions of its
@@ -6656,7 +6927,11 @@ fn mir_lift(
                         reads: BTreeMap::new(),
                         dictionary: Vec::new(),
                     });
-                    for parameter in params.iter().chain([&result, &full]).flat_map(Ty::parameters) {
+                    for parameter in params
+                        .iter()
+                        .chain([&result, &full])
+                        .flat_map(Ty::parameters)
+                    {
                         if !generic.types.contains(&parameter) {
                             generic.types.push(parameter);
                         }
@@ -6919,7 +7194,9 @@ fn mir_lift(
         };
         let mut dictionary_frames = BTreeMap::new();
         for (frame_key, (r, references)) in &requests {
-            let Some(generic) = generics.get(r) else { continue };
+            let Some(generic) = generics.get(r) else {
+                continue;
+            };
             if generic.dictionary.is_empty() {
                 continue;
             }
@@ -6934,13 +7211,20 @@ fn mir_lift(
                 let Ok(Ty::Param(parameter)) = lower::ty(&owner, scope(*r)) else {
                     continue;
                 };
-                let Some(trait_identity) = resolver.compiler_type_identity((r.pkg, r.file, r.idx), &reference) else {
+                let Some(trait_identity) =
+                    resolver.compiler_type_identity((r.pkg, r.file, r.idx), &reference)
+                else {
                     continue;
                 };
-                let matching: Vec<_> = dictionary.entries.iter().enumerate()
+                let matching: Vec<_> = dictionary
+                    .entries
+                    .iter()
+                    .enumerate()
                     .filter(|(_, entry)| {
-                        entry.param == parameter && entry.method == method
-                            && resolver.source_type_identity((r.pkg, r.file, r.idx), &entry.declarer)
+                        entry.param == parameter
+                            && entry.method == method
+                            && resolver
+                                .source_type_identity((r.pkg, r.file, r.idx), &entry.declarer)
                                 .is_some_and(|source| source.matches(&trait_identity))
                     })
                     .map(|(i, _)| i)
@@ -6968,18 +7252,28 @@ fn mir_lift(
         // Dispatch resolves against exactly the source call table visible to this
         // question. Compiler-generated bodies have independent frames and are
         // intentionally not imported through this consumer-only path.
-        let dispatchers: BTreeMap<_, _> = questions.keys().map(|&r| {
-            let visible = if isolated.contains(&ctx.path(r)) { &base_callees } else { &callees };
-            let definitions = &compiler_definitions;
-            let resolver = &resolver;
-            (r, move |callee: &str, inputs: &[Option<String>], result: &str| {
-                let index = crate::mir::identity::Index::new(visible);
-                let selected = index.resolve_call(callee, inputs, result, |text| {
-                    resolver.compiler_type_identity((r.pkg, r.file, r.idx), text)
-                })?;
-                (!definitions.contains_key(&selected.name)).then(|| selected.clone())
+        let dispatchers: BTreeMap<_, _> = questions
+            .keys()
+            .map(|&r| {
+                let visible = if isolated.contains(&ctx.path(r)) {
+                    &base_callees
+                } else {
+                    &callees
+                };
+                let definitions = &compiler_definitions;
+                let resolver = &resolver;
+                (
+                    r,
+                    move |callee: &str, inputs: &[Option<String>], result: &str| {
+                        let index = crate::mir::identity::Index::new(visible);
+                        let selected = index.resolve_call(callee, inputs, result, |text| {
+                            resolver.compiler_type_identity((r.pkg, r.file, r.idx), text)
+                        })?;
+                        (!definitions.contains_key(&selected.name)).then(|| selected.clone())
+                    },
+                )
             })
-        }).collect();
+            .collect();
         // An isolated function is translated as it was before any function
         // was reached: with the callees and names of the others alone.
         let context = |r: FnRef| {
@@ -7065,8 +7359,8 @@ fn mir_lift(
             if aliases != key.3 {
                 return false;
             }
-            let specialized = (!aliases.is_empty())
-                .then(|| crate::mir::flow::specialize(original, &aliases));
+            let specialized =
+                (!aliases.is_empty()).then(|| crate::mir::flow::specialize(original, &aliases));
             let base = specialized.as_ref().unwrap_or(original);
             crate::mir::flow::infer(alternate, base).is_ok_and(|inferred| {
                 crate::mir::flow::bindings(alternate, base, &inferred) == key.2
@@ -7265,20 +7559,38 @@ fn mir_lift(
         };
         let mut blocked = blocked_providers(&done);
         let mut enums = library_enums.clone();
-        enums.extend(scopes.values()
-            .flat_map(|scope| {
-                scope.path_enum_types.values()
-                    .filter_map(|name| Some((name.clone(), scope.enums.get(name)?.clone())))
-            }));
-        let plan_contexts = |done: &BTreeMap<String, Translation>, blocked: &BTreeMap<String, String>| if options.trial != crate::mir::Trial::Off
-            || options.verdicts.rows.values().any(|v| v.model_context_sha256.is_some())
-            || options.verdicts.history.iter().any(|(_, v)| v.model_context_sha256.is_some())
-        {
-            planned_proof_contexts(
-                proof_inputs, done, blocked, &enums, options, &ctx.limits, &ctx.name,
-            )
-        } else {
-            BTreeMap::new()
+        enums.extend(scopes.values().flat_map(|scope| {
+            scope
+                .path_enum_types
+                .values()
+                .filter_map(|name| Some((name.clone(), scope.enums.get(name)?.clone())))
+        }));
+        let plan_contexts = |done: &BTreeMap<String, Translation>,
+                             blocked: &BTreeMap<String, String>| {
+            if options.trial != crate::mir::Trial::Off
+                || options
+                    .verdicts
+                    .rows
+                    .values()
+                    .any(|v| v.model_context_sha256.is_some())
+                || options
+                    .verdicts
+                    .history
+                    .iter()
+                    .any(|(_, v)| v.model_context_sha256.is_some())
+            {
+                planned_proof_contexts(
+                    proof_inputs,
+                    done,
+                    blocked,
+                    &enums,
+                    options,
+                    &ctx.limits,
+                    &ctx.name,
+                )
+            } else {
+                BTreeMap::new()
+            }
         };
         let mut planned = plan_contexts(&done, &blocked);
         // SC-07: only an exact, rooted SDK refusal may select another normal
@@ -7286,25 +7598,60 @@ fn mir_lift(
         if dumps.has_alternates() && !matches!(&options.trial, crate::mir::Trial::Outcome(_)) {
             let mut replacements = BTreeMap::new();
             for (r, name, body) in &todo {
-                let Some(primary) = done.get(name) else { continue };
-                if recoveries.contains_key(r) || blocked.contains_key(name)
-                    || pass.multi.contains(&primary.path) || primary.lowered.abi.is_none()
-                { continue; }
-                let Some((model, _)) = planned.get(name) else { continue; };
+                let Some(primary) = done.get(name) else {
+                    continue;
+                };
+                if recoveries.contains_key(r)
+                    || blocked.contains_key(name)
+                    || pass.multi.contains(&primary.path)
+                    || primary.lowered.abi.is_none()
+                {
+                    continue;
+                }
+                let Some((model, _)) = planned.get(name) else {
+                    continue;
+                };
                 let Some(verdict) = options.verdicts.exact_rooted(
-                    &primary.kappa, &primary.path, &primary.digest, model,
-                ) else { continue; };
-                let Decision::Refused(reason) = &verdict.status else { continue; };
-                let Some((alternate, before, after)) = pair_of(*r, body) else { continue; };
-                if before == after || !compatible_flow(*r, alternate) { continue; }
-                let Ok(lowered) = lower::lower(&context(*r), alternate, name) else { continue; };
+                    &primary.kappa,
+                    &primary.path,
+                    &primary.digest,
+                    model,
+                ) else {
+                    continue;
+                };
+                let Decision::Refused(reason) = &verdict.status else {
+                    continue;
+                };
+                let Some((alternate, before, after)) = pair_of(*r, body) else {
+                    continue;
+                };
+                if before == after || !compatible_flow(*r, alternate) {
+                    continue;
+                }
+                let Ok(lowered) = lower::lower(&context(*r), alternate, name) else {
+                    continue;
+                };
                 if lowered.abi != primary.lowered.abi
                     || lowered.library_outcomes != primary.lowered.library_outcomes
                     || !lowered.calls.is_subset(&primary.lowered.calls)
-                { continue; }
+                {
+                    continue;
+                }
                 let other = translation(*r, name, lowered);
-                if other.local_digest == primary.local_digest { continue; }
-                replacements.insert(name.clone(), (other, *r, reason.clone(), before.clone(), after.clone(), model.clone()));
+                if other.local_digest == primary.local_digest {
+                    continue;
+                }
+                replacements.insert(
+                    name.clone(),
+                    (
+                        other,
+                        *r,
+                        reason.clone(),
+                        before.clone(),
+                        after.clone(),
+                        model.clone(),
+                    ),
+                );
             }
             if !replacements.is_empty() {
                 let mut originals = BTreeMap::new();
@@ -7322,7 +7669,9 @@ fn mir_lift(
                 let valid = receipts.iter().all(|(name, (_, _, _, _, primary_model))| {
                     !next_blocked.contains_key(name)
                         && done[name].digest != originals[name].digest
-                        && next_planned.get(name).is_some_and(|(model, _)| model != primary_model)
+                        && next_planned
+                            .get(name)
+                            .is_some_and(|(model, _)| model != primary_model)
                 });
                 if valid {
                     for (_, (r, reason, before, after, _)) in receipts {
@@ -7352,9 +7701,15 @@ fn mir_lift(
             let model = planned.get(&t.name).map(|(model, _)| model.as_str());
             let foreign = foreign_candidates.contains(&t.path);
             let verdict = if foreign {
-                model.and_then(|model| options.verdicts.exact_rooted(&t.kappa, &t.path, &t.digest, model))
+                model.and_then(|model| {
+                    options
+                        .verdicts
+                        .exact_rooted(&t.kappa, &t.path, &t.digest, model)
+                })
             } else {
-                options.verdicts.matching(&t.kappa, &t.path, &t.digest, model)
+                options
+                    .verdicts
+                    .matching(&t.kappa, &t.path, &t.digest, model)
             };
             let ok = match verdict.map(|v| &v.status) {
                 Some(Decision::Proved) => true,
@@ -7424,10 +7779,18 @@ fn mir_lift(
         for n in &order {
             let t = &done[n];
             if let Some((model, closure)) = planned.get(n) {
-                if options.verdicts.matching(&t.kappa, &t.path, &t.digest, Some(model))
-                    .is_some_and(|v| v.status == Decision::Proved
-                        && v.model_context_sha256.is_some()) {
-                    let roots = t.lowered.aux.keys().cloned()
+                if options
+                    .verdicts
+                    .matching(&t.kappa, &t.path, &t.digest, Some(model))
+                    .is_some_and(|v| {
+                        v.status == Decision::Proved && v.model_context_sha256.is_some()
+                    })
+                {
+                    let roots = t
+                        .lowered
+                        .aux
+                        .keys()
+                        .cloned()
                         .chain(t.lowered.decls.iter().map(|d| d.name().to_string()))
                         .collect();
                     out.rooted_admissions.push(RootedAdmission {
@@ -7443,19 +7806,24 @@ fn mir_lift(
         if let crate::mir::Trial::Outcome(key) = &options.trial {
             // Explicit qualification only. A stored refusal is neither
             // the selector nor authority for an alternative interface.
-            let selected: Vec<_> = todo.iter().filter(|(r, name, _)| {
-                done.get(name).is_some_and(|t| &t.kappa == key && t.r == *r)
-                    && !recoveries.contains_key(r)
-                    && !pass.multi.contains(&ctx.path(*r))
-            }).collect();
+            let selected: Vec<_> = todo
+                .iter()
+                .filter(|(r, name, _)| {
+                    done.get(name).is_some_and(|t| &t.kappa == key && t.r == *r)
+                        && !recoveries.contains_key(r)
+                        && !pass.multi.contains(&ctx.path(*r))
+                })
+                .collect();
             if let [(r, name, body)] = selected.as_slice() {
                 let candidate = (|| {
                     // Use raw translations, never verdict admission or
                     // learned policy. Recovered and ambiguous providers
                     // are not eligible for the isolated alternate ABI.
-                    let mut providers: BTreeMap<_, _> = done.iter()
-                        .filter(|(_, t)| !recoveries.contains_key(&t.r)
-                            && !pass.multi.contains(&t.path))
+                    let mut providers: BTreeMap<_, _> = done
+                        .iter()
+                        .filter(|(_, t)| {
+                            !recoveries.contains_key(&t.r) && !pass.multi.contains(&t.path)
+                        })
                         .map(|(name, t)| (name.clone(), &t.lowered))
                         .collect();
                     let (_, _, dependency_order) =
@@ -7464,34 +7832,57 @@ fn mir_lift(
                     let mut alternate_models = BTreeMap::new();
                     for dependency in dependency_order {
                         let t = done.get(&dependency)?;
-                        let (_, _, provider_body) = todo.iter()
+                        let (_, _, provider_body) = todo
+                            .iter()
                             .find(|(pr, pn, _)| *pr == t.r && pn == &dependency)?;
                         let normal = context(t.r);
                         let direct = outcome_bindings(normal.callees, &alternate_interfaces);
-                        let bindings = normal.compiler_bindings.iter().map(|(frame, imports)| {
-                            (frame.clone(), outcome_bindings(imports, &alternate_interfaces))
-                        }).collect();
+                        let bindings = normal
+                            .compiler_bindings
+                            .iter()
+                            .map(|(frame, imports)| {
+                                (
+                                    frame.clone(),
+                                    outcome_bindings(imports, &alternate_interfaces),
+                                )
+                            })
+                            .collect();
                         let alternate = lower::Cx {
-                            callees: &direct, compiler_bindings: &bindings, consumer_dispatch: None, ..normal
+                            callees: &direct,
+                            compiler_bindings: &bindings,
+                            consumer_dispatch: None,
+                            ..normal
                         };
-                        if !t.lowered.library_outcomes && !lower::outcome_required(&alternate, provider_body) {
+                        if !t.lowered.library_outcomes
+                            && !lower::outcome_required(&alternate, provider_body)
+                        {
                             continue;
                         }
                         let interface = callees.get(&t.path)?;
                         if interface.name != dependency {
                             return None;
                         }
-                        let dependencies: Vec<_> = t.lowered.calls.iter()
+                        let dependencies: Vec<_> = t
+                            .lowered
+                            .calls
+                            .iter()
                             .filter_map(|n| alternate_interfaces.get(n).map(|c| &c.name))
                             .collect();
                         let identity = sha(canonical_json(&serde_json::json!([
-                            "uorust/native-outcome-provider/1", t.kappa, t.digest,
+                            "uorust/native-outcome-provider/1",
+                            t.kappa,
+                            t.digest,
                             dependencies,
-                        ])).as_bytes());
+                        ]))
+                        .as_bytes());
                         let alternate_name = format!("nativeProviderOutcome{identity}");
                         let (interface, model) = lower::lower_outcome_provider(
-                            &alternate, provider_body, interface, &alternate_name,
-                        ).ok()?;
+                            &alternate,
+                            provider_body,
+                            interface,
+                            &alternate_name,
+                        )
+                        .ok()?;
                         if alternate_models.insert(alternate_name, model).is_some() {
                             return None;
                         }
@@ -7499,23 +7890,38 @@ fn mir_lift(
                     }
                     let normal = context(*r);
                     let direct = outcome_bindings(normal.callees, &alternate_interfaces);
-                    let bindings = normal.compiler_bindings.iter().map(|(frame, imports)| {
-                        (frame.clone(), outcome_bindings(imports, &alternate_interfaces))
-                    }).collect();
+                    let bindings = normal
+                        .compiler_bindings
+                        .iter()
+                        .map(|(frame, imports)| {
+                            (
+                                frame.clone(),
+                                outcome_bindings(imports, &alternate_interfaces),
+                            )
+                        })
+                        .collect();
                     let alternate = lower::Cx {
-                        callees: &direct, compiler_bindings: &bindings, consumer_dispatch: None, ..context(*r)
+                        callees: &direct,
+                        compiler_bindings: &bindings,
+                        consumer_dispatch: None,
+                        ..context(*r)
                     };
-                    let bridge = lower::lower_outcome_bridge(
-                        &normal, &alternate, body, name, key,
-                    ).ok()?;
+                    let bridge =
+                        lower::lower_outcome_bridge(&normal, &alternate, body, name, key).ok()?;
                     for (name, model) in &alternate_models {
                         if providers.insert(name.clone(), model).is_some() {
                             return None;
                         }
                     }
                     outcome_candidate_listing(
-                        proof_inputs, &bridge, &out.enums, key, &ctx.path(*r),
-                        &done[name].digest, ctx.limits.max_file_bytes, &providers,
+                        proof_inputs,
+                        &bridge,
+                        &out.enums,
+                        key,
+                        &ctx.path(*r),
+                        &done[name].digest,
+                        ctx.limits.max_file_bytes,
+                        &providers,
                     )
                 })();
                 if let Some(candidate) = candidate {
@@ -7562,7 +7968,8 @@ fn mir_lift(
             if let Some((model, closure)) = planned.get(&t.name) {
                 listing.push_str(&format!(
                     "planned_model_context_sha256 = {}\nplanned_proof_closure_sha256 = {}\n",
-                    toml_string(model), toml_string(closure)
+                    toml_string(model),
+                    toml_string(closure)
                 ));
             }
             if let Some((residue, primary, runtime)) = recoveries.get(&t.r) {
@@ -7603,8 +8010,14 @@ fn mir_lift(
             .filter(|(p, row)| row.is_some() && before.get(*p) != Some(*row))
             .map(|(p, _)| p.clone())
             .collect();
-        moved.extend(foreign_candidates.iter().filter(|path|
-            baseline_pass.lifted.contains_key(*path) && pass.foreign.contains_key(*path)).cloned());
+        moved.extend(
+            foreign_candidates
+                .iter()
+                .filter(|path| {
+                    baseline_pass.lifted.contains_key(*path) && pass.foreign.contains_key(*path)
+                })
+                .cloned(),
+        );
         // A name declared twice that the first pass declares once: the
         // reach is not taken at all.
         let twice = |out: &MirOut| -> BTreeSet<String> {
@@ -7618,7 +8031,7 @@ fn mir_lift(
         let unique = twice(&out).is_subset(&twice(base));
         if moved.is_empty() && unique {
             notes.residue = pass.residue;
-                notes.foreign = pass.foreign;
+            notes.foreign = pass.foreign;
             notes.lifted = pass.lifted;
             return out;
         }
@@ -7633,7 +8046,7 @@ fn mir_lift(
                 continue;
             };
             notes.residue = pass.residue;
-                notes.foreign = pass.foreign;
+            notes.foreign = pass.foreign;
             notes.lifted = pass.lifted;
             return out;
         }
@@ -7938,7 +8351,11 @@ fn in_dependency_order(decls: Vec<Decl>) -> Vec<Decl> {
 }
 
 fn complete_group(decl: &Decl) -> String {
-    if let Decl::Data { mutual: Some(group), .. } = decl {
+    if let Decl::Data {
+        mutual: Some(group),
+        ..
+    } = decl
+    {
         format!("data-mutual:{group}")
     } else {
         surface_group(decl)
@@ -7950,8 +8367,14 @@ fn referenced_groups(
     groups: &BTreeMap<String, String>,
     own: &str,
 ) -> BTreeSet<String> {
-    crate::lex::declaration_references(decl).into_iter()
-        .filter_map(|name| groups.get(&name).filter(|group| group.as_str() != own).cloned())
+    crate::lex::declaration_references(decl)
+        .into_iter()
+        .filter_map(|name| {
+            groups
+                .get(&name)
+                .filter(|group| group.as_str() != own)
+                .cloned()
+        })
         .collect()
 }
 
@@ -10749,27 +11172,50 @@ mod tests {
     #[test]
     fn merged_declarations_keep_mutual_schemas_and_invalid_cycles_sb_86() {
         let data = |name: &str, field: &str| Decl::Data {
-            name: name.into(), type_parameters: vec![],
-            constructors: vec![("mk".into(), vec![field.into()])], mutual: Some("Nodes".into()),
+            name: name.into(),
+            type_parameters: vec![],
+            constructors: vec![("mk".into(), vec![field.into()])],
+            mutual: Some("Nodes".into()),
         };
-        let consumer = Decl::Structure { name: "Packet".into(), type_parameters: vec![],
-            fields: vec![("item".into(), "Left".into())] };
+        let consumer = Decl::Structure {
+            name: "Packet".into(),
+            type_parameters: vec![],
+            fields: vec![("item".into(), "Left".into())],
+        };
         let sorted = super::in_dependency_order(vec![
-            consumer, data("Left", "(Option Right)"), data("Right", "(List Left)")
+            consumer,
+            data("Left", "(Option Right)"),
+            data("Right", "(List Left)"),
         ]);
-        assert_eq!(sorted.iter().map(Decl::name).collect::<Vec<_>>(), ["Left", "Right", "Packet"]);
+        assert_eq!(
+            sorted.iter().map(Decl::name).collect::<Vec<_>>(),
+            ["Left", "Right", "Packet"]
+        );
         let def = |name: &str, body: &str| Decl::Definition {
-            name: name.into(), type_parameters: vec![], parameters: vec![],
-            result: "Bool".into(), body: crate::lex::Expr::Flat(body.into()),
-            axioms: vec![], recursive: None, termination: None, mutual: None,
+            name: name.into(),
+            type_parameters: vec![],
+            parameters: vec![],
+            result: "Bool".into(),
+            body: crate::lex::Expr::Flat(body.into()),
+            axioms: vec![],
+            recursive: None,
+            termination: None,
+            mutual: None,
         };
         for input in [
-            vec![def("left", "(right)"), def("independent", "true"), def("right", "(left)")],
+            vec![
+                def("left", "(right)"),
+                def("independent", "true"),
+                def("right", "(left)"),
+            ],
             vec![def("collision", "true"), def("collision", "false")],
             vec![def("missing", "(absent)")],
         ] {
             let before: Vec<_> = input.iter().map(crate::lex::render_decl).collect();
-            let after: Vec<_> = super::in_dependency_order(input).iter().map(crate::lex::render_decl).collect();
+            let after: Vec<_> = super::in_dependency_order(input)
+                .iter()
+                .map(crate::lex::render_decl)
+                .collect();
             assert_eq!(before, after);
         }
     }
@@ -10829,13 +11275,21 @@ mod tests {
         wrong_provider.insert("shared".into(), &wrong);
         assert!(super::outcome_dependency_closure(&root, &wrong_provider).is_none());
         let mut conflicting = second.clone();
-        conflicting.aux.insert("shared".into(), def("shared", "false"));
+        conflicting
+            .aux
+            .insert("shared".into(), def("shared", "false"));
         let mut collision = providers.clone();
         collision.insert("second".into(), &conflicting);
         assert!(super::outcome_dependency_closure(&root, &collision).is_none());
         let mut local = model("localRoot", "true", &["helper"]);
         local.aux.insert("helper".into(), def("helper", "true"));
-        assert_eq!(super::outcome_dependency_closure(&local, &BTreeMap::new()).unwrap().2.len(), 0);
+        assert_eq!(
+            super::outcome_dependency_closure(&local, &BTreeMap::new())
+                .unwrap()
+                .2
+                .len(),
+            0
+        );
     }
 
     #[test]
@@ -10844,8 +11298,13 @@ mod tests {
         use crate::mir::lower::Callee;
         use std::collections::BTreeMap;
         let normal = |name: &str| Callee {
-            name: name.into(), outcomes: false, method: None,
-            params: vec![Ty::Bool], generic: None, result: Ty::Bool, threads: None,
+            name: name.into(),
+            outcomes: false,
+            method: None,
+            params: vec![Ty::Bool],
+            generic: None,
+            result: Ty::Bool,
+            threads: None,
         };
         let mut alternative = normal("alternate");
         alternative.outcomes = true;
@@ -10891,11 +11350,22 @@ mod tests {
         assert!(position("late") < position("first"));
         assert_eq!(position("first") + 1, position("second"));
         assert_eq!(&names[..2], &["quoted", "prefix"]);
-        let rendered = |decls: &[Decl]| decls.iter().map(crate::lex::render_decl).collect::<Vec<_>>();
+        let rendered = |decls: &[Decl]| {
+            decls
+                .iter()
+                .map(crate::lex::render_decl)
+                .collect::<Vec<_>>()
+        };
         let duplicate = vec![def("same", "true", None), def("same", "false", None)];
-        assert_eq!(rendered(&super::in_dependency_order(duplicate.clone())), rendered(&duplicate));
+        assert_eq!(
+            rendered(&super::in_dependency_order(duplicate.clone())),
+            rendered(&duplicate)
+        );
         let cycle = vec![def("a", "(ref b)", None), def("b", "(ref a)", None)];
-        assert_eq!(rendered(&super::in_dependency_order(cycle.clone())), rendered(&cycle));
+        assert_eq!(
+            rendered(&super::in_dependency_order(cycle.clone())),
+            rendered(&cycle)
+        );
     }
 
     /// SB-05 (source UE-25 of PR #11, Alexander Flom, 10c8ef5d): surface
@@ -12684,10 +13154,16 @@ pub fn unresolved(x: &crate::missing::Declared) -> u8 { let _ = x; 0 }
               }\n}\n",
         );
         for name in ["keep", "nested"] {
-            assert!(row(&frontier, &format!("w::parent::wire::{name}")).starts_with("[[lifted]]"), "{frontier}");
+            assert!(
+                row(&frontier, &format!("w::parent::wire::{name}")).starts_with("[[lifted]]"),
+                "{frontier}"
+            );
         }
         for name in ["foreign", "missing"] {
-            assert!(!row(&frontier, &format!("w::parent::wire::{name}")).starts_with("[[lifted]]"), "{frontier}");
+            assert!(
+                !row(&frontier, &format!("w::parent::wire::{name}")).starts_with("[[lifted]]"),
+                "{frontier}"
+            );
         }
     }
 

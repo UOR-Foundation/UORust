@@ -82,7 +82,9 @@ fn candidates(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<Trialled>, Uorust
             (None, None) => None,
             (Some(model), Some(closure)) => {
                 let read = |value: &toml::Value| {
-                    value.as_str().filter(|s| super::verdict::valid_sha256(s))
+                    value
+                        .as_str()
+                        .filter(|s| super::verdict::valid_sha256(s))
                         .map(str::to_string)
                         .ok_or_else(|| bad("invalid planned proof binding".into()))
                 };
@@ -208,7 +210,9 @@ fn verify(dir: &Path) -> Result<Option<Vec<Diagnostic>>, UorustError> {
             break;
         }
         if !run.status.success() {
-            return Err(UorustError::Tool(format!("lexlean {phase}: inconsistent successful receipt from failed process")));
+            return Err(UorustError::Tool(format!(
+                "lexlean {phase}: inconsistent successful receipt from failed process"
+            )));
         }
     }
     if doc.get("success").and_then(serde_json::Value::as_bool) == Some(true) {
@@ -283,18 +287,30 @@ fn observed(d: &Diagnostic) -> Option<Vec<String>> {
 /// A retry may reuse a package only when every diagnostic is an
 /// attributable, compatible policy observation of a declaration on trial.
 fn policy_corrections(
-    diagnostics: &[Diagnostic], behavior: &str, allowed: &BTreeSet<String>,
+    diagnostics: &[Diagnostic],
+    behavior: &str,
+    allowed: &BTreeSet<String>,
 ) -> Option<BTreeMap<String, Vec<String>>> {
-    if diagnostics.is_empty() { return None; }
+    if diagnostics.is_empty() {
+        return None;
+    }
     let mut policies = BTreeMap::new();
     for d in diagnostics {
-        if !d.path.ends_with("Behavior.lex.tex") { return None; }
+        if !d.path.ends_with("Behavior.lex.tex") {
+            return None;
+        }
         let axioms = observed(d)?;
         let names = named(d, behavior);
-        if names.len() != 1 { return None; }
+        if names.len() != 1 {
+            return None;
+        }
         let name = names.into_iter().next()?;
-        if !allowed.contains(&name) { return None; }
-        if policies.get(&name).is_some_and(|prior| prior != &axioms) { return None; }
+        if !allowed.contains(&name) {
+            return None;
+        }
+        if policies.get(&name).is_some_and(|prior| prior != &axioms) {
+            return None;
+        }
         policies.insert(name, axioms);
     }
     Some(policies)
@@ -310,40 +326,79 @@ struct PolicyRetry {
 /// Select only undecided candidates whose native dependencies are either
 /// selected in the same batch or proved at their own original binding.
 fn catalogue_selection(rows: &[Trialled], trial: &Trial, register: &Verdicts) -> Vec<Trialled> {
-    let decision = |c: &Trialled| register.matching(
-        &c.kappa, &c.function, &c.digest, c.planned_binding.as_ref().map(|(model, _)| model.as_str()),
-    );
-    let proved: BTreeSet<_> = rows.iter().filter(|c| decision(c).is_some_and(|v| v.status == Decision::Proved))
-        .map(|c| c.kappa.clone()).collect();
-    let mut selected: BTreeSet<_> = rows.iter().filter(|c| c.trial && trial.admits(&c.kappa) && decision(c).is_none())
-        .map(|c| c.kappa.clone()).collect();
+    let decision = |c: &Trialled| {
+        register.matching(
+            &c.kappa,
+            &c.function,
+            &c.digest,
+            c.planned_binding.as_ref().map(|(model, _)| model.as_str()),
+        )
+    };
+    let proved: BTreeSet<_> = rows
+        .iter()
+        .filter(|c| decision(c).is_some_and(|v| v.status == Decision::Proved))
+        .map(|c| c.kappa.clone())
+        .collect();
+    let mut selected: BTreeSet<_> = rows
+        .iter()
+        .filter(|c| c.trial && trial.admits(&c.kappa) && decision(c).is_none())
+        .map(|c| c.kappa.clone())
+        .collect();
     loop {
-        let blocked: Vec<_> = rows.iter().filter(|c| selected.contains(&c.kappa)
-            && c.dependencies.iter().any(|d| !selected.contains(d) && !proved.contains(d)))
-            .map(|c| c.kappa.clone()).collect();
-        if blocked.is_empty() { break; }
-        for key in blocked { selected.remove(&key); }
+        let blocked: Vec<_> = rows
+            .iter()
+            .filter(|c| {
+                selected.contains(&c.kappa)
+                    && c.dependencies
+                        .iter()
+                        .any(|d| !selected.contains(d) && !proved.contains(d))
+            })
+            .map(|c| c.kappa.clone())
+            .collect();
+        if blocked.is_empty() {
+            break;
+        }
+        for key in blocked {
+            selected.remove(&key);
+        }
     }
-    rows.iter().cloned().map(|mut c| { c.trial = selected.contains(&c.kappa); c }).collect()
+    rows.iter()
+        .cloned()
+        .map(|mut c| {
+            c.trial = selected.contains(&c.kappa);
+            c
+        })
+        .collect()
 }
 
 /// The initial model is immutable. A cache slice can propose verifier work,
 /// not admit it. A changed projection, refusal or ambiguous policy falls
 /// back to the ordinary fresh-projection path.
 fn catalogue_trial(
-    catalogue: &BTreeMap<String, Vec<u8>>, rows: &[Trialled], trial: &Trial,
-    register: &Verdicts, learned: &BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    catalogue: &BTreeMap<String, Vec<u8>>,
+    rows: &[Trialled],
+    trial: &Trial,
+    register: &Verdicts,
+    learned: &BTreeMap<String, BTreeMap<String, Vec<String>>>,
 ) -> Option<(BTreeMap<String, Vec<u8>>, Vec<Trialled>)> {
     let selected = catalogue_selection(rows, trial, register);
-    let roots: Vec<_> = selected.iter().filter(|c| c.trial).flat_map(|c| c.decls.clone()).collect();
-    if roots.is_empty() { return None; }
+    let roots: Vec<_> = selected
+        .iter()
+        .filter(|c| c.trial)
+        .flat_map(|c| c.decls.clone())
+        .collect();
+    if roots.is_empty() {
+        return None;
+    }
     let text = std::str::from_utf8(catalogue.get("src/Behavior.lex.tex")?).ok()?;
     let closure = crate::lex::rooted_proof_closure(text, &roots).ok()?;
     let mut policies = BTreeMap::new();
     for observations in learned.values() {
         for (name, policy) in observations {
             if closure.names.contains(name) {
-                if policies.get(name).is_some_and(|prior| prior != policy) { return None; }
+                if policies.get(name).is_some_and(|prior| prior != policy) {
+                    return None;
+                }
                 policies.insert(name.clone(), policy.clone());
             }
         }
@@ -356,13 +411,19 @@ fn catalogue_trial(
 }
 
 /// Scope a fresh projection once and keep its exact candidate identities.
-fn scoped_trial(mut files: BTreeMap<String, Vec<u8>>) -> Result<(BTreeMap<String, Vec<u8>>, Vec<Trialled>), UorustError> {
+fn scoped_trial(
+    mut files: BTreeMap<String, Vec<u8>>,
+) -> Result<(BTreeMap<String, Vec<u8>>, Vec<Trialled>), UorustError> {
     let all = candidates(&files)?;
-    let roots: Vec<String> = all.iter().filter(|c| c.trial)
-        .flat_map(|c| c.decls.clone()).collect();
+    let roots: Vec<String> = all
+        .iter()
+        .filter(|c| c.trial)
+        .flat_map(|c| c.decls.clone())
+        .collect();
     files.remove(CANDIDATES);
     if !roots.is_empty() {
-        let module = files.get_mut("src/Behavior.lex.tex")
+        let module = files
+            .get_mut("src/Behavior.lex.tex")
             .ok_or_else(|| UorustError::Tool("proof closure: missing Behavior module".into()))?;
         let input = std::str::from_utf8(module)
             .map_err(|_| UorustError::Tool("proof closure: Behavior is not UTF-8".into()))?;
@@ -567,12 +628,15 @@ pub fn prove(
         };
         let (files, all, reused) = if let Some(cached) = retry.take() {
             if cached.trial != trial {
-                return Err(UorustError::Tool("proof policy: retry changed trial identity".into()));
+                return Err(UorustError::Tool(
+                    "proof policy: retry changed trial identity".into(),
+                ));
             }
             summary.projection_reuses += 1;
             (cached.files, cached.candidates, true)
         } else if let Some((files, all)) = (!force_fresh && catalogue_valid)
-            .then(|| catalogue_trial(&catalogue, &listed, &trial, &register, &learned)).flatten()
+            .then(|| catalogue_trial(&catalogue, &listed, &trial, &register, &learned))
+            .flatten()
         {
             summary.projection_reuses += 1;
             (files, all, true)
@@ -603,7 +667,8 @@ pub fn prove(
         )
         .into_owned();
         let actual = crate::lex::ProofModule::parse(&behavior)?;
-        let bindings: BTreeMap<_, _> = on_trial.iter()
+        let bindings: BTreeMap<_, _> = on_trial
+            .iter()
             .filter_map(|c| Some((c.kappa.clone(), verified_trial_binding(c, &actual)?)))
             .collect();
         let Some(diagnostics) = verify(scratch)? else {
@@ -619,14 +684,25 @@ pub fn prove(
                     continue;
                 }
                 Some(listed)
-            } else { None };
+            } else {
+                None
+            };
             let selected: Vec<&Trialled> = if let Some(listed) = &reconciled {
                 listed.iter().filter(|c| c.trial).collect()
-            } else { on_trial.clone() };
-            if selected.len() != on_trial.len() || selected.iter().zip(&on_trial).any(|(a,b)| {
-                a.kappa != b.kappa || a.function != b.function || a.digest != b.digest || a.decls != b.decls
-            }) {
-                return Err(UorustError::Tool("proof policy: candidate identity changed during retry".into()));
+            } else {
+                on_trial.clone()
+            };
+            if selected.len() != on_trial.len()
+                || selected.iter().zip(&on_trial).any(|(a, b)| {
+                    a.kappa != b.kappa
+                        || a.function != b.function
+                        || a.digest != b.digest
+                        || a.decls != b.decls
+                })
+            {
+                return Err(UorustError::Tool(
+                    "proof policy: candidate identity changed during retry".into(),
+                ));
             }
             for c in selected {
                 register.record(
@@ -671,8 +747,14 @@ pub fn prove(
         }
         // A conflicting or malformed policy-only diagnostic must not be
         // converted to an ordinary semantic refusal.
-        if !diagnostics.is_empty() && diagnostics.iter().all(|d| d.code == "LLV7005") && corrections.is_none() {
-            return Err(inconclusive(&diagnostics, &scratch.join("uorust-proof-result.json")));
+        if !diagnostics.is_empty()
+            && diagnostics.iter().all(|d| d.code == "LLV7005")
+            && corrections.is_none()
+        {
+            return Err(inconclusive(
+                &diagnostics,
+                &scratch.join("uorust-proof-result.json"),
+            ));
         }
         let mut progress = false;
         for d in &diagnostics {
@@ -684,10 +766,16 @@ pub fn prove(
                             entry.insert(decl.clone(), axioms);
                             progress = true;
                         }
-                    } else if d.code != "LLV7005" && register.matching(
-                        &c.kappa, &c.function, &c.digest,
-                        bindings.get(&c.kappa).map(String::as_str),
-                    ).is_none() {
+                    } else if d.code != "LLV7005"
+                        && register
+                            .matching(
+                                &c.kappa,
+                                &c.function,
+                                &c.digest,
+                                bindings.get(&c.kappa).map(String::as_str),
+                            )
+                            .is_none()
+                    {
                         let first = d.message.lines().next().unwrap_or_default();
                         register.record(
                             c.kappa.clone(),
@@ -710,14 +798,23 @@ pub fn prove(
             std::fs::write(verdicts, register.to_text()).map_err(|e| io(verdicts, e))?;
             if let Some(policies) = corrections {
                 let edited = crate::lex::with_axiom_policies(&behavior, &policies)?;
-                let identity = (on_trial.iter().map(|c| c.kappa.clone()).collect::<Vec<_>>(),
-                    crate::project::sha(edited.as_bytes()));
+                let identity = (
+                    on_trial.iter().map(|c| c.kappa.clone()).collect::<Vec<_>>(),
+                    crate::project::sha(edited.as_bytes()),
+                );
                 if edited == behavior || !seen_retries.insert(identity) {
-                    return Err(inconclusive(&diagnostics, &scratch.join("uorust-proof-result.json")));
+                    return Err(inconclusive(
+                        &diagnostics,
+                        &scratch.join("uorust-proof-result.json"),
+                    ));
                 }
                 let mut cached = files;
                 cached.insert("src/Behavior.lex.tex".into(), edited.into_bytes());
-                retry = Some(PolicyRetry { trial: trial.clone(), files: cached, candidates: all });
+                retry = Some(PolicyRetry {
+                    trial: trial.clone(),
+                    files: cached,
+                    candidates: all,
+                });
             }
             groups.push_front(trial);
             continue;
@@ -798,25 +895,36 @@ pub fn qualify_outcome(
         return Err(bad("invalid original question identity"));
     }
     let register = Verdicts::read(verdicts)?;
-    let mut files = crate::project_workspace(root, &Options {
-        mir: Some(MirOptions {
-            dumps: dumps.to_path_buf(),
-            verdicts: register,
-            trial: Trial::Outcome(source_kappa.to_string()),
-            learned: BTreeMap::new(),
-        }),
-        ..options.clone()
-    })?;
-    let listing = files.remove(CANDIDATES).ok_or_else(|| bad("missing isolated candidate listing"))?;
+    let mut files = crate::project_workspace(
+        root,
+        &Options {
+            mir: Some(MirOptions {
+                dumps: dumps.to_path_buf(),
+                verdicts: register,
+                trial: Trial::Outcome(source_kappa.to_string()),
+                learned: BTreeMap::new(),
+            }),
+            ..options.clone()
+        },
+    )?;
+    let listing = files
+        .remove(CANDIDATES)
+        .ok_or_else(|| bad("missing isolated candidate listing"))?;
     let text = std::str::from_utf8(&listing).map_err(|_| bad("candidate listing is not UTF-8"))?;
     let doc: toml::Value = toml::from_str(text).map_err(|_| bad("malformed candidate listing"))?;
-    let rows = doc.get("outcome_candidate").and_then(toml::Value::as_array)
+    let rows = doc
+        .get("outcome_candidate")
+        .and_then(toml::Value::as_array)
         .ok_or_else(|| bad("no eligible direct outcome candidate"))?;
     let [candidate] = rows.as_slice() else {
         return Err(bad("ambiguous outcome candidate"));
     };
-    let field = |key: &str| candidate.get(key).and_then(toml::Value::as_str)
-        .ok_or_else(|| bad("incomplete outcome candidate"));
+    let field = |key: &str| {
+        candidate
+            .get(key)
+            .and_then(toml::Value::as_str)
+            .ok_or_else(|| bad("incomplete outcome candidate"))
+    };
     if field("source_kappa")? != source_kappa {
         return Err(bad("candidate question mismatch"));
     }
@@ -846,10 +954,12 @@ pub fn qualify_outcome(
         isolated.insert("src/Behavior.lex.tex".into(), input.as_bytes().to_vec());
         // Ordered path and content digest pairs bind every submitted
         // project file, including SDK assets and project configuration.
-        let manifest: Vec<_> = isolated.iter().map(|(path, bytes)| {
-            (path, crate::project::sha(bytes))
-        }).collect();
-        let project_sha256 = crate::project::sha(serde_json::json!(manifest).to_string().as_bytes());
+        let manifest: Vec<_> = isolated
+            .iter()
+            .map(|(path, bytes)| (path, crate::project::sha(bytes)))
+            .collect();
+        let project_sha256 =
+            crate::project::sha(serde_json::json!(manifest).to_string().as_bytes());
         let dir = scratch.join(kind);
         crate::write(&dir, &isolated)?;
         let submitted = dir.join("src/Behavior.lex.tex");
@@ -858,7 +968,8 @@ pub fn qualify_outcome(
         }
         let proved = verify(&dir)?.is_none();
         let receipt = dir.join("uorust-proof-result.json");
-        let receipt_sha256 = crate::project::sha(&std::fs::read(&receipt).map_err(|e| io(&receipt, e))?);
+        let receipt_sha256 =
+            crate::project::sha(&std::fs::read(&receipt).map_err(|e| io(&receipt, e))?);
         Ok((proved, project_sha256, receipt_sha256))
     };
     let (outcome_proved, outcome_project_sha256, outcome_receipt_sha256) = run("outcome", outcome)?;
@@ -869,10 +980,14 @@ pub fn qualify_outcome(
         source_function: field("source_function")?.into(),
         original_digest: field("original_digest")?.into(),
         identity: identity.into(),
-        outcome_input_sha256, equivalence_input_sha256,
-        outcome_project_sha256, equivalence_project_sha256,
-        outcome_receipt_sha256, equivalence_receipt_sha256,
-        outcome_proved, equivalence_proved,
+        outcome_input_sha256,
+        equivalence_input_sha256,
+        outcome_project_sha256,
+        equivalence_project_sha256,
+        outcome_receipt_sha256,
+        equivalence_receipt_sha256,
+        outcome_proved,
+        equivalence_proved,
     })
 }
 
@@ -907,20 +1022,47 @@ mod tests {
     #[test]
     fn catalogue_batch_selection_requires_proved_dependencies_sb_94() {
         let mk = |key: &str, deps: &[&str]| Trialled {
-            kappa: key.into(), function: key.into(),
-            digest: format!("{}:{}", super::super::verdict::DIGEST_SCHEME, "a".repeat(64)),
-            planned_binding: None, trial: true, decls: vec![key.into()],
+            kappa: key.into(),
+            function: key.into(),
+            digest: format!(
+                "{}:{}",
+                super::super::verdict::DIGEST_SCHEME,
+                "a".repeat(64)
+            ),
+            planned_binding: None,
+            trial: true,
+            decls: vec![key.into()],
             dependencies: deps.iter().map(|d| d.to_string()).collect(),
         };
-        let rows = vec![mk("leaf", &[]), mk("root", &["leaf"]), mk("independent", &[])];
+        let rows = vec![
+            mk("leaf", &[]),
+            mk("root", &["leaf"]),
+            mk("independent", &[]),
+        ];
         let trial = Trial::Only(BTreeSet::from(["root".into(), "independent".into()]));
         let mut register = Verdicts::default();
-        let select = |register: &Verdicts| catalogue_selection(&rows, &trial, register)
-            .iter().filter(|c| c.trial).map(|c| c.kappa.clone()).collect::<BTreeSet<_>>();
+        let select = |register: &Verdicts| {
+            catalogue_selection(&rows, &trial, register)
+                .iter()
+                .filter(|c| c.trial)
+                .map(|c| c.kappa.clone())
+                .collect::<BTreeSet<_>>()
+        };
         assert_eq!(select(&register), BTreeSet::from(["independent".into()]));
-        register.record("leaf".into(), Verdict { function: "leaf".into(), digest: rows[0].digest.clone(),
-            model_context_sha256: None, status: Decision::Proved, axioms: BTreeMap::new() });
-        assert_eq!(select(&register), BTreeSet::from(["root".into(), "independent".into()]));
+        register.record(
+            "leaf".into(),
+            Verdict {
+                function: "leaf".into(),
+                digest: rows[0].digest.clone(),
+                model_context_sha256: None,
+                status: Decision::Proved,
+                axioms: BTreeMap::new(),
+            },
+        );
+        assert_eq!(
+            select(&register),
+            BTreeSet::from(["root".into(), "independent".into()])
+        );
         register.rows.get_mut("leaf").unwrap().status = Decision::Refused("no".into());
         assert_eq!(select(&register), BTreeSet::from(["independent".into()]));
     }
@@ -930,11 +1072,18 @@ mod tests {
         let behavior = r#"\begin{semanticmodule}
 definition{name: root, result: Nat, body: 1}
 \end{semanticmodule}"#;
-        let policy = Diagnostic { code: "LLV7005".into(), message: "observed [propext]".into(),
-            path: "src/Behavior.lex.tex".into(), line: 2 };
+        let policy = Diagnostic {
+            code: "LLV7005".into(),
+            message: "observed [propext]".into(),
+            path: "src/Behavior.lex.tex".into(),
+            line: 2,
+        };
         let allowed = BTreeSet::from(["root".into()]);
         let expected = BTreeMap::from([("root".into(), vec!["propext".into()])]);
-        assert_eq!(policy_corrections(std::slice::from_ref(&policy), behavior, &allowed), Some(expected));
+        assert_eq!(
+            policy_corrections(std::slice::from_ref(&policy), behavior, &allowed),
+            Some(expected)
+        );
         let mut unknown = policy.clone();
         unknown.line = 9;
         assert!(policy_corrections(&[policy.clone(), unknown], behavior, &allowed).is_none());
@@ -959,8 +1108,10 @@ definition{name: root, result: Nat, body: helper}
 definition{name: unrelated, result: Nat, body: 2}
 \end{semanticmodule}";
         let roots = vec!["root".into()];
-        let closure = crate::lex::ProofModule::parse(source).unwrap()
-            .closure(&roots).unwrap();
+        let closure = crate::lex::ProofModule::parse(source)
+            .unwrap()
+            .closure(&roots)
+            .unwrap();
         let model = "a".repeat(64);
         let mut candidate = Trialled {
             kappa: "key".into(),
@@ -972,7 +1123,10 @@ definition{name: unrelated, result: Nat, body: 2}
             dependencies: BTreeSet::new(),
         };
         let actual = crate::lex::ProofModule::parse(&closure.text).unwrap();
-        assert_eq!(verified_trial_binding(&candidate, &actual), Some(model.clone()));
+        assert_eq!(
+            verified_trial_binding(&candidate, &actual),
+            Some(model.clone())
+        );
         let unrelated = source.replace("body: 2", "body: 3");
         let actual = crate::lex::ProofModule::parse(&unrelated).unwrap();
         assert_eq!(verified_trial_binding(&candidate, &actual), Some(model));
@@ -987,18 +1141,26 @@ definition{name: unrelated, result: Nat, body: 2}
     fn candidate_bindings_reject_missing_or_malformed_pairs_sb_46() {
         let base = "spec = \"uorust/mir-candidates/1\"\n[[candidate]]\nkappa = \"key\"\nfunction = \"f\"\ndigest = \"d\"\ntrial = true\ndecls = [\"root\"]\ndependencies = []\n";
         let read = |suffix: &str| {
-            candidates(&BTreeMap::from([(CANDIDATES.into(), format!("{base}{suffix}").into_bytes())]))
+            candidates(&BTreeMap::from([(
+                CANDIDATES.into(),
+                format!("{base}{suffix}").into_bytes(),
+            )]))
         };
         assert!(read("").unwrap()[0].planned_binding.is_none());
         let model = "a".repeat(64);
         let closure = "b".repeat(64);
         assert!(read(&format!("planned_model_context_sha256 = \"{model}\"\n")).is_err());
-        assert!(read(&format!("planned_model_context_sha256 = 7\nplanned_proof_closure_sha256 = \"{closure}\"\n")).is_err());
-        assert!(read(&format!("planned_model_context_sha256 = \"{model}\"\nplanned_proof_closure_sha256 = \"bad\"\n")).is_err());
+        assert!(read(&format!(
+            "planned_model_context_sha256 = 7\nplanned_proof_closure_sha256 = \"{closure}\"\n"
+        ))
+        .is_err());
+        assert!(read(&format!(
+            "planned_model_context_sha256 = \"{model}\"\nplanned_proof_closure_sha256 = \"bad\"\n"
+        ))
+        .is_err());
         let rows = read(&format!("planned_model_context_sha256 = \"{model}\"\nplanned_proof_closure_sha256 = \"{closure}\"\n")).unwrap();
         assert_eq!(rows[0].planned_binding, Some((model, closure)));
     }
-
 
     /// The planner as fd45a3e5 wrote it: the oracle for the rewrite.
     fn reference_batches(
@@ -1245,7 +1407,16 @@ definition{name: unrelated, result: Nat, body: 2}
             ),
             ["b"]
         );
-        assert_eq!(named(&Diagnostic { line: 2, ..at.clone() }, behavior), ["a"]);
+        assert_eq!(
+            named(
+                &Diagnostic {
+                    line: 2,
+                    ..at.clone()
+                },
+                behavior
+            ),
+            ["a"]
+        );
         for line in [1, 6, 11, 12] {
             assert!(named(&Diagnostic { line, ..at.clone() }, behavior).is_empty());
         }

@@ -50,8 +50,16 @@ impl Format {
     /// rather than manufacturing a platform-dependent layout.
     pub(crate) fn primitive(name: &str) -> Option<Self> {
         match name {
-            "f32" => Self::from_core(u32::try_from(std::mem::size_of::<f32>()).ok()? * u8::BITS, f32::MANTISSA_DIGITS, i64::from(f32::MAX_EXP)),
-            "f64" => Self::from_core(u32::try_from(std::mem::size_of::<f64>()).ok()? * u8::BITS, f64::MANTISSA_DIGITS, i64::from(f64::MAX_EXP)),
+            "f32" => Self::from_core(
+                u32::try_from(std::mem::size_of::<f32>()).ok()? * u8::BITS,
+                f32::MANTISSA_DIGITS,
+                i64::from(f32::MAX_EXP),
+            ),
+            "f64" => Self::from_core(
+                u32::try_from(std::mem::size_of::<f64>()).ok()? * u8::BITS,
+                f64::MANTISSA_DIGITS,
+                i64::from(f64::MAX_EXP),
+            ),
             _ => None,
         }
     }
@@ -71,7 +79,10 @@ impl Format {
 /// Exact standard trait identities; unqualified core-internal paths are
 /// permitted only when translating core's own captured bodies.
 pub(super) fn trait_name(path: &str, core: bool) -> Option<&str> {
-    let path = if let Some(p) = path.strip_prefix("core::").or_else(|| path.strip_prefix("std::")) {
+    let path = if let Some(p) = path
+        .strip_prefix("core::")
+        .or_else(|| path.strip_prefix("std::"))
+    {
         p
     } else if core {
         path
@@ -80,8 +91,11 @@ pub(super) fn trait_name(path: &str, core: bool) -> Option<&str> {
     };
     let (module, name) = path.rsplit_once("::")?;
     match (module, name) {
-        ("ops" | "ops::arith", "Add" | "Sub" | "Mul" | "Div" | "Rem" | "Neg"
-            | "AddAssign" | "SubAssign" | "MulAssign" | "DivAssign" | "RemAssign") => Some(name),
+        (
+            "ops" | "ops::arith",
+            "Add" | "Sub" | "Mul" | "Div" | "Rem" | "Neg" | "AddAssign" | "SubAssign" | "MulAssign"
+            | "DivAssign" | "RemAssign",
+        ) => Some(name),
         ("cmp", "PartialEq" | "PartialOrd") => Some(name),
         _ => None,
     }
@@ -1108,7 +1122,12 @@ mod tests {
         assert_eq!(trait_name("core::ops::arith::Add", false), Some("Add"));
         assert_eq!(trait_name("std::cmp::PartialEq", false), Some("PartialEq"));
         assert_eq!(trait_name("ops::arith::Add", true), Some("Add"));
-        for name in ["workspace::Add", "workspace::cmp::PartialEq", "ops::arith::Add", "core::fake::Add"] {
+        for name in [
+            "workspace::Add",
+            "workspace::cmp::PartialEq",
+            "ops::arith::Add",
+            "core::fake::Add",
+        ] {
             assert_eq!(trait_name(name, false), None);
         }
     }

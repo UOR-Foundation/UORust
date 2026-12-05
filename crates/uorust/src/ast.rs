@@ -110,8 +110,13 @@ impl RustType {
             }
             TypeKind::Path { qself, path } => {
                 if !qself && !path.segments.is_empty() {
-                    paths.push(path.segments.iter().map(|s| s.ident.as_str())
-                        .collect::<Vec<_>>().join("::"));
+                    paths.push(
+                        path.segments
+                            .iter()
+                            .map(|s| s.ident.as_str())
+                            .collect::<Vec<_>>()
+                            .join("::"),
+                    );
                 }
                 for segment in &path.segments {
                     if let PathArguments::AngleBracketed(args) = &segment.arguments {
@@ -133,19 +138,32 @@ impl RustType {
     /// against `depth`, the aliases left to expand along one path, so a
     /// cycle of aliases ends.
     pub(crate) fn expanded(&self, aliases: &BTreeMap<String, Alias>, depth: usize) -> RustType {
-        self.expand_aliases(aliases, depth, false).unwrap_or_else(|| self.clone())
+        self.expand_aliases(aliases, depth, false)
+            .unwrap_or_else(|| self.clone())
     }
 
     /// Local annotations use the same substitution kernel, but cannot
     /// restart expansion on a malformed alias or one left by a cycle.
-    pub(crate) fn expanded_annotation(&self, aliases: &BTreeMap<String, Alias>) -> Option<RustType> {
+    pub(crate) fn expanded_annotation(
+        &self,
+        aliases: &BTreeMap<String, Alias>,
+    ) -> Option<RustType> {
         self.expand_aliases(aliases, aliases.len(), true)
     }
 
-    fn expand_aliases(&self, aliases: &BTreeMap<String, Alias>, depth: usize, checked: bool) -> Option<RustType> {
+    fn expand_aliases(
+        &self,
+        aliases: &BTreeMap<String, Alias>,
+        depth: usize,
+        checked: bool,
+    ) -> Option<RustType> {
         if let TypeKind::Path { qself: false, path } = &self.kind {
-            if checked && (path.segments.len() != 1 || path.text.trim_start().starts_with("::"))
-                && path.segments.last().is_some_and(|last| aliases.contains_key(&last.ident))
+            if checked
+                && (path.segments.len() != 1 || path.text.trim_start().starts_with("::"))
+                && path
+                    .segments
+                    .last()
+                    .is_some_and(|last| aliases.contains_key(&last.ident))
             {
                 return None;
             }
@@ -153,13 +171,17 @@ impl RustType {
                 if let Some(alias) = aliases.get(&one.ident) {
                     let args: Vec<RustType> = match &one.arguments {
                         PathArguments::AngleBracketed(args) => {
-                            if checked && args.iter().any(|a| !matches!(a, GenericArgument::Type(_))) {
+                            if checked
+                                && args.iter().any(|a| !matches!(a, GenericArgument::Type(_)))
+                            {
                                 return None;
                             }
-                            args.iter().filter_map(|a| match a {
-                                GenericArgument::Type(t) => Some(t.clone()),
-                                GenericArgument::Other(_) => None,
-                            }).collect()
+                            args.iter()
+                                .filter_map(|a| match a {
+                                    GenericArgument::Type(t) => Some(t.clone()),
+                                    GenericArgument::Other(_) => None,
+                                })
+                                .collect()
                         }
                         PathArguments::None => Vec::new(),
                         PathArguments::Parenthesized if checked => return None,
@@ -168,46 +190,74 @@ impl RustType {
                     if depth > 0 && args.len() == alias.params.len() {
                         let bound: BTreeMap<String, RustType> =
                             alias.params.iter().cloned().zip(args).collect();
-                        return alias.to.substituted(&bound).expand_aliases(aliases, depth - 1, checked);
+                        return alias.to.substituted(&bound).expand_aliases(
+                            aliases,
+                            depth - 1,
+                            checked,
+                        );
                     }
-                    if checked { return None; }
+                    if checked {
+                        return None;
+                    }
                 }
             }
         }
         let inner = |t: &RustType| t.expand_aliases(aliases, depth, checked).map(Box::new);
         let kind = match &self.kind {
-            TypeKind::Reference { mutable, elem } => TypeKind::Reference { mutable: *mutable, elem: inner(elem)? },
+            TypeKind::Reference { mutable, elem } => TypeKind::Reference {
+                mutable: *mutable,
+                elem: inner(elem)?,
+            },
             TypeKind::Slice(t) => TypeKind::Slice(inner(t)?),
             TypeKind::Array(t, n) => TypeKind::Array(inner(t)?, n.clone()),
             TypeKind::Fn(ins, out) => TypeKind::Fn(
-                ins.iter().map(|t| t.expand_aliases(aliases, depth, checked)).collect::<Option<Vec<_>>>()?,
+                ins.iter()
+                    .map(|t| t.expand_aliases(aliases, depth, checked))
+                    .collect::<Option<Vec<_>>>()?,
                 inner(out)?,
             ),
             TypeKind::Paren(t) => TypeKind::Paren(inner(t)?),
             TypeKind::Tuple(ts) => TypeKind::Tuple(
-                ts.iter().map(|t| t.expand_aliases(aliases, depth, checked)).collect::<Option<Vec<_>>>()?,
+                ts.iter()
+                    .map(|t| t.expand_aliases(aliases, depth, checked))
+                    .collect::<Option<Vec<_>>>()?,
             ),
             TypeKind::Path { qself, path } => TypeKind::Path {
                 qself: *qself,
                 path: Path {
-                    segments: path.segments.iter().map(|s| {
-                        let arguments = match &s.arguments {
-                            PathArguments::AngleBracketed(args) => PathArguments::AngleBracketed(
-                                args.iter().map(|a| match a {
-                                    GenericArgument::Type(t) => t.expand_aliases(aliases, depth, checked).map(GenericArgument::Type),
-                                    other => Some(other.clone()),
-                                }).collect::<Option<Vec<_>>>()?,
-                            ),
-                            other => other.clone(),
-                        };
-                        Some(PathSegment { ident: s.ident.clone(), arguments })
-                    }).collect::<Option<Vec<_>>>()?,
+                    segments: path
+                        .segments
+                        .iter()
+                        .map(|s| {
+                            let arguments = match &s.arguments {
+                                PathArguments::AngleBracketed(args) => {
+                                    PathArguments::AngleBracketed(
+                                        args.iter()
+                                            .map(|a| match a {
+                                                GenericArgument::Type(t) => t
+                                                    .expand_aliases(aliases, depth, checked)
+                                                    .map(GenericArgument::Type),
+                                                other => Some(other.clone()),
+                                            })
+                                            .collect::<Option<Vec<_>>>()?,
+                                    )
+                                }
+                                other => other.clone(),
+                            };
+                            Some(PathSegment {
+                                ident: s.ident.clone(),
+                                arguments,
+                            })
+                        })
+                        .collect::<Option<Vec<_>>>()?,
                     text: path.text.clone(),
                 },
             },
             TypeKind::Other => TypeKind::Other,
         };
-        if kind == self.kind { return Some(self.clone()); }
+        if kind == self.kind {
+            return Some(self.clone());
+        }
         let text = written(&kind);
         Some(RustType { text, kind })
     }
@@ -221,13 +271,44 @@ mod alias_expansion_tests {
     fn checked_annotation_aliases_reject_arity_cycles_and_qualified_roots_sc_01() {
         let read = |s: &str| crate::convert::ty(&syn::parse_str::<syn::Type>(s).unwrap());
         let aliases = BTreeMap::from([
-            ("Chain".into(), Alias { params: vec!["T".into()], to: read("Option<T>") }),
-            ("Word".into(), Alias { params: vec![], to: read("u16") }),
-            ("Loop".into(), Alias { params: vec![], to: read("Vec<Loop>") }),
+            (
+                "Chain".into(),
+                Alias {
+                    params: vec!["T".into()],
+                    to: read("Option<T>"),
+                },
+            ),
+            (
+                "Word".into(),
+                Alias {
+                    params: vec![],
+                    to: read("u16"),
+                },
+            ),
+            (
+                "Loop".into(),
+                Alias {
+                    params: vec![],
+                    to: read("Vec<Loop>"),
+                },
+            ),
         ]);
-        let good = read("Chain<Word>").expanded_annotation(&aliases).expect("valid alias");
-        assert_eq!(crate::lift::Types::default().ty(&good), crate::lift::Types::default().ty(&read("Option<u16>")));
-        for bad in ["Chain", "Chain<u8,u16>", "Chain<3>", "Chain<u8,3>", "Loop", "Option<Loop>", "::Word"] {
+        let good = read("Chain<Word>")
+            .expanded_annotation(&aliases)
+            .expect("valid alias");
+        assert_eq!(
+            crate::lift::Types::default().ty(&good),
+            crate::lift::Types::default().ty(&read("Option<u16>"))
+        );
+        for bad in [
+            "Chain",
+            "Chain<u8,u16>",
+            "Chain<3>",
+            "Chain<u8,3>",
+            "Loop",
+            "Option<Loop>",
+            "::Word",
+        ] {
             assert!(read(bad).expanded_annotation(&aliases).is_none(), "{bad}");
         }
     }

@@ -206,7 +206,11 @@ pub(crate) fn aliases(body: &IrBody, types: &Types) -> Lift<BTreeMap<String, Ty>
 /// same substitution kernel as generic calls.
 pub(crate) fn specialize(types: &Types, aliases: &BTreeMap<String, Ty>) -> Types {
     let mut frame = types.clone();
-    for ty in frame.native_views.values_mut().chain(frame.generic.values_mut()) {
+    for ty in frame
+        .native_views
+        .values_mut()
+        .chain(frame.generic.values_mut())
+    {
         *ty = crate::lift::instantiated(ty, aliases);
     }
     frame

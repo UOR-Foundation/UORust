@@ -495,7 +495,10 @@ pub(crate) fn shard(
                 ([(width, targets)], [layout])
                     if targets.as_slice() == [layout.target.as_str()]
                         && *width == layout.pointer.0
-                        && matches!(*width, 16 | 32 | 64) => Some(*width),
+                        && matches!(*width, 16 | 32 | 64) =>
+                {
+                    Some(*width)
+                }
                 _ => None,
             },
             callees: &callees,
@@ -781,16 +784,26 @@ impl CoreDecls {
 
     pub(crate) fn compiler_type_in(&self, module: &str, text: &str) -> String {
         let mut declarations = self.clone();
-        declarations.uses.retain(|key, _| !self.ambiguous_uses.contains(key));
-        declarations.aliases.retain(|key, _| !self.ambiguous_aliases.contains(key));
+        declarations
+            .uses
+            .retain(|key, _| !self.ambiguous_uses.contains(key));
+        declarations
+            .aliases
+            .retain(|key, _| !self.ambiguous_aliases.contains(key));
         let mut grouped: BTreeMap<String, Vec<CoreStruct>> = BTreeMap::new();
         for schema in &self.structs {
-            grouped.entry(schema.path.clone()).or_default().push(schema.clone());
+            grouped
+                .entry(schema.path.clone())
+                .or_default()
+                .push(schema.clone());
         }
-        let by = grouped.into_iter().filter_map(|(path, mut schemas)| {
-            (schemas.len() == 1 && !self.conditional.contains(&path))
-                .then(|| (path, schemas.remove(0)))
-        }).collect();
+        let by = grouped
+            .into_iter()
+            .filter_map(|(path, mut schemas)| {
+                (schemas.len() == 1 && !self.conditional.contains(&path))
+                    .then(|| (path, schemas.remove(0)))
+            })
+            .collect();
         let instances = Instances {
             decls: &declarations,
             strict: true,
@@ -1867,7 +1880,9 @@ impl Instances<'_> {
         if let Some(p) = self.canonical(path, 0) {
             return Some(p);
         }
-        if self.strict { return None; }
+        if self.strict {
+            return None;
+        }
         let tail = format!("::{path}");
         let mut ends = self.by.keys().filter(|p| p.ends_with(&tail));
         match (ends.next(), ends.next()) {
@@ -1900,8 +1915,10 @@ impl Instances<'_> {
                 }
                 let word: String = chars[start..i].iter().collect();
                 let word = if self.strict {
-                    word.strip_prefix("std::").or_else(|| word.strip_prefix("core::"))
-                        .unwrap_or(&word).to_string()
+                    word.strip_prefix("std::")
+                        .or_else(|| word.strip_prefix("core::"))
+                        .unwrap_or(&word)
+                        .to_string()
                 } else {
                     word
                 };
@@ -1973,7 +1990,8 @@ impl Instances<'_> {
                 || st.data.is_some()
                 || args.iter().any(|arg| {
                     super::lower::native_type(arg, types).is_err()
-                        || super::lower::native_type(arg, types).is_ok_and(|t| !t.parameters().is_empty())
+                        || super::lower::native_type(arg, types)
+                            .is_ok_and(|t| !t.parameters().is_empty())
                 }))
         {
             return None;
@@ -2055,8 +2073,11 @@ impl Instances<'_> {
                 _ => cx.rooted(module, &t, 0),
             };
             cx.mention(&t, types);
-            if cx.strict { super::lower::native_type(&t, types).ok() }
-            else { super::lower::ty(&t, types).ok() }
+            if cx.strict {
+                super::lower::native_type(&t, types).ok()
+            } else {
+                super::lower::ty(&t, types).ok()
+            }
         };
         parts.extend(args.iter().copied());
         let mut name = crate::lex::pascal(&parts);
@@ -2163,10 +2184,14 @@ impl Instances<'_> {
                 continue;
             };
             let canonical = self.rooted("", &c, 0);
-            let existing = types.aliases.get(&canonical).filter(|name| {
-                types.native_views.get(*name) == Some(&lift::Ty::Named((*name).clone()))
-                    && types.structs.contains_key(*name)
-            }).cloned();
+            let existing = types
+                .aliases
+                .get(&canonical)
+                .filter(|name| {
+                    types.native_views.get(*name) == Some(&lift::Ty::Named((*name).clone()))
+                        && types.structs.contains_key(*name)
+                })
+                .cloned();
             if let Some(n) = existing.or_else(|| self.instance(&declared, &args, types)) {
                 types
                     .aliases
@@ -3094,23 +3119,24 @@ struct StandardDeclarations {
     declarations: CoreDecls,
 }
 
-
 fn standard_declarations() -> Option<&'static CoreDecls> {
     static SOURCE: std::sync::OnceLock<Option<CoreDecls>> = std::sync::OnceLock::new();
-    SOURCE.get_or_init(|| {
-        let source: StandardDeclarations =
-            serde_json::from_str(include_str!("../../mir/std-declarations.json")).ok()?;
-        let registry: toml::Value = toml::from_str(include_str!("../../mir/std.toml")).ok()?;
-        if source.spec != "uorust/compiler-library-declarations/1"
-            || source.toolchain != super::spec::TOOLCHAIN
-            || source.source_sha256 != registry.get("rust_src_xz_sha256")?.as_str()?
-            || source.declarations_sha256 != crate::project::sha(
-                &serde_json::to_vec(&source.declarations).ok()?)
-        {
-            return None;
-        }
-        Some(source.declarations)
-    }).as_ref()
+    SOURCE
+        .get_or_init(|| {
+            let source: StandardDeclarations =
+                serde_json::from_str(include_str!("../../mir/std-declarations.json")).ok()?;
+            let registry: toml::Value = toml::from_str(include_str!("../../mir/std.toml")).ok()?;
+            if source.spec != "uorust/compiler-library-declarations/1"
+                || source.toolchain != super::spec::TOOLCHAIN
+                || source.source_sha256 != registry.get("rust_src_xz_sha256")?.as_str()?
+                || source.declarations_sha256
+                    != crate::project::sha(&serde_json::to_vec(&source.declarations).ok()?)
+            {
+                return None;
+            }
+            Some(source.declarations)
+        })
+        .as_ref()
 }
 
 /// Recovered from the pinned UE-127 declaration snapshot (PR #11 cb2cfc02).
@@ -3142,11 +3168,15 @@ pub(crate) fn standard_self_result(path: &str, method: &str) -> bool {
     let valid = || -> Option<bool> {
         let source = standard_declarations()?;
         let registry: toml::Value = toml::from_str(include_str!("../../mir/std.toml")).ok()?;
-        Some(registry.get("rust_src_xz_sha256")?.as_str()? == SOURCE
-            && super::spec::TOOLCHAIN == "1.97.1"
-            && crate::project::sha(&serde_json::to_vec(SLOTS).ok()?) == DIGEST
-            && source.traits.contains(path)
-            && SLOTS.binary_search(&format!("{path}::{method}").as_str()).is_ok())
+        Some(
+            registry.get("rust_src_xz_sha256")?.as_str()? == SOURCE
+                && super::spec::TOOLCHAIN == "1.97.1"
+                && crate::project::sha(&serde_json::to_vec(SLOTS).ok()?) == DIGEST
+                && source.traits.contains(path)
+                && SLOTS
+                    .binary_search(&format!("{path}::{method}").as_str())
+                    .is_ok(),
+        )
     };
     valid().unwrap_or(false)
 }
@@ -3157,15 +3187,25 @@ pub(crate) fn standard_self_result(path: &str, method: &str) -> bool {
 /// std capture attempts to bind a method through its declaration table.
 pub(crate) fn unique_compiler_record(source: &CoreDecls, path: &str) -> bool {
     let leaf = path.rsplit("::").next().unwrap_or(path);
-    let mut records = source.structs.iter().filter(|s| s.path.rsplit("::").next() == Some(leaf));
-    records.next().is_some_and(|s| s.path == path && !source.conditional.contains(path))
+    let mut records = source
+        .structs
+        .iter()
+        .filter(|s| s.path.rsplit("::").next() == Some(leaf));
+    records
+        .next()
+        .is_some_and(|s| s.path == path && !source.conditional.contains(path))
         && records.next().is_none()
 }
 
 pub(crate) fn unique_trait_leaf(source: &CoreDecls, path: &str) -> bool {
     let leaf = path.rsplit("::").next().unwrap_or(path);
     source.traits.contains(path)
-        && source.traits.iter().filter(|p| p.rsplit("::").next() == Some(leaf)).count() == 1
+        && source
+            .traits
+            .iter()
+            .filter(|p| p.rsplit("::").next() == Some(leaf))
+            .count()
+            == 1
 }
 
 /// Import exact closed record schemas; operation semantics remain in the
@@ -3267,19 +3307,31 @@ pub(crate) fn bind_compiler_caller_scope<'a>(
         components(text, &mut reached);
         for component in reached.into_iter().rev() {
             let canonical = source.compiler_type(&component);
-            if canonical == component { continue; }
+            if canonical == component {
+                continue;
+            }
             let head = component.split('<').next().unwrap_or(&component);
             // A foreign qualified name cannot acquire a reading by suffix.
             // A relative name must already be known to this caller query.
-            if !["std::", "core::", "alloc::"].iter().any(|p| head.starts_with(p))
+            if !["std::", "core::", "alloc::"]
+                .iter()
+                .any(|p| head.starts_with(p))
                 && !caller.compiler_query_types.contains_key(&component)
                 && !caller.compiler_query_types.contains_key(&canonical)
-            { continue; }
-            let Ok(reading) = super::lower::ty(&component, caller) else { continue; };
-            if !reading.parameters().is_empty() { continue; }
+            {
+                continue;
+            }
+            let Ok(reading) = super::lower::ty(&component, caller) else {
+                continue;
+            };
+            if !reading.parameters().is_empty() {
+                continue;
+            }
             let named_compatible = reading.mentions().iter().all(|ty| match ty {
                 lift::Ty::Named(name) => {
-                    (caller.structs.contains_key(name) || caller.enums.contains_key(name) || caller.datas.contains_key(name))
+                    (caller.structs.contains_key(name)
+                        || caller.enums.contains_key(name)
+                        || caller.datas.contains_key(name))
                         && caller.structs.get(name) == staged.structs.get(name)
                         && caller.enums.get(name) == staged.enums.get(name)
                         && caller.datas.get(name) == staged.datas.get(name)
@@ -3288,7 +3340,9 @@ pub(crate) fn bind_compiler_caller_scope<'a>(
                 }
                 _ => true,
             });
-            if !named_compatible { continue; }
+            if !named_compatible {
+                continue;
+            }
             // If this path was normalized only by stripping a foreign
             // nested path, it is not a closed, admitted standard reading.
             let mut parts = Vec::new();
@@ -3296,10 +3350,14 @@ pub(crate) fn bind_compiler_caller_scope<'a>(
             if parts.iter().any(|part| {
                 let path = part.split('<').next().unwrap_or(part);
                 path.contains("::")
-                    && !["std::", "core::", "alloc::"].iter().any(|p| path.starts_with(p))
+                    && !["std::", "core::", "alloc::"]
+                        .iter()
+                        .any(|p| path.starts_with(p))
                     && !caller.compiler_query_types.contains_key(part)
                     && !caller.aliases.contains_key(part)
-            }) { continue; }
+            }) {
+                continue;
+            }
             match super::lower::ty(&canonical, &staged) {
                 Ok(existing) if existing != reading => {
                     return Err(lift::Residue::Mir(format!(
@@ -3319,8 +3377,11 @@ pub(crate) fn bind_compiler_caller_scope<'a>(
 
 /// Only a compiler-owned body can request unprefixed canonical schemas.
 pub(crate) fn import_compiler_schemas(
-    types: &mut Types, requested: &[String], reserved: &BTreeSet<String>,
-    source: &CoreDecls, module: &str,
+    types: &mut Types,
+    requested: &[String],
+    reserved: &BTreeSet<String>,
+    source: &CoreDecls,
+    module: &str,
 ) {
     let mut roots = BTreeSet::new();
     for text in requested {
@@ -3328,8 +3389,14 @@ pub(crate) fn import_compiler_schemas(
         let mut parts = Vec::new();
         components(&normalized, &mut parts);
         for component in parts {
-            if super::lower::native_type(&component, types).is_ok() { continue; }
-            let path = component.split('<').next().unwrap_or(&component).trim_end_matches("::");
+            if super::lower::native_type(&component, types).is_ok() {
+                continue;
+            }
+            let path = component
+                .split('<')
+                .next()
+                .unwrap_or(&component)
+                .trim_end_matches("::");
             if source.structs.iter().filter(|s| s.path == path).count() == 1
                 && !source.conditional.contains(path)
                 && !source.ambiguous_aliases.contains(path)
@@ -3338,7 +3405,12 @@ pub(crate) fn import_compiler_schemas(
             }
         }
     }
-    import_declaration_schemas(types, &roots.into_iter().collect::<Vec<_>>(), reserved, source);
+    import_declaration_schemas(
+        types,
+        &roots.into_iter().collect::<Vec<_>>(),
+        reserved,
+        source,
+    );
 }
 
 fn import_declaration_schemas(
@@ -3373,9 +3445,19 @@ fn import_declaration_schemas(
         strict: true,
         // Rebuild existing nominal schemas independently, then compare
         // complete declarations before publishing any aliases.
-        reserved: reserved.iter().filter(|n| !types.structs.contains_key(*n)).cloned()
-            .chain(types.enums.keys().filter(|n| !types.structs.contains_key(*n)).cloned())
-            .chain(types.datas.keys().cloned()).collect(),
+        reserved: reserved
+            .iter()
+            .filter(|n| !types.structs.contains_key(*n))
+            .cloned()
+            .chain(
+                types
+                    .enums
+                    .keys()
+                    .filter(|n| !types.structs.contains_key(*n))
+                    .cloned(),
+            )
+            .chain(types.datas.keys().cloned())
+            .collect(),
         by,
         done: BTreeMap::new(),
         explicit: BTreeSet::new(),
@@ -3383,7 +3465,10 @@ fn import_declaration_schemas(
     let original = types.clone();
     // Library fields are read in the declaration owner's scope, never
     // through a same-spelled workspace alias or open generic parameter.
-    let mut imported = Types { core: true, ..Types::default() };
+    let mut imported = Types {
+        core: true,
+        ..Types::default()
+    };
     let mut published = BTreeMap::new();
     let old_names: BTreeSet<_> = types
         .structs
@@ -3414,9 +3499,7 @@ fn import_declaration_schemas(
                 .get(local)
                 .or_else(|| imported.aliases.get(&key))
                 .cloned();
-            if let Some(name) =
-                name.filter(|name| imported.structs.contains_key(name))
-            {
+            if let Some(name) = name.filter(|name| imported.structs.contains_key(name)) {
                 published.insert(component.clone(), name.clone());
                 published.insert(super::lower::without_lifetimes(&component), name.clone());
                 published.insert(source.compiler_type(&component), name.clone());
@@ -3450,7 +3533,10 @@ fn import_declaration_schemas(
             }
         }
     }
-    if published.iter().any(|(path, name)| types.aliases.get(path).is_some_and(|old| old != name)) {
+    if published
+        .iter()
+        .any(|(path, name)| types.aliases.get(path).is_some_and(|old| old != name))
+    {
         return;
     }
     for (name, fields) in imported.structs {
@@ -3472,7 +3558,6 @@ fn import_declaration_schemas(
         types.aliases.entry(path).or_insert(name);
     }
 }
-
 
 #[cfg(test)]
 mod standard_source_tests {
@@ -3537,7 +3622,6 @@ assert actual=={p for p in expected if p.endswith('.rs')}, 'unregistered or miss
         assert!(source.declarations.structs.len() > 100);
     }
 }
-
 
 #[cfg(test)]
 mod standard_interface_tests {
@@ -3648,14 +3732,20 @@ mod standard_interface_tests {
             let Ty::Named(name) = super::super::lower::native_type(input, &types).unwrap() else {
                 panic!("source fallback suppressed native record schema: {input}")
             };
-            assert_eq!(super::super::lower::ty(input, &types).unwrap(), Ty::Named(name.clone()));
+            assert_eq!(
+                super::super::lower::ty(input, &types).unwrap(),
+                Ty::Named(name.clone())
+            );
             assert_eq!(
                 types.structs[&name],
                 vec![("start".into(), item.clone()), ("endValue".into(), item)]
             );
         }
         for (input, reading) in native.into_iter().zip(prior) {
-            assert_eq!(super::super::lower::native_type(input, &types).unwrap(), reading);
+            assert_eq!(
+                super::super::lower::native_type(input, &types).unwrap(),
+                reading
+            );
             assert_eq!(super::super::lower::ty(input, &types).unwrap(), reading);
         }
         assert!(!types.core);
@@ -3767,16 +3857,20 @@ mod canonical_dependency_tests {
                 }
             }
             let mut refused = Types::default();
-            import_compiler_schemas(&mut refused, &[consumer.into()], &BTreeSet::new(), &changed, "");
+            import_compiler_schemas(
+                &mut refused,
+                &[consumer.into()],
+                &BTreeSet::new(),
+                &changed,
+                "",
+            );
             assert!(
                 super::super::lower::ty(consumer, &refused).is_err(),
                 "ambiguous compiler schema admitted: {mode}"
             );
         }
     }
-
 }
-
 
 #[cfg(test)]
 mod compiler_caller_binding_tests {
@@ -3810,7 +3904,9 @@ mod compiler_caller_binding_tests {
             .is_none());
         let conflicted = CallerTypes::new(source, ["std::ops::Range<u8>", "core::ops::Range<u8>"]);
         assert!(!conflicted.contains_owner(&source.compiler_type("std::ops::Range<u8>")));
-        assert!(conflicted.restore(&source.compiler_type("std::ops::Range<u8>")).is_none());
+        assert!(conflicted
+            .restore(&source.compiler_type("std::ops::Range<u8>"))
+            .is_none());
     }
 
     use super::*;
@@ -3819,13 +3915,25 @@ mod compiler_caller_binding_tests {
     #[test]
     fn normalized_caller_readings_are_query_local_and_consistent_sb_97() {
         let source = standard_declarations().expect("pinned declarations");
-        let caller = Types { std_paths: true, ..Types::default() };
+        let caller = Types {
+            std_paths: true,
+            ..Types::default()
+        };
         let raw = "std::vec::Vec<std::string::String>";
         let canonical = source.compiler_type(raw);
-        let mut scoped = Types { std_paths: true, ..Types::default() };
+        let mut scoped = Types {
+            std_paths: true,
+            ..Types::default()
+        };
         bind_compiler_caller_scope(&caller, &mut scoped, source, [raw]).unwrap();
-        assert_eq!(super::super::lower::ty(&canonical, &scoped), Ok(Ty::List(Box::new(Ty::Str))));
-        assert_eq!(super::super::lower::ty("string::String", &scoped), Ok(Ty::Str));
+        assert_eq!(
+            super::super::lower::ty(&canonical, &scoped),
+            Ok(Ty::List(Box::new(Ty::Str)))
+        );
+        assert_eq!(
+            super::super::lower::ty("string::String", &scoped),
+            Ok(Ty::Str)
+        );
         assert!(caller.compiler_query_types.is_empty());
         assert!(scoped.generic.is_empty());
         let mut refused = Types::default();
@@ -3833,7 +3941,9 @@ mod compiler_caller_binding_tests {
         assert!(refused.compiler_query_types.is_empty());
         assert!(super::super::lower::ty("foreign::Opaque", &refused).is_err());
         let mut conflict = Types::default();
-        conflict.compiler_query_types.insert("string::String".into(), Ty::Bool);
+        conflict
+            .compiler_query_types
+            .insert("string::String".into(), Ty::Bool);
         let before = conflict.compiler_query_types.clone();
         assert!(bind_compiler_caller_scope(&caller, &mut conflict, source, [raw]).is_err());
         assert_eq!(conflict.compiler_query_types, before);

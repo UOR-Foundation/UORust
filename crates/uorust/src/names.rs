@@ -3241,18 +3241,41 @@ impl Resolver<'_> {
     /// Resolve a written type path in its declaring source module, retaining
     /// the actual declaration key rather than the final spelling of a reexport.
     pub(crate) fn declared_type_path(
-        &self, pkg: usize, target: usize, module: &str, path: &str,
+        &self,
+        pkg: usize,
+        target: usize,
+        module: &str,
+        path: &str,
     ) -> Option<(usize, usize, String, String)> {
         let segments = path.split("::").map(str::to_string).collect::<Vec<_>>();
-        match self.path(&(pkg, target, module.to_string()), &segments, false, &mut Vec::new()) {
+        match self.path(
+            &(pkg, target, module.to_string()),
+            &segments,
+            false,
+            &mut Vec::new(),
+        ) {
             Found::Type((p, t, m), name) => Some((p, t, m, name)),
             _ => None,
         }
     }
 
     /// An external glob cannot establish a local declaration's bare identity.
-    pub(crate) fn external_glob_type(&self, pkg: usize, target: usize, module: &str, name: &str) -> bool {
-        matches!(self.path(&(pkg, target, module.to_string()), &[name.to_string()], false, &mut Vec::new()), Found::Outside)
+    pub(crate) fn external_glob_type(
+        &self,
+        pkg: usize,
+        target: usize,
+        module: &str,
+        name: &str,
+    ) -> bool {
+        matches!(
+            self.path(
+                &(pkg, target, module.to_string()),
+                &[name.to_string()],
+                false,
+                &mut Vec::new()
+            ),
+            Found::Outside
+        )
     }
 
     /// The identity of a type written in function `f`'s source scope: its

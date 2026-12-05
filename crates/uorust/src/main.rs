@@ -856,24 +856,32 @@ fn run(cli: Cli) -> Result<(), UorustError> {
                     ));
                 }
                 let receipt = uorust::mir::qualify_outcome(
-                    &args.workspace, &options(args)?, dumps, verdicts, &prove.scratch, key,
+                    &args.workspace,
+                    &options(args)?,
+                    dumps,
+                    verdicts,
+                    &prove.scratch,
+                    key,
                 )?;
-                println!("{}", serde_json::json!({
-                    "spec": "uorust/outcome-qualification/1",
-                    "source_kappa": receipt.source_kappa,
-                    "source_function": receipt.source_function,
-                    "original_digest": receipt.original_digest,
-                    "identity": receipt.identity,
-                    "outcome_input_sha256": receipt.outcome_input_sha256,
-                    "equivalence_input_sha256": receipt.equivalence_input_sha256,
-                    "outcome_project_sha256": receipt.outcome_project_sha256,
-                    "equivalence_project_sha256": receipt.equivalence_project_sha256,
-                    "outcome_receipt_sha256": receipt.outcome_receipt_sha256,
-                    "equivalence_receipt_sha256": receipt.equivalence_receipt_sha256,
-                    "outcome_proved": receipt.outcome_proved,
-                    "equivalence_proved": receipt.equivalence_proved,
-                    "original_admission_changed": false,
-                }));
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "spec": "uorust/outcome-qualification/1",
+                        "source_kappa": receipt.source_kappa,
+                        "source_function": receipt.source_function,
+                        "original_digest": receipt.original_digest,
+                        "identity": receipt.identity,
+                        "outcome_input_sha256": receipt.outcome_input_sha256,
+                        "equivalence_input_sha256": receipt.equivalence_input_sha256,
+                        "outcome_project_sha256": receipt.outcome_project_sha256,
+                        "equivalence_project_sha256": receipt.equivalence_project_sha256,
+                        "outcome_receipt_sha256": receipt.outcome_receipt_sha256,
+                        "equivalence_receipt_sha256": receipt.equivalence_receipt_sha256,
+                        "outcome_proved": receipt.outcome_proved,
+                        "equivalence_proved": receipt.equivalence_proved,
+                        "original_admission_changed": false,
+                    })
+                );
                 return Ok(());
             }
             let summary = uorust::mir::prove(

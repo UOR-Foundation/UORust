@@ -64,18 +64,45 @@ impl Int {
 
 /// Resolve the exact namespace rustc prints for a primitive inherent owner.
 pub(super) fn primitive_owner(owner: &str) -> Option<&str> {
-    let owner = owner.strip_prefix("core::").or_else(|| owner.strip_prefix("std::")).unwrap_or(owner);
+    let owner = owner
+        .strip_prefix("core::")
+        .or_else(|| owner.strip_prefix("std::"))
+        .unwrap_or(owner);
     let (namespace, implementation) = owner.split_once("::")?;
     let primitive = implementation.strip_prefix("<impl ")?.strip_suffix('>')?;
     ((namespace == "num" || namespace == primitive)
-        && matches!(primitive, "bool" | "char" | "str" | "i8" | "i16" | "i32" | "i64" | "i128" | "isize"
-            | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f16" | "f32" | "f64" | "f128"))
-        .then_some(primitive)
+        && matches!(
+            primitive,
+            "bool"
+                | "char"
+                | "str"
+                | "i8"
+                | "i16"
+                | "i32"
+                | "i64"
+                | "i128"
+                | "isize"
+                | "u8"
+                | "u16"
+                | "u32"
+                | "u64"
+                | "u128"
+                | "usize"
+                | "f16"
+                | "f32"
+                | "f64"
+                | "f128"
+        ))
+    .then_some(primitive)
 }
 
 /// Unary integer methods use the same word carrier and target width as casts.
 pub(crate) fn unary_method(
-    path: &str, value: &str, from: &Ty, result: &Ty, widths: &[(u32, Vec<String>)],
+    path: &str,
+    value: &str,
+    from: &Ty,
+    result: &Ty,
+    widths: &[(u32, Vec<String>)],
 ) -> Option<(String, Option<String>)> {
     let (owner, method) = path.rsplit_once("::")?;
     let primitive = match from {
@@ -85,12 +112,17 @@ pub(crate) fn unary_method(
         Ty::Nat(None) => "usize".into(),
         _ => return None,
     };
-    if primitive_owner(owner)? != primitive { return None; }
+    if primitive_owner(owner)? != primitive {
+        return None;
+    }
     let int = Int::of(from, widths)?;
     let bits = int.width?;
-    if !matches!(bits, 8 | 16 | 32 | 64 | 128) { return None; }
+    if !matches!(bits, 8 | 16 | 32 | 64 | 128) {
+        return None;
+    }
     let (modulus, sign) = (pow2(bits), pow2(bits - 1));
-    let negated = format!("(prim remainder (prim subtract {modulus} {value} : Nat) {modulus} 0 : Nat)");
+    let negated =
+        format!("(prim remainder (prim subtract {modulus} {value} : Nat) {modulus} 0 : Nat)");
     match method {
         "checked_neg" if *result == Ty::Option(Box::new(from.clone())) => {
             let guard = if int.signed { format!("(not ({value} =? {sign}))") }
@@ -549,17 +581,68 @@ mod tests {
             let unsigned = Ty::Nat(Some(bits));
             let prefix = format!("core::num::<impl i{bits}>::");
             let option = Ty::Option(Box::new(signed.clone()));
-            let (term, guard) = unary_method(&format!("{prefix}checked_neg"), "x", &signed, &option, &widths).unwrap();
+            let (term, guard) = unary_method(
+                &format!("{prefix}checked_neg"),
+                "x",
+                &signed,
+                &option,
+                &widths,
+            )
+            .unwrap();
             assert!(term.contains(&pow2(bits)));
             assert!(guard.unwrap().contains(&pow2(bits - 1)));
-            assert!(unary_method(&format!("{prefix}wrapping_neg"), "x", &signed, &signed, &widths).is_some());
-            assert!(unary_method(&format!("{prefix}unsigned_abs"), "x", &signed, &unsigned, &widths).is_some());
-            assert!(unary_method(&format!("{prefix}signum"), "x", &signed, &signed, &widths).is_some());
-            assert!(unary_method(&format!("{prefix}checked_neg"), "x", &unsigned, &option, &widths).is_none());
-            assert!(unary_method(&format!("{prefix}checked_neg"), "x", &signed, &Ty::Bool, &widths).is_none());
+            assert!(unary_method(
+                &format!("{prefix}wrapping_neg"),
+                "x",
+                &signed,
+                &signed,
+                &widths
+            )
+            .is_some());
+            assert!(unary_method(
+                &format!("{prefix}unsigned_abs"),
+                "x",
+                &signed,
+                &unsigned,
+                &widths
+            )
+            .is_some());
+            assert!(
+                unary_method(&format!("{prefix}signum"), "x", &signed, &signed, &widths).is_some()
+            );
+            assert!(unary_method(
+                &format!("{prefix}checked_neg"),
+                "x",
+                &unsigned,
+                &option,
+                &widths
+            )
+            .is_none());
+            assert!(unary_method(
+                &format!("{prefix}checked_neg"),
+                "x",
+                &signed,
+                &Ty::Bool,
+                &widths
+            )
+            .is_none());
         }
-        assert!(unary_method("other::num::<impl i8>::wrapping_neg", "x", &Ty::Signed(Some(8)), &Ty::Signed(Some(8)), &widths).is_none());
-        assert!(unary_method("core::num::<impl isize>::signum", "x", &Ty::Signed(None), &Ty::Signed(None), &[(32, vec![]), (64, vec![])]).is_none());
+        assert!(unary_method(
+            "other::num::<impl i8>::wrapping_neg",
+            "x",
+            &Ty::Signed(Some(8)),
+            &Ty::Signed(Some(8)),
+            &widths
+        )
+        .is_none());
+        assert!(unary_method(
+            "core::num::<impl isize>::signum",
+            "x",
+            &Ty::Signed(None),
+            &Ty::Signed(None),
+            &[(32, vec![]), (64, vec![])]
+        )
+        .is_none());
     }
 
     /// The integer intrinsics whose rule is `intrinsic`'s, by name.

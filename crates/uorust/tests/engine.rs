@@ -6653,8 +6653,7 @@ println!("flag|{n}|{}",flag(n));
             "{f} acquired an unavailable constant meaning"
         );
     }
-    let cache =
-        dir.join("verdicts.toml");
+    let cache = dir.join("verdicts.toml");
     let proof = uorust::mir::prove(
         &dir,
         &options("constant_models"),
@@ -7143,23 +7142,30 @@ fn native_rooted_proof_reuses_only_the_reached_model_sb_46() {
     ]);
     let lock = std::process::Command::new("cargo")
         .args(["generate-lockfile", "--offline"])
-        .current_dir(&dir).output().expect("lock");
+        .current_dir(&dir)
+        .output()
+        .expect("lock");
     assert!(lock.status.success());
     let register = dir.join("verdicts.toml");
     let trial = dir.join("trial");
     let opts = options("rooted_reuse");
     let dumps = dumped(&dir, "rooted-reuse-actual");
-    let first = uorust::mir::prove(&dir, &opts, &dumps, &register, &trial, 2)
-        .expect("first SDK proof");
+    let first =
+        uorust::mir::prove(&dir, &opts, &dumps, &register, &trial, 2).expect("first SDK proof");
     assert_eq!(first.proved, 1);
     assert!(first.runs > 0);
     let before = verdicts(&register);
-    let (key, original) = before.rows.iter()
+    let (key, original) = before
+        .rows
+        .iter()
         .find(|(_, v)| v.function == "rooted_reuse::caller")
         .expect("caller verdict");
-    assert!(original.model_context_sha256.is_some(), "actual rooted binding");
-    let replay = uorust::mir::prove(&dir, &opts, &dumps, &register, &trial, 2)
-        .expect("unchanged replay");
+    assert!(
+        original.model_context_sha256.is_some(),
+        "actual rooted binding"
+    );
+    let replay =
+        uorust::mir::prove(&dir, &opts, &dumps, &register, &trial, 2).expect("unchanged replay");
     assert_eq!(replay.runs, 0);
     assert_eq!(verdicts(&register), before);
     // A wrong binding cannot admit even when the original full digest agrees.
@@ -7169,22 +7175,34 @@ fn native_rooted_proof_reuses_only_the_reached_model_sb_46() {
     projection.mir = Some(mir_options(dumps.clone(), planted, uorust::mir::Trial::Off));
     let files = uorust::project_workspace(&dir, &projection).expect("refused planted decision");
     assert!(!lifted_functions(&files).contains(&"rooted_reuse::caller".to_string()));
-    std::fs::write(dir.join("src/lib.rs"),
-        format!("{source}pub fn unrelated(x: bool) -> bool {{ !x }}\n")).unwrap();
+    std::fs::write(
+        dir.join("src/lib.rs"),
+        format!("{source}pub fn unrelated(x: bool) -> bool {{ !x }}\n"),
+    )
+    .unwrap();
     let dumps = dumped(&dir, "rooted-reuse-unrelated");
-    let replay = uorust::mir::prove(&dir, &opts, &dumps, &register, &trial, 2)
-        .expect("unrelated replay");
+    let replay =
+        uorust::mir::prove(&dir, &opts, &dumps, &register, &trial, 2).expect("unrelated replay");
     assert_eq!(replay.runs, 0, "unrelated source is not new proof work");
     assert_eq!(verdicts(&register), before);
-    std::fs::write(dir.join("src/lib.rs"),
-        source.replace("helper(x: bool) -> bool { x }", "helper(x: bool) -> bool { !x }")).unwrap();
+    std::fs::write(
+        dir.join("src/lib.rs"),
+        source.replace(
+            "helper(x: bool) -> bool { x }",
+            "helper(x: bool) -> bool { !x }",
+        ),
+    )
+    .unwrap();
     let dumps = dumped(&dir, "rooted-reuse-reached");
     let changed = uorust::mir::prove(&dir, &opts, &dumps, &register, &trial, 2)
         .expect("changed reached proof");
     assert!(changed.runs > 0);
     let after = verdicts(&register);
     assert!(after.history.iter().any(|(k, v)| k == key && v == original));
-    assert_ne!(after.rows[key].model_context_sha256, original.model_context_sha256);
+    assert_ne!(
+        after.rows[key].model_context_sha256,
+        original.model_context_sha256
+    );
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
 
@@ -7192,13 +7210,19 @@ fn native_rooted_proof_reuses_only_the_reached_model_sb_46() {
 /// candidate identity or the normal-return frontier, even after refusal.
 #[test]
 fn outcome_qualification_is_separate_from_normal_admission_sb_73() {
-    use uorust::mir::{Trial, verdict::{Decision, Verdict, Verdicts}};
+    use uorust::mir::{
+        verdict::{Decision, Verdict, Verdicts},
+        Trial,
+    };
     let dir = scratch("outcome-qualification-boundary", &[
         ("Cargo.toml", "[package]\nname = \"outcome_boundary\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n"),
         ("src/lib.rs", "pub fn guard(mut n: u8, x: u8) -> u8 { while n > 0 { n -= 1; } x + 1 }\n"),
     ]);
     let lock = std::process::Command::new("cargo")
-        .args(["generate-lockfile", "--offline"]).current_dir(&dir).output().unwrap();
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
     assert!(lock.status.success());
     let dumps = dumped(&dir, "outcome-qualification-boundary");
     let mut opts = options("outcome_boundary");
@@ -7206,14 +7230,21 @@ fn outcome_qualification_is_separate_from_normal_admission_sb_73() {
     let all = uorust::project_workspace(&dir, &opts).unwrap();
     let listing = text(&all, uorust::mir::CANDIDATES);
     assert!(!listing.contains("[[outcome_candidate]]"));
-    let (function, key, digest) = listed_candidates(&listing).into_iter()
-        .find(|(f, _, _)| f == "outcome_boundary::guard").expect("original native question");
+    let (function, key, digest) = listed_candidates(&listing)
+        .into_iter()
+        .find(|(f, _, _)| f == "outcome_boundary::guard")
+        .expect("original native question");
     let mut register = Verdicts::default();
-    register.rows.insert(key.clone(), Verdict {
-        function: function.clone(), digest, model_context_sha256: None,
-        status: Decision::Refused("planted normal-only refusal".into()),
-        axioms: BTreeMap::new(),
-    });
+    register.rows.insert(
+        key.clone(),
+        Verdict {
+            function: function.clone(),
+            digest,
+            model_context_sha256: None,
+            status: Decision::Refused("planted normal-only refusal".into()),
+            axioms: BTreeMap::new(),
+        },
+    );
     let before = register.to_text();
     let register_path = dir.join("verdicts.toml");
     std::fs::write(&register_path, &before).unwrap();
@@ -7230,24 +7261,28 @@ fn outcome_qualification_is_separate_from_normal_admission_sb_73() {
     let selected = project(Trial::Outcome(key.clone()));
     assert!(!lifted_functions(&selected).contains(&function));
     let doc: toml::Value = toml::from_str(&text(&selected, uorust::mir::CANDIDATES)).unwrap();
-    let candidates = doc["outcome_candidate"].as_array().expect("explicit outcome candidate");
+    let candidates = doc["outcome_candidate"]
+        .as_array()
+        .expect("explicit outcome candidate");
     assert_eq!(candidates.len(), 1);
     assert_eq!(candidates[0]["source_kappa"].as_str(), Some(key.as_str()));
     let computed = candidates[0]["outcome_input"].as_str().unwrap();
     let equivalence = candidates[0]["equivalence_input"].as_str().unwrap();
     assert!(computed.contains("Result.error") && !computed.contains("nativeEquivalent"));
     assert!(equivalence.contains("nativeEquivalent"));
-    assert!(selected.get("src/Behavior.lex.tex")
+    assert!(selected
+        .get("src/Behavior.lex.tex")
         .is_none_or(|v| !String::from_utf8_lossy(v).contains("nativeOutcome")));
     assert_eq!(std::fs::read_to_string(&register_path).unwrap(), before);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-
 #[test]
 fn native_workspace_float_formats_preserve_bits_and_root_shadow_sb_25() {
     for (name, source, accepted, refused) in [
-        ("float_workspace", r#"
+        (
+            "float_workspace",
+            r#"
 pub fn transport(mut n:u8,x:f32)->f32 {while n>0 {n-=1;} x}
 pub fn bits(mut n:u8,x:f64)->u64 {while n>0 {n-=1;} x.to_bits()}
 pub fn rebuild(mut n:u8,x:u64)->f64 {while n>0 {n-=1;} f64::from_bits(x)}
@@ -7255,33 +7290,77 @@ pub fn arithmetic(mut n:u8,x:f64,y:f64)->f64 {while n>0 {n-=1;} (x+y).abs()}
 pub fn negative_zero(mut n:u8)->u64 {while n>0 {n-=1;} (-0.0f64).to_bits()}
 pub fn finite(mut n:u8,x:f64)->bool {while n>0 {n-=1;} x.is_finite()}
 pub fn unsupported(mut n:u8,x:f64)->f64 {while n>0 {n-=1;} x.sin()}
-"#, &["transport", "bits", "rebuild", "arithmetic", "negative_zero", "finite"][..], &["unsupported"][..]),
-        ("float_shadow", r#"
+"#,
+            &[
+                "transport",
+                "bits",
+                "rebuild",
+                "arithmetic",
+                "negative_zero",
+                "finite",
+            ][..],
+            &["unsupported"][..],
+        ),
+        (
+            "float_shadow",
+            r#"
 #[allow(non_camel_case_types)] pub struct f64 {pub flag:bool}
 pub fn transport(mut n:u8,x:f64)->bool {while n>0 {n-=1;} x.flag}
-"#, &["transport"][..], &[][..]),
+"#,
+            &["transport"][..],
+            &[][..],
+        ),
     ] {
-        let manifest = format!("[package]\nname=\"{name}\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n");
-        let dir = scratch(name, &[("Cargo.toml", manifest.as_str()), ("src/lib.rs", source)]);
-        let lock = std::process::Command::new("cargo").args(["generate-lockfile", "--offline"])
-            .current_dir(&dir).output().expect("lock");
+        let manifest = format!(
+            "[package]\nname=\"{name}\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"
+        );
+        let dir = scratch(
+            name,
+            &[("Cargo.toml", manifest.as_str()), ("src/lib.rs", source)],
+        );
+        let lock = std::process::Command::new("cargo")
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(&dir)
+            .output()
+            .expect("lock");
         assert!(lock.status.success());
         let mut opts = options(name);
-        opts.mir = Some(mir_options(dumped(&dir, name), Default::default(), uorust::mir::Trial::All));
+        opts.mir = Some(mir_options(
+            dumped(&dir, name),
+            Default::default(),
+            uorust::mir::Trial::All,
+        ));
         let files = uorust::project_workspace(&dir, &opts).expect("float projection");
         let listing = text(&files, uorust::mir::CANDIDATES);
         for function in accepted {
-            assert!(listing.contains(&format!("{name}::{function}\"")), "{listing}");
+            assert!(
+                listing.contains(&format!("{name}::{function}\"")),
+                "{listing}"
+            );
         }
         for function in refused {
-            assert!(!listing.contains(&format!("{name}::{function}\"")), "{listing}");
+            assert!(
+                !listing.contains(&format!("{name}::{function}\"")),
+                "{listing}"
+            );
         }
         let out = dir.join("projection");
         uorust::write(&out, &files).expect("write projection");
         let checked = std::process::Command::new("lexlean")
-            .args(["check", "src/Behavior.lex.tex", "--diagnostic-format", "json"])
-            .current_dir(&out).output().expect("pinned SDK");
-        assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stdout));
+            .args([
+                "check",
+                "src/Behavior.lex.tex",
+                "--diagnostic-format",
+                "json",
+            ])
+            .current_dir(&out)
+            .output()
+            .expect("pinned SDK");
+        assert!(
+            checked.status.success(),
+            "{}",
+            String::from_utf8_lossy(&checked.stdout)
+        );
         std::fs::remove_dir_all(dir).expect("cleanup");
     }
 }
@@ -7293,12 +7372,23 @@ fn locked_word_constructor_source_projection_sb_29() {
         ("src/lib.rs", "use num_bigint::BigInt;\npub fn from_word(x: u128) -> BigInt { BigInt::from(x) }\npub fn untyped() -> BigInt { BigInt::from(1) }\n"),
     ]);
     let lock = std::process::Command::new("cargo")
-        .args(["generate-lockfile", "--offline"]).current_dir(&dir).output().unwrap();
-    assert!(lock.status.success(), "{}", String::from_utf8_lossy(&lock.stderr));
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        lock.status.success(),
+        "{}",
+        String::from_utf8_lossy(&lock.stderr)
+    );
     let files = project(&dir, "word_candidate");
     let lifted = frontier_rows(&files, "lifted");
-    assert!(lifted.iter().any(|r| r["function"].as_str() == Some("word_candidate::from_word")));
-    assert!(!lifted.iter().any(|r| r["function"].as_str() == Some("word_candidate::untyped")));
+    assert!(lifted
+        .iter()
+        .any(|r| r["function"].as_str() == Some("word_candidate::from_word")));
+    assert!(!lifted
+        .iter()
+        .any(|r| r["function"].as_str() == Some("word_candidate::untyped")));
     let body = text(&files, "src/Behavior.lex.tex");
     assert!(body.contains("Prelude::wordToInteger 128"), "{body}");
     let prelude = text(&files, "src/Prelude.lex.tex");
@@ -7308,7 +7398,8 @@ fn locked_word_constructor_source_projection_sb_29() {
     let checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367";
     assert!(original.contains(checksum));
     std::fs::write(&path, original.replace(checksum, &"0".repeat(64))).unwrap();
-    assert!(!frontier_rows(&project(&dir, "word_candidate"), "lifted").iter()
+    assert!(!frontier_rows(&project(&dir, "word_candidate"), "lifted")
+        .iter()
         .any(|r| r["function"].as_str() == Some("word_candidate::from_word")));
     std::fs::write(&path, original).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
@@ -7321,8 +7412,9 @@ fn root_workspace_annotations_share_alias_substitution_sc_01() {
         ("src/lib.rs", "type Word = u16;\ntype Chain<T> = Option<T>;\npub fn nested(value: Chain<Word>) -> Chain<Word> { let local: Chain<Word> = value; local }\n"),
     ]);
     let files = project(&dir, "root_alias_annotations");
-    assert!(frontier_rows(&files, "lifted").iter().any(|r|
-        r["function"].as_str() == Some("root_alias_annotations::nested")));
+    assert!(frontier_rows(&files, "lifted")
+        .iter()
+        .any(|r| r["function"].as_str() == Some("root_alias_annotations::nested")));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -7565,7 +7657,10 @@ fn main(){for (a,b) in [(i32::MIN,i32::MAX),(-7,3),(0,0),(12345,-67890)] {for en
         .find(|block| block.contains(&format!("name: {name},")))
         .expect("lifted definition");
     assert!(definition.contains("result: Nat,"));
-    assert!(module.contains("compilerLibrary"), "the captured graph must actually supply a definition");
+    assert!(
+        module.contains("compilerLibrary"),
+        "the captured graph must actually supply a definition"
+    );
     let mut vectors = String::new();
     for (i, line) in String::from_utf8(rust.stdout).unwrap().lines().enumerate() {
         let (arg, value) = line.split_once('|').unwrap();
@@ -7615,10 +7710,9 @@ fn main(){for (a,b) in [(i32::MIN,i32::MAX),(-7,3),(0,0),(12345,-67890)] {for en
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-
 #[test]
 fn native_library_effects_reach_only_explicit_outcome_trial_sb_84() {
-    use uorust::mir::{Trial, verdict::Verdicts};
+    use uorust::mir::{verdict::Verdicts, Trial};
     let dir = scratch("library-effects", &[
         ("Cargo.toml", "[package]\nname=\"library_effects\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),
         ("src/lib.rs", r#"
@@ -7633,7 +7727,10 @@ pub fn relay(a:i32,b:i32)->u32 {
 "#),
     ]);
     let lock = std::process::Command::new("cargo")
-        .args(["generate-lockfile", "--offline"]).current_dir(&dir).output().unwrap();
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
     assert!(lock.status.success());
     let dumps = dumped(&dir, "library-effects");
     let project = |trial| {
@@ -7649,11 +7746,15 @@ pub fn relay(a:i32,b:i32)->u32 {
     let wrong = project(Trial::Outcome("f".repeat(64)));
     assert!(!text(&wrong, uorust::mir::CANDIDATES).contains("[[outcome_candidate]]"));
     for function in ["library_effects::leaf", "library_effects::relay"] {
-        let (_, key, digest) = candidates.iter().find(|(f, _, _)| f == function)
+        let (_, key, digest) = candidates
+            .iter()
+            .find(|(f, _, _)| f == function)
             .unwrap_or_else(|| panic!("{function}: {:?}", residue_detail(&all, function)));
         let selected = project(Trial::Outcome(key.clone()));
         let doc: toml::Value = toml::from_str(&text(&selected, uorust::mir::CANDIDATES)).unwrap();
-        let rows = doc["outcome_candidate"].as_array().expect("identity-bound library outcome candidate");
+        let rows = doc["outcome_candidate"]
+            .as_array()
+            .expect("identity-bound library outcome candidate");
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
         assert_eq!(row["source_kappa"].as_str(), Some(key.as_str()));
@@ -7664,9 +7765,13 @@ pub fn relay(a:i32,b:i32)->u32 {
         if function.ends_with("::relay") {
             assert!(computed.contains("nativeProviderOutcome"));
         }
-        assert!(row["equivalence_input"].as_str().unwrap().contains("nativeEquivalent"));
+        assert!(row["equivalence_input"]
+            .as_str()
+            .unwrap()
+            .contains("nativeEquivalent"));
         assert!(!lifted_functions(&selected).contains(&function.to_string()));
-        assert!(selected.get("src/Behavior.lex.tex")
+        assert!(selected
+            .get("src/Behavior.lex.tex")
             .is_none_or(|v| !String::from_utf8_lossy(v).contains("nativeOutcome")));
     }
     std::fs::remove_dir_all(dir).unwrap();
@@ -7759,7 +7864,10 @@ fn main(){for (a,b) in [(i32::MIN,i32::MAX),(-7,3),(0,0),(12345,-67890)] {for en
         .find(|block| block.contains(&format!("name: {name},")))
         .expect("lifted definition");
     assert!(definition.contains("result: Nat,"));
-    assert!(module.contains("compilerLibrary"), "must exercise optimized compiler dependency");
+    assert!(
+        module.contains("compilerLibrary"),
+        "must exercise optimized compiler dependency"
+    );
     let mut vectors = String::new();
     for (i, line) in String::from_utf8(rust.stdout).unwrap().lines().enumerate() {
         let (arg, value) = line.split_once('|').unwrap();
@@ -7861,7 +7969,10 @@ fn retained_library_capture_supplies_native_dependencies_sb_95() {
         uorust::mir::Trial::Off,
     ));
     let files = uorust::project_workspace(&dir, &opts).unwrap();
-    assert!(text(&files, "src/Behavior.lex.tex").contains("compilerLibrary"), "retained body must be imported");
+    assert!(
+        text(&files, "src/Behavior.lex.tex").contains("compilerLibrary"),
+        "retained body must be imported"
+    );
     let rows = frontier_rows(&files, "lifted");
     let model = rows
         .iter()
@@ -8198,7 +8309,10 @@ fn imported_borrowed_results_preserve_caller_state_sb_98() {
     ));
     let files = uorust::project_workspace(&dir, &opts).unwrap();
     let module = text(&files, "src/Behavior.lex.tex");
-    assert!(module.contains("compilerLibrary") && module.contains("Back"), "must exercise imported backward kernel");
+    assert!(
+        module.contains("compilerLibrary") && module.contains("Back"),
+        "must exercise imported backward kernel"
+    );
     let rows = frontier_rows(&files, "lifted");
     let model = rows
         .iter()
@@ -8316,7 +8430,10 @@ fn imported_generic_wrappers_keep_consumer_dispatch_sb_99() {
         uorust::mir::Trial::Off,
     ));
     let files = uorust::project_workspace(&dir, &opts).unwrap();
-    assert!(text(&files, "src/Behavior.lex.tex").contains("compilerLibrary"), "must exercise compiler import");
+    assert!(
+        text(&files, "src/Behavior.lex.tex").contains("compilerLibrary"),
+        "must exercise compiler import"
+    );
     let rows = frontier_rows(&files, "lifted");
     let model = rows
         .iter()
@@ -8366,7 +8483,10 @@ fn imported_generic_wrappers_keep_consumer_dispatch_sb_99() {
         String::from_utf8_lossy(&checked.stdout),
         String::from_utf8_lossy(&checked.stderr)
     );
-    let target = observations.lines().find(|line| line.contains("name:consumerProvider0,")).expect("provider observation");
+    let target = observations
+        .lines()
+        .find(|line| line.contains("name:consumerProvider0,"))
+        .expect("provider observation");
     let plant = target.replacen(" = 1)", " = 2)", 1);
     assert_ne!(target, plant);
     let wrong = body.replacen(target, &plant, 1);
@@ -8416,7 +8536,9 @@ fn primitive_trait_provider_uses_compiler_ownership_sc_08() {
     let cache = verdicts(&dir.join("verdicts.toml"));
     opts.mir = Some(mir_options(dump, cache, uorust::mir::Trial::Off));
     let admitted = uorust::project_workspace(&dir, &opts).unwrap();
-    assert!(frontier_rows(&admitted, "lifted").iter().any(|row| row["function"].as_str() == Some("scalar_provider::get_seed")));
+    assert!(frontier_rows(&admitted, "lifted")
+        .iter()
+        .any(|row| row["function"].as_str() == Some("scalar_provider::get_seed")));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -8528,7 +8650,10 @@ fn compiler_constants_reuse_complete_factory_capture_sc_02() {
         String::from_utf8_lossy(&checked.stdout),
         String::from_utf8_lossy(&checked.stderr)
     );
-    let target = observations.lines().find(|line| line.contains("name:constantObservation00,")).unwrap();
+    let target = observations
+        .lines()
+        .find(|line| line.contains("name:constantObservation00,"))
+        .unwrap();
     let plant = target.replacen(" = false)", " = true)", 1);
     assert_ne!(target, plant);
     let wrong = body.replacen(target, &plant, 1);
@@ -8569,7 +8694,12 @@ fn exact_proof_residue_selects_compiler_representation_sc_07() {
     let refused = Verdict {
         function: "proof_pair::choose".into(),
         digest: primary["digest"].as_str().unwrap().into(),
-        model_context_sha256: Some(primary["planned_model_context_sha256"].as_str().unwrap().into()),
+        model_context_sha256: Some(
+            primary["planned_model_context_sha256"]
+                .as_str()
+                .unwrap()
+                .into(),
+        ),
         status: Decision::Refused("planted SDK refusal".into()),
         axioms: Default::default(),
     };
@@ -8619,12 +8749,16 @@ fn exact_proof_residue_selects_compiler_representation_sc_07() {
     assert_eq!((proof.proved, proof.refused), (1, 0), "{proof:?}");
     let actual = verdicts(&path);
     assert_eq!(actual.rows[kappa].status, Decision::Proved);
-    assert!(actual.history.iter().any(|(key, row)| key == kappa && row == &refused));
+    assert!(actual
+        .history
+        .iter()
+        .any(|(key, row)| key == kappa && row == &refused));
     let mut opts = options("proof_pair");
     opts.mir = Some(mir_options(dump.clone(), actual, uorust::mir::Trial::Off));
     let final_files = uorust::project_workspace(&dir, &opts).unwrap();
-    assert!(frontier_rows(&final_files, "lifted").iter().any(|row|
-        row["function"].as_str() == Some("proof_pair::choose")));
+    assert!(frontier_rows(&final_files, "lifted")
+        .iter()
+        .any(|row| row["function"].as_str() == Some("proof_pair::choose")));
     cache.rows.get_mut(kappa).unwrap().model_context_sha256 = Some("0".repeat(64));
     assert_eq!(candidate(cache), primary);
     std::fs::remove_dir_all(dir).unwrap();
@@ -8661,36 +8795,56 @@ impl Holder {
         "independent field has no native candidate"
     );
     let question = text(&trial, uorust::mir::CANDIDATES)
-        .parse::<toml::Table>().unwrap()["candidate"].as_array().unwrap().iter()
+        .parse::<toml::Table>()
+        .unwrap()["candidate"]
+        .as_array()
+        .unwrap()
+        .iter()
         .find(|candidate| candidate["function"].as_str() == Some(row("ready").as_str()))
-        .expect("exact native question").clone();
-    let original_foreign = foreign.iter()
-        .find(|r| r["function"].as_str() == Some(row("ready").as_str())).unwrap();
-    let original_method = foreign.iter()
-        .find(|r| r["function"].as_str() == Some(row("foreign").as_str())).unwrap();
+        .expect("exact native question")
+        .clone();
+    let original_foreign = foreign
+        .iter()
+        .find(|r| r["function"].as_str() == Some(row("ready").as_str()))
+        .unwrap();
+    let original_method = foreign
+        .iter()
+        .find(|r| r["function"].as_str() == Some(row("foreign").as_str()))
+        .unwrap();
     let kappa = question["kappa"].as_str().unwrap();
     let digest = question["digest"].as_str().unwrap();
     let model = question["planned_model_context_sha256"].as_str().unwrap();
     let mut refused = uorust::mir::verdict::Verdicts::default();
-    refused.rows.insert(kappa.into(), uorust::mir::verdict::Verdict {
-        function: row("ready"), digest: digest.into(), model_context_sha256: Some(model.into()),
-        status: uorust::mir::verdict::Decision::Refused("planted exact refusal".into()),
-        axioms: Default::default(),
-    });
+    refused.rows.insert(
+        kappa.into(),
+        uorust::mir::verdict::Verdict {
+            function: row("ready"),
+            digest: digest.into(),
+            model_context_sha256: Some(model.into()),
+            status: uorust::mir::verdict::Decision::Refused("planted exact refusal".into()),
+            axioms: Default::default(),
+        },
+    );
     let project_off = |register| {
         let mut opts = options("foreign_view");
-        opts.mir = Some(mir_options(dumps.clone(), register, uorust::mir::Trial::Off));
+        opts.mir = Some(mir_options(
+            dumps.clone(),
+            register,
+            uorust::mir::Trial::Off,
+        ));
         uorust::project_workspace(&dir, &opts).unwrap()
     };
     let assert_foreign = |files: &BTreeMap<String, Vec<u8>>| {
         let rows = frontier_rows(files, "foreign");
         assert!(rows.contains(original_foreign));
         assert!(rows.contains(original_method));
-        assert!(!frontier_rows(files, "residue").iter().any(|r|
-            r["function"].as_str() == Some(row("ready").as_str())
+        assert!(!frontier_rows(files, "residue")
+            .iter()
+            .any(|r| r["function"].as_str() == Some(row("ready").as_str())
                 || r["function"].as_str() == Some(row("foreign").as_str())));
-        assert!(!frontier_rows(files, "lifted").iter().any(|r|
-            r["function"].as_str() == Some(row("ready").as_str())
+        assert!(!frontier_rows(files, "lifted")
+            .iter()
+            .any(|r| r["function"].as_str() == Some(row("ready").as_str())
                 || r["function"].as_str() == Some(row("foreign").as_str())));
     };
     assert_foreign(&project_off(Default::default()));
@@ -8717,7 +8871,10 @@ impl Holder {
     .unwrap();
     assert_eq!(proof.refused, 0, "{proof:?}");
     assert!(proof.proved >= 1, "{proof:?}");
-    assert_eq!(verdicts(&cache).rows[kappa].status, uorust::mir::verdict::Decision::Proved);
+    assert_eq!(
+        verdicts(&cache).rows[kappa].status,
+        uorust::mir::verdict::Decision::Proved
+    );
     opts.mir = Some(mir_options(
         dumps.clone(),
         verdicts(&cache),
@@ -8756,31 +8913,54 @@ fn packed_loop_state_preserves_payload_and_requires_sdk_proof() {
     let dumps = dumped(&dir, "sb22-held-packed-state");
     let mut opts = options("loop_scope");
     opts.mir = Some(mir_options(
-        dumps.clone(), Default::default(), uorust::mir::Trial::All,
+        dumps.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
     ));
     let trial = uorust::project_workspace(&dir, &opts).expect("trial projection");
     let behavior = text(&trial, "src/Behavior.lex.tex");
-    let start = behavior.find("name: decreases_").expect("decrease evidence");
+    let start = behavior
+        .find("name: decreases_")
+        .expect("decrease evidence");
     let header = behavior[start..].split("statement:").next().unwrap();
     assert!(header.contains("loopState"), "{header}");
     assert!(!header.contains(": Bool"), "{header}");
     assert!(behavior.contains("(project loopState item"), "{behavior}");
     let cache = dir.join("verdicts.toml");
     let summary = uorust::mir::prove(
-        &dir, &options("loop_scope"), &dumps, &cache, &dir.join("trial"), 1,
-    ).expect("SDK proof");
+        &dir,
+        &options("loop_scope"),
+        &dumps,
+        &cache,
+        &dir.join("trial"),
+        1,
+    )
+    .expect("SDK proof");
     assert_eq!(summary.refused, 0, "{summary:?}");
     assert!(summary.proved >= 1, "{summary:?}");
-    opts.mir = Some(mir_options(dumps, verdicts(&cache), uorust::mir::Trial::Off));
+    opts.mir = Some(mir_options(
+        dumps,
+        verdicts(&cache),
+        uorust::mir::Trial::Off,
+    ));
     let admitted = uorust::project_workspace(&dir, &opts).expect("normal admission");
     assert!(lifted_functions(&admitted).contains(&"loop_scope::carried".to_string()));
     let rows = frontier_rows(&admitted, "lifted");
-    let name = rows.iter().find(|r| r["function"].as_str() == Some("loop_scope::carried"))
-        .and_then(|r| r["definition"].as_str()).unwrap()
-        .strip_prefix("Behavior::").unwrap();
+    let name = rows
+        .iter()
+        .find(|r| r["function"].as_str() == Some("loop_scope::carried"))
+        .and_then(|r| r["definition"].as_str())
+        .unwrap()
+        .strip_prefix("Behavior::")
+        .unwrap();
     let decisions = verdicts(&cache);
-    let policy = decisions.rows.values().find(|v| v.function == "loop_scope::carried")
-        .and_then(|v| v.axioms.get(name)).cloned().unwrap_or_default();
+    let policy = decisions
+        .rows
+        .values()
+        .find(|v| v.function == "loop_scope::carried")
+        .and_then(|v| v.axioms.get(name))
+        .cloned()
+        .unwrap_or_default();
     let mut vectors = String::new();
     for n in [0, 1, 2, 255] {
         for x in [false, true] {
@@ -8798,9 +8978,18 @@ fn packed_loop_state_preserves_payload_and_requires_sdk_proof() {
     );
     let behavior_path = out.join("src/Behavior.lex.tex");
     std::fs::write(&behavior_path, &body).unwrap();
-    let verify = || std::process::Command::new("lexlean")
-        .args(["verify", "src/Behavior.lex.tex", "--diagnostic-format", "json"])
-        .current_dir(&out).output().unwrap();
+    let verify = || {
+        std::process::Command::new("lexlean")
+            .args([
+                "verify",
+                "src/Behavior.lex.tex",
+                "--diagnostic-format",
+                "json",
+            ])
+            .current_dir(&out)
+            .output()
+            .unwrap()
+    };
     let good = verify();
     assert!(good.status.success(), "{:?}", good);
     let wrong = vectors.replacen("= false)", "= true)", 1);
@@ -8808,8 +8997,11 @@ fn packed_loop_state_preserves_payload_and_requires_sdk_proof() {
     std::fs::write(&behavior_path, body.replacen(&vectors, &wrong, 1)).unwrap();
     let rejected = verify();
     assert!(!rejected.status.success(), "wrong payload admitted");
-    assert!(String::from_utf8_lossy(&rejected.stdout).contains("packetVector0false"),
-        "{:?}", rejected);
+    assert!(
+        String::from_utf8_lossy(&rejected.stdout).contains("packetVector0false"),
+        "{:?}",
+        rejected
+    );
     std::fs::write(&behavior_path, &body).unwrap();
     assert!(verify().status.success(), "restored vectors rejected");
     std::fs::remove_dir_all(dir).unwrap();
@@ -8838,24 +9030,40 @@ pub fn threaded(mut n: u8, x: &mut u8) -> u8 {
 "#),
     ]);
     let lock = std::process::Command::new("cargo")
-        .args(["generate-lockfile", "--offline"]).current_dir(&dir).output().unwrap();
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
     assert!(lock.status.success(), "{:?}", lock);
     let dumps = dumped(&dir, "sb22-held-negative");
     let mut opts = options("loop_negative");
-    opts.mir = Some(mir_options(dumps.clone(), Default::default(), uorust::mir::Trial::All));
+    opts.mir = Some(mir_options(
+        dumps.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
     let trial = uorust::project_workspace(&dir, &opts).unwrap();
     let candidates = text(&trial, uorust::mir::CANDIDATES);
     for name in ["stuck", "overflow", "scalar", "threaded"] {
-        assert!(candidates.contains(&format!("function = \"loop_negative::{name}\"")),
-            "{name} did not reach proof: {:?}", residue_detail(&trial, &format!("loop_negative::{name}")));
+        assert!(
+            candidates.contains(&format!("function = \"loop_negative::{name}\"")),
+            "{name} did not reach proof: {:?}",
+            residue_detail(&trial, &format!("loop_negative::{name}"))
+        );
     }
     let behavior = text(&trial, "src/Behavior.lex.tex");
     for name in ["loopNegativeStuckLoop", "loopNegativeOverflowLoop"] {
         let start = behavior.find(&format!("name: decreases_{name}")).unwrap();
         let theorem = behavior[start..].split("proof:").next().unwrap();
-        assert!(theorem.contains("loopState") && theorem.contains(" < "), "{theorem}");
+        assert!(
+            theorem.contains("loopState") && theorem.contains(" < "),
+            "{theorem}"
+        );
     }
-    assert!(behavior.contains("name: holds_loopNegativeOverflow_"), "missing overflow evidence");
+    assert!(
+        behavior.contains("name: holds_loopNegativeOverflow_"),
+        "missing overflow evidence"
+    );
     for name in ["loopNegativeScalarLoop", "loopNegativeThreadedLoop"] {
         let start = behavior.find(&format!("name: decreases_{name}")).unwrap();
         let theorem = behavior[start..].split("proof:").next().unwrap();
@@ -8863,22 +9071,40 @@ pub fn threaded(mut n: u8, x: &mut u8) -> u8 {
     }
     let cache = dir.join("verdicts.toml");
     let summary = uorust::mir::prove(
-        &dir, &options("loop_negative"), &dumps, &cache, &dir.join("trial"), 1,
-    ).unwrap();
+        &dir,
+        &options("loop_negative"),
+        &dumps,
+        &cache,
+        &dir.join("trial"),
+        1,
+    )
+    .unwrap();
     assert!(summary.refused >= 2, "{summary:?}");
     let decisions = verdicts(&cache);
     for name in ["stuck", "overflow"] {
-        assert!(decisions.rows.values().any(|v| v.function == format!("loop_negative::{name}")
-            && matches!(&v.status, uorust::mir::verdict::Decision::Refused(_))), "{name} not refused");
+        assert!(
+            decisions
+                .rows
+                .values()
+                .any(|v| v.function == format!("loop_negative::{name}")
+                    && matches!(&v.status, uorust::mir::verdict::Decision::Refused(_))),
+            "{name} not refused"
+        );
     }
     opts.mir = Some(mir_options(dumps, decisions, uorust::mir::Trial::Off));
     let admitted = uorust::project_workspace(&dir, &opts).unwrap();
     let lifted = lifted_functions(&admitted);
     for name in ["scalar", "threaded"] {
-        assert!(lifted.contains(&format!("loop_negative::{name}")), "{name} lost old path");
+        assert!(
+            lifted.contains(&format!("loop_negative::{name}")),
+            "{name} lost old path"
+        );
     }
     for name in ["stuck", "overflow"] {
-        assert!(!lifted.contains(&format!("loop_negative::{name}")), "{name} admitted");
+        assert!(
+            !lifted.contains(&format!("loop_negative::{name}")),
+            "{name} admitted"
+        );
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
