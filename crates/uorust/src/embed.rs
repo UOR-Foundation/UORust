@@ -7408,9 +7408,23 @@ mod tests {
         let library = work.join("library");
         let source = library.join("m/src");
         std::fs::create_dir_all(&source).unwrap();
-        for k in ["core", "alloc", "std"] {
-            if fixture.join(k).exists() {
-                std::os::unix::fs::symlink(fixture.join(k), library.join(k)).unwrap();
+        // Copy this immutable test fixture instead of requiring OS-specific
+        // directory-link privileges. The production registry's link contract
+        // is tested independently; this test exercises stack depth on every host.
+        let mut pending = vec![(fixture, library.clone())];
+        while let Some((from, to)) = pending.pop() {
+            std::fs::create_dir_all(&to).unwrap();
+            for entry in std::fs::read_dir(&from).unwrap() {
+                let entry = entry.unwrap();
+                let dest = to.join(entry.file_name());
+                let kind = entry.file_type().unwrap();
+                assert!(!kind.is_symlink(), "fixture contains an unexpected link");
+                if kind.is_dir() {
+                    pending.push((entry.path(), dest));
+                } else {
+                    assert!(kind.is_file());
+                    std::fs::copy(entry.path(), dest).unwrap();
+                }
             }
         }
         std::fs::write(

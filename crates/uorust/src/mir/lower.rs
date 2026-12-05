@@ -13500,17 +13500,21 @@ fn unit() -> () {
                     "(prim subtract ceiling count : Nat)".into())),
             };
             let measure = "(prim subtract (project loopState item1) (project loopState item0) : Nat)";
+            let count = lift::tuple_item(&carrier, "loopState", 0);
+            let ceiling = lift::tuple_item(&carrier, "loopState", 1);
+            let next_count = format!("({count} + 1)");
+            let guard = format!("({count} <? {ceiling})");
             let state = State {
                 inside: Some(1),
                 env: BTreeMap::from([
-                    (1, Val::V("nextCount".into(), byte.clone())),
-                    (2, Val::V("nextCeiling".into(), byte.clone())),
+                    (1, Val::V(next_count.clone(), byte.clone())),
+                    (2, Val::V(ceiling.clone(), byte.clone())),
                 ]),
-                path: vec![MirStep::If("(nextCount <? nextCeiling)".into(), true)],
+                path: vec![MirStep::If(guard.clone(), true)],
                 ..State::default()
             };
-            let good = lift::tuple_value(&carrier, &["nextCount".into(), "nextCeiling".into()]);
-            let swapped = lift::tuple_value(&carrier, &["nextCeiling".into(), "nextCount".into()]);
+            let good = lift::tuple_value(&carrier, &[next_count.clone(), ceiling.clone()]);
+            let swapped = lift::tuple_value(&carrier, &[ceiling.clone(), next_count.clone()]);
             let make = || {
                 let mut f = Fun { body: &body, ..(*prototype).clone() };
                 f.find_loops().unwrap();
@@ -13523,7 +13527,7 @@ fn unit() -> () {
             assert_eq!(valid.evidence.len(), 1);
             let proof = crate::lex::render_decl(&valid.evidence[0]);
             assert!(proof.contains(&good) && proof.contains(measure)
-                && proof.contains("nextCount <? nextCeiling"), "{proof}");
+                && proof.contains(&guard), "{proof}");
             for argument in [Some(swapped.as_str()), None] {
                 let mut f = make();
                 assert!(f.decreases(1, &lp, &state, argument).is_err());
@@ -13534,11 +13538,11 @@ fn unit() -> () {
             assert!(wrong.decreases(1, &lp, &state, Some(&good)).is_err());
             assert!(wrong.evidence.is_empty());
             let mut fallback = make();
-            fallback.measure = Some(("nextCount".into(), vec![1]));
+            fallback.measure = Some((count.clone(), vec![1]));
             assert!(fallback.decreases(1, &lp, &state, Some(&good)).is_err());
             assert!(fallback.evidence.is_empty());
             let mut mistyped = state.clone();
-            mistyped.env.insert(1, Val::V("nextCount".into(), Ty::Nat(Some(16))));
+            mistyped.env.insert(1, Val::V(next_count, Ty::Nat(Some(16))));
             let mut f = make();
             assert!(f.decreases(1, &lp, &mistyped, Some(&good)).is_err());
             assert!(f.evidence.is_empty());

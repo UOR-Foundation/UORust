@@ -164,3 +164,12 @@ and the D45-3 sized stack, both behind owner decisions.
 - No independent workstream remains that a parallel lane could start
   without an owner decision: the two outstanding items (sized stack,
   ownership reading) and D45-6r wait on the questions in section 7.
+
+## Consolidated candidate reconciliation (2026-12-04)
+
+Supersedes the historical missing/held status in sections 2 and 7 only where exact source evidence now exists; no execution or ratchet pass is implied.
+
+- D45-3: `embed.rs` already includes `bodies_under`, pure `embedding_stack`, `on_embedding_stack` and the deep-chain regression. The existing named VR-01 inventory covers the two effect functions, subject to fresh measurement; no extra exception. The test fixture is now copied on every host rather than using unconditional Unix symlink calls, so the test does not require Windows link privileges. Production registry link semantics remain unchanged.
+- D45-6r: D-1204-3 already authorizes exact per-kappa reopening only. `register::admit_closure` and `closure_admit_holds_a_closed_kappa_and_reopens_it_only_by_name_ue_42` exist. Verify actual prospective merge ratchet; no additional decision on this scope needed.
+- P1: UT-02 authorized by D-1204-30 and source reconciled in e9aed205. Fresh lift/foreign/effect measurement is still required; no inferred exception.
+- R3/R5 remain subject to actual strict frontier and whitespace gates. No manual generated-output changes.
