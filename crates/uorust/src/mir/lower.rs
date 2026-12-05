@@ -1446,6 +1446,9 @@ pub(crate) fn lower_outcome_bridge(
     });
     // This is an obligation, not a receipt. In particular the equality
     // cannot hold for an input whose computed outcome is a panic.
+    // The SDK requires definition identities in strict lexical order.
+    let mut proof_definitions = [conversion_name.as_str(), outcome_name.as_str(), original];
+    proof_definitions.sort_unstable();
     outcome.decls.push(Decl::Theorem {
         name: proof_name.clone(),
         type_parameters: Vec::new(),
@@ -1456,7 +1459,7 @@ pub(crate) fn lower_outcome_bridge(
             original_result.render(),
             call(original)
         ),
-        proof: format!("simplify{{definitions: [{conversion_name}, {outcome_name}, {original}]}}"),
+        proof: format!("simplify{{definitions: [{}]}}", proof_definitions.join(", ")),
         axioms: Vec::new(),
     });
     for d in normal.decls.iter().chain(normal.aux.values()) {
@@ -13389,6 +13392,20 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         assert!(bridge.contains("nativeEquivalent") && bridge.contains("theorem{"));
         assert!(bridge.contains("Result.error") && bridge.contains("Option.none"));
         assert!(bridge.contains("Option.some") && bridge.contains("item1"));
+        let definitions: Vec<_> = bridge
+            .split_once("simplify{definitions: [")
+            .unwrap()
+            .1
+            .split_once("]}")
+            .unwrap()
+            .0
+            .split(", ")
+            .collect();
+        assert_eq!(definitions.len(), 3);
+        assert!(definitions.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(definitions[0].starts_with("nativeOutcome"));
+        assert!(definitions[1].starts_with("nativeSuccess"));
+        assert_eq!(definitions[2], "pinsGuard");
         let changed =
             lowered_test_candidate(text, "pins", None, true, Some(&"b".repeat(64))).unwrap();
         assert_ne!(
