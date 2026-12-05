@@ -1036,3 +1036,9 @@ id = "SC-08"
 level = "build"
 suite = "engine"
 statement = "A qualified standard trait call on a primitive receiver may import its unique concrete implementation from the target-matched compiler library, retaining trait ownership, type bindings and the normal proof boundary"
+
+[[id]]
+id = "SC-02"
+level = "build"
+suite = "engine"
+statement = "Compiler constant dependencies reuse the complete exact Factory core capture and existing native kernels under their owning source and target graph, with source-verified unconditional default providers and foreign override target and capture controls"

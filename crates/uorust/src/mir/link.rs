@@ -43,6 +43,9 @@ pub(crate) struct CoreLink {
     /// Each body's MIR text, by the path its dump names it by: a macro's
     /// impls share the path of the macro's text.
     pub(crate) bodies: BTreeMap<String, Vec<String>>,
+    /// Source-bound unconditional blanket constant providers.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    constant_defaults: std::collections::BTreeSet<String>,
     /// For each last segment of a body's path, the paths that have it: MIR
     /// prints a path by its last segment where no other item has it.
     pub(crate) lasts: BTreeMap<String, Vec<String>>,
@@ -650,6 +653,7 @@ impl CoreLink {
             methods,
             traits,
             index,
+            constant_defaults: Default::default(),
             root: Some(root.to_path_buf()),
             origin: None,
             locals,
@@ -831,7 +835,7 @@ impl CoreLink {
         dest: &str,
     ) -> Option<Instance> {
         // Only successfully validated immutable graph owners have caches.
-        for source in [CORE_LIBRARY.get(), ALLOC_LIBRARY.get()].into_iter().flatten().flatten() {
+        for source in [CORE_LIBRARY.get(), ALLOC_LIBRARY.get(), CAPTURED_CORE_LIBRARY.get()].into_iter().flatten().flatten() {
             if std::ptr::eq(self, &source.graph) {
                 let key = (callee.to_string(), texts.to_vec(), dest.to_string());
                 return source.queries.lookup(key, || self.imported_instance_uncached(callee, texts, dest));
@@ -1367,7 +1371,11 @@ impl CoreLink {
         let inner = printed.strip_prefix('<')?;
         let (self_ty, rest) = inner.split_once(" as ")?;
         let (tr, name) = rest.rsplit_once(">::")?;
-        let path = format!("{}::{name}", super::lower::erase(tr));
+        let tr = self.decls.compiler_type(tr);
+        let tr = super::lower::erase(&tr);
+        if self.library_origin().is_some() && !self.constant_defaults.contains(&tr) { return None; }
+        if !self.constant_defaults.is_empty() && !self.constant_defaults.contains(&tr) { return None; }
+        let path = format!("{tr}::{name}");
         let [text] = self.bodies.get(&path)?.as_slice() else {
             return None;
         };
@@ -1557,6 +1565,8 @@ const COMPILER_FLAGS: &str = "--edition=2024 --crate-type=lib --emit=mir -Coverf
 
 static CORE_LIBRARY: std::sync::OnceLock<Option<CompilerLibrary>> = std::sync::OnceLock::new();
 static ALLOC_LIBRARY: std::sync::OnceLock<Option<CompilerLibrary>> = std::sync::OnceLock::new();
+static CAPTURED_CORE_LIBRARY: std::sync::OnceLock<Option<CompilerLibrary>> = std::sync::OnceLock::new();
+const CORE_CAPTURE_SHA256: &str = "334119c018e6e84ea3440e8170dedb1cd6f7ce75fa66353beea64d30d6d988a0";
 
 fn compiler_library() -> Option<&'static CompilerLibrary> {
     CORE_LIBRARY.get_or_init(|| {
@@ -1574,11 +1584,25 @@ fn compiler_alloc_library() -> Option<&'static CompilerLibrary> {
         let preferred = compiler_library()?;
         let decoder = flate2::read::GzDecoder::new(&include_bytes!("../../mir/std-alloc-library.json.gz")[..]);
         let mut source: CompilerLibrary = serde_json::from_reader(decoder).ok()?;
-        if source.capture.is_none() || !source.valid()
+        if source.capture.as_ref().is_none_or(|record| crate::project::sha(record.as_bytes()) != ALLOC_CAPTURE_SHA256) || !source.valid()
             || source.compiler_commit != preferred.compiler_commit
             || source.target != preferred.target || source.data_layout != preferred.data_layout
         { return None; }
         source.graph.origin = Some("alloc".into());
+        Some(source)
+    }).as_ref()
+}
+
+fn compiler_core_library() -> Option<&'static CompilerLibrary> {
+    CAPTURED_CORE_LIBRARY.get_or_init(|| {
+        let preferred = compiler_library()?;
+        let decoder = flate2::read::GzDecoder::new(&include_bytes!("../../mir/std-core-library.json.gz")[..]);
+        let mut source: CompilerLibrary = serde_json::from_reader(decoder).ok()?;
+        if source.capture.as_ref().is_none_or(|record| crate::project::sha(record.as_bytes()) != CORE_CAPTURE_SHA256)
+            || !source.valid() || source.compiler_commit != preferred.compiler_commit
+            || source.target != preferred.target || source.data_layout != preferred.data_layout
+        { return None; }
+        source.graph.origin = Some("core".into());
         Some(source)
     }).as_ref()
 }
@@ -1588,12 +1612,17 @@ impl CompilerLibrary {
         let Some(record) = &self.capture else {
             return self.flags == COMPILER_FLAGS && self.pass == COMPILER_PASS;
         };
-        if crate::project::sha(record.as_bytes()) != ALLOC_CAPTURE_SHA256 { return false; }
+        let identity = crate::project::sha(record.as_bytes());
+        let krate = match identity.as_str() {
+            ALLOC_CAPTURE_SHA256 => "alloc",
+            CORE_CAPTURE_SHA256 => "core",
+            _ => return false,
+        };
         let Ok(record) = toml::from_str::<toml::Table>(record) else { return false };
         let field = |key: &str| record.get(key).and_then(toml::Value::as_str);
         self.flags == "uorust/library-mir/2"
             && self.pass == "ElaborateBoxDerefs.before"
-            && field("crate") == Some("alloc")
+            && field("crate") == Some(krate)
             && field("toolchain") == Some(self.toolchain.as_str())
             && field("source_sha256") == Some(self.source_sha256.as_str())
             && field("triple") == Some(self.target.as_str())
@@ -1646,7 +1675,10 @@ pub(crate) fn compiler_library_identity(link: &CoreLink) -> Option<&'static str>
     if let Some(source) = compiler_library() {
         if std::ptr::eq(&source.graph, link) { return Some(source.graph_sha256.as_str()); }
     }
-    let source = compiler_alloc_library()?;
+    if let Some(source) = compiler_alloc_library() {
+        if std::ptr::eq(&source.graph, link) { return Some(source.graph_sha256.as_str()); }
+    }
+    let source = compiler_core_library()?;
     std::ptr::eq(&source.graph, link).then_some(source.graph_sha256.as_str())
 }
 
@@ -1657,6 +1689,25 @@ pub(crate) fn compiler_library_for(
     if layouts.is_empty() { return None; }
     let source = compiler_library()?;
     source.matches(layouts).then_some(&source.graph)
+}
+
+/// Resolve only a source-verified constant slot in its exact retained core graph.
+pub(crate) fn compiler_constant_for(
+    printed: &str,
+    layouts: &[super::layout::DataLayout],
+    from: Option<&CoreLink>,
+) -> Option<(&'static CoreLink, Instance)> {
+    let (_, _, reference) = super::identity::parts(printed)?;
+    let qualified = reference.starts_with("std::") || reference.starts_with("core::");
+    let owned = from.is_some_and(|graph| compiler_library_identity(graph).is_some());
+    if !qualified && !owned { return None; }
+    let source = compiler_core_library()?;
+    if !source.matches(layouts) { return None; }
+    let (_, _, canonical) = source.graph.decls.dispatch_reference("", printed)?;
+    let trait_path = canonical.strip_prefix("core::")?;
+    if trait_path.contains('<') || !source.graph.constant_defaults.contains(trait_path) { return None; }
+    let instance = source.graph.constant(printed)?;
+    Some((&source.graph, instance))
 }
 
 /// Select a concrete primitive implementation only from the validated target graph.
@@ -2062,6 +2113,78 @@ mod captured_library_tests {
     use super::*;
 
     #[test]
+    fn captured_constants_reject_foreign_override_and_changed_bindings_sc_02() {
+        let source = compiler_core_library().expect("retained core capture");
+        assert!(source.valid());
+        let layouts =
+            super::super::layout::DataLayout::parse(&source.target, &source.data_layout).unwrap();
+        let query = "<f64 as core::mem::SizedTypeProperties>::IS_ZST";
+        let (owner, instance) =
+            compiler_constant_for(query, std::slice::from_ref(&layouts), None).unwrap();
+        assert_eq!(owner.library_origin(), Some("core"));
+        assert!(instance
+            .text
+            .contains("<f64 as mem::SizedTypeProperties>::SIZE"));
+        for path in [
+            "<f64 as foreign::mem::SizedTypeProperties>::IS_ZST",
+            "<f64 as SizedTypeProperties>::IS_ZST",
+            "<f64 as core::foreign::SizedTypeProperties>::IS_ZST",
+            "<f64 as core::iter::Iterator>::IS_ZST",
+        ] {
+            assert!(
+                compiler_constant_for(path, std::slice::from_ref(&layouts), None).is_none(),
+                "{path}"
+            );
+        }
+        let other =
+            super::super::layout::DataLayout::parse("other-target", &source.data_layout).unwrap();
+        assert!(compiler_constant_for(query, &[other], None).is_none());
+        let load = || -> CompilerLibrary {
+            serde_json::from_reader(flate2::read::GzDecoder::new(
+                &include_bytes!("../../mir/std-core-library.json.gz")[..],
+            ))
+            .unwrap()
+        };
+        let mut changed = load();
+        changed.capture.as_mut().unwrap().push_str("\n# changed");
+        assert!(!changed.valid());
+        let mut changed = load();
+        changed
+            .graph
+            .constant_defaults
+            .insert("foreign::Trait".into());
+        assert!(!changed.valid());
+        let mut changed = load();
+        changed.graph.bodies.values_mut().next().unwrap()[0].push_str("\n// changed");
+        assert!(!changed.valid());
+    }
+
+    #[test]
+    fn unconditional_defaults_do_not_admit_overrides_or_conditional_impls_sc_02() {
+        let root =
+            std::env::temp_dir().join(format!("uorust-constant-providers-{}", std::process::id()));
+        let dir = root.join("library/core/src");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("lib.rs"),
+            r#"
+trait Fixed {const FLAG:bool=true;} impl<T> Fixed for T {}
+trait Override {const FLAG:bool=true;} impl Override for u8 {const FLAG:bool=false;}
+trait Bounded {const FLAG:bool=true;} impl<T:Copy> Bounded for T {}
+trait Replaced {const FLAG:bool=true;} impl<T> Replaced for T {const FLAG:bool=false;}
+trait Conditional {const FLAG:bool=true;} #[cfg(feature="x")] impl<T> Conditional for T {}
+trait Specialized {const FLAG:bool=true;} default impl<T> Specialized for T {}
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            super::super::core::unconditional_constant_defaults(&root),
+            std::collections::BTreeSet::from(["Fixed".into()])
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn captured_call_owners_transport_source_bindings_sb_95() {
         let graph = &compiler_alloc_library().expect("retained capture").graph;
         let call = graph.source_callable("Vec::<u8>::new", "vec");
@@ -2133,17 +2256,17 @@ mod captured_library_tests {
     fn captured_library_graph_reproduces_factory_input_sb_95() {
         let Some(dumps) = std::env::var_os("UORUST_CAPTURED_LIBRARY_MIR") else {
             assert!(compiler_alloc_library().expect("retained capture").valid());
+            assert!(compiler_core_library().expect("retained core capture").valid());
             return;
         };
         let root = std::env::var_os("UORUST_CAPTURED_LIBRARY_SOURCE").expect("pinned source root");
         let root = std::path::Path::new(&root);
         let dumps = std::path::Path::new(&dumps);
         let capture = std::fs::read_to_string(dumps.join(crate::registry::library::RECORD)).unwrap();
-        assert_eq!(
-            crate::project::sha(capture.as_bytes()),
-            "ef74837fc93f97b02b3f53cf0fa3f30655d95557ba6ead6c1f8e3f04d6c933f7"
-        );
         let record: toml::Table = toml::from_str(&capture).unwrap();
+        let krate = record["crate"].as_str().unwrap();
+        let expected = match krate { "core" => CORE_CAPTURE_SHA256, "alloc" => ALLOC_CAPTURE_SHA256, _ => panic!("unregistered capture") };
+        assert_eq!(crate::project::sha(capture.as_bytes()), expected);
         assert_eq!(
             crate::registry::library::digest(dumps).unwrap(),
             record["digest"].as_str().unwrap()
@@ -2174,12 +2297,16 @@ mod captured_library_tests {
         }
         assert_eq!(texts.len() as i64, record["files"].as_integer().unwrap());
         let mut graph = CoreLink::new(
-            super::super::core::library_decls(root, &["core", "alloc"]),
+            super::super::core::library_decls(root, if krate == "core" { &["core"] } else { &["core", "alloc"] }),
             root,
-            &root.join("library/alloc/src"),
+            &root.join(format!("library/{krate}/src")),
             texts.iter().map(|(n, t)| (n.as_str(), t)),
         );
         graph.root = None;
+        if krate == "core" {
+            graph.constant_defaults = super::super::core::unconditional_constant_defaults(root);
+            assert!(graph.constant_defaults.contains("mem::SizedTypeProperties"));
+        }
         let source = CompilerLibrary {
             spec: base.spec.clone(),
             toolchain: base.toolchain.clone(),
@@ -2198,7 +2325,7 @@ mod captured_library_tests {
         assert!(source.valid());
         let bytes = serde_json::to_vec(&source).unwrap();
         let destination =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mir/std-alloc-library.json.gz");
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("mir/std-{krate}-library.json.gz"));
         if std::env::var_os("UORUST_WRITE_SPEC").is_some() {
             use std::io::Write;
             let mut encoder = flate2::GzBuilder::new()

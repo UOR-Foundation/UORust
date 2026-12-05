@@ -4296,8 +4296,22 @@ impl Fun<'_, '_> {
                     self.mention(&result);
                     Ok((format!("({name})"), result))
                 }
-                // In core's scope, a constant a trait of core provides.
-                None if self.cx.semantics().and_then(|l| l.constant(p)).is_some() => {
+                // A retained compiler constant is a dependency of the exact
+                // source/target graph, never a consumer callable or a guessed value.
+                None if (self.cx.types.std_paths || self.cx.library.is_some())
+                    && super::link::compiler_constant_for(p, self.cx.layouts, self.cx.semantics()).is_some() =>
+                {
+                    let (graph, inst) = super::link::compiler_constant_for(p, self.cx.layouts, self.cx.semantics())
+                        .ok_or_else(|| kind(k, "compiler constant provider changed"))?;
+                    let normalized = super::parse::unspanned(&super::parse::dumped(&inst.text));
+                    let body = super::parse::bodies(&normalized).into_iter().next()
+                        .ok_or_else(|| kind(k, &format!("the constant item {p}, whose captured body does not read")))?;
+                    self.const_body_in(p, &body, Some(graph))
+                }
+                // Retain the existing census route. Imported qualified trait
+                // constants cannot bypass the captured source-provider gate.
+                None if (self.cx.library.is_none() || !p.starts_with('<'))
+                    && self.cx.semantics().and_then(|l| l.constant(p)).is_some() => {
                     let inst = self.cx.semantics().and_then(|l| l.constant(p)).expect("checked");
                     let body = super::parse::bodies(&inst.text)
                         .into_iter()
@@ -4560,6 +4574,12 @@ impl Fun<'_, '_> {
     /// lowered like any body: its value inline where it is one term, else
     /// a definition of its own.
     fn const_body(&mut self, path: &str, body: &IrBody) -> Lift<(String, Ty)> {
+        self.const_body_in(path, body, None)
+    }
+
+    fn const_body_in(
+        &mut self, path: &str, body: &IrBody, graph: Option<&super::link::CoreLink>,
+    ) -> Lift<(String, Ty)> {
         let k = spec::MirOperand::Constant.path();
         let segs: Vec<String> = super::parse::split_path(path)
             .iter()
@@ -4569,7 +4589,13 @@ impl Fun<'_, '_> {
             .chain(std::iter::once(self.name.as_str()))
             .chain(segs.iter().map(String::as_str))
             .collect();
-        let name = crate::lex::camel(&parts);
+        let name = if let Some(graph) = graph {
+            let producer = super::link::compiler_library_identity(graph)
+                .ok_or_else(|| kind(k, "unbound compiler constant graph"))?;
+            format!("compilerConstant{}", crate::project::sha(format!(
+                "compiler-constant/1\0{}\0{}\0{}\0{:?}", producer, self.name, path, self.cx.layouts
+            ).as_bytes()))
+        } else { crate::lex::camel(&parts) };
         // A constant is active by its path too: its name holds the name
         // of the body that reads it, which grows as constants nest.
         let marker = format!("\u{0}{path}");
@@ -4579,10 +4605,53 @@ impl Fun<'_, '_> {
         let mut active = self.cx.active.to_vec();
         active.push(name.clone());
         active.push(marker);
-        let cx = self.cx.within(&active);
+        let mut cx = self.cx.within(&active);
+        // Imported constants use a closed library scope, not consumer definitions,
+        // promoted constants, dictionaries, or source aliases.
+        let scope = Types { std_paths: true, floats: self.cx.types.floats.clone(), ..Types::default() };
+        let empty_callees = BTreeMap::new();
+        let empty_consts = BTreeMap::new();
+        let empty_constants = BTreeMap::new();
+        let empty_signatures = BTreeMap::new();
+        let empty_bindings = BTreeMap::new();
+        let empty_frames = BTreeMap::new();
+        let empty_scopes = BTreeMap::new();
+        let empty_definitions = BTreeMap::new();
+        if let Some(graph) = graph {
+            cx.types = &scope;
+            cx.library = Some(graph);
+            cx.core = None;
+            cx.krate = graph.library_origin().unwrap_or("core").into();
+            cx.library_module.clear();
+            cx.compiler_scope = "";
+            cx.consumer_dispatch = None;
+            cx.callees = &empty_callees;
+            cx.consts = &empty_consts;
+            cx.constants = &empty_constants;
+            cx.source_sigs = &empty_signatures;
+            cx.compiler_bindings = &empty_bindings;
+            cx.dictionary_frames = &empty_frames;
+            cx.closure_scopes = &empty_scopes;
+            cx.compiler_definitions = &empty_definitions;
+            cx.closures = &empty_consts;
+            cx.residual_closures = &empty_consts;
+        }
+        let result_text = body.locals.first().ok_or_else(|| kind(k, "constant result type absent"))?;
+        let t = ty(result_text, self.cx.types)?;
         let lowered =
             lower(&cx, body, &name).map_err(|r| kind(k, &format!("{path}: {}", r.detail())))?;
-        let t = ty(&body.locals[0], self.cx.types)?;
+        if graph.is_some() && (body.arity != 0 || lowered.library_outcomes
+            || !lowered.abi.as_ref().is_some_and(|abi| abi.parameters.is_empty() && !abi.memory && abi.result == t)
+            || ty(result_text, &scope).as_ref() != Ok(&t))
+        {
+            return Err(kind(k, "compiler constant has an incompatible, fallible, or stateful native ABI"));
+        }
+        if graph.is_some() && lowered.decls.iter().chain(lowered.aux.values()).any(|d|
+            self.cx.taken.contains(d.name()) || self.aux.get(d.name()).is_some_and(|prior|
+                crate::lex::render_decl(prior) != crate::lex::render_decl(d)))
+        {
+            return Err(kind(k, "conflicting compiler constant declaration"));
+        }
         self.types.extend(lowered.types.iter().cloned());
         self.library_outcomes |= lowered.library_outcomes;
         self.calls.extend(lowered.calls.iter().cloned());

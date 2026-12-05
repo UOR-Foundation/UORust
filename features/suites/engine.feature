@@ -998,3 +998,10 @@ Feature: engine
     When the target-matched compiler graph binds its concrete implementation
     Then UORust can present the implementation to the ordinary SDK trial
     But an unrelated trait with the same method name cannot use that implementation
+
+@SC-02 @build
+  Scenario: Compiler constants retain their complete dependency capture
+    Given an exact Factory core capture containing constants absent from the preferred graph
+    When a closed query names a source-verified unconditional constant provider
+    Then its body and dependencies use the existing native kernels in their owning graph
+    But foreign overridable mismatched-target and changed-capture bindings remain refused
