@@ -7365,7 +7365,7 @@ fn main(){for (a,b) in [(i32::MIN,i32::MAX),(-7,3),(0,0),(12345,-67890)] {for en
         residue_detail(&proposed, "library_schemas::read")
     );
     let cache = dir.join("verdicts.toml");
-    uorust::mir::prove_bounded(
+    uorust::mir::prove(
         &dir,
         &options("library_schemas"),
         &dumps,

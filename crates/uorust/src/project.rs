@@ -6243,7 +6243,9 @@ fn mir_lift(
     let mut library_enums = BTreeMap::new();
     for scope in scopes.values() {
         for (name, reading) in &scope.native_views {
-            if reading != &Ty::Named(name.clone()) || taken.contains(name) {
+            if reading != &Ty::Named(name.clone()) || taken.contains(name)
+                || !name.starts_with("Core")
+            {
                 continue;
             }
             if let Some(fields) = scope.structs.get(name) {

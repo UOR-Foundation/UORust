@@ -2920,8 +2920,10 @@ pub(crate) fn import_standard_schemas(
     requested: &[String],
     reserved: &BTreeSet<String>,
 ) {
-    if let Some(source) = standard_declarations() {
-        import_declaration_schemas(types, requested, reserved, source);
+    if !requested.is_empty() {
+        if let Some(source) = standard_declarations() {
+            import_declaration_schemas(types, requested, reserved, source);
+        }
     }
 }
 
@@ -2973,16 +2975,11 @@ fn import_declaration_schemas(
         .chain(types.datas.keys())
         .cloned()
         .collect();
-    let mut roots = requested.to_vec();
-    roots.extend(
-        super::stdlib::table()
-            .instantiate
-            .iter()
-            .map(|name| format!("core::{name}")),
-    );
-    for text in roots {
+    // Do not import every table declaration into every workspace. Only
+    // the captured interface and its reachable field dependencies count.
+    for text in requested {
         let mut parts = Vec::new();
-        components(&text, &mut parts);
+        components(text, &mut parts);
         for component in parts.into_iter().rev() {
             if super::lower::native_type(&component, &original).is_ok() {
                 continue;
@@ -3104,7 +3101,7 @@ mod standard_interface_tests {
 
     #[test]
     fn library_schema_import_keeps_closed_owned_interfaces_sb_83() {
-        let request = vec!["std::ops::Range<i32>".into()];
+        let request = vec!["std::ops::Range<i32>".into(), "core::fmt::Error".into()];
         let mut types = Types::default();
         import_standard_schemas(&mut types, &request, &BTreeSet::new());
         let Ty::Named(name) = super::super::lower::ty(&request[0], &types).unwrap() else {
@@ -3125,6 +3122,14 @@ mod standard_interface_tests {
             format!("(ctor {error}.mk)")
         );
         assert!(!types.core);
+        // Neither the unqualified declaration path nor an unrelated
+        // workspace-owned type gains the compiler schema.
+        assert!(!types.aliases.contains_key("ops::range::Range<i32>"));
+        assert!(super::super::lower::ty("workspace::ops::Range<i32>", &types).is_err());
+        let mut untouched = Types::default();
+        import_standard_schemas(&mut untouched, &[], &BTreeSet::new());
+        assert!(untouched.structs.is_empty());
+        assert!(untouched.native_views.is_empty());
         let mut collision = Types::default();
         collision.structs.insert(name.clone(), Vec::new());
         import_standard_schemas(&mut collision, &request, &[name].into());
