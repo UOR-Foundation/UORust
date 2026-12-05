@@ -7285,3 +7285,31 @@ pub fn transport(mut n:u8,x:f64)->bool {while n>0 {n-=1;} x.flag}
         std::fs::remove_dir_all(dir).expect("cleanup");
     }
 }
+
+#[test]
+fn locked_word_constructor_source_projection_sb_29() {
+    let dir = scratch("locked-word-constructor", &[
+        ("Cargo.toml", "[package]\nname=\"word_candidate\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n[dependencies]\nnum-bigint=\"=0.4.8\"\n"),
+        ("src/lib.rs", "use num_bigint::BigInt;\npub fn from_word(x: u128) -> BigInt { BigInt::from(x) }\npub fn untyped() -> BigInt { BigInt::from(1) }\n"),
+    ]);
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"]).current_dir(&dir).output().unwrap();
+    assert!(lock.status.success(), "{}", String::from_utf8_lossy(&lock.stderr));
+    let files = project(&dir, "word_candidate");
+    let lifted = frontier_rows(&files, "lifted");
+    assert!(lifted.iter().any(|r| r["function"].as_str() == Some("word_candidate::from_word")));
+    assert!(!lifted.iter().any(|r| r["function"].as_str() == Some("word_candidate::untyped")));
+    let body = text(&files, "src/Behavior.lex.tex");
+    assert!(body.contains("Prelude::wordToInteger 128"), "{body}");
+    let prelude = text(&files, "src/Prelude.lex.tex");
+    assert!(prelude.contains("name: wordToInteger"), "{prelude}");
+    let path = dir.join("Cargo.lock");
+    let original = std::fs::read_to_string(&path).unwrap();
+    let checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367";
+    assert!(original.contains(checksum));
+    std::fs::write(&path, original.replace(checksum, &"0".repeat(64))).unwrap();
+    assert!(!frontier_rows(&project(&dir, "word_candidate"), "lifted").iter()
+        .any(|r| r["function"].as_str() == Some("word_candidate::from_word")));
+    std::fs::write(&path, original).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -4776,8 +4776,14 @@ fn path_call(
             && p.segments.iter().all(|seg| seg.arguments == rs::PathArguments::None)
             && env.types.registered("num_bigint::BigInt") == Some(Ty::Unbounded)
         {
-            // Do not guess the default type of an unsuffixed Rust literal.
-            if matches!(arg, rs::RustExpr::Lit(rs::Lit::Int { suffix, .. }) if suffix.is_empty()) {
+            // Restrict surface admission to named locals and explicitly
+            // typed literals; arbitrary inference belongs to compiler MIR.
+            let explicit = match arg {
+                rs::RustExpr::Path(p) => p.get_ident().is_some_and(|n| ctx.locals.contains_key(n)),
+                rs::RustExpr::Lit(rs::Lit::Int { suffix, .. }) => !suffix.is_empty(),
+                _ => false,
+            };
+            if !explicit {
                 return Err(Residue::Form("numeric constructor requires explicit input type".into()));
             }
             let ((value, ty), acc) = flat_of(arg, env, ctx, acc, None)?;
@@ -12811,6 +12817,7 @@ fn lift_candidates(
                 .unwrap_or_default();
             // Every candidate's file reads each shared name, so one file's
             // reading never outlives its candidates.
+            env.types.aliases.clone_from(&types.aliases);
             env.types
                 .aliases
                 .extend(c.aliases.iter().map(|(n, t)| (n.clone(), t.clone())));
@@ -15019,6 +15026,7 @@ mod tests {
         let source = "fn f(x: u8) -> BigInt { BigInt::from(x) }";
         assert!(lift(source, &plain()).is_err());
         assert!(lift("fn f(x: bool) -> BigInt { BigInt::from(x) }", &types).is_err());
+        assert!(lift("fn f() -> BigInt { BigInt::from(1) }", &types).is_err());
         assert!(lift("fn f(x: u8) -> BigInt { foreign::BigInt::from(x) }", &types).is_err());
         types.aliases.insert("BigInt".into(), "LocalBigInt".into());
         assert!(lift(source, &types).is_err());
