@@ -506,6 +506,7 @@ pub(crate) fn shard(
             active: &active,
             core: Some(link),
             library: None,
+            library_module: String::new(),
             layouts,
             backward: false,
         };
@@ -732,6 +733,10 @@ pub(crate) struct CoreDecls {
 impl CoreDecls {
     /// Normalize only compiler-owned names through the exact declaration graph.
     pub(crate) fn compiler_type(&self, text: &str) -> String {
+        self.compiler_type_in("", text)
+    }
+
+    pub(crate) fn compiler_type_in(&self, module: &str, text: &str) -> String {
         let mut declarations = self.clone();
         declarations.uses.retain(|key, _| !self.ambiguous_uses.contains(key));
         declarations.aliases.retain(|key, _| !self.ambiguous_aliases.contains(key));
@@ -751,7 +756,7 @@ impl CoreDecls {
             done: BTreeMap::new(),
             explicit: BTreeSet::new(),
         };
-        instances.rooted("", text, 0)
+        instances.rooted(module, text, 0)
     }
 
     /// Each name a `use` brings into a module, by (module, name), with the

@@ -148,6 +148,7 @@ pub(crate) struct Cx<'a> {
     pub(crate) core: Option<&'a super::link::CoreLink>,
     /// Library-owned semantics without switching the consumer to the core census ABI.
     pub(crate) library: Option<&'a super::link::CoreLink>,
+    pub(crate) library_module: String,
     /// The data layout of each target the translation answers for (see
     /// [`super::layout`]); none where the dumps record none.
     pub(crate) layouts: &'a [super::layout::DataLayout],
@@ -189,6 +190,7 @@ impl<'a> Cx<'a> {
             active,
             core: self.core,
             library: self.library,
+            library_module: self.library_module.clone(),
             layouts: self.layouts,
             backward: false,
         }
@@ -7240,8 +7242,9 @@ impl Fun<'_, '_> {
         let captured_widths = if pointer_source {
             super::source::source_widths(self.cx.captured_source_width, self.cx.widths)
         } else { None };
+        let owned_callee = self.cx.library.and_then(|link| link.source_callable(callee, &self.cx.library_module));
         if let Some(imported) = (!pointer_source || captured_widths.is_some()).then(|| super::source::apply(
-            callee,
+            owned_callee.as_deref().unwrap_or(callee),
             &model_args,
             &model_texts,
             dt,
@@ -7598,13 +7601,13 @@ impl Fun<'_, '_> {
                     .map(Called::value);
             }
             let imported = if self.cx.core.is_none() {
-                link.imported_instance(callee, texts, dest)
+                link.imported_library_instance(callee, texts, dest)
             } else {
-                link.instance(callee, texts, dest)
+                link.instance(callee, texts, dest).map(|inst| (link, inst))
             };
-            if let Some(inst) = imported {
+            if let Some((owner, inst)) = imported {
                 if self.cx.core.is_none() {
-                    return self.compiler_library_shared(link, inst, &args, texts, dest, dt, st.memory.as_deref());
+                    return self.compiler_library_shared(owner, inst, &args, texts, dest, dt, st.memory.as_deref());
                 }
                 let krate = self.cx.krate.clone();
                 let memory = st.memory.clone();
@@ -7672,7 +7675,7 @@ impl Fun<'_, '_> {
             None => {
                 // Preserve established providers. Only captured compiler-owned
                 // paths may open the pinned library graph from a workspace.
-                let owned = ["std::", "core::", "<std::", "<core::"]
+                let owned = ["std::", "core::", "alloc::", "<std::", "<core::", "<alloc::"]
                     .iter().any(|root| callee.starts_with(root));
                 let library = self.cx.library.or_else(|| {
                     (owned && self.cx.types.std_paths)
@@ -7680,8 +7683,8 @@ impl Fun<'_, '_> {
                         .flatten()
                 });
                 if let Some(link) = library {
-                    if let Some(inst) = link.imported_instance(callee, texts, dest) {
-                        return self.compiler_library_shared(link, inst, &args, texts, dest, dt, st.memory.as_deref());
+                    if let Some((owner, inst)) = link.imported_library_instance(callee, texts, dest) {
+                        return self.compiler_library_shared(owner, inst, &args, texts, dest, dt, st.memory.as_deref());
                     }
                 }
                 Err(match unimplemented {
@@ -8499,7 +8502,13 @@ impl Fun<'_, '_> {
             cx.types = &scope;
             cx.library = Some(link);
             cx.core = None;
-            cx.krate = "core".into();
+            cx.krate = link.library_origin().unwrap_or("core").into();
+            let mut module = split_path(&inst.path);
+            module.pop();
+            if module.last().is_some_and(|part| part.starts_with("<impl")) {
+                module.pop();
+            }
+            cx.library_module = module.join("::");
             cx.compiler_scope = "";
             cx.callees = &empty;
             cx.consts = &empty_consts;
@@ -11767,6 +11776,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             active: &active,
             core,
             library: None,
+            library_module: String::new(),
             layouts: &[],
             backward: false,
         };
@@ -12098,6 +12108,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             active: &[],
             core: None,
             library: None,
+            library_module: String::new(),
             layouts: &layouts,
             backward: false,
         };
@@ -12186,6 +12197,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             active: &[],
             core: Some(&link),
             library: None,
+            library_module: String::new(),
             layouts: &[],
             backward: false,
         };
@@ -12283,6 +12295,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 active: &active,
                 core: None,
                 library: None,
+                library_module: String::new(),
                 layouts: &[],
                 backward: false,
             };
@@ -12398,6 +12411,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
                 active: &active,
                 core: None,
                 library: None,
+                library_module: String::new(),
                 layouts: &[],
                 backward: false,
             };
@@ -13025,6 +13039,7 @@ fn unit() -> () {
             active: &[],
             core: None,
             library: None,
+            library_module: String::new(),
             layouts: &[],
             backward: false,
         };

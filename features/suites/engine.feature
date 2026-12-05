@@ -948,3 +948,10 @@ Feature: engine
     When the pinned compiler optimizes their source-bound MIR graph
     Then native library calls preserve Rust return values and borrowed record updates
     But incompatible producer or interface bindings cannot supply semantics
+
+  @SB-95 @build
+  Scenario: Retained library captures supply native dependencies beyond core
+    Given a compiler-owned alloc call absent from the preferred core graph
+    When the retained Factory capture source and target bindings are exact
+    Then its body is imported through the same native ABI and proof kernels
+    But changed captures foreign owners and incompatible interfaces remain refused

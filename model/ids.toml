@@ -994,3 +994,9 @@ id = "SB-85"
 level = "build"
 suite = "engine"
 statement = "Compiler-library dependency bodies use the exact pinned compiler optimization stage through the existing resolver and native ABI, retaining typed borrowed record state without handwritten operation models; source, target, pass and producer mismatches remain refused"
+
+[[id]]
+id = "SB-95"
+level = "build"
+suite = "engine"
+statement = "Native dependency closure imports retained compiler-owned library captures beyond core through the existing resolver and ABI lowering, bound to capture record output digest source toolchain and target, preserving existing preferred models and refusing changed or incompatible inputs"
