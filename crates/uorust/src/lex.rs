@@ -1698,6 +1698,7 @@ definition{name: hidden, result: Nat, body: 0}
         // Fields that fit keep their items on one line each.
         let narrow = Decl::Structure {
             name: "Holder".into(),
+            type_parameters: Vec::new(),
             fields: vec![("a".into(), "Nat".into()); 12],
         };
         assert!(!render_decl(&narrow).contains("\n      name: a,"));
