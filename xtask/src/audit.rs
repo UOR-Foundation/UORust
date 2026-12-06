@@ -81,7 +81,7 @@ fn collect(dir: &Path, root: &Path, out: &mut Vec<Source>) -> Result<(), Fail> {
 /// A rule about what the code *does* must not be tripped by a doc comment
 /// explaining what it does not do, nor by a test that deliberately constructs
 /// the forbidden thing to prove it is caught.
-fn effective_lines(text: &str) -> Vec<(usize, &str)> {
+fn effective_lines(text: &str) -> Option<Vec<(usize, &str)>> {
     let mut out = Vec::new();
     let mut depth = 0i32;
     let mut test: Option<TestItem> = None;
@@ -103,19 +103,21 @@ fn effective_lines(text: &str) -> Vec<(usize, &str)> {
         }
         match test.as_mut() {
             Some(item) => {
-                if item.read(code, within, &mut depth) {
+                if item.read(code, within, &mut depth)? {
                     test = None;
                 }
             }
             None => {
-                depth += Scan::within(code, within).map(|c| c.brace).sum::<i32>();
+                for c in Scan::within(code, within) {
+                    depth = depth.checked_add(c.brace)?;
+                }
                 if !code.trim().is_empty() {
                     out.push((i + 1, code));
                 }
             }
         }
     }
-    out
+    Some(out)
 }
 
 /// `line` up to its first `//` outside a string or character literal: a URL
@@ -177,10 +179,11 @@ impl TestItem {
 
     /// Read one line of the item; true when the item ends on it. `depth`
     /// tracks every brace of the line, including any after the item's end.
-    fn read(&mut self, code: &str, within: Open, depth: &mut i32) -> bool {
+    /// None means the scan cannot account for the nesting without overflow.
+    fn read(&mut self, code: &str, within: Open, depth: &mut i32) -> Option<bool> {
         let mut ended = false;
         for c in Scan::within(code, within) {
-            *depth += c.brace;
+            *depth = depth.checked_add(c.brace)?;
             if ended || c.quoted {
                 continue;
             }
@@ -190,7 +193,8 @@ impl TestItem {
                     continue;
                 }
                 if self.in_attribute {
-                    self.attribute += i32::from(c.ch == '[') - i32::from(c.ch == ']');
+                    let delta = i32::from(c.ch == '[') - i32::from(c.ch == ']');
+                    self.attribute = self.attribute.checked_add(delta)?;
                     self.in_attribute = self.attribute > 0;
                     continue;
                 }
@@ -199,29 +203,31 @@ impl TestItem {
                 }
                 self.kind = Some(kind_of(&code[c.at..]));
             }
-            ended = self.step(c.ch, *depth);
+            ended = self.step(c.ch, *depth)?;
         }
-        ended
+        Some(ended)
     }
 
     /// One character of the item's body, after `depth` has counted it.
-    fn step(&mut self, ch: char, depth: i32) -> bool {
+    fn step(&mut self, ch: char, depth: i32) -> Option<bool> {
         match ch {
-            '(' | '[' => self.nest += 1,
-            ')' | ']' => self.nest -= 1,
+            '(' | '[' => self.nest = self.nest.checked_add(1)?,
+            ')' | ']' => self.nest = self.nest.checked_sub(1)?,
             '{' => self.opened = true,
-            '}' if depth < self.depth || (self.opened && depth == self.depth) => return true,
-            ';' if depth == self.depth && self.nest == 0 => return true,
+            '}' if depth < self.depth || (self.opened && depth == self.depth) => {
+                return Some(true);
+            }
+            ';' if depth == self.depth && self.nest == 0 => return Some(true),
             ',' if depth == self.depth && self.nest == 0 => {
-                return match self.kind {
+                return Some(match self.kind {
                     Some(Kind::Field) => true,
                     Some(Kind::Arm) => !self.opened,
                     _ => false,
-                };
+                });
             }
             _ => {}
         }
-        false
+        Some(false)
     }
 }
 
@@ -490,7 +496,9 @@ pub fn audit_limits(root: &Path) -> Result<(), Fail> {
 
     let mut violations = Vec::new();
     for src in &sources {
-        for (line_no, line) in effective_lines(&src.text) {
+        let lines = effective_lines(&src.text)
+            .ok_or_else(|| format!("R5: {}: source nesting counter overflow", src.rel))?;
+        for (line_no, line) in lines {
             let Some(pos) = line.find("Result<") else {
                 continue;
             };
@@ -686,6 +694,39 @@ mod tests {
         )
         .expect("manifest");
         assert!(audit_limits(&root).is_ok());
+    }
+
+    #[test]
+    fn nesting_overflow_refuses_the_scan_instead_of_exempting_code() {
+        let mut item = TestItem::at(0);
+        item.nest = i32::MAX;
+        assert_eq!(item.step('(', 0), None);
+        assert_eq!(item.nest, i32::MAX);
+        item.nest = i32::MIN;
+        assert_eq!(item.step(']', 0), None);
+        assert_eq!(item.nest, i32::MIN);
+
+        let mut depth = i32::MAX;
+        assert_eq!(item.read("{", Open::Code, &mut depth), None);
+        assert_eq!(depth, i32::MAX);
+        let mut depth = i32::MIN;
+        assert_eq!(item.read("}", Open::Code, &mut depth), None);
+        assert_eq!(depth, i32::MIN);
+
+        let mut item = TestItem::at(0);
+        item.in_attribute = true;
+        item.attribute = i32::MAX;
+        assert_eq!(item.read("[", Open::Code, &mut 0), None);
+        assert_eq!(item.attribute, i32::MAX);
+
+        let mut item = TestItem::at(0);
+        assert_eq!(item.step('(', 0), Some(false));
+        assert_eq!(item.step(')', 0), Some(false));
+        assert_eq!(item.step(';', 0), Some(true));
+        assert_eq!(
+            effective_lines("#[cfg(test)]\nmod tests;\npub fn shipped() {}"),
+            Some(vec![(3, "pub fn shipped() {}")])
+        );
     }
 
     /// GATE-04: a braceless `#[cfg(test)]` item hides only itself. Test code
