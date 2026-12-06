@@ -207,14 +207,16 @@ jobs:
           retention-days: 1
 
   merge:
-    name: push the crates' registers
+    name: Prepare crates proposal
     needs: [list, shard]
     if: ${{ always() && needs.list.result == 'success' && needs.list.outputs.crates != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
-      contents: write
-      actions: write
+      contents: read
+      actions: read
+    outputs:
+      admission: ${{ steps.admission.outputs.verdict }}
     steps:
       - name: Check out the exact event revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -269,31 +271,75 @@ jobs:
             fi
           done
           python3 -I scripts/mir/ledger.py record-crates crates/uorust/crates target/registers
-      # Each attempt is recorded at the κ of the commit its shard checked
-      # out, so a register landed over a newer translator is not taken for
-      # the newer one's: the ledger holds that attempt stale, and the newer
-      # commit's own run, queued behind this one, lifts the crate again.
-      # It is rebased over any newer commit; one that wrote the same files
-      # conflicts, and nothing is pushed.
-      - name: Push the registers and regenerate the model from them
+      # Validate the complete receipt before producing any proposal. A malformed
+      # receipt fails this job. A well-formed refusal is reported separately
+      # so independently admitted shards can still be proposed, never merged.
+      - name: Classify the admission receipt
+        id: admission
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REBASE: any
-        run: scripts/ci/push.sh "Regenerate the crates' registers" "crates/uorust/crates crates/uorust/ledger" generate.yml
-      # After the push, so a failed upload cannot keep admitted crates from
-      # landing.
+        run: |
+          verdict=$(python3 -I scripts/ci/admit_crates.py classify target/admission.json "$RUNNER_TEMP/plan.json")
+          echo "verdict=$verdict" >>"$GITHUB_OUTPUT"
       - name: Keep the admission receipt
-        if: always()
-        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: crate-admission
-          path: target/admission.json
-          retention-days: 1
-      # The admitted crates have landed; a refused artifact still ends the
-      # run red, with the modeled refusal, rather than reading as absent.
-      - name: Refuse the run when an artifact was refused
-        if: always()
+          name: crate-admission-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            target/admission.json
+            ${{ runner.temp }}/plan.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Package the independently admitted registers
         shell: bash
-        run: python3 -I scripts/ci/admit_crates.py verdict target/admission.json "$RUNNER_TEMP/plan.json"
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -I scripts/ci/proposal_producer.py . "$GITHUB_SHA" "$GITHUB_SHA" "$RUNNER_TEMP/register-proposal" --worktree --writer crates
+      - name: Keep the exact attempt's crates proposal
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: crates-proposal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/register-proposal
+          if-no-files-found: error
+          retention-days: 7
+
+  attest_proposal:
+    name: Sign crates proposal
+    needs: merge
+    if: ${{ always() && needs.merge.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the exact attempt's crates proposal
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: crates-proposal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/register-proposal
+      - name: Attest the crates manifest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: ${{ runner.temp }}/register-proposal/manifest.json
+
+  admission_verdict:
+    name: Report crates admission verdict
+    needs: merge
+    if: ${{ always() && needs.merge.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Preserve the actual refusal verdict
+        shell: bash
+        env:
+          VERDICT: ${{ needs.merge.outputs.admission }}
+        run: |
+          case "$VERDICT" in
+            CLEAR) exit 0 ;;
+            REFUSED) echo "::error::CI_ARTIFACT_REFUSED: one or more shard artifacts were refused"; exit 1 ;;
+            *) echo "::error::unknown admission verdict"; exit 2 ;;
+          esac
