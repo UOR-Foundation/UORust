@@ -391,7 +391,7 @@ impl Iterator for Scan<'_> {
             }
             true
         } else if let Open::Raw(hashes) = self.open {
-            let rest = &self.text[at + 1..];
+            let rest = &self.text[at + ch.len_utf8()..];
             if ch == '"' && rest.len() >= hashes && rest.bytes().take(hashes).all(|b| b == b'#') {
                 self.literal = hashes;
                 self.open = Open::Code;
@@ -820,6 +820,7 @@ mod tests {
             "r#\"\"\"#",
             "r\"{\"",
             "br##\"\"#}\"##",
+            "r#\"café 東京 🦀 {\"#",
             "r#\"{\n            }\n        \"#",
         ] {
             let source = format!("#[cfg(test)]\nmod tests {{\n    fn t() {{\n        let q = {raw};\n    }}\n    fn u() -> Result<(), std::fmt::Error> {{ Ok(()) }}\n}}\npub fn f() -> Result<(), std::io::Error> {{ Ok(()) }}\n");

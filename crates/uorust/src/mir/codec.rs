@@ -193,13 +193,53 @@ pub(super) fn scalar(
         if !matches!(to, Ty::Signed(Some(target)) if target == bits) {
             return None;
         }
-        return scalar(
-            &format!("(prim to_int {value} : Int)"),
-            &Ty::Integer(Some(*bits)),
-            to,
-            widths,
-            reserved,
+        // Keep the mathematical range checks on an Int binder. Expanding
+        // the fixed-width to_int primitive in every arithmetic theorem makes
+        // the verifier reason about its implementation rather than the range.
+        let input = binding("mathematicalInput", reserved);
+        let converted = scalar(&input, &Ty::Integer(Some(*bits)), to, widths, reserved)?;
+        let modulus = super::int::pow2(*bits);
+        let body = format!("(prim remainder {} {modulus} 0 : Nat)", converted.value);
+        let name = format!(
+            "mirMathematicalCarrier{}",
+            crate::project::sha(
+                format!(
+                    "mathematical-carrier/1\0{bits}\0{input}\0{body}\0{:?}",
+                    converted.valid
+                )
+                .as_bytes()
+            )
         );
+        let parameters = vec![(input, "Int".into())];
+        let mut declarations = converted.declarations;
+        for (i, statement) in converted.valid.into_iter().enumerate() {
+            declarations.push(Decl::Theorem {
+                name: format!("{name}Valid{i}"),
+                type_parameters: vec![],
+                parameters: parameters.clone(),
+                statement,
+                proof: "linear_arithmetic{}".into(),
+                axioms: vec!["Quot.sound".into(), "propext".into()],
+            });
+        }
+        // Both branches already denote a word modulo its width. Normalizing
+        // once at the return boundary exposes the bound to consumers.
+        declarations.push(Decl::Definition {
+            name: name.clone(),
+            type_parameters: vec![],
+            parameters,
+            result: "Nat".into(),
+            body: Expr::Flat(body),
+            axioms: vec!["Quot.sound".into(), "propext".into()],
+            recursive: None,
+            termination: None,
+            mutual: None,
+        });
+        return Some(Converted {
+            value: format!("({name} (prim to_int {value} : Int))"),
+            valid: Vec::new(),
+            declarations,
+        });
     }
     if let Ty::Signed(_) = from {
         let word = super::int::Int::of(from, widths)?;
@@ -293,6 +333,38 @@ mod tests {
             let native = Ty::Signed(Some(bits));
             let forward = scalar("value", &source, &native, &widths, &BTreeSet::new()).unwrap();
             assert!(forward.value.contains("prim to_int value : Int"));
+            assert!(forward.valid.is_empty());
+            let mathematical = scalar(
+                "mathematicalInput",
+                &Ty::Integer(Some(bits)),
+                &native,
+                &widths,
+                &BTreeSet::new(),
+            )
+            .unwrap();
+            let obligations: Vec<_> = forward
+                .declarations
+                .iter()
+                .filter_map(|d| match d {
+                    Decl::Theorem {
+                        parameters,
+                        statement,
+                        ..
+                    } => {
+                        assert_eq!(parameters, &[("mathematicalInput".into(), "Int".into())]);
+                        assert!(!statement.contains("prim to_int"));
+                        Some(statement.clone())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(obligations, mathematical.valid);
+            assert_eq!(obligations.len(), 6);
+            assert!(forward.declarations.iter().any(|d| {
+                matches!(d, Decl::Definition { .. })
+                    && crate::lex::render_decl(d)
+                        .contains(&format!("{} 0 : Nat)", super::super::int::pow2(bits)))
+            }));
             let reverse = scalar("value", &native, &source, &widths, &BTreeSet::new()).unwrap();
             assert_eq!(reverse.declarations.len(), 1);
             assert!(crate::lex::render_decl(&reverse.declarations[0]).contains("prim bit_or"));
