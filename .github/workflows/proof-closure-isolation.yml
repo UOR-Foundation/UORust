@@ -1,5 +1,5 @@
 # Read-only candidate qualification. Never publish or admit a proof.
-name: carrier-descent-regression
+name: surface-performance-isolation
 on:
   push:
     branches: [qualification/one-big-beautiful-push]
@@ -11,34 +11,58 @@ concurrency:
   cancel-in-progress: false
 jobs:
   preflight:
-    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == '4dc1498facce8530e4f22ffa281e75ceac191d58'
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == 'c699f61e4f2e8b5641ffe9549db30a307e62a966'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 0d0d4d082bc8df2b25720c3fab7e4642d30a0191
+          ref: 0eb6b59d2822d0bb9283d9a04f4966eac1f19809
           fetch-depth: 0
           persist-credentials: false
       - name: Bind source and SDK
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 0d0d4d082bc8df2b25720c3fab7e4642d30a0191
-          test "$(git rev-parse HEAD^)" = 0050f444de025ad8e6246537962c9f22c94e36d3
+          test "$(git rev-parse HEAD)" = 0eb6b59d2822d0bb9283d9a04f4966eac1f19809
+          test "$(git rev-parse HEAD^)" = 0d0d4d082bc8df2b25720c3fab7e4642d30a0191
           git merge-base --is-ancestor b66ea905d1d77f80bfc621b9cec8844d434eb6ab HEAD
-          test "$(git rev-parse HEAD^{tree})" = 694565a2b3e07e0bbcfeb351605ffe86077e46a2
+          test "$(git rev-parse HEAD^{tree})" = be229cdfe04157050993484b2545020c3ebe1170
           test "$(git rev-parse origin/main)" = f4332bf073b45ec8c9fda44ca98deff353cdb37f
           echo 'afd870ad28f323212ff11d1aa12b567ba584de7428be7aae567b6b0e7121d19f  prismpm.lock' | sha256sum -c -
           cmp prismpm.lock crates/uorust/assets/prismpm.lock
           mkdir -p target/qualification-evidence
           printf 'source=%s\nparent=%s\nbase=%s\nworkflow=%s\nrun=%s\nacceptance=false\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD^)" "$(git rev-parse origin/main)" "$GITHUB_SHA" "$GITHUB_RUN_ID" >target/qualification-evidence/producer.txt
-      - name: Qualify carrier query equivalence and recover surface decisions
-        timeout-minutes: 36
+      - name: Prepare separate diagnostic compiler source
+        run: |
+          set -euo pipefail
+          e=target/qualification-evidence
+          git worktree add --detach target/surface-trace-compiler 0eb6b59d2822d0bb9283d9a04f4966eac1f19809
+          python3 -I - target/surface-trace-compiler <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          edits = json.loads("{\"crates/uorust/src/lib.rs\":[[\"    let (workspace, syntax) = ingest::workspace(root, options.advisories.as_deref())?;\",\"    let trace_started = std::time::Instant::now();\\n    eprintln!(\\\"surface_trace ingest_start\\\");\\n    let (workspace, syntax) = ingest::workspace(root, options.advisories.as_deref())?;\\n    eprintln!(\\\"surface_trace ingest_done elapsed_ms={}\\\", trace_started.elapsed().as_millis());\"],[\"    let syntax = names::read(root, &workspace, syntax)?;\",\"    let syntax = names::read(root, &workspace, syntax)?;\\n    eprintln!(\\\"surface_trace names_done elapsed_ms={}\\\", trace_started.elapsed().as_millis());\"],[\"    let mut files = project::project(\",\"    eprintln!(\\\"surface_trace project_start elapsed_ms={}\\\", trace_started.elapsed().as_millis());\\n    let mut files = project::project(\"],[\"    let manifest: String = files\",\"    eprintln!(\\\"surface_trace project_done elapsed_ms={}\\\", trace_started.elapsed().as_millis());\\n    let manifest: String = files\"]],\"crates/uorust/src/project.rs\":[[\"    let mut notes = Notes::default();\\n    // Items under\",\"    let trace_started = std::time::Instant::now();\\n    eprintln!(\\\"surface_trace attempt_start\\\");\\n    let mut notes = Notes::default();\\n    // Items under\"],[\"    let arch = architecture(&ctx);\",\"    eprintln!(\\\"surface_trace architecture_start elapsed_ms={}\\\", trace_started.elapsed().as_millis());\\n    let arch = architecture(&ctx);\"],[\"    let (behavior, candidates, rooted_admissions) =\\n        behavior(&ctx, syntax, &resolver, &mut notes, mir);\",\"    eprintln!(\\\"surface_trace behavior_start elapsed_ms={}\\\", trace_started.elapsed().as_millis());\\n    let (behavior, candidates, rooted_admissions) =\\n        behavior(&ctx, syntax, &resolver, &mut notes, mir);\\n    eprintln!(\\\"surface_trace behavior_done elapsed_ms={}\\\", trace_started.elapsed().as_millis());\"],[\"        let out = lift::lift_all(candidates, types, &widths, &every_name);\",\"        eprintln!(\\\"surface_trace crate_lift_start candidates={}\\\", candidates.len());\\n        let out = lift::lift_all(candidates, types, &widths, &every_name);\\n        eprintln!(\\\"surface_trace crate_lift_done candidates={} failed={}\\\", candidates.len(), out.failed.len());\"]],\"crates/uorust/src/lift.rs\":[[\"    let mut failed: BTreeMap<String, Residue> = BTreeMap::new();\\n    loop {\",\"    let mut failed: BTreeMap<String, Residue> = BTreeMap::new();\\n    let trace_started = std::time::Instant::now();\\n    let mut trace_pass = 0usize;\\n    loop {\\n        trace_pass += 1;\\n        eprintln!(\\\"surface_trace lift_pass={} candidates={} failed={} elapsed_ms={}\\\", trace_pass, candidates.len(), failed.len(), trace_started.elapsed().as_millis());\"],[\"            let names: Vec<String> = c.params.iter().map(|(_, n, _)| n.clone()).collect();\\n            let mut scoped_calls\",\"            eprintln!(\\\"surface_trace candidate_start pass={} name={} elapsed_ms={}\\\", trace_pass, c.rust, trace_started.elapsed().as_millis());\\n            let names: Vec<String> = c.params.iter().map(|(_, n, _)| n.clone()).collect();\\n            let mut scoped_calls\"],[\"            let outcome = match lifted {\\n                Ok(((body, ty), acc)) if ty.same(&c.result) => {\",\"            eprintln!(\\\"surface_trace candidate_body_done pass={} name={} elapsed_ms={}\\\", trace_pass, c.rust, trace_started.elapsed().as_millis());\\n            let outcome = match lifted {\\n                Ok(((body, ty), acc)) if ty.same(&c.result) => {\"],[\"            let outcome = match (outcome, &c.generic) {\",\"            eprintln!(\\\"surface_trace candidate_measure_done pass={} name={} elapsed_ms={}\\\", trace_pass, c.rust, trace_started.elapsed().as_millis());\\n            let outcome = match (outcome, &c.generic) {\"],[\"        // A call cycle is a mutual group once its members lift on their\",\"        eprintln!(\\\"surface_trace pass_bodies_done pass={} elapsed_ms={} changed={}\\\", trace_pass, trace_started.elapsed().as_millis(), changed);\\n        // A call cycle is a mutual group once its members lift on their\"],[\"            return Lifted {\\n                decls: grouped(ordered),\",\"            eprintln!(\\\"surface_trace lift_done pass={} elapsed_ms={}\\\", trace_pass, trace_started.elapsed().as_millis());\\n            return Lifted {\\n                decls: grouped(ordered),\"]]}")
+          for name, pairs in edits.items():
+              path = root / name
+              data = path.read_bytes()
+              for old, new in pairs:
+                  old, new = old.encode(), new.encode()
+                  assert data.count(old) == 1, (name, old)
+                  data = data.replace(old, new)
+              path.write_bytes(data)
+          PY
+          git -C target/surface-trace-compiler diff --binary HEAD -- >"$e/trace-instrumentation.patch"
+          test "$(git -C target/surface-trace-compiler rev-parse HEAD)" = 0eb6b59d2822d0bb9283d9a04f4966eac1f19809
+          git diff --exit-code HEAD --
+          test -s "$e/trace-instrumentation.patch"
+      - name: Profile projection without changing subject tree
+        timeout-minutes: 22
         run: |
           set -euo pipefail
           scripts/ci/sdk.sh 'set -euo pipefail
           e=target/qualification-evidence
           mkdir -p target/surface-isolation
+          root="$PWD"
+          export CARGO_TARGET_DIR="$root/target/surface-trace-build"
           capture() {
             local label="$1"
             shift
@@ -49,26 +73,16 @@ jobs:
             set -e
             printf "%s\n" "$code" >"$e/$label.exit"
             printf "%s\n" "$((SECONDS-started))" >"$e/$label.seconds"
-            tail -n 50 "$e/$label.log"
+            tail -n 60 "$e/$label.log"
             echo "$label exit=$code seconds=$((SECONDS-started))"
           }
-          capture format cargo fmt --all
-          capture format-check cargo fmt --all -- --check
-          git diff --binary HEAD -- >"$e/formatted.patch"
-          capture carrier-query timeout --signal=TERM --kill-after=15s 8m cargo test -p uorust --lib --locked map_carrier_queries_match_entry_representation_and_preserve_descent -- --nocapture
-          capture carrier-abi timeout --signal=TERM --kill-after=15s 3m cargo test -p uorust --lib --locked map_carriers_keep_closed_abi_and_transport_generic_instances_sb_49 -- --nocapture
-          test "$(cat "$e/carrier-query.exit")" = 0
-          test "$(cat "$e/carrier-abi.exit")" = 0
-          grep -F "running 1 test" "$e/carrier-query.log"
-          grep -F "running 1 test" "$e/carrier-abi.log"
-          capture build timeout --signal=TERM --kill-after=15s 5m cargo build --locked -p uorust --bin uorust
-          test "$(cat "$e/build.exit")" = 0
-          capture head-surface timeout --signal=TERM --kill-after=15s 16m target/debug/uorust project . --out target/surface-isolation/head-projection --name uorust --last-modified 2026-11-11T00:00:00Z --register "$e/head-surface.toml"
-          test "$(cat "$e/head-surface.exit")" = 0
-          test -s "$e/head-surface.toml"
-          for receipt in "$e"/*.exit; do
-            test "$(cat "$receipt")" = 0 || exit 1
-          done
+          capture trace-build timeout --signal=TERM --kill-after=15s 8m cargo build --locked --manifest-path target/surface-trace-compiler/Cargo.toml -p uorust --bin uorust
+          test "$(cat "$e/trace-build.exit")" = 0
+          git diff --exit-code HEAD --
+          capture trace-surface timeout --signal=TERM --kill-after=15s 12m "$CARGO_TARGET_DIR/debug/uorust" project . --out target/surface-isolation/trace-projection --name uorust --last-modified 2026-11-11T00:00:00Z --register "$e/trace-surface.toml"
+          git diff --exit-code HEAD --
+          test "$(cat "$e/trace-surface.exit")" = 0
+          test -s "$e/trace-surface.toml"
           '
       - name: Preserve positive and negative evidence
         if: always()
@@ -78,7 +92,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: carrier-descent-regression-${{ github.run_id }}-${{ github.run_attempt }}
+          name: surface-performance-isolation-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/qualification-evidence
           retention-days: 14
           if-no-files-found: error
