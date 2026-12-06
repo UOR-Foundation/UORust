@@ -395,6 +395,12 @@ class Workflow(unittest.TestCase):
 
     def test_generate_steps(self):
         text = (ROOT / ".github/workflows/generate.yml").read_text()
+        # Main changes and authorized manual generation must remain possible,
+        # without recreating the unchanged-source hourly failure loop (#101).
+        triggers = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertNotRegex(triggers, r"(?m)^  schedule:\s*$")
+        self.assertIn("  push:\n    branches: [main]\n", triggers)
+        self.assertIn("  workflow_dispatch:\n", triggers)
         observe = text.index("      - name: Observe the regeneration inputs (shadow; every writer still runs)\n        if: github.ref == 'refs/heads/main'\n        continue-on-error: true\n")
         writers = text.index("      - name: Run every writer at the exact event revision and package the proposal\n        id: writers\n        if: github.ref == 'refs/heads/main'\n")
         record = text.index("      - name: Record the regeneration shadow receipt\n        if: always() && github.ref == 'refs/heads/main'\n        continue-on-error: true\n")

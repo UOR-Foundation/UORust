@@ -8,8 +8,10 @@ name: generate
 on:
   push:
     branches: [main]
-  schedule:
-    - cron: '41 * * * *'
+  # CI Guard #101: no unconditional hourly allocation. Main changes and
+  # explicit dispatch remain available; restore scheduled generation only
+  # through a qualified input/authority-keyed preflight. External authority
+  # refresh belongs to its separately approved producer route.
   workflow_dispatch:
     inputs:
       export:
