@@ -5169,14 +5169,11 @@ fn library_root(root: &Path) -> std::path::PathBuf {
 enum Sampled {
     Int(u32, bool),
     Bool,
-    /// A float of the IEEE 754 format of these exponent and fraction
-    /// widths, drawn and compared as its bits: a NaN is the NaN its bits
-    /// are.
-    Float(u32, u32),
+    /// Stable IEEE 754 binary32, drawn and compared as its bits.
+    Float32,
+    /// Stable IEEE 754 binary64, drawn and compared as its bits.
+    Float64,
 }
-
-/// The float types a harness names on the stable compiler.
-const STABLE_FLOATS: &[&str] = &["f32", "f64"];
 
 impl Sampled {
     fn of(
@@ -5187,11 +5184,15 @@ impl Sampled {
         if printed == "bool" {
             return Some(Self::Bool);
         }
-        if let Some(f) = floats
-            .get(printed)
-            .filter(|_| STABLE_FLOATS.contains(&printed))
-        {
-            return Some(Self::Float(f.exp, f.frac));
+        // The harness names only Rust's two stable primitive formats.
+        // Check the captured layout, rather than allowing arbitrary widths
+        // to enter the sample's arithmetic or silently substituting a layout.
+        if let Some(f) = floats.get(printed) {
+            match (printed, f.exp, f.frac) {
+                ("f32", 8, 23) => return Some(Self::Float32),
+                ("f64", 11, 52) => return Some(Self::Float64),
+                _ => {}
+            }
         }
         int_ty(printed, width).map(|(b, s)| Self::Int(b, s))
     }
@@ -5201,7 +5202,8 @@ impl Sampled {
         match self {
             Self::Int(b, _) => b,
             Self::Bool => 1,
-            Self::Float(e, m) => 1 + e + m,
+            Self::Float32 => 32,
+            Self::Float64 => 64,
         }
     }
 
@@ -5223,7 +5225,12 @@ impl Sampled {
             }
             // Zero and its negation, one, the least subnormal, the greatest
             // finite, infinity and the quiet NaN, each of either sign.
-            Self::Float(e, m) => {
+            Self::Float32 | Self::Float64 => {
+                let (e, m): (u32, u32) = if self == Self::Float32 {
+                    (8, 23)
+                } else {
+                    (11, 52)
+                };
                 let sign = 1u128 << (e + m);
                 let inf = ((1u128 << e) - 1) << m;
                 let one = ((1u128 << (e - 1)) - 1) << m;
@@ -5245,7 +5252,7 @@ impl Sampled {
             Self::Bool => format!("{}", x == 1),
             Self::Int(_, false) => format!("{x}{printed}"),
             Self::Int(..) => format!("({x}{} as {printed})", unsigned(printed)),
-            Self::Float(..) => format!("{printed}::from_bits({x})"),
+            Self::Float32 | Self::Float64 => format!("{printed}::from_bits({x})"),
         }
     }
 
@@ -5258,7 +5265,7 @@ impl Sampled {
                 &[bits.to_string(), signed.to_string(), x.to_string()],
             ),
             // A float's value is its bits (the evaluator's `floatValue`).
-            Self::Float(..) => mir_ctor(
+            Self::Float32 | Self::Float64 => mir_ctor(
                 "Value.int",
                 &[self.bits().to_string(), false.to_string(), x.to_string()],
             ),
@@ -5991,7 +5998,7 @@ fn harness_crate(program: &Program, krate: Option<&str>) -> BTreeMap<String, Vec
             Sampled::Int(..) => {
                 format!("((r as {}) as u128).to_string()", unsigned(&s.result.0))
             }
-            Sampled::Float(..) => "r.to_bits().to_string()".to_string(),
+            Sampled::Float32 | Sampled::Float64 => "r.to_bits().to_string()".to_string(),
         };
         let callee = match (&s.home, krate) {
             (Some(home), Some(_)) => {
@@ -6159,7 +6166,7 @@ fn differential(
             }
             let expected = match s.result.1 {
                 Sampled::Bool => s.result.1.value(u128::from(*result == "true")),
-                Sampled::Int(..) | Sampled::Float(..) => s.result.1.value(
+                Sampled::Int(..) | Sampled::Float32 | Sampled::Float64 => s.result.1.value(
                     result
                         .parse()
                         .map_err(|_| bad(format!("case {}: {result}", first + i)))?,
@@ -7342,6 +7349,55 @@ fn embed_linked(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sampled_float_widths_match_captured_stable_formats() {
+        use super::Sampled;
+        use crate::mir::float::Format;
+        use std::collections::BTreeMap;
+
+        let floats = BTreeMap::from([
+            ("f32".into(), Format { exp: 8, frac: 23 }),
+            ("f64".into(), Format { exp: 11, frac: 52 }),
+            ("f16".into(), Format { exp: 5, frac: 10 }),
+        ]);
+        for (name, bits, one, inf, nan) in [
+            ("f32", 32, 0x3f80_0000u128, 0x7f80_0000u128, 0x7fc0_0000u128),
+            (
+                "f64",
+                64,
+                0x3ff0_0000_0000_0000u128,
+                0x7ff0_0000_0000_0000u128,
+                0x7ff8_0000_0000_0000u128,
+            ),
+        ] {
+            assert_eq!(floats.get(name).copied(), Format::primitive(name));
+            let sampled = Sampled::of(name, 64, &floats).unwrap();
+            assert_eq!(sampled.bits(), bits);
+            let sign = 1u128 << (bits - 1);
+            let mut expected = [0, 1, one, inf - 1, inf, nan]
+                .into_iter()
+                .flat_map(|x| [x, x | sign])
+                .collect::<Vec<_>>();
+            expected.sort_unstable();
+            expected.dedup();
+            assert_eq!(sampled.inputs(), expected);
+        }
+        assert_eq!(Sampled::of("f16", 64, &floats), None);
+        assert_eq!(Sampled::of("f32", 64, &BTreeMap::new()), None);
+        let invalid = BTreeMap::from([
+            ("f32".into(), Format { exp: 11, frac: 52 }),
+            (
+                "f64".into(),
+                Format {
+                    exp: u32::MAX,
+                    frac: u32::MAX,
+                },
+            ),
+        ]);
+        assert_eq!(Sampled::of("f32", 64, &invalid), None);
+        assert_eq!(Sampled::of("f64", 64, &invalid), None);
+    }
+
     /// A constructor's name, a repeat's parts, a static's path and the
     /// documented functions of a source read as they did before they were
     /// written in forms the lift reads (UE-18).
