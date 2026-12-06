@@ -1,0 +1,96 @@
+# Isolate the costly proof closure. Diagnostic only; never admit verdicts.
+name: proof-closure-isolation
+on:
+  push:
+    branches: [qualification/one-big-beautiful-push]
+    paths: ['.github/workflows/proof-closure-isolation.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: one-big-beautiful-push-qualification
+  cancel-in-progress: false
+jobs:
+  isolate:
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == '4b620d0c9a920a5bb286894cc35bd736866c6153'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: a59dfc02ecc7200e50f38201c5b05e77468c24ab
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recover original five-minute trial and split complete closures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = a59dfc02ecc7200e50f38201c5b05e77468c24ab
+          test "$(git rev-parse HEAD^{tree})" = 822f3419027c281d36796ef77dae7eebe8355071
+          test "$(git rev-parse origin/main)" = f4332bf073b45ec8c9fda44ca98deff353cdb37f
+          echo 'afd870ad28f323212ff11d1aa12b567ba584de7428be7aae567b6b0e7121d19f  prismpm.lock' | sha256sum -c -
+          mkdir -p target/qualification-evidence
+          git show "$GITHUB_SHA:scripts/ci/recover-exact-trial.py" >target/recover-exact-trial.py
+          test "$(git hash-object target/recover-exact-trial.py)" = 650e493815b7993a2485fd5d5fd4f48cf5b6c2be
+          git show "$GITHUB_SHA:scripts/ci/split-trial.py" >target/split-trial.py
+          test "$(git hash-object target/split-trial.py)" = 73575412abfb4ecac01919c1fa0fb2d62bd849f4
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15968356592/zip" >target/prior-compact.zip
+          python3 -I target/recover-exact-trial.py target/prior-compact.zip target/mir-prove
+          python3 -I target/split-trial.py target/mir-prove target/isolated-trials
+          cp target/isolated-trials/split.json target/qualification-evidence/
+          printf 'source=%s\nrun=%s\nattempt=%s\nworkflow=%s\nprior_artifact=15968356592\nacceptance=false\n' "$(git rev-parse HEAD)" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" >target/qualification-evidence/producer.txt
+      - name: Execute each closure with original locked SDK limits
+        timeout-minutes: 29
+        run: |
+          set -euo pipefail
+          scripts/ci/sdk.sh 'set -euo pipefail
+          root="$PWD"
+          evidence="$root/target/qualification-evidence"
+          real="$(command -v lexlean)"
+          test "$(sha256sum "$real" | cut -d" " -f1)" = 5ffeb81962a84821cd3630e7599b469c49076696f3a4c60910ac82e65d253ee6
+          "$real" --version >"$evidence/sdk-version.txt" 2>&1
+          for group in types integer helper other; do
+            cd "$root/target/isolated-trials/$group"
+            mkdir -p "$evidence/$group"
+            dest="$evidence/$group"
+            cmp lexlean.toml "$root/target/mir-prove/lexlean.toml"
+            cmp lexlean.lock "$root/target/mir-prove/lexlean.lock"
+            cp src/Behavior.lex.tex "$dest/Behavior.lex.tex"
+            sha256sum src/Behavior.lex.tex >"$dest/input.sha256"
+            date -u +%FT%TZ >"$dest/check-start.txt"
+            set +e
+            timeout --signal=TERM --kill-after=15s 30s "$real" check src/Behavior.lex.tex --diagnostic-format json >"$dest/check.json" 2>"$dest/check.stderr"
+            code=$?
+            set -e
+            printf "%s\n" "$code" >"$dest/check-exit.txt"
+            echo "$group check exit=$code"
+            if [[ "$code" != 0 ]]; then
+              continue
+            fi
+            python3 -c "import json,sys; assert json.load(open(sys.argv[1]))[\"success\"] is True" "$dest/check.json"
+            date -u +%FT%TZ | tee "$dest/verify-start.txt"
+            set +e
+            timeout --signal=TERM --kill-after=15s 6m "$real" verify src/Behavior.lex.tex --diagnostic-format json >"$dest/verify.json" 2>"$dest/verify.stderr"
+            code=$?
+            set -e
+            date -u +%FT%TZ | tee "$dest/verify-end.txt"
+            printf "%s\n" "$code" >"$dest/verify-exit.txt"
+            echo "$group verify exit=$code (diagnostic only)"
+            sha256sum -c "$dest/input.sha256"
+            cmp lexlean.toml "$root/target/mir-prove/lexlean.toml"
+            cmp lexlean.lock "$root/target/mir-prove/lexlean.lock"
+          done
+          '
+      - name: Preserve diagnostic receipts, including negative results
+        if: always()
+        run: |
+          mkdir -p target/qualification-evidence
+          (cd target/qualification-evidence && find . -type f ! -name evidence.sha256 -print0 | sort -z | xargs -0 sha256sum) >target/qualification-evidence/evidence.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: proof-closure-isolation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/qualification-evidence
+          retention-days: 14
+          if-no-files-found: error
