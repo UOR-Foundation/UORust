@@ -1,83 +1,77 @@
-# Read-only candidate qualification. Never publish or admit a proof.
-name: workspace-coverage-repair
+# Isolate the costly proof closure. Diagnostic only; never admit verdicts.
+name: helper-policy-observation-replay
 on:
   push:
     branches: [qualification/one-big-beautiful-push]
     paths: ['.github/workflows/proof-closure-isolation.yml']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: one-big-beautiful-push-qualification
   cancel-in-progress: false
 jobs:
-  preflight:
-    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == 'ef8e4cfa471ee1e3ad92cde8650d3ef4b57b6fd1'
+  isolate:
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == '8089091250dba9e910b7bb8876d7b1825adafda0'
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ebc63a4b16166d657eaa267cfa0b214c0d1b0fbf
+          ref: a59dfc02ecc7200e50f38201c5b05e77468c24ab
           fetch-depth: 0
           persist-credentials: false
-      - name: Bind source and SDK
+      - name: Recover and bind exact diagnostic input
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = ebc63a4b16166d657eaa267cfa0b214c0d1b0fbf
-          test "$(git rev-parse HEAD^)" = a0de7574b8a9bf41faba6d98f7f8378d7d521f3f
-          test "$(git rev-parse HEAD^^)" = b66ea905d1d77f80bfc621b9cec8844d434eb6ab
-          test "$(git rev-parse HEAD^{tree})" = 5cccdf885e6bc68434b0f375b7592c96428c76a3
+          test "$(git rev-parse HEAD)" = a59dfc02ecc7200e50f38201c5b05e77468c24ab
+          test "$(git rev-parse HEAD^{tree})" = 822f3419027c281d36796ef77dae7eebe8355071
           test "$(git rev-parse origin/main)" = f4332bf073b45ec8c9fda44ca98deff353cdb37f
           echo 'afd870ad28f323212ff11d1aa12b567ba584de7428be7aae567b6b0e7121d19f  prismpm.lock' | sha256sum -c -
-          cmp prismpm.lock crates/uorust/assets/prismpm.lock
           mkdir -p target/qualification-evidence
-          printf 'source=%s\nparent=%s\nbase=%s\nworkflow=%s\nrun=%s\nacceptance=false\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD^)" "$(git rev-parse origin/main)" "$GITHUB_SHA" "$GITHUB_RUN_ID" >target/qualification-evidence/producer.txt
-      - name: Qualify exact SB-51 and SB-53 tests and workspace acceptance
-        timeout-minutes: 50
+          git show "$GITHUB_SHA:scripts/ci/recover-exact-trial.py" >target/recover-exact-trial.py
+          test "$(git hash-object target/recover-exact-trial.py)" = 650e493815b7993a2485fd5d5fd4f48cf5b6c2be
+          git show "$GITHUB_SHA:scripts/ci/replay-helper-policy.py" >target/replay-helper-policy.py
+          test "$(git hash-object target/replay-helper-policy.py)" = cf0fd61dbeb0addeca7150fb0d44723e0f23d88c
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15968356592/zip" >target/prior-compact.zip
+          echo '97f5cf137d126986e7fbee307ac0a5bafb5a0710f4015276b5791dd5f95752d1  target/prior-compact.zip' | sha256sum -c -
+          python3 -I target/recover-exact-trial.py target/prior-compact.zip target/mir-prove
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15970393517/zip" >target/helper-diagnostic.zip
+          cp target/mir-prove/lexlean.toml target/qualification-evidence/original-lexlean.toml
+          cp target/mir-prove/lexlean.lock target/qualification-evidence/original-lexlean.lock
+          python3 -I target/replay-helper-policy.py target/helper-diagnostic.zip target/mir-prove target/qualification-evidence
+          printf 'source=%s\nrun=%s\nattempt=%s\nworkflow=%s\nprior_artifact=15968356592\nparent_diagnostic=15970393517\nacceptance=false\n' "$(git rev-parse HEAD)" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" >target/qualification-evidence/producer.txt
+      - name: Verify observed exact policy with original SDK
+        timeout-minutes: 11
         run: |
           set -euo pipefail
           scripts/ci/sdk.sh 'set -euo pipefail
-          e=target/qualification-evidence
-          capture() {
-            local label="$1"
-            shift
+          root="$PWD"
+          evidence="$root/target/qualification-evidence"
+          real="$(command -v lexlean)"
+          test "$(sha256sum "$real" | cut -d" " -f1)" = 5ffeb81962a84821cd3630e7599b469c49076696f3a4c60910ac82e65d253ee6
+          "$real" --version >"$evidence/sdk-version.txt" 2>&1
+          cd "$root/target/mir-prove"
+          cmp lexlean.toml "$evidence/original-lexlean.toml"
+          cmp lexlean.lock "$evidence/original-lexlean.lock"
+          cmp src/Behavior.lex.tex "$evidence/Behavior.lex.tex"
+          for phase in check verify; do
             set +e
-            "$@" >"$e/$label.log" 2>&1
-            local code=$?
+            timeout --signal=TERM --kill-after=15s 6m "$real" "$phase" src/Behavior.lex.tex --diagnostic-format json >"$evidence/$phase.json" 2>"$evidence/$phase.stderr"
+            code=$?
             set -e
-            printf "%s\n" "$code" >"$e/$label.exit"
-            tail -n 50 "$e/$label.log"
-            echo "$label exit=$code"
-          }
-          capture format cargo fmt --all
-          capture format-check cargo fmt --all -- --check
-          capture self-model-write just self-model-write
-          capture self-model-check just self-model-check
-          capture model-check just model
-          capture template-check just template-check
-          capture lint just lint
-          capture bdd just bdd
-          capture sb51 cargo test -p uorust --lib --locked fixed_signed_source_uses_width_bound_mathematical_codec_sb_51
-          capture sb53 cargo test -p uorust --lib --locked native_signed_word_uses_width_bound_bit_codec_sb_53
-          git diff --binary b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/candidate.patch"
-          git diff --name-only b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/changed-paths.txt"
-          git diff --check b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/diff-check.txt"
-          capture workspace-tests cargo test --workspace --locked --no-fail-fast
-          capture deny just deny
-          if test "$(cat "$e/self-model-write.exit")" = 0 && test "$(cat "$e/self-model-check.exit")" = 0; then
-            capture app just app
-          fi
-          git diff --binary b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/candidate.patch"
-          git diff --name-only b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/changed-paths.txt"
-          git diff --check b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/diff-check.txt"
-          for name in format format-check self-model-write self-model-check model-check template-check lint bdd sb51 sb53 workspace-tests deny app; do
-            test -s "$e/$name.exit"
+            printf "%s\n" "$code" >"$evidence/$phase.exit"
+            echo "$phase exit=$code (diagnostic only)"
+            test "$code" = 0
+            python3 -c "import json,sys; assert json.load(open(sys.argv[1]))[\"success\"] is True" "$evidence/$phase.json"
           done
-          for receipt in "$e"/*.exit; do
-            test "$(cat "$receipt")" = 0 || exit 1
-          done
+          cmp lexlean.toml "$evidence/original-lexlean.toml"
+          cmp lexlean.lock "$evidence/original-lexlean.lock"
+          cmp src/Behavior.lex.tex "$evidence/Behavior.lex.tex"
           '
-      - name: Preserve positive and negative evidence
+      - name: Preserve diagnostic receipts, including negative results
         if: always()
         run: |
           mkdir -p target/qualification-evidence
@@ -85,7 +79,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: workspace-coverage-repair-${{ github.run_id }}-${{ github.run_attempt }}
+          name: helper-policy-observation-replay-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/qualification-evidence
           retention-days: 14
           if-no-files-found: error
