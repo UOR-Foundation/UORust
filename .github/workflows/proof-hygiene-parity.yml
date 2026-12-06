@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   parity:
-    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == '339d41cb6bfd93af80041a273d78d01840a35a65'
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == '714d6761e3be30eb5bcd54b7e16c17a4c91d4908'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -42,7 +42,7 @@ jobs:
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15950482202/zip" >target/old-order.zip
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15954703243/zip" >target/golden.zip
-          python3 -I target/proof-hygiene-parity.py prepare target/old-order.zip target/retained-replay target/qualification-evidence
+          python3 -I target/proof-hygiene-parity.py prepare target/old-order.zip target/golden.zip target/retained-replay target/qualification-evidence
       - name: Compile production Rust and execute witnesses and corpus
         id: corpus
         timeout-minutes: 12
