@@ -1,5 +1,5 @@
 # Read-only candidate qualification. Never publish or admit a proof.
-name: generic-loop-scope-repair
+name: sb49-proof-refusal-capture
 on:
   push:
     branches: [qualification/one-big-beautiful-push]
@@ -11,9 +11,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   preflight:
-    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == '4c3df810027dc4f350d59424dba9cc42e9fcf231'
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == '47d2f3b1a8127a3b0ba178d1dbd2ba7547adac39'
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -32,8 +32,8 @@ jobs:
           cmp prismpm.lock crates/uorust/assets/prismpm.lock
           mkdir -p target/qualification-evidence
           printf 'source=%s\nparent=%s\nbase=%s\nworkflow=%s\nrun=%s\nacceptance=false\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD^)" "$(git rev-parse origin/main)" "$GITHUB_SHA" "$GITHUB_RUN_ID" >target/qualification-evidence/producer.txt
-      - name: Verify generic loop scope and preserved closed packet behavior
-        timeout-minutes: 18
+      - name: Capture exact per-root SB49 proof refusals
+        timeout-minutes: 12
         run: |
           set -euo pipefail
           scripts/ci/sdk.sh 'set -euo pipefail
@@ -49,28 +49,30 @@ jobs:
             tail -n 50 "$e/$label.log"
             echo "$label exit=$code"
           }
-          capture format cargo fmt --all
-          capture format-check cargo fmt --all -- --check
           capture engine-map timeout --signal=TERM --kill-after=15s 7m cargo test -p uorust --test engine --locked parametric_map_carriers_share_sdk_products_sb_49 -- --nocapture
-          capture packed-control timeout --signal=TERM --kill-after=15s 3m cargo test -p uorust --lib --locked packed_decrease_rejects_swapped_fields_and_wrong_measure -- --nocapture
-          capture ratchet-coordinate cargo test -p repo-conformance --test ratchet --locked
-          for dir in /tmp/uorust-parametric-map-carriers-*/projection; do
-            if test -f "$dir/src/Behavior.lex.tex"; then
-              mkdir -p "$e/sb49"
-              cp "$dir/src/Behavior.lex.tex" "$e/sb49/Behavior.lex.tex"
-              tar -czf "$e/sb49/projection.tar.gz" -C "$dir" .
-              break
+          mkdir -p "$e/sb49"
+          find target -type f -name parametric-map-carrier-verdicts.toml -print >"$e/sb49/verdict-paths.txt"
+          while IFS= read -r verdict; do
+            cp "$verdict" "$e/sb49/verdicts.toml"
+          done <"$e/sb49/verdict-paths.txt"
+          for dir in /tmp/uorust-parametric-map-carriers-*; do
+            if test -f "$dir/projection/src/Behavior.lex.tex"; then
+              cp "$dir/projection/src/Behavior.lex.tex" "$e/sb49/Behavior.lex.tex"
+              tar -czf "$e/sb49/projection.tar.gz" -C "$dir/projection" .
+            fi
+            if test -f "$dir/trial/src/Behavior.lex.tex"; then
+              cp "$dir/trial/src/Behavior.lex.tex" "$e/sb49/trial-Behavior.lex.tex"
+              tar -czf "$e/sb49/trial.tar.gz" -C "$dir/trial" .
             fi
           done
-          git diff --binary b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/candidate.patch"
-          git diff --name-only b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/changed-paths.txt"
-          git diff --check b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/diff-check.txt"
-          for name in format format-check engine-map packed-control ratchet-coordinate; do
-            test -s "$e/$name.exit"
-          done
-          for name in engine-map packed-control; do
-            grep -F "running 1 test" "$e/$name.log"
-          done
+          if test -s "$e/sb49/verdicts.toml"; then
+            cat "$e/sb49/verdicts.toml"
+          fi
+          test -s "$e/engine-map.exit"
+          grep -F "running 1 test" "$e/engine-map.log"
+          if test "$(cat "$e/engine-map.exit")" != 0; then
+            test -s "$e/sb49/verdicts.toml"
+          fi
           for receipt in "$e"/*.exit; do
             test "$(cat "$receipt")" = 0 || exit 1
           done
@@ -83,7 +85,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: generic-loop-scope-repair-${{ github.run_id }}-${{ github.run_attempt }}
+          name: sb49-proof-refusal-capture-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/qualification-evidence
           retention-days: 14
           if-no-files-found: error
