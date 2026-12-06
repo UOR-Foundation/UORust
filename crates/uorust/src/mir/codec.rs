@@ -326,7 +326,7 @@ mod tests {
     }
 
     #[test]
-    fn fixed_signed_word_boundaries_preserve_identity_sb_51_sb_53() {
+    fn fixed_signed_source_uses_width_bound_mathematical_codec_sb_51() {
         let widths = [(64, vec![])];
         for bits in [8, 16, 32, 64] {
             let source = Ty::Int(bits);
@@ -365,9 +365,6 @@ mod tests {
                     && crate::lex::render_decl(d)
                         .contains(&format!("{} 0 : Nat)", super::super::int::pow2(bits)))
             }));
-            let reverse = scalar("value", &native, &source, &widths, &BTreeSet::new()).unwrap();
-            assert_eq!(reverse.declarations.len(), 1);
-            assert!(crate::lex::render_decl(&reverse.declarations[0]).contains("prim bit_or"));
         }
         assert!(scalar(
             "value",
@@ -377,6 +374,26 @@ mod tests {
             &BTreeSet::new()
         )
         .is_none());
+        assert!(scalar(
+            "value",
+            &Ty::Int(8),
+            &Ty::Signed(Some(16)),
+            &widths,
+            &BTreeSet::new()
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn native_signed_word_uses_width_bound_bit_codec_sb_53() {
+        let widths = [(64, vec![])];
+        for bits in [8, 16, 32, 64] {
+            let source = Ty::Int(bits);
+            let native = Ty::Signed(Some(bits));
+            let reverse = scalar("value", &native, &source, &widths, &BTreeSet::new()).unwrap();
+            assert_eq!(reverse.declarations.len(), 1);
+            assert!(crate::lex::render_decl(&reverse.declarations[0]).contains("prim bit_or"));
+        }
         assert!(scalar(
             "value",
             &Ty::Signed(Some(8)),
