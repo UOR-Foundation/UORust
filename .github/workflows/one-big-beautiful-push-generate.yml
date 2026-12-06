@@ -1,0 +1,96 @@
+# Canonical writer execution in isolated checkout; never push generated files.
+name: one-big-beautiful-push-generate
+on:
+  push:
+    branches: [qualification/one-big-beautiful-push]
+    paths: ['.github/workflows/one-big-beautiful-push-generate.yml']
+permissions:
+  contents: read
+concurrency:
+  group: one-big-beautiful-push-qualification
+  cancel-in-progress: false
+jobs:
+  generate:
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == 'f750998292e9d33cdc303aac36ef2a7a98da6ca7'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CANDIDATE: a59dfc02ecc7200e50f38201c5b05e77468c24ab
+      BASE: f4332bf073b45ec8c9fda44ca98deff353cdb37f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind exact corrected source and successful regression receipt
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = 822f3419027c281d36796ef77dae7eebe8355071
+          test "$(git rev-parse origin/main)" = "$BASE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          mkdir -p target/qualification-evidence target/qual-cargo-home
+          git rev-parse HEAD HEAD^{tree} origin/main >target/qualification-evidence/identity.txt
+          sha256sum prismpm.lock rust-toolchain.toml >target/qualification-evidence/locks.sha256
+          printf 'prior_regression_run=47588462815\nprior_regression_artifact=15961872038\nprior_regression_sha256=1ada71852f1b04cc349cf1fd6c438c84f6bbf90d5ac6a9c9ef3d0fbaba8baf87\nacceptance=false\n' >target/qualification-evidence/prior.txt
+      - name: Reserve disk on hosted Linux
+        run: |
+          set -euo pipefail
+          if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted && ${RUNNER_OS:-} == Linux ]]; then
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          fi
+          df -h / /var/lib/docker
+      - name: Confirm source formatting exactly matches successful qualification
+        id: format
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          scripts/ci/sdk.sh 'cargo fmt --all'
+          git diff --binary HEAD -- crates/uorust/src >target/qualification-evidence/source-format.patch
+          echo '1883b2d11438eb9ce35dd44eefe480a272947723dc74c1f69ded125bfa1b6174  target/qualification-evidence/source-format.patch' | sha256sum -c -
+      - name: Execute canonical generate including fresh proof decisions and register
+        id: generate
+        timeout-minutes: 70
+        run: |
+          set -euo pipefail
+          scripts/ci/sdk.sh 'set -euo pipefail
+          export CARGO_HOME="$PWD/target/qual-cargo-home"
+          just generate
+          ' 2>&1 | tee target/qualification-evidence/generate.log
+      - name: Preserve exact resulting patch and proof state even on failure
+        if: always()
+        env:
+          FORMAT: ${{ steps.format.outcome }}
+          GENERATE: ${{ steps.generate.outcome }}
+        run: |
+          set -euo pipefail
+          mkdir -p target/qualification-evidence
+          printf 'format=%s\ngenerate=%s\nacceptance=false\n' "$FORMAT" "$GENERATE" >target/qualification-evidence/outcomes.txt
+          git status --porcelain --untracked-files=all >target/qualification-evidence/status.txt
+          git add -A
+          git diff --cached --binary HEAD >target/qualification-evidence/generated.patch
+          git diff --cached --name-status HEAD >target/qualification-evidence/generated-paths.txt
+          git write-tree >target/qualification-evidence/generated-tree.txt
+          for p in lift-verdicts.toml frontier.toml crates/uorust/tests/fixtures/mir-path/lift-verdicts.toml; do
+            if [[ -f "$p" ]]; then
+              mkdir -p "target/qualification-evidence/registers/$(dirname "$p")"
+              cp "$p" "target/qualification-evidence/registers/$p"
+            fi
+          done
+          for p in target/uorust-prove/src/Behavior.lex.tex target/mir-prove/src/Behavior.lex.tex target/uorust-self/src/Behavior.lex.tex; do
+            if [[ -f "$p" ]]; then
+              mkdir -p "target/qualification-evidence/scratch/$(dirname "$p")"
+              cp "$p" "target/qualification-evidence/scratch/$p"
+            fi
+          done
+          sha256sum target/qualification-evidence/generated.patch >target/qualification-evidence/generated.patch.sha256
+          df -h / /var/lib/docker >target/qualification-evidence/disk.txt
+      - name: Upload exact writer evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: one-big-beautiful-push-generate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/qualification-evidence
+          retention-days: 14
+          if-no-files-found: error
