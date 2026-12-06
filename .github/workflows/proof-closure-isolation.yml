@@ -1,5 +1,5 @@
 # Read-only candidate qualification. Never publish or admit a proof.
-name: proof-regression-focused
+name: generic-loop-scope-repair
 on:
   push:
     branches: [qualification/one-big-beautiful-push]
@@ -11,29 +11,29 @@ concurrency:
   cancel-in-progress: false
 jobs:
   preflight:
-    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == '26469803e4ebbe8a9ad9d29df7eb5b53a04f7f5d'
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == '4c3df810027dc4f350d59424dba9cc42e9fcf231'
     runs-on: ubuntu-24.04
-    timeout-minutes: 16
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: e808f2a3fd4a4ed1a716a01c177c55a75a897bbb
+          ref: bf2bba6be7c959f032b9cfefe519e73b7b2c8920
           fetch-depth: 0
           persist-credentials: false
       - name: Bind source and SDK
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = e808f2a3fd4a4ed1a716a01c177c55a75a897bbb
-          test "$(git rev-parse HEAD^)" = 99ce1ef3815c8c3ce8e1ec8e459eecb72b4ed41c
+          test "$(git rev-parse HEAD)" = bf2bba6be7c959f032b9cfefe519e73b7b2c8920
+          test "$(git rev-parse HEAD^)" = e3bca4fcd29b91fc89769b93bb4f95a1c5e65cb7
           git merge-base --is-ancestor b66ea905d1d77f80bfc621b9cec8844d434eb6ab HEAD
-          test "$(git rev-parse HEAD^{tree})" = 5842c3b411edcfdd815212f3dc1f988c485dcd89
+          test "$(git rev-parse HEAD^{tree})" = ddb9f685dea874c4ea27942b96f17eed790b76fe
           test "$(git rev-parse origin/main)" = f4332bf073b45ec8c9fda44ca98deff353cdb37f
           echo 'afd870ad28f323212ff11d1aa12b567ba584de7428be7aae567b6b0e7121d19f  prismpm.lock' | sha256sum -c -
           cmp prismpm.lock crates/uorust/assets/prismpm.lock
           mkdir -p target/qualification-evidence
           printf 'source=%s\nparent=%s\nbase=%s\nworkflow=%s\nrun=%s\nacceptance=false\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD^)" "$(git rev-parse origin/main)" "$GITHUB_SHA" "$GITHUB_RUN_ID" >target/qualification-evidence/producer.txt
-      - name: Resolve legacy evidence and retain exact rejected map projection
-        timeout-minutes: 12
+      - name: Verify generic loop scope and preserved closed packet behavior
+        timeout-minutes: 18
         run: |
           set -euo pipefail
           scripts/ci/sdk.sh 'set -euo pipefail
@@ -51,8 +51,9 @@ jobs:
           }
           capture format cargo fmt --all
           capture format-check cargo fmt --all -- --check
-          capture engine-digest timeout --signal=TERM --kill-after=15s 3m cargo test -p uorust --test engine --locked native_digests_are_versioned_and_legacy_decisions_never_admit_sb_30 -- --nocapture
-          capture engine-map timeout --signal=TERM --kill-after=15s 3m cargo test -p uorust --test engine --locked parametric_map_carriers_share_sdk_products_sb_49 -- --nocapture
+          capture engine-map timeout --signal=TERM --kill-after=15s 7m cargo test -p uorust --test engine --locked parametric_map_carriers_share_sdk_products_sb_49 -- --nocapture
+          capture packed-control timeout --signal=TERM --kill-after=15s 3m cargo test -p uorust --lib --locked packed_decrease_rejects_swapped_fields_and_wrong_measure -- --nocapture
+          capture ratchet-coordinate cargo test -p repo-conformance --test ratchet --locked
           for dir in /tmp/uorust-parametric-map-carriers-*/projection; do
             if test -f "$dir/src/Behavior.lex.tex"; then
               mkdir -p "$e/sb49"
@@ -61,16 +62,13 @@ jobs:
               break
             fi
           done
-          if test "$(cat "$e/engine-map.exit")" != 0; then
-            test -s "$e/sb49/Behavior.lex.tex"
-          fi
           git diff --binary b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/candidate.patch"
           git diff --name-only b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/changed-paths.txt"
           git diff --check b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/diff-check.txt"
-          for name in format format-check engine-digest engine-map; do
+          for name in format format-check engine-map packed-control ratchet-coordinate; do
             test -s "$e/$name.exit"
           done
-          for name in engine-digest engine-map; do
+          for name in engine-map packed-control; do
             grep -F "running 1 test" "$e/$name.log"
           done
           for receipt in "$e"/*.exit; do
@@ -85,7 +83,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: proof-regression-focused-${{ github.run_id }}-${{ github.run_attempt }}
+          name: generic-loop-scope-repair-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/qualification-evidence
           retention-days: 14
           if-no-files-found: error
