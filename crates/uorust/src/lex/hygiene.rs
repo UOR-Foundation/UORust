@@ -1,11 +1,18 @@
 //! Capture-avoiding local names for the combined Behavior namespace.
 //! This pass changes binders, never declaration identities or proof claims.
 use super::{binding_words, render_decl, Decl, Expr};
+use crate::lift::Residue;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Scope = BTreeMap<String, String>;
 type Edits = BTreeMap<usize, String>;
-type Checked<T> = Result<T, &'static str>;
+type Checked<T> = Result<T, Residue>;
+
+/// No supported capture-avoiding reading exists for this term form.
+/// The caller retains the original declaration for SDK verification.
+fn unsupported(reason: &str) -> Residue {
+    Residue::Form(reason.to_owned())
+}
 
 fn ident(s: &str) -> bool {
     let mut b = s.bytes();
@@ -46,7 +53,7 @@ impl<'a> Term<'a> {
                                 break;
                             }
                             Some(_) => i += 1,
-                            None => return Err("unterminated literal"),
+                            None => return Err(unsupported("unterminated literal")),
                         }
                     }
                 }
@@ -62,9 +69,9 @@ impl<'a> Term<'a> {
                     i += 1;
                 }
                 b')' | b']' | b'}' => {
-                    let (open, close) = stack.pop().ok_or("unmatched delimiter")?;
+                    let (open, close) = stack.pop().ok_or_else(|| unsupported("unmatched delimiter"))?;
                     if close != bytes[i] {
-                        return Err("mismatched delimiter");
+                        return Err(unsupported("mismatched delimiter"));
                     }
                     ends.insert(open, index);
                     i += 1;
@@ -95,7 +102,7 @@ impl<'a> Term<'a> {
                     }
                 }
                 _ => {
-                    let ch = text[i..].chars().next().ok_or("invalid token")?;
+                    let ch = text[i..].chars().next().ok_or_else(|| unsupported("invalid token"))?;
                     i += ch.len_utf8();
                     if let Some(op) = [
                         "<=?", "=>", ":=", "||", "&&", "<=", ">=", "<?", "=?", "->", "<->", "/\\",
@@ -110,7 +117,7 @@ impl<'a> Term<'a> {
             tokens.push((start, i));
         }
         if !stack.is_empty() {
-            return Err("unclosed delimiter");
+            return Err(unsupported("unclosed delimiter"));
         }
         Ok(Self { text, tokens, ends })
     }
@@ -143,7 +150,7 @@ impl<'a> Term<'a> {
     ) -> Checked<()> {
         let old = self.word(i);
         if !ident(old) {
-            return Err("unsupported binder");
+            return Err(unsupported("unsupported binder"));
         }
         let new = h.bind(old, env);
         if new != old {
@@ -161,7 +168,7 @@ impl<'a> Term<'a> {
     ) -> Checked<()> {
         let p = self.top(a, b);
         if p.len() < 3 || self.word(p[1]) != ":" {
-            return Err("unsupported typed binder");
+            return Err(unsupported("unsupported typed binder"));
         }
         self.bind_at(p[0], env, edits, h)
     }
@@ -178,7 +185,7 @@ impl<'a> Term<'a> {
             if word != "(" {
                 if let Some(&end) = self.ends.get(&a) {
                     if self.changed_in(a + 1, end, env) {
-                        return Err("opaque term requires binder substitution");
+                        return Err(unsupported("opaque term requires binder substitution"));
                     }
                     a = end + 1;
                 } else {
@@ -187,7 +194,10 @@ impl<'a> Term<'a> {
                 }
                 continue;
             }
-            let end = *self.ends.get(&a).ok_or("unclosed form")?;
+            let end = *self
+                .ends
+                .get(&a)
+                .ok_or_else(|| unsupported("unclosed form"))?;
             let p = self.top(a + 1, end);
             if p.is_empty() {
                 a = end + 1;
@@ -198,7 +208,7 @@ impl<'a> Term<'a> {
             let find = |word: &str| {
                 args.iter()
                     .position(|&i| self.word(i) == word)
-                    .ok_or("missing form delimiter")
+                    .ok_or_else(|| unsupported("missing form delimiter"))
             };
             match head {
                 "match" => {
@@ -207,7 +217,9 @@ impl<'a> Term<'a> {
                         .enumerate()
                         .filter_map(|(k, &i)| (self.word(i) == "|").then_some(k))
                         .collect();
-                    let first = *bars.first().ok_or("match without branches")?;
+                    let first = *bars
+                        .first()
+                        .ok_or_else(|| unsupported("match without branches"))?;
                     self.walk(a + 2, args[first], env, edits, h)?;
                     for (k, next) in bars.iter().copied().zip(
                         bars.iter()
@@ -219,9 +231,9 @@ impl<'a> Term<'a> {
                         let eq = arm
                             .iter()
                             .position(|&i| self.word(i) == "=>")
-                            .ok_or("match without arrow")?;
+                            .ok_or_else(|| unsupported("match without arrow"))?;
                         if eq == 0 {
-                            return Err("match without constructor");
+                            return Err(unsupported("match without constructor"));
                         }
                         let mut inner = env.clone();
                         for &i in &arm[1..eq] {
@@ -240,7 +252,7 @@ impl<'a> Term<'a> {
                     let assign = find(":=")?;
                     let semi = find(";")?;
                     if assign < 3 || semi <= assign {
-                        return Err("unsupported let");
+                        return Err(unsupported("unsupported let"));
                     }
                     self.walk(args[assign] + 1, args[semi], env, edits, h)?;
                     let mut inner = env.clone();
@@ -251,7 +263,10 @@ impl<'a> Term<'a> {
                     let arrow = find(if head == "fun" { "=>" } else { "," })?;
                     let mut inner = env.clone();
                     for &i in &args[..arrow] {
-                        let close = *self.ends.get(&i).ok_or("unsupported lambda binder")?;
+                        let close = *self
+                            .ends
+                            .get(&i)
+                            .ok_or_else(|| unsupported("unsupported lambda binder"))?;
                         match self.word(i) {
                             "[" if head == "fun" => {
                                 for q in self.top(i + 1, close) {
@@ -259,14 +274,14 @@ impl<'a> Term<'a> {
                                 }
                             }
                             "(" => self.typed(i + 1, close, &mut inner, edits, h)?,
-                            _ => return Err("unsupported lambda binder"),
+                            _ => return Err(unsupported("unsupported lambda binder")),
                         }
                     }
                     self.walk(args[arrow] + 1, end, &inner, edits, h)?;
                 }
                 "project" => {
                     if args.len() != 2 || !ident(self.word(args[1])) {
-                        return Err("unsupported projection");
+                        return Err(unsupported("unsupported projection"));
                     }
                     self.walk(args[0], args[1], env, edits, h)?;
                 }
@@ -276,9 +291,12 @@ impl<'a> Term<'a> {
                             continue;
                         }
                         if self.word(i) != "{" {
-                            return Err("unsupported record");
+                            return Err(unsupported("unsupported record"));
                         }
-                        let close = *self.ends.get(&i).ok_or("unclosed record")?;
+                        let close = *self
+                            .ends
+                            .get(&i)
+                            .ok_or_else(|| unsupported("unclosed record"))?;
                         let cols = self.top(i + 1, close);
                         let mut start = 0;
                         for stop in cols
@@ -293,7 +311,7 @@ impl<'a> Term<'a> {
                                 continue;
                             }
                             if field.len() < 3 || self.word(field[1]) != ":=" {
-                                return Err("unsupported record field");
+                                return Err(unsupported("unsupported record field"));
                             }
                             self.walk(
                                 field[1] + 1,
@@ -329,7 +347,7 @@ impl<'a> Term<'a> {
                     let infix = args.first().map(|&i| self.word(i));
                     if infix == Some(":") {
                         if args.len() != 2 {
-                            return Err("unsupported ascription");
+                            return Err(unsupported("unsupported ascription"));
                         }
                         self.walk(p[0], args[0], env, edits, h)?;
                     } else if head == "("
@@ -437,7 +455,7 @@ impl Hygiene<'_> {
                     let mut edits = Edits::new();
                     let parts = pattern.top(0, pattern.tokens.len());
                     if parts.is_empty() {
-                        return Err("empty match pattern");
+                        return Err(unsupported("empty match pattern"));
                     }
                     for &i in parts.iter().skip(1) {
                         pattern.bind_at(i, &mut inner, &mut edits, self)?;
@@ -485,7 +503,7 @@ impl Hygiene<'_> {
                     .iter()
                     .any(|(_, _, w)| env.get(*w).is_some_and(|v| v != *w))
                 {
-                    return Err("opaque proof requires binder substitution");
+                    return Err(unsupported("opaque proof requires binder substitution"));
                 }
             }
             _ => {}
@@ -521,7 +539,11 @@ pub(super) fn declarations(decls: &mut [Decl]) {
         match h.decl(&mut candidate) {
             Ok(()) => *decl = candidate,
             Err(reason) if h.next > 0 => {
-                eprintln!("Behavior hygiene refused {}: {reason}", decl.name())
+                eprintln!(
+                    "Behavior hygiene refused {}: {}",
+                    decl.name(),
+                    reason.detail()
+                )
             }
             Err(_) => {}
         }
@@ -546,6 +568,27 @@ mod tests {
         assert_eq!(ds[0].name(), "f");
         out
     }
+    #[test]
+    fn unsupported_forms_retain_typed_refusal() {
+        assert!(matches!(
+            Term::read("("),
+            Err(Residue::Form(reason)) if reason == "unclosed delimiter"
+        ));
+        let globals = BTreeSet::from(["f".to_owned()]);
+        let mut h = Hygiene {
+            globals: &globals,
+            occupied: BTreeSet::new(),
+            next: 0,
+        };
+        let mut env = Scope::new();
+        h.bind("f", &mut env);
+        assert!(matches!(
+            h.term("[f]", &env),
+            Err(Residue::Form(reason)) if reason == "opaque term requires binder substitution"
+        ));
+        assert_eq!(h.term("(f + 1)", &env).unwrap(), "(uorustBound0 + 1)");
+    }
+
     #[test]
     fn scope_roles_and_freshness() {
         for (body, param, expected) in [
