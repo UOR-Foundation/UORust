@@ -1,5 +1,5 @@
 # Read-only candidate qualification. Never publish or admit a proof.
-name: candidate-surface-recovery
+name: carrier-descent-regression
 on:
   push:
     branches: [qualification/one-big-beautiful-push]
@@ -11,36 +11,34 @@ concurrency:
   cancel-in-progress: false
 jobs:
   preflight:
-    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == '0b96b2d5fa48db7b1b20fded1e9b4e5d091b9a6c'
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == '4dc1498facce8530e4f22ffa281e75ceac191d58'
     runs-on: ubuntu-24.04
-    timeout-minutes: 32
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: bf2bba6be7c959f032b9cfefe519e73b7b2c8920
+          ref: 0d0d4d082bc8df2b25720c3fab7e4642d30a0191
           fetch-depth: 0
           persist-credentials: false
       - name: Bind source and SDK
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = bf2bba6be7c959f032b9cfefe519e73b7b2c8920
-          test "$(git rev-parse HEAD^)" = e3bca4fcd29b91fc89769b93bb4f95a1c5e65cb7
+          test "$(git rev-parse HEAD)" = 0d0d4d082bc8df2b25720c3fab7e4642d30a0191
+          test "$(git rev-parse HEAD^)" = 0050f444de025ad8e6246537962c9f22c94e36d3
           git merge-base --is-ancestor b66ea905d1d77f80bfc621b9cec8844d434eb6ab HEAD
-          test "$(git rev-parse HEAD^{tree})" = ddb9f685dea874c4ea27942b96f17eed790b76fe
+          test "$(git rev-parse HEAD^{tree})" = 694565a2b3e07e0bbcfeb351605ffe86077e46a2
           test "$(git rev-parse origin/main)" = f4332bf073b45ec8c9fda44ca98deff353cdb37f
           echo 'afd870ad28f323212ff11d1aa12b567ba584de7428be7aae567b6b0e7121d19f  prismpm.lock' | sha256sum -c -
           cmp prismpm.lock crates/uorust/assets/prismpm.lock
           mkdir -p target/qualification-evidence
           printf 'source=%s\nparent=%s\nbase=%s\nworkflow=%s\nrun=%s\nacceptance=false\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD^)" "$(git rev-parse origin/main)" "$GITHUB_SHA" "$GITHUB_RUN_ID" >target/qualification-evidence/producer.txt
-      - name: Recover missing candidate surface decisions only
-        timeout-minutes: 28
+      - name: Qualify carrier query equivalence and recover surface decisions
+        timeout-minutes: 36
         run: |
           set -euo pipefail
           scripts/ci/sdk.sh 'set -euo pipefail
           e=target/qualification-evidence
           mkdir -p target/surface-isolation
-          test ! -e "$e/head-surface.toml"
-          printf "%s\n" "baseline run=47701977737 artifact=16009842249 archive=6741ca630bf3755eca0db18ced418e5662b892b74b5b766a5774fefcd84c9695 register=2c530eb72a9796fa45b4041fe0b66c63c29d47aca9159026ef39342c5b752d77" >"$e/base-reference.txt"
           capture() {
             local label="$1"
             shift
@@ -54,13 +52,23 @@ jobs:
             tail -n 50 "$e/$label.log"
             echo "$label exit=$code seconds=$((SECONDS-started))"
           }
-          export CARGO_TARGET_DIR="$PWD/target/surface-build"
-          capture build timeout --signal=TERM --kill-after=15s 8m cargo build --locked -p uorust --bin uorust
+          capture format cargo fmt --all
+          capture format-check cargo fmt --all -- --check
+          git diff --binary HEAD -- >"$e/formatted.patch"
+          capture carrier-query timeout --signal=TERM --kill-after=15s 8m cargo test -p uorust --lib --locked map_carrier_queries_match_entry_representation_and_preserve_descent -- --nocapture
+          capture carrier-abi timeout --signal=TERM --kill-after=15s 3m cargo test -p uorust --lib --locked map_carriers_keep_closed_abi_and_transport_generic_instances_sb_49 -- --nocapture
+          test "$(cat "$e/carrier-query.exit")" = 0
+          test "$(cat "$e/carrier-abi.exit")" = 0
+          grep -F "running 1 test" "$e/carrier-query.log"
+          grep -F "running 1 test" "$e/carrier-abi.log"
+          capture build timeout --signal=TERM --kill-after=15s 5m cargo build --locked -p uorust --bin uorust
           test "$(cat "$e/build.exit")" = 0
-          test -x "$CARGO_TARGET_DIR/debug/uorust"
-          capture head-surface timeout --signal=TERM --kill-after=15s 16m "$CARGO_TARGET_DIR/debug/uorust" project . --out target/surface-isolation/head-projection --name uorust --last-modified 2026-11-11T00:00:00Z --register "$e/head-surface.toml"
+          capture head-surface timeout --signal=TERM --kill-after=15s 16m target/debug/uorust project . --out target/surface-isolation/head-projection --name uorust --last-modified 2026-11-11T00:00:00Z --register "$e/head-surface.toml"
           test "$(cat "$e/head-surface.exit")" = 0
           test -s "$e/head-surface.toml"
+          for receipt in "$e"/*.exit; do
+            test "$(cat "$receipt")" = 0 || exit 1
+          done
           '
       - name: Preserve positive and negative evidence
         if: always()
@@ -70,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: candidate-surface-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+          name: carrier-descent-regression-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/qualification-evidence
           retention-days: 14
           if-no-files-found: error
