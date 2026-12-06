@@ -240,7 +240,7 @@ id = "UR-R29"
 rust_fact = "lib-package"
 prism_record = "Foundation.Library.V1.Model::NativeLibrary"
 facet = "release"
-note = "The library package is the project's native-library profile: exports are its lifted definitions, acceptance roots its tests' proved claims."
+note = "Each workspace package with a library target is its own native-library project, in the directory of library/ named for its Cargo package beside the workspace project, which states no library value: exports are the admitted public lifted functions of its library target, acceptance roots the closed claims any package's tests make over them."
 
 # Acceptance vectors: generated from the rule above; the application replays
 # them in order. `request_hex` is the request's bytes, `response` its answer.

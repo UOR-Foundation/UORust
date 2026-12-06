@@ -34,13 +34,6 @@ digest = "bc646ec745475c1162dd37b91454c15765693ab60f31a448e3ba58860eae3f61"
 status = "proved"
 
 [[verdict]]
-kappa = "50d0ea7988e104c9ca62e34f5cd09d4c7312e16050bfaf7ac3de4ad76a0c46d9"
-function = "uorust::mir::parse::assert_kind"
-digest = "adfeac12d6f83861b99acf6877a82e88f4c1513e6c5a4de68bf14836510a4faf"
-status = "proved"
-axioms = { assertKind = ["Classical.choice", "Quot.sound", "propext"] }
-
-[[verdict]]
 kappa = "555d440d164f287a06826e1909b3cb8497463dc459dd3cc131455a98580f3928"
 function = "xtask::scaffold::id_is_well_formed"
 digest = "140bedb51c36e72e856308d28260733c3f61d9d50672001c930a7c711c54538c"

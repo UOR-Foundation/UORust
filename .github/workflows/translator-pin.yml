@@ -6,7 +6,7 @@
 # after each generate run, daily, or on demand, this builds and verifies the holo through the locked SDK exactly
 # as the gate does (`just app`: the acceptance vectors replayed in the
 # compiled guest, then every theorem checked by the Lean kernel and
-# leanchecker), reads the fingerprint, and commits the new pin itself when it
+# leanchecker), reads the fingerprint, and proposes the new pin when it
 # moved; nothing is pushed when the pin is current. The pin is the identity
 # the translator's later stages compare against: the holo that translates is
 # the one this commit verified, not one built by hand.
@@ -32,9 +32,8 @@ on:
 permissions:
   contents: read
 
-# Never cancelled, and the pin is rebased onto main as it moved: with lanes
-# pushing all day, a cancelled run or a push refused because main moved meant
-# the pin never landed.
+# Never cancelled. Propose only the exact event base, and refuse stale-base
+# delivery. The next main event or scheduled run rebuilds rather than rebases.
 concurrency:
   group: translator-pin
   cancel-in-progress: false
@@ -44,19 +43,20 @@ jobs:
     name: pin the translator holo app/ builds
     # Not after a pull request's generate run: its head branch may be a
     # fork's named main, which the branch filter above lets through.
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.event != 'pull_request'
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request'))
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
-      contents: write
-      actions: write
+      contents: read
+      actions: read
+    outputs:
+      digest: ${{ steps.package.outputs.digest }}
     steps:
-      - name: Check out main as it is now
+      - name: Check out the exact event revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: main
       - name: Build and verify the holo through the locked SDK
         shell: bash
         run: scripts/ci/sdk.sh 'just app'
@@ -65,6 +65,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           shopt -s nullglob
           holos=(app/.prism/build/*/*.holo)
           if [[ ${#holos[@]} -ne 1 ]]; then
@@ -72,14 +73,53 @@ jobs:
             exit 64
           fi
           fingerprint=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["archive_fingerprint"])' "$(dirname "${holos[0]}")/application/holo-identities.json")
-          pinned=$(sed -n 2p TRANSLATOR_REV 2>/dev/null || true)
+          [[ $fingerprint =~ ^[0-9a-f]{64}$ ]]
+          pinned=$(sed -n 2p TRANSLATOR_REV)
           echo "built blake3:$fingerprint, pinned ${pinned:-nothing}" | tee -a "$GITHUB_STEP_SUMMARY"
           if [[ $pinned != "blake3:$fingerprint" ]]; then
             printf '%s\nblake3:%s\n' "$(git rev-parse HEAD)" "$fingerprint" >TRANSLATOR_REV
           fi
-      - name: Push the pin
+      - name: Package the exact verified pin
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I scripts/ci/proposal_producer.py . "$GITHUB_SHA" "$GITHUB_SHA" "$RUNNER_TEMP/pin-proposal" --worktree --writer translator-pin
+          digest=$(sha256sum "$RUNNER_TEMP/pin-proposal/manifest.json")
+          digest=${digest%% *}
+          python3 -I scripts/ci/proposal_qualify.py . "$GITHUB_SHA" "$RUNNER_TEMP/pin-proposal" "$digest" translator-pin
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+      - name: Keep the exact attempt proposal
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: translator-pin-proposal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pin-proposal
+          if-no-files-found: error
+          retention-days: 7
+
+  attest_proposal:
+    name: Sign verified translator pin
+    needs: pin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: translator-pin-proposal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pin-proposal
+      - name: Bind verified manifest
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          REBASE: '1'
-        run: scripts/ci/push.sh "Pin the translator holo app/ builds" "TRANSLATOR_REV"
+          MANIFEST_DIGEST: ${{ needs.pin.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$MANIFEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$MANIFEST_DIGEST" "$RUNNER_TEMP/pin-proposal/manifest.json" | sha256sum --check -
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: ${{ runner.temp }}/pin-proposal/manifest.json

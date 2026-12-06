@@ -87,84 +87,230 @@ pub(crate) struct RustType {
 }
 
 impl RustType {
+    /// Nominal paths of this type and its type arguments, retaining their
+    /// complete qualified names. Do not treat an associated type's trait
+    /// suffix as an independent nominal type.
+    pub(crate) fn paths(&self) -> Vec<String> {
+        let mut paths = Vec::new();
+        match &self.kind {
+            TypeKind::Reference { elem, .. }
+            | TypeKind::Slice(elem)
+            | TypeKind::Array(elem, _)
+            | TypeKind::Paren(elem) => paths.extend(elem.paths()),
+            TypeKind::Fn(inputs, output) => {
+                for input in inputs {
+                    paths.extend(input.paths());
+                }
+                paths.extend(output.paths());
+            }
+            TypeKind::Tuple(items) => {
+                for item in items {
+                    paths.extend(item.paths());
+                }
+            }
+            TypeKind::Path { qself, path } => {
+                if !qself && !path.segments.is_empty() {
+                    paths.push(
+                        path.segments
+                            .iter()
+                            .map(|s| s.ident.as_str())
+                            .collect::<Vec<_>>()
+                            .join("::"),
+                    );
+                }
+                for segment in &path.segments {
+                    if let PathArguments::AngleBracketed(args) = &segment.arguments {
+                        for arg in args {
+                            if let GenericArgument::Type(ty) = arg {
+                                paths.extend(ty.paths());
+                            }
+                        }
+                    }
+                }
+            }
+            TypeKind::Other => {}
+        }
+        paths
+    }
+
     /// The type with every alias of `aliases` it names replaced by what the
     /// alias stands for. An alias may name another; each expansion counts
     /// against `depth`, the aliases left to expand along one path, so a
     /// cycle of aliases ends.
     pub(crate) fn expanded(&self, aliases: &BTreeMap<String, Alias>, depth: usize) -> RustType {
+        self.expand_aliases(aliases, depth, false)
+            .unwrap_or_else(|| self.clone())
+    }
+
+    /// Local annotations use the same substitution kernel, but cannot
+    /// restart expansion on a malformed alias or one left by a cycle.
+    pub(crate) fn expanded_annotation(
+        &self,
+        aliases: &BTreeMap<String, Alias>,
+    ) -> Option<RustType> {
+        self.expand_aliases(aliases, aliases.len(), true)
+    }
+
+    fn expand_aliases(
+        &self,
+        aliases: &BTreeMap<String, Alias>,
+        depth: usize,
+        checked: bool,
+    ) -> Option<RustType> {
         if let TypeKind::Path { qself: false, path } = &self.kind {
+            if checked
+                && (path.segments.len() != 1 || path.text.trim_start().starts_with("::"))
+                && path
+                    .segments
+                    .last()
+                    .is_some_and(|last| aliases.contains_key(&last.ident))
+            {
+                return None;
+            }
             if let [one] = path.segments.as_slice() {
-                if depth > 0 {
-                    if let Some(alias) = aliases.get(&one.ident) {
-                        let args: Vec<RustType> = match &one.arguments {
-                            PathArguments::AngleBracketed(args) => args
-                                .iter()
+                if let Some(alias) = aliases.get(&one.ident) {
+                    let args: Vec<RustType> = match &one.arguments {
+                        PathArguments::AngleBracketed(args) => {
+                            if checked
+                                && args.iter().any(|a| !matches!(a, GenericArgument::Type(_)))
+                            {
+                                return None;
+                            }
+                            args.iter()
                                 .filter_map(|a| match a {
                                     GenericArgument::Type(t) => Some(t.clone()),
                                     GenericArgument::Other(_) => None,
                                 })
-                                .collect(),
-                            _ => Vec::new(),
-                        };
-                        if args.len() == alias.params.len() {
-                            let bound: BTreeMap<String, RustType> =
-                                alias.params.iter().cloned().zip(args).collect();
-                            return alias.to.substituted(&bound).expanded(aliases, depth - 1);
+                                .collect()
                         }
+                        PathArguments::None => Vec::new(),
+                        PathArguments::Parenthesized if checked => return None,
+                        _ => Vec::new(),
+                    };
+                    if depth > 0 && args.len() == alias.params.len() {
+                        let bound: BTreeMap<String, RustType> =
+                            alias.params.iter().cloned().zip(args).collect();
+                        return alias.to.substituted(&bound).expand_aliases(
+                            aliases,
+                            depth - 1,
+                            checked,
+                        );
+                    }
+                    if checked {
+                        return None;
                     }
                 }
             }
         }
-        let inner = |t: &RustType| Box::new(t.expanded(aliases, depth));
+        let inner = |t: &RustType| t.expand_aliases(aliases, depth, checked).map(Box::new);
         let kind = match &self.kind {
             TypeKind::Reference { mutable, elem } => TypeKind::Reference {
                 mutable: *mutable,
-                elem: inner(elem),
+                elem: inner(elem)?,
             },
-            TypeKind::Slice(t) => TypeKind::Slice(inner(t)),
-            TypeKind::Array(t, n) => TypeKind::Array(inner(t), n.clone()),
-            TypeKind::Fn(ins, out) => {
-                TypeKind::Fn(ins.iter().map(|t| *inner(t)).collect(), inner(out))
-            }
-            TypeKind::Paren(t) => TypeKind::Paren(inner(t)),
-            TypeKind::Tuple(ts) => {
-                TypeKind::Tuple(ts.iter().map(|t| t.expanded(aliases, depth)).collect())
-            }
+            TypeKind::Slice(t) => TypeKind::Slice(inner(t)?),
+            TypeKind::Array(t, n) => TypeKind::Array(inner(t)?, n.clone()),
+            TypeKind::Fn(ins, out) => TypeKind::Fn(
+                ins.iter()
+                    .map(|t| t.expand_aliases(aliases, depth, checked))
+                    .collect::<Option<Vec<_>>>()?,
+                inner(out)?,
+            ),
+            TypeKind::Paren(t) => TypeKind::Paren(inner(t)?),
+            TypeKind::Tuple(ts) => TypeKind::Tuple(
+                ts.iter()
+                    .map(|t| t.expand_aliases(aliases, depth, checked))
+                    .collect::<Option<Vec<_>>>()?,
+            ),
             TypeKind::Path { qself, path } => TypeKind::Path {
                 qself: *qself,
                 path: Path {
                     segments: path
                         .segments
                         .iter()
-                        .map(|s| PathSegment {
-                            ident: s.ident.clone(),
-                            arguments: match &s.arguments {
+                        .map(|s| {
+                            let arguments = match &s.arguments {
                                 PathArguments::AngleBracketed(args) => {
                                     PathArguments::AngleBracketed(
                                         args.iter()
                                             .map(|a| match a {
-                                                GenericArgument::Type(t) => GenericArgument::Type(
-                                                    t.expanded(aliases, depth),
-                                                ),
-                                                other => other.clone(),
+                                                GenericArgument::Type(t) => t
+                                                    .expand_aliases(aliases, depth, checked)
+                                                    .map(GenericArgument::Type),
+                                                other => Some(other.clone()),
                                             })
-                                            .collect(),
+                                            .collect::<Option<Vec<_>>>()?,
                                     )
                                 }
                                 other => other.clone(),
-                            },
+                            };
+                            Some(PathSegment {
+                                ident: s.ident.clone(),
+                                arguments,
+                            })
                         })
-                        .collect(),
+                        .collect::<Option<Vec<_>>>()?,
                     text: path.text.clone(),
                 },
             },
             TypeKind::Other => TypeKind::Other,
         };
         if kind == self.kind {
-            return self.clone();
+            return Some(self.clone());
         }
         let text = written(&kind);
-        RustType { text, kind }
+        Some(RustType { text, kind })
+    }
+}
+
+#[cfg(test)]
+mod alias_expansion_tests {
+    use super::*;
+
+    #[test]
+    fn checked_annotation_aliases_reject_arity_cycles_and_qualified_roots_sc_01() {
+        let read = |s: &str| crate::convert::ty(&syn::parse_str::<syn::Type>(s).unwrap());
+        let aliases = BTreeMap::from([
+            (
+                "Chain".into(),
+                Alias {
+                    params: vec!["T".into()],
+                    to: read("Option<T>"),
+                },
+            ),
+            (
+                "Word".into(),
+                Alias {
+                    params: vec![],
+                    to: read("u16"),
+                },
+            ),
+            (
+                "Loop".into(),
+                Alias {
+                    params: vec![],
+                    to: read("Vec<Loop>"),
+                },
+            ),
+        ]);
+        let good = read("Chain<Word>")
+            .expanded_annotation(&aliases)
+            .expect("valid alias");
+        assert_eq!(
+            crate::lift::Types::default().ty(&good),
+            crate::lift::Types::default().ty(&read("Option<u16>"))
+        );
+        for bad in [
+            "Chain",
+            "Chain<u8,u16>",
+            "Chain<3>",
+            "Chain<u8,3>",
+            "Loop",
+            "Option<Loop>",
+            "::Word",
+        ] {
+            assert!(read(bad).expanded_annotation(&aliases).is_none(), "{bad}");
+        }
     }
 }
 
@@ -336,17 +482,105 @@ impl RustType {
         let text = written(&kind);
         RustType { text, kind }
     }
+
+    /// The type with each path of two or more segments that `names` maps,
+    /// as written (`crate::a::Declared`, `super::P`), written as the one
+    /// name it maps to with the last segment's arguments, in its arguments
+    /// too. A qualified path names the declaration at its path, not a
+    /// same-named type the reader's scope binds, so it is read before
+    /// [`RustType::localized`] would shorten it to its last segment
+    /// (SB-79; ported from UE-31 of PR #11, Alexander Flom, 58f8f08f).
+    pub(crate) fn qualified(&self, names: &BTreeMap<String, String>) -> RustType {
+        let inner = |t: &RustType| Box::new(t.qualified(names));
+        let kind = match &self.kind {
+            TypeKind::Reference { mutable, elem } => TypeKind::Reference {
+                mutable: *mutable,
+                elem: inner(elem),
+            },
+            TypeKind::Slice(t) => TypeKind::Slice(inner(t)),
+            TypeKind::Array(t, n) => TypeKind::Array(inner(t), n.clone()),
+            TypeKind::Fn(ins, out) => {
+                TypeKind::Fn(ins.iter().map(|t| *inner(t)).collect(), inner(out))
+            }
+            TypeKind::Paren(t) => TypeKind::Paren(inner(t)),
+            TypeKind::Tuple(ts) => TypeKind::Tuple(ts.iter().map(|t| t.qualified(names)).collect()),
+            TypeKind::Path { qself: false, path } => {
+                let segments: Vec<PathSegment> = path
+                    .segments
+                    .iter()
+                    .map(|s| PathSegment {
+                        ident: s.ident.clone(),
+                        arguments: match &s.arguments {
+                            PathArguments::AngleBracketed(args) => PathArguments::AngleBracketed(
+                                args.iter()
+                                    .map(|a| match a {
+                                        GenericArgument::Type(t) => {
+                                            GenericArgument::Type(t.qualified(names))
+                                        }
+                                        other => other.clone(),
+                                    })
+                                    .collect(),
+                            ),
+                            other => other.clone(),
+                        },
+                    })
+                    .collect();
+                let resolved = match segments.split_last() {
+                    Some((last, prefix))
+                        if !prefix.is_empty()
+                            && prefix.iter().all(|s| s.arguments == PathArguments::None) =>
+                    {
+                        let full = segments
+                            .iter()
+                            .map(|s| s.ident.as_str())
+                            .collect::<Vec<_>>()
+                            .join("::");
+                        // A path mapped to itself (a registered crate's,
+                        // SB-78) keeps its segments.
+                        names
+                            .get(&full)
+                            .filter(|name| **name != full)
+                            .map(|name| PathSegment {
+                                ident: name.clone(),
+                                arguments: last.arguments.clone(),
+                            })
+                    }
+                    _ => None,
+                };
+                TypeKind::Path {
+                    qself: false,
+                    path: Path {
+                        segments: match resolved {
+                            Some(one) => vec![one],
+                            None => segments,
+                        },
+                        text: path.text.clone(),
+                    },
+                }
+            }
+            other => other.clone(),
+        };
+        if kind == self.kind {
+            return self.clone();
+        }
+        let text = written(&kind);
+        RustType { text, kind }
+    }
 }
 
 /// Whether a path's first segment names a module of this crate: `crate`,
-/// `self`, `super`, or a name the file imports from this crate.
+/// `self`, `super`, or a name the file imports from this crate, by a path
+/// from its root or from the importing module (`use super::spec`, `use
+/// self::inner`), which never leaves the crate.
 pub(crate) fn crate_module(head: &str, imports: &BTreeMap<String, String>) -> bool {
     head == "crate"
         || head == "self"
         || head == "super"
-        || imports
-            .get(head)
-            .is_some_and(|p| p == "crate" || p.starts_with("crate::"))
+        || imports.get(head).is_some_and(|p| {
+            ["crate", "super", "self"]
+                .iter()
+                .any(|root| p == root || p.starts_with(&format!("{root}::")))
+        })
 }
 
 impl Path {
@@ -1015,12 +1249,34 @@ pub(crate) struct PatGuard {
 pub(crate) struct Signature {
     pub(crate) ident: String,
     pub(crate) generics: Vec<GenericParam>,
+    /// The trait bounds of its type parameters, `where` clause included.
+    pub(crate) bounds: Vec<Bound>,
+    /// Each `where` predicate that bounds no type parameter of its own
+    /// (`Vec<T>: Clone`, `for<'a> F: ..`), as written.
+    pub(crate) unread_where: Vec<String>,
     pub(crate) asyncness: bool,
     pub(crate) unsafety: bool,
     pub(crate) variadic: bool,
     pub(crate) inputs: Vec<FnArg>,
     /// The result type; `None` for `()` left unwritten.
     pub(crate) output: Option<RustType>,
+    /// The type and const parameters that no parameter, the result or the
+    /// body names, which cannot change the function's value (UE-41).
+    pub(crate) erased: Vec<String>,
+}
+
+/// A trait bound on a type parameter: `T: Shape`, `F: Fn(u8) -> u8`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Bound {
+    /// The type parameter it bounds.
+    pub(crate) param: String,
+    /// The bound as written.
+    pub(crate) text: String,
+    pub(crate) path: Path,
+    /// `?Sized`: a relaxed bound, which asks nothing of the type.
+    pub(crate) maybe: bool,
+    /// For `Fn(A, ..) -> R`: the function type it names.
+    pub(crate) function: Option<RustType>,
 }
 
 /// A generic parameter, by name.

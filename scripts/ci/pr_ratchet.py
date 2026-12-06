@@ -20,12 +20,35 @@ and manifest. It prints the bound identities as JSON for the step summary.
 `evidence` is the part the Justfile's strict ratchet runs on its base before
 it builds anything: a full commit id with a readable register and manifest.
 
+`frontier` (VR-01) is the workspace frontier of #65's Verdant ratchet, as
+UORust adapts it, on the same pair: after `just ratchet <base> strict` has
+generated both lift registers from their sources (target/ratchet/base.toml
+from the base's worktree, target/ratchet/head.toml from the merge), it binds
+the three commits again, exactly as `bind` does, and compares the registers'
+[lift] counts. The merge may not have fewer lifted functions, more residue
+functions or more unlifted (residue, foreign and effect) functions than the
+base; each measure is refused on its own, so an improvement in one never
+pays for a worse other, and every worse measure is named. A register that
+is absent, not TOML, without integer counts, empty, or whose counts do not
+sum or match its rows is refused, never passed. A function the base lifts
+that the merge still has is refused when the merge does not lift it, however
+the counts move. The only functions left out of the counts are those the
+merge's exception inventory (model/ratchet-exceptions.toml,
+scripts/ci/ratchet_exceptions.py) lists for VR-01 by exact crate path under
+an owner decision, left out on both sides; an inventory that is not one is
+refused as evidence, and one whose entry is absent from the merge's register,
+lifted there or by the base, outside its decision's table, or dropped from
+the base's inventory while its function is still unlifted, is refused. It
+neither builds nor regenerates anything.
+
     python3 -I scripts/ci/pr_ratchet.py bind --base SHA --head SHA --merge SHA
     python3 -I scripts/ci/pr_ratchet.py evidence SHA
+    python3 -I scripts/ci/pr_ratchet.py frontier --base SHA --head SHA --merge SHA
 """
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -42,9 +65,22 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 # The image shape scripts/ci/sdk.sh accepts: a registry path pinned by digest.
 IMAGE = re.compile(r"[a-z0-9.-]+(:[0-9]{1,5})?/[a-z0-9./_-]+@sha256:[0-9a-f]{64}")
 DIAGNOSTICS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../model/ci-ratchet-diagnostics.toml")
+# The exception inventory's reader, shared with `just ratchet`'s UE-18 step.
+_EXCEPTIONS = importlib.util.spec_from_file_location(
+    "ratchet_exceptions", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ratchet_exceptions.py"))
+rx = importlib.util.module_from_spec(_EXCEPTIONS)
+_EXCEPTIONS.loader.exec_module(rx)
 BINDING = "CI_RATCHET_BINDING_REFUSED"
 BOUNDARY = "CI_RATCHET_BOUNDARY_REFUSED"
 EVIDENCE = "CI_RATCHET_EVIDENCE_REFUSED"
+FRONTIER = "CI_RATCHET_FRONTIER_REFUSED"
+FRONTIER_EVIDENCE = "CI_RATCHET_FRONTIER_EVIDENCE_REFUSED"
+FRONTIER_SCHEMA = "uor/ci-ratchet-frontier/1"
+# What the Justfile's strict ratchet writes: each side's register, generated
+# from that side's source.
+GENERATED = {"base": "target/ratchet/base.toml", "merge": "target/ratchet/head.toml"}
+TABLES = ("lifted", "residue", "foreign", "effect")
+COUNTS = ("functions",) + TABLES
 
 
 class Refused(Exception):
@@ -154,6 +190,135 @@ def bind(repo, base, head, merge):
     }
 
 
+def totals(data, label):
+    """The [lift] counts of a generated register's bytes, refused unless
+    they are integers that count some function, sum to the functions and
+    match the rows of each table."""
+    try:
+        doc = tomllib.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise Refused(FRONTIER_EVIDENCE, f"{label} is not readable TOML ({error.__class__.__name__})") from None
+    lift = doc.get("lift")
+    if not isinstance(lift, dict):
+        raise Refused(FRONTIER_EVIDENCE, f"{label} has no [lift] table")
+    counts = {}
+    for key in COUNTS:
+        value = lift.get(key)
+        if type(value) is not int or value < 0:
+            raise Refused(FRONTIER_EVIDENCE, f"{label} states no integer count {key} in [lift]")
+        counts[key] = value
+    if counts["functions"] == 0:
+        raise Refused(FRONTIER_EVIDENCE, f"{label} counts no function: an empty register measures nothing")
+    if sum(counts[table] for table in TABLES) != counts["functions"]:
+        raise Refused(FRONTIER_EVIDENCE, f"{label}'s [lift] tables do not sum to its {counts['functions']} functions")
+    for table in TABLES:
+        rows = doc.get(table, [])
+        if not isinstance(rows, list) or len(rows) != counts[table]:
+            held = len(rows) if isinstance(rows, list) else "no array"
+            raise Refused(FRONTIER_EVIDENCE, f"{label} states {table} = {counts[table]} and its rows hold {held}")
+    return counts, rx.rows(doc)
+
+
+def read(repo, path, label):
+    """The SHA-256, the counts and the rows by function of the register the
+    strict ratchet generated for LABEL at PATH."""
+    try:
+        with open(os.path.join(repo, path), "rb") as handle:
+            data = handle.read()
+    except OSError:
+        raise Refused(FRONTIER_EVIDENCE, f"the {label} has no generated register at {path}; the strict ratchet writes it") from None
+    counts, rows = totals(data, f"the {label}'s {path}")
+    return hashlib.sha256(data).hexdigest(), counts, rows
+
+
+def inventory(repo, rev, label):
+    """The exception inventory REV holds (empty when it holds none),
+    refused as evidence when it is not one."""
+    data = show(repo, rev, rx.PATH)
+    if data is None:
+        return rx.Inventory()
+    try:
+        return rx.parse(data.decode("utf-8"), f"the {label}'s {rx.PATH}")
+    except UnicodeDecodeError:
+        raise Refused(FRONTIER_EVIDENCE, f"the {label}'s {rx.PATH} is not UTF-8") from None
+    except rx.Refused as refused:
+        raise Refused(FRONTIER_EVIDENCE, str(refused)) from None
+
+
+def excepted(repo, binding, base_rows, merge_rows):
+    """The functions the merge's inventory lists for VR-01, held to both
+    registers, or refused."""
+    merge_inventory = inventory(repo, binding["merge"], "merge")
+    base_inventory = inventory(repo, binding["base"], "base")
+    sides = {"head": merge_rows, "base": base_rows}
+    problems, _ = rx.held(rx.VR_01, merge_rows, base_rows, merge_inventory, base_inventory,
+                          lambda side, function: sides[side][function][0] == "lifted")
+    if problems:
+        raise Refused(FRONTIER, f"the merge {binding['merge']}'s VR-01 exceptions are refused: " + "; ".join(problems))
+    return sorted(merge_inventory.listed(rx.VR_01))
+
+
+def counted(counts, rows, listed):
+    """COUNTS without the unlifted rows of the LISTED functions."""
+    out = dict(counts)
+    for function in listed:
+        table = rows.get(function, (None,))[0]
+        if table in TABLES[1:]:
+            out[table] -= 1
+            out["functions"] -= 1
+    return out
+
+
+def lost(base_rows, merge_rows):
+    """Each function the base lifts that the merge has and does not lift."""
+    return [f"{function} is lifted in the base and {merge_rows[function][0]} in the merge"
+            for function, (table, _) in sorted(base_rows.items())
+            if table == "lifted" and function in merge_rows and merge_rows[function][0] != "lifted"]
+
+
+def unlifted(counts):
+    return counts["residue"] + counts["foreign"] + counts["effect"]
+
+
+def compare(base, merge):
+    """Each measure on which MERGE is worse than BASE, judged on its own."""
+    worse = []
+    if merge["lifted"] < base["lifted"]:
+        worse.append(f"lifted functions fell from {base['lifted']} to {merge['lifted']}")
+    if merge["residue"] > base["residue"]:
+        worse.append(f"residue functions grew from {base['residue']} to {merge['residue']}")
+    if unlifted(merge) > unlifted(base):
+        worse.append(f"unlifted functions grew from {unlifted(base)} to {unlifted(merge)}")
+    return worse
+
+
+def frontier(repo, base, head, merge):
+    """The workspace frontier of the bound merge against the bound base, from
+    the registers the strict ratchet generated, or refused."""
+    binding = bind(repo, base, head, merge)
+    base_sha, base_counts, base_rows = read(repo, GENERATED["base"], "base")
+    merge_sha, merge_counts, merge_rows = read(repo, GENERATED["merge"], "merge")
+    listed = excepted(repo, binding, base_rows, merge_rows)
+    worse = compare(counted(base_counts, base_rows, listed), counted(merge_counts, merge_rows, listed))
+    if worse and listed:
+        worse.append(f"{len(listed)} listed VR-01 exceptions left out of both counts")
+    worse += lost(base_rows, merge_rows)
+    if worse:
+        raise Refused(FRONTIER, f"the merge {binding['merge']} against the base {binding['base']}: " + "; ".join(worse))
+    return {
+        "schema": FRONTIER_SCHEMA,
+        "base": binding["base"],
+        "head": binding["head"],
+        "merge": binding["merge"],
+        "tree": binding["tree"],
+        "base_register_sha256": base_sha,
+        "merge_register_sha256": merge_sha,
+        "base_totals": base_counts,
+        "merge_totals": merge_counts,
+        "exceptions": listed,
+    }
+
+
 def refusal(code):
     with open(DIAGNOSTICS, "rb") as handle:
         rows = tomllib.load(handle)["refusal"]
@@ -168,10 +333,15 @@ def main(argv, repo="."):
         bound.add_argument(f"--{name}", required=True)
     based = commands.add_parser("evidence")
     based.add_argument("base")
+    measured = commands.add_parser("frontier")
+    for name in ("base", "head", "merge"):
+        measured.add_argument(f"--{name}", required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "bind":
             print(json.dumps(bind(repo, args.base, args.head, args.merge), indent=1, sort_keys=True))
+        elif args.command == "frontier":
+            print(json.dumps(frontier(repo, args.base, args.head, args.merge), indent=1, sort_keys=True))
         else:
             record = evidence(repo, commit(repo, "base", args.base), "base")
             print(f"pr_ratchet: the base {args.base} holds its register and manifest ({record[REGISTER][:12]}, {record[MANIFEST][:12]})")

@@ -1,0 +1,144 @@
+# Regenerates the `lexlean production` exports of the app model that the
+# translator calls (crates/uorust/spec/*.rs), in the SDK image prismpm.lock
+# pins, so no machine of the author's runs the image. Each export is the
+# `src/lib.rs` of the package `lexlean production build` renders for one
+# production root of app/. The build must publish exactly one bundle, which
+# `lexlean production verify-artifact` replays and scripts/ci/check_model_export.py
+# requires to hold exactly the two requested root packages; only then is the
+# whole bundle (packages, provenance, evidence and result) uploaded with the
+# targets, the request and the logs as the artifact `model-export-<sha>`. A run
+# that fails keeps its logs as `model-export-diagnostics-<sha>`, never as an
+# export. It writes nothing back.
+name: model-export
+
+on:
+  push:
+    branches: ['export/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: model-export-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  export:
+    name: export the model's production roots
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out the exact event revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build each production root through the locked SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=$(sed -n 's/.*"sdk_image":"\([^"]*\)".*/\1/p' prismpm.lock)
+          if [[ ! $image =~ ^[a-z0-9.-]+(:[0-9]{1,5})?/[a-z0-9./_-]+@sha256:[0-9a-f]{64}$ ]]; then
+            printf '%s\n' 'prismpm.lock does not select an immutable SDK image' >&2
+            exit 64
+          fi
+          sdk() {
+            docker run --rm \
+              --user "$(id -u):$(id -g)" \
+              --tmpfs /tmp:rw,exec,nosuid,size=4g \
+              --volume "$PWD:$PWD" \
+              --workdir "$PWD/app" \
+              --env HOME=/tmp/prismpm-home \
+              --env PRISMPM_EPHEMERAL_HOME=1 \
+              "$image" sh -c "$1"
+          }
+          sdk 'lexlean --version && lexlean lock && lexlean production targets --diagnostic-format json > production-targets.json'
+          # One package per root: the export file it becomes, and the root.
+          python3 - <<'PY'
+          import json
+          targets = json.load(open("app/production-targets.json"))
+          digest = next(t["digest"] for t in targets["targets"] if t["id"] == "rust-std")
+          roots = {
+              "foreign_model": "Uorust.Foreign.foreignModel",
+              "place_write": "Uorust.Threading.placeWrite",
+          }
+          request = {
+              "roots": [
+                  {
+                      "package": {"name": name, "version": "0.1.0"},
+                      "root": root,
+                      "targets": [{"digest": digest, "id": "rust-std"}],
+                  }
+                  for name, root in sorted(roots.items(), key=lambda kv: kv[1])
+              ],
+              "spec": "lexlean/production-request/1",
+          }
+          json.dump(request, open("app/production-request.json", "w"), indent=2)
+          PY
+          # One bundle, published by a successful build: the last line the
+          # build writes is its JSON result.
+          sdk 'lexlean production build --request production-request.json --diagnostic-format json' \
+            > app/production-build.json 2> app/production-build.log
+          bundle=$(python3 -I - <<'PY'
+          import json, pathlib, sys
+          lines = pathlib.Path("app/production-build.json").read_text(encoding="utf-8").splitlines()
+          result = json.loads(lines[-1]) if lines else {}
+          artifacts = result.get("artifacts") or []
+          if result.get("success") is not True or len(artifacts) != 1:
+              sys.exit(f"lexlean production build published no single bundle: {artifacts}")
+          print(artifacts[0])
+          PY
+          )
+          # The bundle replays without the source, Lean or the network.
+          sdk "lexlean production verify-artifact '$bundle' --diagnostic-format json" \
+            > app/verify-artifact.json 2> app/verify-artifact.log
+          python3 -I - <<'PY'
+          import json, pathlib, sys
+          lines = pathlib.Path("app/verify-artifact.json").read_text(encoding="utf-8").splitlines()
+          if not lines or json.loads(lines[-1]).get("success") is not True:
+              sys.exit("lexlean production verify-artifact did not replay the bundle")
+          PY
+          # The theorems of the model, each checked by Lean in this run.
+          sdk 'lexlean verify --all' 2>&1 | tee app/verify.log
+          # Exactly the two requested roots, each a nonempty source beside its
+          # manifest: an empty, partial or duplicated export stops here.
+          python3 -I scripts/ci/check_model_export.py "app/$bundle/packages" > app/export-inventory.json
+          mkdir -p export
+          cp -R "app/$bundle" export/bundle
+          cp app/production-targets.json app/production-request.json app/production-build.json \
+            app/production-build.log app/verify-artifact.json app/verify.log app/export-inventory.json export/
+          # Whether the committed exports equal this one (UE-28); reported, not
+          # gated, since this run is what a stale one is regenerated from.
+          for name in foreign_model place_write; do
+            source=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["source"])' \
+              app/export-inventory.json "$name")
+            if cmp -s "export/bundle/packages/$source" "crates/uorust/spec/$name.rs"; then
+              printf '%s: equals crates/uorust/spec/%s.rs\n' "$name" "$name"
+            else
+              printf '%s: differs from crates/uorust/spec/%s.rs\n' "$name" "$name"
+            fi
+          done
+          find export -type f | sort
+      - name: Keep the verified export
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: model-export-${{ github.sha }}
+          path: export
+          if-no-files-found: error
+      - name: Keep the diagnostics of a failed export
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: model-export-diagnostics-${{ github.sha }}
+          path: |
+            app/production-targets.json
+            app/production-request.json
+            app/production-build.json
+            app/production-build.log
+            app/verify-artifact.json
+            app/verify-artifact.log
+            app/verify.log
+            app/export-inventory.json
+          if-no-files-found: warn

@@ -379,4 +379,30 @@ outcome_is LANDED 28
 [ "$(count "$GH_LOG")" = 1 ] && grep -q 'workflow run generate.yml' "$GH_LOG" || fail "28: expected one dispatch"
 passed=$((passed + 1))
 
+# 29. A no-op at a stale census checkout is NOT a terminal no-op.
+# The previous implementation exits 0 and emits NO_CHANGE here.
+setup; land out/other.txt; moved=$(remote_main)
+run REBASE=1 INPUTS=out MOVED_EXIT=3
+expect 3 29
+outcome_is none 29
+[ "$(git -C "$WORK/repo" rev-parse upstream/main)" = "$moved" ] || fail "29: no refreshed head"
+[ "$(remote_main)" = "$moved" ] && [ ! -s "$GH_LOG" ] || fail "29: unexpected landing or dispatch"
+passed=$((passed + 1))
+
+# 30. A current no-op census remains a no-op, without a push or dispatch.
+setup; main0=$(remote_main)
+run REBASE=1 INPUTS=out MOVED_EXIT=3
+expect 0 30
+outcome_is NO_CHANGE 30
+[ "$(remote_main)" = "$main0" ] && [ ! -s "$GH_LOG" ] || fail "30: no-op wrote remotely"
+passed=$((passed + 1))
+
+# 31. An unreadable or absent main is a failed prerequisite even on a no-op.
+setup; git --git-dir="$origin" update-ref -d refs/heads/main
+run REBASE=1 INPUTS=out MOVED_EXIT=3
+expect 4 31
+outcome_is REFUSED 31
+[ ! -s "$GH_LOG" ] || fail "31: dispatched with absent main"
+passed=$((passed + 1))
+
 echo "$passed isolated shell scenarios passed"

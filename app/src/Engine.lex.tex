@@ -120,6 +120,14 @@ definition{
 }
 
 definition{
+  name: proposalWorkloads,
+  parameters: [],
+  result: (List String),
+  body: (cons "core" (cons "std" (cons "crates" (cons "release" (nil String))))),
+  axioms: []
+}
+
+definition{
   name: writeScopes,
   parameters: [],
   result: (List String),
@@ -139,7 +147,7 @@ definition{
   name: actions,
   parameters: [],
   result: (List Action),
-  body: (cons (record Action {name := "actions/checkout", revision := "3d3c42e5aac5ba805825da76410c181273ba90b1"}) (cons (record Action {name := "actions/upload-artifact", revision := "cf430e030ddbb5b0abf93d22962f4752f3646cd9"}) (cons (record Action {name := "actions/download-artifact", revision := "9000827ccba6bdab643e8b6fd33ac0654aef8333"}) (nil Action)))),
+  body: (cons (record Action {name := "actions/checkout", revision := "3d3c42e5aac5ba805825da76410c181273ba90b1"}) (cons (record Action {name := "actions/upload-artifact", revision := "cf430e030ddbb5b0abf93d22962f4752f3646cd9"}) (cons (record Action {name := "actions/download-artifact", revision := "9000827ccba6bdab643e8b6fd33ac0654aef8333"}) (cons (record Action {name := "actions/attest", revision := "1e69f48acb82d1966a394da916b4c1698aa569d6"}) (nil Action))))),
   axioms: []
 }
 
@@ -147,7 +155,7 @@ definition{
   name: retentions,
   parameters: [],
   result: (List Retention),
-  body: (cons (record Retention {artifact := "uorust", days := 1}) (cons (record Retention {artifact := "register", days := 1}) (cons (record Retention {artifact := "mir", days := 7}) (nil Retention)))),
+  body: (cons (record Retention {artifact := "uorust", days := 1}) (cons (record Retention {artifact := "register", days := 1}) (cons (record Retention {artifact := "mir", days := 7}) (cons (record Retention {artifact := "proposal", days := 7}) (nil Retention))))),
   axioms: []
 }
 

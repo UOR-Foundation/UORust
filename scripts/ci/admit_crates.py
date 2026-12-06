@@ -434,6 +434,15 @@ def validate(receipt, crates):
         raise Refused(f"no row for {missing}")
 
 
+def classify(receipt_path, plan_path):
+    """Only a valid receipt can yield a typed partial refusal."""
+    crates = plan(plan_path)
+    with open(receipt_path, encoding="utf-8") as handle:
+        receipt = json.load(handle)
+    validate(receipt, crates)
+    return "REFUSED" if any(row["status"] == "refused" for row in receipt["crates"]) else "CLEAR"
+
+
 def verdict(receipt_path, plan_path):
     try:
         crates = plan(plan_path)
@@ -457,6 +466,8 @@ if __name__ == "__main__":
     command = sys.argv[1] if len(sys.argv) > 1 else ""
     if command == "admit" and len(sys.argv) == 7:
         admit(*sys.argv[2:])
+    elif command == "classify" and len(sys.argv) == 4:
+        print(classify(sys.argv[2], sys.argv[3]))
     elif command == "verdict" and len(sys.argv) == 4:
         sys.exit(verdict(sys.argv[2], sys.argv[3]))
     else:

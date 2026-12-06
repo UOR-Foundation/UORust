@@ -8,13 +8,14 @@
 
 <p align="center"><strong>Understand what your Rust code does, and what has actually been checked.</strong></p>
 
-<p align="center">Programs change faster than their diagrams and documentation. UORust reads a Rust project, creates a structured description linked to the original code, and makes gaps in that description visible. You can see what was checked, what was not, and what needs a closer look.</p>
+<p align="center">When Rust code changes, diagrams, documentation and proof evidence can fall out of date. UORust turns a Cargo workspace into a source-linked Prism model, records what it cannot translate, and checks whether the model still matches the source. Start with the local example below; use the pinned SDK for formal verification.</p>
 
 <p align="center">
   <a href="https://github.com/UOR-Foundation/UORust/actions/workflows/bootstrap.yml"><img alt="Bootstrap acceptance" src="https://github.com/UOR-Foundation/UORust/actions/workflows/bootstrap.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/UOR-Foundation/UORust/actions/workflows/pages.yml"><img alt="Pages deployment" src="https://github.com/UOR-Foundation/UORust/actions/workflows/pages.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/UOR-Foundation/UORust/releases/latest"><img alt="Latest GitHub release" src="https://img.shields.io/github/v/release/UOR-Foundation/UORust?label=release"></a>
-  <a href="Cargo.toml"><img alt="Minimum supported Rust version 1.89" src="https://img.shields.io/badge/MSRV-1.89-3776ab"></a>
+  <a href="https://github.com/UOR-Foundation/UORust/actions/workflows/install.yml"><img alt="Installation channel verification" src="https://github.com/UOR-Foundation/UORust/actions/workflows/install.yml/badge.svg?branch=main"></a>
+  <a href="rust-toolchain.toml"><img alt="Pinned development Rust toolchain 1.97.1" src="https://img.shields.io/badge/Rust%20toolchain-1.97.1-3776ab"></a>
   <a href="LICENSE-MIT"><img alt="MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-667eea"></a>
 </p>
 
@@ -33,6 +34,7 @@
 
 - [Why UORust](#why-uorust)
 - [What UORust does](#what-uorust-does)
+  - [Reading the engine's evidence](#reading-the-engines-evidence)
 - [Try routing locally](#try-routing-locally)
 - [Quick start](#quick-start)
 - [Install and supported platforms](#install-and-supported-platforms)
@@ -79,6 +81,10 @@ Its core contract is **route, admit, or refuse**, not guess. A fact with a suppo
 - **Measured proof frontier:** lifted, unlifted, foreign, and effect-bound behavior is distinguished in the [frontier register](frontier.toml).
 - **Locked verification:** the repository uses [PrismPM](https://github.com/UOR-Foundation/PrismPM) and [LexLean](https://github.com/UOR-Foundation/LexLean) through the SDK selected by [`prismpm.lock`](prismpm.lock).
 
+### Reading the engine's evidence
+
+The source tree includes compiler MIR (Rust's intermediate representation) translation, compiler-library linkage, typed state and ownership analysis, and proof-observation reuse. A supported translation is a candidate for formal verification, not an automatic proof. The engine records exact decisions and refuses unsupported cases. The [MIR implementation](crates/uorust/src/mir), [ownership reader](crates/uorust/src/ownership.rs), [proof verdict register](lift-verdicts.toml), and [frontier](frontier.toml) distinguish these stages. Consult the generated registers and revision-bound acceptance evidence for the actual supported cases; the released binary may precede changes in the source tree.
+
 ## Try routing locally
 
 The [route table](model/routes.toml) lists recognized kinds of Rust code and where they belong in the generated model. To inspect it from a local checkout:
@@ -87,14 +93,10 @@ The [route table](model/routes.toml) lists recognized kinds of Rust code and whe
 cargo run --locked -p uorust -- routes
 ```
 
-For example, an `error-enum` fact is routed into the behavior model:
+The command prints tab-separated route rows. For example, the `error-enum` row identifies the route, Rust fact, Prism record and facet (spaces shown here for readability):
 
 ```text
-Input:  error-enum
-Result: route UR-R12
-        fact error-enum
-        record LexLean.inductive
-        facet behavior
+UR-R12    error-enum    LexLean.inductive    behavior
 ```
 
 The [route table](model/routes.toml) is shared by the [Rust router](crates/uorust/src/route.rs) and the [LexLean model](app/src/Routes.lex.tex). Both are checked against common acceptance examples.
@@ -105,18 +107,33 @@ The [route table](model/routes.toml) is shared by the [Rust router](crates/uorus
 
 ### 1. Get the CLI
 
-The reproducible path from a tagged source release is:
+**Prerequisites:** Git, Cargo and the Rust toolchain selected by the checkout. Repository development pins Rust 1.97.1. A first build may need network access to fetch dependencies; workspace projection itself uses offline Cargo metadata.
+
+The tagged source installation below is the preferred published entry point on Linux/macOS. The released Windows source build is affected by [#85](https://github.com/UOR-Foundation/UORust/issues/85); use Linux or WSL for that version.
 
 ```sh
 cargo install --locked --git https://github.com/UOR-Foundation/UORust --tag v0.4.0 uorust
 uorust --version
 ```
 
-You can instead use a platform archive from the [latest release](https://github.com/UOR-Foundation/UORust/releases/latest). The tagged example above intentionally pins a version; the release page is the source of truth for newer versions.
+The tagged example intentionally pins a version. The release page is the source of truth for newer assets. Archive provenance for v0.4.0 has a known repository-transfer lookup failure; see [releases and provenance](#releases-and-provenance) before choosing a prebuilt binary.
 
 ### 2. Generate a Prism project
 
-Run these commands with a local Cargo workspace in place of `path/to/workspace`:
+**Try the included thermostat workspace first.** From a repository checkout, with the pinned toolchain and fixture dependencies available, choose a new output directory (the commands below assume it does not already exist):
+
+```sh
+cargo run --locked -p uorust -- project crates/uorust/tests/fixtures/thermostat \
+  --out target/readme-thermostat --name thermostat \
+  --last-modified 2026-11-11T00:00:00Z
+cargo run --locked -p uorust -- check crates/uorust/tests/fixtures/thermostat \
+  --out target/readme-thermostat --name thermostat \
+  --last-modified 2026-11-11T00:00:00Z
+```
+
+**What success looks like:** the first command reports `wrote ... files to target/readme-thermostat`. The second reports `target/readme-thermostat is the current projection` and exits successfully. Inspect the generated `frontier.toml` for lifted and open functions. The [CLI regression tests](crates/uorust/tests/cli.rs) exercise this fixture and its projection check; this walkthrough is source-derived, not a separately executed installation receipt.
+
+For your own workspace, use a new output directory and substitute its path:
 
 ```sh
 uorust project path/to/workspace --out path/to/prism-project
@@ -135,6 +152,8 @@ prismpm --project path/to/prism-project check
 
 A Prism project can contain open claims or unlifted behavior. Successful validation of its structure is **not** a proof that all source behavior was translated or certified. Inspect its generated registers and verification results.
 
+Use the matching pinned SDK, not an arbitrary newer compiler. The current Lean 4.32.1 projection pin is incompatible with the Lean 4.32.2 requirement in `prism-code` 0.11.x; [#84](https://github.com/UOR-Foundation/UORust/issues/84) tracks this upstream dependency. Do not hand-edit generated locks to work around it.
+
 **Working from this repository instead of installing the CLI:**
 
 ```sh
@@ -144,7 +163,7 @@ cargo run --locked -p uorust -- routes
 cargo run --locked -p uorust -- project path/to/workspace --out path/to/prism-project
 ```
 
-The workspace declares **Rust 1.89** as its minimum version and pins **Rust 1.97.1** in [`rust-toolchain.toml`](rust-toolchain.toml) for repository development.
+The workspace declares **Rust 1.89** as its minimum version and pins **Rust 1.97.1** in [`rust-toolchain.toml`](rust-toolchain.toml) for repository development. The declared minimum is not an independent qualification receipt for every release or platform.
 
 ## Install and supported platforms
 
@@ -155,11 +174,11 @@ The workspace declares **Rust 1.89** as its minimum version and pins **Rust 1.97
 | [Install scripts](install.sh) / [Windows script](install.ps1) | Scripted installation | Read the scripts before executing; they use published release assets |
 | [Homebrew formula](Formula/uorust.rb) | macOS/Linux package management | Formula is generated from release checksums; verify it targets the desired release |
 | [Nix flake](flake.nix) | Build from the pinned Nix configuration | `nix run github:UOR-Foundation/UORust -- --version` |
-| [crates.io package](https://crates.io/crates/uorust) / [cargo-binstall](https://github.com/cargo-bins/cargo-binstall) | Registry-based installation | Only after the package/version is published in the registry |
+| Registry installation (`cargo install uorust` or `cargo binstall uorust`) | Not an established distribution channel | Do not install an unverified package by name. [#50](https://github.com/UOR-Foundation/UORust/issues/50) tracks publication and package ownership. Use tagged Git source instead. |
 
 **Windows note:** Windows is included in the release build matrix, but it is a *non-blocking* target. The published [v0.4.0 assets](https://github.com/UOR-Foundation/UORust/releases/tag/v0.4.0) include Linux and macOS archives, **not** a Windows archive. Do not assume a Windows binary is attached to every release.
 
-For exact supported commands, conditional registry publication, and checks, see [`install.yml`](.github/workflows/install.yml) and [`release.yml`](.github/workflows/release.yml). Environment overrides for the install scripts include `UORUST_VERSION` and `UORUST_INSTALL_DIR`.
+For implemented and conditional distribution checks (a green skipped publication step is not evidence of publication), see [`install.yml`](.github/workflows/install.yml) and [`release.yml`](.github/workflows/release.yml). Environment overrides for the install scripts include `UORUST_VERSION` and `UORUST_INSTALL_DIR`.
 
 ## Architecture
 
@@ -189,6 +208,8 @@ flowchart TD
 | Acceptance | Validate locks, model, reproducibility, tests, proof and dependencies | [`Justfile`](Justfile), [`VERIFICATION.md`](VERIFICATION.md) |
 
 The self-model and generated workspace projections are related, but distinct: proof of UORust's router does not automatically prove every program being modeled.
+
+For behavior translation, the source-syntax path and the compiler's mid-level intermediate representation (MIR) path are distinct. The CLI exposes `mir`, `prove`, `embed`, `bridge` and `certify` operations; see the [CLI entrypoint](crates/uorust/src/main.rs) and [conformance contract](CONFORMANCE.md). A translated body, an independently verified theorem and an exported certified root are different evidence states.
 
 ## What the project contains
 
@@ -225,7 +246,9 @@ The complete and up-to-date catalog belongs in the [route source](model/routes.t
 
 ## Self-model and formal verification
 
-UORust models its own architecture, feature journeys, behavior, security controls, quality requirements, design views, and release process in [`app/src/`](app/src). The live page is one application of that model, using the verified route table.
+UORust models its own architecture, feature journeys, behavior, security controls, quality requirements, design views, and release process in [`app/src/`](app/src). The browser-facing application uses the route table from that model. Deployment availability is separate from source verification; consult the Pages workflow rather than assuming the site is live.
+
+The product documentation page is generated from the [application model](app/src) and the [experience configuration](model/experience.toml) by [the site generator](scripts/experience/site.py). The [Pages workflow](.github/workflows/pages.yml) checks repository identity, builds the pinned application, checks content and responsive rendering, and publishes only through its separate deployment job. Source inclusion is not a deployment receipt.
 
 | Area | Model entrypoint |
 | --- | --- |
@@ -245,7 +268,7 @@ The repository's [self-model generators](scripts/self-model) bind model records 
 | Boundary | What can be claimed | Where to verify |
 | --- | --- | --- |
 | Released | Versioned binaries and checksums exist for the platforms attached to a published release | [GitHub releases](https://github.com/UOR-Foundation/UORust/releases), [release workflow](.github/workflows/release.yml) |
-| Enforced on PRs | The repository's acceptance command runs inside a locked SDK on PR CI | [Bootstrap workflow](.github/workflows/bootstrap.yml), [`just vv`](Justfile) |
+| Required on PRs | The repository requires pinned-SDK acceptance; a missing or failed run does not establish acceptance | [Bootstrap workflow](.github/workflows/bootstrap.yml), [`just vv`](Justfile) |
 | Modeled and checked | The registered routes, model facets, tests and specified proof claims have their corresponding verification paths | [CONFORMANCE.md](CONFORMANCE.md), [app/](app) |
 | Measured, not complete | Not all source functions lift; residual, foreign and effect cases remain accounted for | [frontier.toml](frontier.toml), [lift verdicts](lift-verdicts.toml) |
 | Under active development | More source constructs, foreign models, MIR semantics and certified translation are being integrated | [Open pull requests](https://github.com/UOR-Foundation/UORust/pulls), [open issues](https://github.com/UOR-Foundation/UORust/issues) |
@@ -272,7 +295,7 @@ For CI evidence see [Actions](https://github.com/UOR-Foundation/UORust/actions);
 
 ## Releases and provenance
 
-The most recent release verified for this README is **[v0.4.0](https://github.com/UOR-Foundation/UORust/releases/tag/v0.4.0)**. Releases contain archives, individual archive hashes, and `SHA256SUMS`. Build-provenance attestations are attached to qualifying release builds.
+The published **[v0.4.0](https://github.com/UOR-Foundation/UORust/releases/tag/v0.4.0)** artifacts are the release discussed here. The release workflow builds archives, individual hashes and `SHA256SUMS`, and creates build-provenance attestations. A published archive is not automatically an independently verified installation. [#58](https://github.com/UOR-Foundation/UORust/issues/58) tracks the historical attestation lookup failure; do not treat v0.4.0 as newly verified under the Foundation signer.
 
 ### Release targets
 
@@ -292,14 +315,14 @@ A target marked *no* is non-blocking: a release may be published without its art
 
 ### Verify an archive
 
-For a Linux x86-64 release, from a directory where you want to keep the downloaded artifacts:
+For the historical Linux x86-64 archive, run these steps in a directory for downloaded artifacts. They describe the expected verification path, **not a currently successful provenance receipt**. GitHub has returned HTTP 404 for the historical attestation lookup. Stop if the digest or bundle retrieval fails; do not install the archive on the strength of a missing attestation.
 
 ```sh
 gh release download v0.4.0 --repo UOR-Foundation/UORust \
   --pattern 'uorust-x86_64-unknown-linux-gnu.tar.gz' \
   --pattern SHA256SUMS
 
-sha256sum --check --ignore-missing SHA256SUMS
+grep ' uorust-x86_64-unknown-linux-gnu.tar.gz$' SHA256SUMS | sha256sum --check
 
 # Download the attestation bundle from the repository's current location.
 gh attestation download uorust-x86_64-unknown-linux-gnu.tar.gz \
@@ -314,6 +337,8 @@ gh attestation verify uorust-x86_64-unknown-linux-gnu.tar.gz \
 ```
 
 The hash check compares the release archive with the published checksum list. The bundle is fetched using the repository's **current** location, but `--repo afflom/UORust` and `--signer-workflow afflom/UORust/.github/workflows/release.yml` deliberately verify the **historical signer identity recorded in the v0.4.0 certificate**. GitHub CLI checks `--repo` against the signed source repository identity, not just the download location. If GitHub no longer serves the historical attestation bundle after the transfer, report provenance verification as unavailable instead of silently weakening that identity check. Neither check replaces validation of the model generated from your own workspace.
+
+The installation scripts in current main default to checksum verification; `UORUST_ATTESTATION=1` requests an additional provenance check. Inspect the exact installer revision and verify the intended release-workflow identity separately. The signer-binding correction is tracked in [#58](https://github.com/UOR-Foundation/UORust/issues/58). For a future Foundation-produced release, use its actual version, subject digest and verified Foundation signer, rather than applying the historical v0.4.0 identity to new artifacts.
 
 ## Documentation and repository map
 
@@ -336,6 +361,9 @@ The hash check compares the release archive with the published checksum list. Th
 - [TEMPLATE-VERIFICATION.md](TEMPLATE-VERIFICATION.md): template's falsifiable verification evidence.
 - [LANES.md](LANES.md): contributor and machine-lane workflow for evaluator development.
 - [AGENTS.md](AGENTS.md): governing instructions for agents and contributors.
+- [GOVERNANCE.md](GOVERNANCE.md): approval authority and policy amendment boundaries.
+- [ARCHITECTURE_INDEX.md](ARCHITECTURE_INDEX.md): architecture ownership and accepted decision navigation.
+- [Wayfinder roadmap](https://github.com/UOR-Foundation/UORust/issues/82): active implementation and admission tracking.
 - [PrismPM documentation](https://github.com/UOR-Foundation/PrismPM/tree/main/docs/site): model format, facets and SDK.
 - [LexLean](https://github.com/UOR-Foundation/LexLean): the model language and proof compilation toolchain.
 
@@ -344,6 +372,8 @@ The hash check compares the release archive with the published checksum list. Th
 We welcome bug reports, reproduction cases, documentation improvements, and source-to-model coverage work. Start with [issues](https://github.com/UOR-Foundation/UORust/issues) and [pull requests](https://github.com/UOR-Foundation/UORust/pulls).
 
 This repository follows [`uor/template-contract/1`](TEMPLATE-CONTRACT.md). Review [AGENTS.md](AGENTS.md) before changing behavior: new capabilities require registered IDs, acceptance scenarios and failing tests; generated evidence must be regenerated from its authoritative source; refusals must remain explicit. The full acceptance is `just vv` in the locked SDK. Do not modify the human-reviewed bootstrap trust root to make a proposed change pass.
+
+Qortara Logic defines repository governance; UORust consumes its governed-work routing and lifecycle checks. Follow the managed instructions in [AGENTS.md](AGENTS.md), the accountable-owner approval rules in [GOVERNANCE.md](GOVERNANCE.md), and the [architecture owner register](docs/README.md). The product's model, tests and ratchets are acceptance evidence, not an alternate governance authority. Do not infer architecture approval where owner coverage is not established.
 
 For security-sensitive discoveries, avoid posting exploit details or secrets in a public issue. Use an appropriate private maintainer contact or GitHub's private vulnerability-reporting surface if it is enabled.
 

@@ -1,6 +1,6 @@
 //! The `uorust` binary end to end: `project`, `check`, `routes`, `mir`,
-//! `prove`, `core`, `std`, `embed`, `merge`, `crate` and `certify`
-//! `production`, `sync` and `agree`.
+//! `prove`, `core`, `std`, `embed`, `merge`, `crate`, `certify`
+//! `production`, `sync` and `agree`, and `figures`.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -189,6 +189,458 @@ fn the_cli_dumps_mir_and_proves_on_the_verdicts_ue_17() {
     assert_eq!(
         std::fs::read_to_string(&verdicts).expect("verdicts"),
         committed
+    );
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+/// A fresh directory for one test, with the MIR fixture's dumps in `mir`.
+fn mir_scratch(name: &str) -> PathBuf {
+    let tmp = std::env::temp_dir().join(format!("uorust-cli-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).expect("scratch");
+    let dumped = uorust(&[
+        "mir",
+        "tests/fixtures/mir-path",
+        "--out",
+        &tmp.join("mir").to_string_lossy(),
+    ]);
+    assert!(
+        dumped.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dumped.stderr)
+    );
+    tmp
+}
+
+/// A stand-in for `lexlean` on the prover's PATH, to observe what the
+/// prover hands the verifier: it appends each invocation's arguments to
+/// `<tmp>/lexlean.log` and then runs `answer`. It decides nothing; every
+/// verifier outcome is the pinned SDK's to give.
+fn prove_with_stand_in(tmp: &std::path::Path, answer: &str) -> std::process::Output {
+    prove_workspace_with_stand_in(tmp, "tests/fixtures/mir-path", "walk", answer)
+}
+
+/// `prove_with_stand_in` on the workspace at `workspace`, named `name`.
+fn prove_workspace_with_stand_in(
+    tmp: &std::path::Path,
+    workspace: &str,
+    name: &str,
+    answer: &str,
+) -> std::process::Output {
+    prove_with_stand_in_args(tmp, workspace, name, answer, &[])
+}
+
+/// `prove_workspace_with_stand_in` with `extra` arguments to `prove`.
+fn prove_with_stand_in_args(
+    tmp: &std::path::Path,
+    workspace: &str,
+    name: &str,
+    answer: &str,
+    extra: &[&str],
+) -> std::process::Output {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = tmp.join("bin");
+    std::fs::create_dir_all(&bin).expect("bin");
+    let script = bin.join("lexlean");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n{answer}\n",
+            tmp.join("lexlean.log").display()
+        ),
+    )
+    .expect("stand-in");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    Command::new(env!("CARGO_BIN_EXE_uorust"))
+        .args([
+            "prove",
+            workspace,
+            "--name",
+            name,
+            "--last-modified",
+            "2026-11-11T00:00:00Z",
+            "--out",
+            &tmp.join("out").to_string_lossy(),
+            "--scratch",
+            &tmp.join("trial").to_string_lossy(),
+            "--mir",
+            &tmp.join("mir").to_string_lossy(),
+            "--verdicts",
+            &tmp.join("verdicts.toml").to_string_lossy(),
+        ])
+        .args(extra)
+        .env("PATH", path)
+        .current_dir(manifest_dir())
+        .output()
+        .expect("uorust runs")
+}
+
+/// The text of the declaration `name` in a module's text, through its
+/// closing brace.
+fn declaration<'a>(module: &'a str, name: &str) -> &'a str {
+    let at = module
+        .find(&format!("name: {name},"))
+        .unwrap_or_else(|| panic!("{name} is not declared:\n{module}"));
+    let end = module[at..].find("\n}").map_or(module.len(), |e| at + e);
+    &module[at..end]
+}
+
+/// SB-16 (ported from #11 UE-38): a proved translation whose digest went
+/// stale is put on trial with the axioms the SDK observed for it before as
+/// policy hints, and the hints confer nothing: the record keeps its stale
+/// digest until the verifier decides the new bytes.
+#[test]
+fn a_stale_translation_is_tried_with_its_prior_policy_hints_sb_16() {
+    let tmp = mir_scratch("policy-hints-sb-16");
+    let mut register = uorust::mir::verdict::Verdicts::read(
+        &manifest_dir().join("tests/fixtures/mir-path/lift-verdicts.toml"),
+    )
+    .expect("actual committed SDK verdicts");
+    let (kappa, prior) = register
+        .rows
+        .iter()
+        .find(|(_, v)| v.function == "walk::capped_sum")
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .expect("a proved row");
+    assert!(matches!(
+        prior.status,
+        uorust::mir::verdict::Decision::Proved
+    ));
+    assert!(!prior.axioms.is_empty());
+    register.rows.get_mut(&kappa).expect("row").digest = "0".repeat(64);
+    let stale = register.to_text();
+    std::fs::write(tmp.join("verdicts.toml"), &stale).expect("verdicts");
+    let run = prove_with_stand_in(&tmp, "echo 'not a verifier result'\nexit 1");
+    assert!(!run.status.success(), "a stand-in decided a trial");
+    let behavior =
+        std::fs::read_to_string(tmp.join("trial/src/Behavior.lex.tex")).expect("trial module");
+    for (decl, axioms) in &prior.axioms {
+        let text = declaration(&behavior, decl);
+        assert!(
+            text.contains(&format!("axioms: [{}]", axioms.join(", "))),
+            "{decl} is not tried with its prior policy {axioms:?}:\n{text}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(tmp.join("verdicts.toml")).expect("verdicts"),
+        stale,
+        "a policy hint changed the record"
+    );
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+/// SB-32 (ported from #11 UE-54): a verifier location in the trial's root
+/// `src/Behavior.lex.tex` is read against that module, the one the verifier
+/// was given, even when the projection also holds a library's Behavior
+/// module whose path sorts first, so the concrete refusal is recorded at
+/// once instead of the trial being split as inconclusive.
+#[test]
+fn feedback_reads_the_root_behavior_not_a_library_one_sb_32() {
+    let tmp = std::env::temp_dir().join(format!("uorust-cli-root-feedback-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let ws = tmp.join("ws");
+    let manifest = |name: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             rust-version = \"1.70\"\ndescription = \"The {name} part.\"\n\
+             repository = \"https://example.org/{name}\"\n"
+        )
+    };
+    for (path, body) in [
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"alpha\", \"beta\"]\nresolver = \"2\"\n".to_string(),
+        ),
+        ("alpha/Cargo.toml", manifest("alpha")),
+        (
+            "alpha/src/lib.rs",
+            "//! Alpha.\n\n/// Equal items.\npub fn count(xs: &[u8], needle: u8) -> usize {\n    let mut n = 0usize;\n    let mut i = 0usize;\n    while i < xs.len() {\n        if xs[i] == needle {\n            n += 1;\n        }\n        i += 1;\n    }\n    n\n}\n\n/// Big.\npub fn big(n: u8) -> bool {\n    n > 3\n}\n".to_string(),
+        ),
+        (
+            "alpha/tests/claims.rs",
+            "#[test]\nfn big_is_big() {\n    assert!(alpha::big(5));\n}\n".to_string(),
+        ),
+        ("beta/Cargo.toml", manifest("beta")),
+        (
+            "beta/src/lib.rs",
+            "//! Beta.\n\n/// A capped sum.\npub fn capped(xs: &[u32], cap: u32) -> u32 {\n    let mut total = 0u32;\n    let mut i = 0usize;\n    while i < xs.len() {\n        let x = xs[i];\n        if x < cap && total < cap - x {\n            total += x;\n        }\n        i += 1;\n    }\n    total\n}\n".to_string(),
+        ),
+    ] {
+        let path = ws.join(path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+        std::fs::write(path, body).expect("write");
+    }
+    assert!(Command::new("cargo")
+        .args(["generate-lockfile", "--offline", "-q"])
+        .current_dir(&ws)
+        .status()
+        .expect("cargo")
+        .success());
+    let dumped = uorust(&[
+        "mir",
+        &ws.to_string_lossy(),
+        "--out",
+        &tmp.join("mir").to_string_lossy(),
+    ]);
+    assert!(
+        dumped.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dumped.stderr)
+    );
+    // The stand-in reports one refusal at the opening line of a root
+    // obligation of `capped` while it is in the trial, and nothing it
+    // could decide by otherwise.
+    let answer = "line=$(grep -n '^  name: holds_betaCapped_0,$' src/Behavior.lex.tex | cut -d: -f1)\n\
+         if [ \"$1\" = check ] && [ -n \"$line\" ]; then\n\
+         printf '{\"success\": false, \"diagnostics\": [{\"code\": \"LLV7002\", \"message\": \"stand-in refusal\", \"primary\": {\"path\": \"src/Behavior.lex.tex\", \"line_start\": %s}}]}\\n' \"$line\"\n\
+         else echo 'no verifier'; exit 1; fi";
+    let run = prove_workspace_with_stand_in(&tmp, &ws.to_string_lossy(), "w", answer);
+    assert!(!run.status.success());
+    assert!(
+        tmp.join("trial/library/alpha/src/Behavior.lex.tex")
+            .is_file(),
+        "the projection holds no library Behavior module"
+    );
+    let log = std::fs::read_to_string(tmp.join("lexlean.log")).expect("invocations");
+    assert_eq!(
+        log.lines().count(),
+        2,
+        "the refusal was not attributed at once: {log}"
+    );
+    let register = uorust::mir::verdict::Verdicts::read(&tmp.join("verdicts.toml"))
+        .expect("the verdicts the campaign wrote");
+    let decided: Vec<(&str, &uorust::mir::verdict::Decision)> = register
+        .rows
+        .values()
+        .map(|v| (v.function.as_str(), &v.status))
+        .collect();
+    assert_eq!(
+        decided,
+        [(
+            "beta::capped",
+            &uorust::mir::verdict::Decision::Refused("LLV7002: stand-in refusal".to_string())
+        )]
+    );
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+/// SB-28 (ported from #11 UE-50): with `--json` the tool, rather than its
+/// caller, writes the final verdict-backed projection and measures its
+/// frontier, binding the report to the exact bytes it read and to the
+/// running tool; it claims no full-project SDK acceptance, a cached
+/// campaign makes no verifier call, and a foreign output is a typed refusal.
+#[test]
+fn proof_campaign_reports_the_actual_frontier_sb_28() {
+    use sha2::{Digest, Sha256};
+    let tmp = mir_scratch("proof-report-sb-28");
+    let verdicts = tmp.join("verdicts.toml");
+    std::fs::copy(
+        manifest_dir().join("tests/fixtures/mir-path/lift-verdicts.toml"),
+        &verdicts,
+    )
+    .expect("actual SDK decisions");
+    let scratch = tmp.join("trial");
+    let invoke = |out: &std::path::Path| {
+        uorust(&[
+            "prove",
+            "tests/fixtures/mir-path",
+            "--name",
+            "walk",
+            "--last-modified",
+            "2026-11-11T00:00:00Z",
+            "--out",
+            &out.to_string_lossy(),
+            "--scratch",
+            &scratch.to_string_lossy(),
+            "--mir",
+            &tmp.join("mir").to_string_lossy(),
+            "--verdicts",
+            &verdicts.to_string_lossy(),
+            "--json",
+        ])
+    };
+    let out = tmp.join("projection");
+    let result = invoke(&out);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let data: serde_json::Value = serde_json::from_slice(&result.stdout).expect("JSON");
+    assert_eq!(data["spec"], "uorust/proof-campaign/1");
+    assert_eq!(data["proof"]["verifier_runs"], 0);
+    assert_eq!(data["proof"]["new_proved"], 0);
+    assert_eq!(data["proof"]["new_refused"], 0);
+    let text = std::fs::read_to_string(out.join("frontier.toml")).expect("final projection");
+    let frontier = uorust::register::Register::read(&out.join("frontier.toml"), &text)
+        .expect("actual frontier");
+    let totals = frontier.totals();
+    for (name, count) in totals.fields() {
+        assert_eq!(data["census"][name], count, "{name}");
+    }
+    assert_eq!(data["remaining"], totals.functions - totals.lifted);
+    assert_eq!(data["translation_closed"], false);
+    assert_eq!(data["status"], "frontier-open");
+    assert_eq!(data["full_project_sdk_verified"], false);
+    let blockers = data["blockers"].as_array().expect("blockers");
+    assert_eq!(blockers.len(), frontier.queue().len());
+    assert!(!blockers.is_empty());
+    let hash = |bytes: &[u8]| -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    let bindings = &data["bindings"];
+    assert_eq!(bindings["frontier_sha256"], hash(text.as_bytes()));
+    assert_eq!(
+        bindings["verdicts_sha256"],
+        hash(&std::fs::read(&verdicts).expect("verdicts"))
+    );
+    assert_eq!(
+        bindings["projection_manifest_sha256"],
+        hash(&std::fs::read(out.join(uorust::MANIFEST)).expect("manifest"))
+    );
+    assert_eq!(
+        bindings["lexlean_lock_sha256"],
+        hash(&std::fs::read(out.join("lexlean.lock")).expect("lock"))
+    );
+    assert_eq!(
+        bindings["tool_sha256"],
+        hash(&std::fs::read(env!("CARGO_BIN_EXE_uorust")).expect("tool"))
+    );
+    let blocked = tmp.join("foreign-projection");
+    std::fs::create_dir(&blocked).expect("foreign output directory");
+    std::fs::write(blocked.join("keep"), "unowned").expect("unowned file");
+    let refused = invoke(&blocked);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("foreign-projection"));
+    assert_eq!(
+        std::fs::read_to_string(blocked.join("keep")).expect("unowned preserved"),
+        "unowned"
+    );
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+/// SB-09 (ported from #11 UE-29): `--proof-batch-size` bounds every
+/// verifier trial, and a zero budget is refused before any verifier run.
+/// The stand-in's answer is a planted failure no diagnostic attributes:
+/// a refusal, never proof.
+#[test]
+fn proof_trials_are_bounded_and_a_zero_budget_is_refused_sb_09() {
+    let tmp = mir_scratch("bounded-trials-sb-09");
+    let empty = uorust::mir::verdict::Verdicts::default().to_text();
+    let unattributed = "echo '{\"success\": false, \"diagnostics\": []}'";
+    std::fs::write(tmp.join("verdicts.toml"), &empty).expect("verdicts");
+    let zero = prove_with_stand_in_args(
+        &tmp,
+        "tests/fixtures/mir-path",
+        "walk",
+        unattributed,
+        &["--proof-batch-size", "0"],
+    );
+    assert!(!zero.status.success());
+    assert!(
+        String::from_utf8_lossy(&zero.stderr).contains("the function budget must be positive"),
+        "{}",
+        String::from_utf8_lossy(&zero.stderr)
+    );
+    assert!(!tmp.join("lexlean.log").exists(), "the verifier ran");
+    assert_eq!(
+        std::fs::read_to_string(tmp.join("verdicts.toml")).expect("verdicts"),
+        empty
+    );
+    // Budget 1: each trial holds one translation, so each verifier run
+    // decides exactly one and no trial is ever split.
+    let one = prove_with_stand_in_args(
+        &tmp,
+        "tests/fixtures/mir-path",
+        "walk",
+        unattributed,
+        &["--proof-batch-size", "1"],
+    );
+    let stdout = String::from_utf8_lossy(&one.stdout).to_string();
+    assert!(
+        one.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&one.stderr)
+    );
+    let register =
+        uorust::mir::verdict::Verdicts::read(&tmp.join("verdicts.toml")).expect("written verdicts");
+    let refused = register.rows.len();
+    assert!(refused >= 2, "{stdout}");
+    assert!(register
+        .rows
+        .values()
+        .all(|v| matches!(v.status, uorust::mir::verdict::Decision::Refused(_))));
+    let runs = std::fs::read_to_string(tmp.join("lexlean.log"))
+        .expect("invocations")
+        .lines()
+        .filter(|l| l.starts_with("check "))
+        .count();
+    assert_eq!(runs, refused, "{stdout}");
+    assert!(
+        stdout.starts_with(&format!(
+            "proved 0, refused {refused} in {refused} verifier runs"
+        )),
+        "{stdout}"
+    );
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+/// SB-21 (ported from #11 UE-43): a trial is submitted to the verifier as
+/// the Behavior module and its dependency closure, type-checked before it
+/// is proved, and the verifier's structured result is kept beside the trial
+/// for machine feedback. Proving only follows a successful check.
+#[test]
+fn trials_check_then_verify_behavior_and_keep_the_result_sb_21() {
+    let tmp = mir_scratch("scoped-trials-sb-21");
+    let mut register = uorust::mir::verdict::Verdicts::read(
+        &manifest_dir().join("tests/fixtures/mir-path/lift-verdicts.toml"),
+    )
+    .expect("actual committed SDK verdicts");
+    let kappa = register
+        .rows
+        .iter()
+        .find(|(_, v)| v.function == "walk::capped_sum")
+        .map(|(k, _)| k.clone())
+        .expect("a row");
+    register.rows.get_mut(&kappa).expect("row").digest = "0".repeat(64);
+    let stale = register.to_text();
+    let scoped = "src/Behavior.lex.tex --diagnostic-format json";
+    // A failed check is the verifier's last word on the trial.
+    std::fs::write(tmp.join("verdicts.toml"), &stale).expect("verdicts");
+    let run = prove_with_stand_in(&tmp, "echo 'check result'\nexit 1");
+    assert!(!run.status.success());
+    let log = std::fs::read_to_string(tmp.join("lexlean.log")).expect("invocations");
+    assert_eq!(log, format!("check {scoped}\n"));
+    assert_eq!(
+        std::fs::read_to_string(tmp.join("trial/uorust-proof-result.json")).expect("result"),
+        "check result\n"
+    );
+    // After a successful check the same module is proved.
+    std::fs::remove_file(tmp.join("lexlean.log")).expect("log");
+    std::fs::write(tmp.join("verdicts.toml"), &stale).expect("verdicts");
+    let run = prove_with_stand_in(
+        &tmp,
+        "case \"$1\" in check) echo '{\"success\": true}';; *) echo 'verify result'; exit 1;; esac",
+    );
+    assert!(!run.status.success());
+    let log = std::fs::read_to_string(tmp.join("lexlean.log")).expect("invocations");
+    assert_eq!(log, format!("check {scoped}\nverify {scoped}\n"));
+    assert_eq!(
+        std::fs::read_to_string(tmp.join("trial/uorust-proof-result.json")).expect("result"),
+        "verify result\n"
+    );
+    assert!(String::from_utf8_lossy(&run.stderr).contains("lexlean verify"));
+    assert_eq!(
+        std::fs::read_to_string(tmp.join("verdicts.toml")).expect("verdicts"),
+        stale
     );
     let _ = std::fs::remove_dir_all(tmp);
 }
@@ -638,11 +1090,182 @@ fn project_and_check_print_what_they_did() {
     assert!(projected.status.success(), "{projected:?}");
     assert_eq!(
         String::from_utf8_lossy(&projected.stdout),
-        format!("wrote 83 files to {out_arg}\n")
+        format!("wrote 150 files to {out_arg}\n")
     );
     assert!(checked.status.success(), "{checked:?}");
     assert_eq!(
         String::from_utf8_lossy(&checked.stdout),
         "tests/fixtures/thermostat-prism is the current projection\n"
+    );
+}
+
+/// `figures extract` writes the register of a synthetic workspace's
+/// numeric literals, and `figures rewrite` with no figure in it replaces
+/// nothing.
+#[test]
+fn the_cli_extracts_and_rewrites_the_figures_of_a_workspace() {
+    let tmp = std::env::temp_dir().join(format!("uorust-figures-cli-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let ws = tmp.join("ws");
+    std::fs::create_dir_all(ws.join("src")).expect("a workspace");
+    std::fs::write(
+        ws.join("Cargo.toml"),
+        "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    )
+    .expect("a manifest");
+    let source = "/// Seven.\npub fn seven() -> u32 {\n    7\n}\n";
+    std::fs::write(ws.join("src/lib.rs"), source).expect("a source");
+    let rules = tmp.join("rules.toml");
+    std::fs::write(
+        &rules,
+        "spec = \"uorust/figure-rules/1\"\nexempt = [\"0\", \"1\"]\ncount_tests = false\n\
+         [package]\nname = \"figs\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+         [[stratum]]\nname = \"all\"\npaths = [\"\"]\n",
+    )
+    .expect("the rules");
+    let register = tmp.join("figures.toml");
+    let (ws, rules, register) = (
+        ws.to_string_lossy().to_string(),
+        rules.to_string_lossy().to_string(),
+        register.to_string_lossy().to_string(),
+    );
+    let extracted = uorust(&[
+        "figures",
+        "extract",
+        &ws,
+        "--rules",
+        &rules,
+        "--register",
+        &register,
+    ]);
+    assert!(extracted.status.success(), "{extracted:?}");
+    assert!(
+        String::from_utf8_lossy(&extracted.stdout).contains("figures: 1 counted sites"),
+        "{extracted:?}"
+    );
+    assert!(std::path::Path::new(&register).is_file());
+    let rewritten = uorust(&[
+        "figures",
+        "rewrite",
+        &ws,
+        "--rules",
+        &rules,
+        "--register",
+        &register,
+    ]);
+    assert!(rewritten.status.success(), "{rewritten:?}");
+    assert!(
+        String::from_utf8_lossy(&rewritten.stdout).contains("figures: 0 sites replaced"),
+        "{rewritten:?}"
+    );
+    let after = std::fs::read_to_string(tmp.join("ws/src/lib.rs")).expect("the source");
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert_eq!(after, source);
+}
+
+/// `admit` holds a candidate register against its parent's: the fixture's
+/// register against itself is admitted, and a candidate in which one of its
+/// lifted functions, unchanged, is residue is refused naming it.
+#[test]
+fn the_cli_admits_a_register_against_its_parent() {
+    use uorust::register::{Register, Status};
+    let register = "tests/fixtures/thermostat-prism/frontier.toml";
+    let admitted = uorust(&["admit", "--parent", register, register]);
+    assert!(admitted.status.success(), "{admitted:?}");
+    assert!(
+        String::from_utf8_lossy(&admitted.stdout).contains(" admitted against "),
+        "{admitted:?}"
+    );
+    let path = manifest_dir().join(register);
+    let text = std::fs::read_to_string(&path).expect("the register");
+    let mut candidate = Register::parse(&path, &text).expect("a register");
+    let row = candidate
+        .rows
+        .values_mut()
+        .find(|r| matches!(r.status, Status::Lifted(_)))
+        .expect("a lifted row");
+    row.status = Status::Residue("form".into(), "a loop".into());
+    let function = row.function.clone();
+    let tmp = std::env::temp_dir().join(format!("uorust-admit-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).expect("scratch");
+    let file = tmp.join("register.toml");
+    std::fs::write(&file, candidate.to_text()).expect("the candidate");
+    let refused = uorust(&["admit", "--parent", register, &file.to_string_lossy()]);
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains(&function),
+        "{refused:?}"
+    );
+}
+
+/// `admit` holds the closure measure apart from the lift (UE-42): a parent
+/// whose measure states a function that is not lifted closed refuses a
+/// candidate that states no measure, naming the function; `--reopen` of
+/// exactly its κ admits the transition, and an authorization of a κ the
+/// parent does not state closed is refused.
+#[test]
+fn the_cli_holds_a_closed_kappa_and_reopens_it_only_by_name_ue_42() {
+    use uorust::register::{Closure, EmbeddedAt, Register, Status};
+    let register = "tests/fixtures/thermostat-prism/frontier.toml";
+    let path = manifest_dir().join(register);
+    let text = std::fs::read_to_string(&path).expect("the register");
+    let parsed = Register::parse(&path, &text).expect("a register");
+    let (kappa, row) = parsed
+        .rows
+        .iter()
+        .find(|(_, r)| !matches!(r.status, Status::Lifted(_)))
+        .expect("a row that is not lifted");
+    let mut closure = Closure::default();
+    closure.closed.insert(
+        kappa.clone(),
+        vec![EmbeddedAt {
+            configuration: "default features".into(),
+            project: "a".repeat(64),
+            body: "b".repeat(64),
+        }],
+    );
+    let tmp = std::env::temp_dir().join(format!("uorust-admit-closure-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).expect("scratch");
+    let parent = tmp.join("parent.toml");
+    std::fs::write(
+        &parent,
+        format!(
+            "{text}{}",
+            closure.text(&parsed, &std::collections::BTreeMap::new(), true)
+        ),
+    )
+    .expect("the parent");
+    let parent = parent.to_string_lossy().to_string();
+    let refused = uorust(&["admit", "--parent", &parent, register]);
+    assert!(!refused.status.success(), "{refused:?}");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains(&row.function) && stderr.contains(kappa.as_str()),
+        "{stderr}"
+    );
+    let reopened = uorust(&["admit", "--parent", &parent, register, "--reopen", kappa]);
+    assert!(reopened.status.success(), "{reopened:?}");
+    let other = "f".repeat(64);
+    let stale = uorust(&[
+        "admit", "--parent", &parent, register, "--reopen", kappa, "--reopen", &other,
+    ]);
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert!(!stale.status.success(), "{stale:?}");
+    assert!(
+        String::from_utf8_lossy(&stale.stderr).contains(&other),
+        "{stale:?}"
+    );
+}
+
+/// `library-mir` dumps core, alloc or std only: any other crate is refused
+/// before anything is built.
+#[test]
+fn the_cli_refuses_a_library_dump_of_a_crate_that_is_no_standard_library() {
+    let refused = uorust(&["library-mir", "other", "--key"]);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("is none of core, alloc, std"),
+        "{refused:?}"
     );
 }

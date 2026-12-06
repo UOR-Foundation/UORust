@@ -19,6 +19,7 @@
 pub mod core;
 pub mod coverage;
 pub(crate) mod float;
+pub(crate) mod flow;
 pub(crate) mod layout;
 pub(crate) mod link;
 pub(crate) mod lower;
@@ -30,12 +31,18 @@ pub(crate) mod site;
 pub(crate) mod spec;
 pub(crate) mod trips;
 
+mod codec;
+pub(crate) mod definitions;
 #[cfg(test)]
 mod generate;
-mod int;
+pub(crate) mod identity;
+pub(crate) mod int;
 mod intrinsic;
 pub(crate) mod ir;
 mod prove;
+pub(crate) mod residual;
+mod source;
+pub(crate) mod views;
 // Generated: its layout is the generator's, which the std test compares.
 #[cfg(test)]
 #[rustfmt::skip]
@@ -43,7 +50,9 @@ mod std_vectors;
 pub(crate) mod stdlib;
 pub mod verdict;
 
-pub use prove::{prove, Summary};
+pub use prove::{
+    proof_batches, prove, qualify_outcome, OutcomeQualification, Summary, DEFAULT_PROOF_BATCH_SIZE,
+};
 
 /// The toolchain the MIR path is pinned to, for the binary's scopes.
 pub const TOOLCHAIN: &str = spec::TOOLCHAIN;
@@ -81,13 +90,16 @@ pub enum Trial {
     All,
     /// Those of these κ.
     Only(BTreeSet<String>),
+    /// Isolated outcome qualification for one exact original κ. Never
+    /// admits a normal translation or writes a normal proof verdict.
+    Outcome(String),
 }
 
 impl Trial {
     /// Whether a translation of `kappa` without a verdict is admitted.
     pub(crate) fn admits(&self, kappa: &str) -> bool {
         match self {
-            Self::Off => false,
+            Self::Off | Self::Outcome(_) => false,
             Self::All => true,
             Self::Only(set) => set.contains(kappa),
         }
@@ -97,12 +109,23 @@ impl Trial {
 /// The flags `cargo rustc` passes the compiler for a dump. `uorust_lift`
 /// leaves out what the lift must not read: a hand-written function's
 /// dispatch to its certified realization (`crate::certified::certified!`).
+/// `--emit=metadata` with `-Zalways-encode-mir` encodes every body, private,
+/// generic, closure and impl bodies included, without a native object, and
+/// keeps the pre-LLVM inventory of a linked build (SB-10; source UE-32 of
+/// PR #11, Alexander Flom, 58f8f08f).
 pub const FLAGS: &[&str] = &[
     "--cfg=uorust_lift",
     "-Ztrim-diagnostic-paths=no",
-    "-Zdump-mir=ElaborateBoxDerefs",
+    // The runtime-optimized body of each function is kept as its paired
+    // alternative (SC-05).
+    "-Zdump-mir=ElaborateBoxDerefs|runtime-optimized",
     "-Coverflow-checks=on",
     "-Cdebug-assertions=off",
+    "--emit=metadata",
+    "-Zalways-encode-mir",
+    // The graph dump of each body labels it with its compiler-qualified
+    // identity, which the compiler-definition catalogue records (SB-63).
+    "-Zdump-mir-graphviz",
 ];
 
 /// The file a trial projection lists its translations on trial in.
@@ -112,10 +135,17 @@ pub const CANDIDATES: &str = "mir-candidates.toml";
 const DUMPED: &str = ".ElaborateBoxDerefs.before.mir";
 
 /// Dump the MIR of every library and binary target of the workspace at
-/// `root` under `out`, one directory per target, `<kind>-<name>`. This
-/// compiles the workspace, offline: its build scripts and macros run, as in
-/// any build of it.
-pub fn dump(root: &Path, out: &Path) -> Result<(), UorustError> {
+/// `root` under `out`, one directory per target, `<kind>-<name>`, built in
+/// the configuration `config` (its features and target), which is recorded
+/// beside them. Each library's dumps are also laid out as `uorust embed`
+/// reads a crate's, `shards-<name>` ([`crate::shard`]). This compiles the
+/// workspace, offline: its build scripts and macros run, as in any build of
+/// it.
+pub fn dump(
+    root: &Path,
+    out: &Path,
+    config: &crate::shard::Configuration,
+) -> Result<(), UorustError> {
     let tool = |what: &str, reason: String| UorustError::Tool(format!("{what}: {reason}"));
     let meta = Command::new("cargo")
         .args([
@@ -137,13 +167,26 @@ pub fn dump(root: &Path, out: &Path) -> Result<(), UorustError> {
     }
     let doc: serde_json::Value =
         serde_json::from_slice(&meta.stdout).map_err(|e| tool("cargo metadata", e.to_string()))?;
-    let target_dir =
-        std::env::var_os("UORUST_MIR_TARGET_DIR").map_or_else(|| out.join("build"), PathBuf::from);
     let packages = doc
         .get("packages")
         .and_then(serde_json::Value::as_array)
         .cloned()
         .unwrap_or_default();
+    std::fs::create_dir_all(out).map_err(|e| io(out, e))?;
+    // rustc writes to canonical target directories. Bind the capture root
+    // in the same path space before collecting compiler identities.
+    let out = &out.canonicalize().map_err(|e| io(out, e))?;
+    let target_dir =
+        std::env::var_os("UORUST_MIR_TARGET_DIR").map_or_else(|| out.join("build"), PathBuf::from);
+    let workspace = root.canonicalize().map_err(|e| io(root, e))?;
+    let triple = match &config.target {
+        Some(t) => t.clone(),
+        None => crate::shard::host(root, None)?,
+    };
+    let sysroot = crate::shard::sysroot(root, None)?;
+    let mut compiler_definitions = Vec::new();
+    let recorded = out.join(crate::shard::CONFIGURATION);
+    std::fs::write(&recorded, config.render(&triple)).map_err(|e| io(&recorded, e))?;
     for package in packages {
         let name = package
             .get("name")
@@ -163,6 +206,14 @@ pub fn dump(root: &Path, out: &Path) -> Result<(), UorustError> {
                 String::from_utf8_lossy(&clean.stderr).into_owned(),
             ));
         }
+        // The configuration this package is built in: the features of
+        // `config` it declares.
+        let declared: std::collections::BTreeSet<String> = package
+            .get("features")
+            .and_then(serde_json::Value::as_object)
+            .map(|f| f.keys().cloned().collect())
+            .unwrap_or_default();
+        let own_config = config.for_package(name, &declared);
         let targets = package
             .get("targets")
             .and_then(serde_json::Value::as_array)
@@ -199,6 +250,7 @@ pub fn dump(root: &Path, out: &Path) -> Result<(), UorustError> {
                 name.to_string(),
             ];
             args.extend(flag);
+            args.extend(own_config.cargo_args(false));
             args.push("--".to_string());
             args.extend(FLAGS.iter().map(|f| (*f).to_string()));
             args.push(format!("-Zdump-mir-dir={}", dir.display()));
@@ -216,6 +268,8 @@ pub fn dump(root: &Path, out: &Path) -> Result<(), UorustError> {
                     String::from_utf8_lossy(&run.stderr).into_owned(),
                 ));
             }
+            definitions::collect(&dir, out, &mut compiler_definitions)?;
+            residual::collect(&dir)?;
             // Only the bodies the translator reads are kept.
             for entry in std::fs::read_dir(&dir).map_err(|e| io(&dir, e))? {
                 let path = entry.map_err(|e| io(&dir, e))?.path();
@@ -223,11 +277,58 @@ pub fn dump(root: &Path, out: &Path) -> Result<(), UorustError> {
                     .file_name()
                     .and_then(|n| n.to_str())
                     .is_some_and(|n| n.ends_with(DUMPED));
-                if !keep {
+                if path.is_file() && !keep {
                     std::fs::remove_file(&path).map_err(|e| io(&path, e))?;
                 }
             }
+            if kind == "lib" {
+                // The package's sources as the dump names them: relative to
+                // the workspace root, which cargo runs rustc in.
+                let own = package
+                    .get("manifest_path")
+                    .and_then(serde_json::Value::as_str)
+                    .map(Path::new)
+                    .and_then(Path::parent)
+                    .and_then(|d| d.strip_prefix(&workspace).ok())
+                    .map(|d| d.display().to_string())
+                    .filter(|d| !d.is_empty())
+                    .map_or_else(String::new, |d| format!("{d}/"));
+                let shards = out.join(format!(
+                    "{}{}",
+                    crate::shard::SHARDS,
+                    tname.replace('-', "_")
+                ));
+                if shards.exists() {
+                    std::fs::remove_dir_all(&shards).map_err(|e| io(&shards, e))?;
+                }
+                std::fs::create_dir_all(&shards).map_err(|e| io(&shards, e))?;
+                crate::shard::lay_out(&dir, &shards, &own, &sysroot)?;
+                crate::shard::write_target(&shards, &triple, root, None)?;
+                crate::shard::write_modules(&shards)?;
+                let recorded = shards.join(crate::shard::CONFIGURATION);
+                std::fs::write(&recorded, own_config.render(&triple))
+                    .map_err(|e| io(&recorded, e))?;
+            }
         }
+    }
+    // The compiler-definition catalogue states the pinned compiler: under
+    // any other, none is written and no compiler identity is read.
+    let catalogue = out.join(definitions::CATALOGUE);
+    if catalogue.exists() {
+        std::fs::remove_file(&catalogue).map_err(|e| io(&catalogue, e))?;
+    }
+    let pinned = Command::new("rustc")
+        .arg("-vV")
+        .current_dir(root)
+        .output()
+        .is_ok_and(|o| {
+            o.status.success()
+                && String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .any(|line| line == format!("release: {}", spec::TOOLCHAIN))
+        });
+    if pinned {
+        definitions::write(root, out, compiler_definitions)?;
     }
     record_layouts(root, out)
 }
@@ -296,7 +397,34 @@ fn record_layouts(root: &Path, out: &Path) -> Result<(), UorustError> {
 /// path with the impl it sits in named by its type: `ast::Path::ident`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Dumps {
+    /// Target named by the configuration of this exact dump capture.
+    pub(crate) target: Option<String>,
+    /// A present compiler catalogue has passed source, configuration and toolchain validation.
+    pub(crate) catalogue_bound: bool,
     pub(crate) crates: BTreeMap<String, BTreeMap<String, IrBody>>,
+    /// The impl methods' bodies by their compiler source identity (crate,
+    /// module, impl span and name), so a method whose erased owner path
+    /// another impl shares keeps its own body; a source identity two bodies
+    /// share is removed, not guessed.
+    pub(crate) definitions: BTreeMap<crate::embedding::Key, IrBody>,
+    /// The compiler-qualified identities of impl bodies, by body key, from
+    /// the catalogue of the same compilation (SB-63).
+    pub(crate) compiler_identities: BTreeMap<crate::embedding::Key, definitions::Definition>,
+    /// The digest of each free function's own dump file, by crate and
+    /// path, where the file's name (rustc's complete path stem) and its
+    /// header both name it; kept only with a compiler-definition catalogue
+    /// (SC-04).
+    pub(crate) free_body_hashes: BTreeMap<(String, String), String>,
+    /// A function's paired runtime body from the same compiler invocation,
+    /// by crate and path, with the primary and runtime dump digests (SC-05).
+    pub(crate) residual_bodies: BTreeMap<(String, String), (IrBody, String, String)>,
+    /// An impl body's paired runtime body by its compiler source identity,
+    /// so implementations whose owner paths collide keep their own pairs;
+    /// read only while the catalogue binds the same primary dump (SC-10).
+    pub(crate) residual_definitions: BTreeMap<crate::embedding::Key, (IrBody, String, String)>,
+    /// A closure's paired runtime body, by the closure's type, where no
+    /// other body has that environment (SC-09).
+    pub(crate) residual_closures: BTreeMap<String, IrBody>,
     /// The constants' bodies (promoted constants and constant items), by
     /// crate and the path MIR prints for them where they are used.
     pub(crate) consts: BTreeMap<String, BTreeMap<String, IrBody>>,
@@ -305,6 +433,51 @@ pub(crate) struct Dumps {
     pub(crate) closures: BTreeMap<String, BTreeMap<String, IrBody>>,
     /// The declared targets' data layouts, as [`LAYOUTS`] records them.
     pub(crate) layouts: Vec<layout::DataLayout>,
+}
+
+impl Dumps {
+    pub(crate) fn source_width(&self) -> Option<u32> {
+        let target = self.target.as_ref()?;
+        let mut matches = self
+            .layouts
+            .iter()
+            .filter(|layout| &layout.target == target);
+        let width = matches.next()?.pointer.0;
+        (matches.next().is_none() && matches!(width, 16 | 32 | 64)).then_some(width)
+    }
+
+    /// The paired runtime body of `body` where it is the dump's own body
+    /// of its path in `krate` (SC-05).
+    pub(crate) fn alternate(
+        &self,
+        krate: String,
+        body: &IrBody,
+    ) -> Option<&(IrBody, String, String)> {
+        let original = self.crates.get(&krate)?.get(&body.path)?;
+        if !std::ptr::eq(original, body) {
+            return None;
+        }
+        self.residual_bodies.get(&(krate, body.path.clone()))
+    }
+
+    /// The paired runtime body of the impl body `body` of source identity
+    /// `key`, where it is that identity's own body and the catalogue binds
+    /// the same primary dump (SC-10).
+    pub(crate) fn definition_alternate(
+        &self,
+        key: &crate::embedding::Key,
+        body: &IrBody,
+    ) -> Option<&(IrBody, String, String)> {
+        let pair = self.residual_definitions.get(key)?;
+        let authority = self.compiler_identities.get(key)?;
+        (std::ptr::eq(self.definitions.get(key)?, body) && authority.body_sha256 == pair.1)
+            .then_some(pair)
+    }
+
+    /// Whether any paired runtime body was read.
+    pub(crate) fn has_alternates(&self) -> bool {
+        !self.residual_bodies.is_empty() || !self.residual_definitions.is_empty()
+    }
 }
 
 /// The type of the closure whose body this is: its environment `_1`'s type,
@@ -324,8 +497,24 @@ pub(crate) fn closure_type(body: &IrBody) -> Option<String> {
 pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
     let mut dumps = Dumps::default();
     let mut ambiguous: Vec<(String, String)> = Vec::new();
+    let mut ambiguous_definitions = std::collections::BTreeSet::new();
+    let mut seen_closures = BTreeSet::new();
     if !dir.is_dir() {
         return Ok(dumps);
+    }
+    let configuration = dir.join(crate::shard::CONFIGURATION);
+    if configuration.is_file() {
+        let text = std::fs::read_to_string(&configuration).map_err(|e| io(&configuration, e))?;
+        let doc: toml::Table =
+            toml::from_str(&text).map_err(|e: toml::de::Error| UorustError::Malformed {
+                path: configuration.clone(),
+                reason: e.to_string(),
+            })?;
+        dumps.target = doc
+            .get("target")
+            .and_then(toml::Value::as_str)
+            .filter(|target| !target.is_empty())
+            .map(str::to_string);
     }
     let recorded = dir.join(LAYOUTS);
     if recorded.is_file() {
@@ -379,10 +568,33 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
             })
             .collect();
         files.sort();
+        let pairs = residual::index(&target)?;
         let entry = dumps.crates.entry(krate.clone()).or_default();
         for file in files {
             let text = std::fs::read_to_string(&file).map_err(|e| io(&file, e))?;
             for mut body in parse::bodies(&text) {
+                // rustc's file stem holds the body's complete path in the
+                // target: a shortened display name or an impl span cannot
+                // claim a free function's file (SC-04).
+                let stem = format!("{krate}.{}.", body.path.replace("::", "-"));
+                if body.path.contains("::")
+                    && file
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with(&stem))
+                    && text.lines().any(|line| {
+                        line.strip_prefix("fn ")
+                            .and_then(|f| f.split_once('('))
+                            .is_some_and(|(path, _)| path == body.path)
+                    })
+                {
+                    dumps.free_body_hashes.insert(
+                        (krate.clone(), body.path.clone()),
+                        crate::project::sha(text.as_bytes()),
+                    );
+                }
+                let definition_key = crate::embedding::body_key(&krate, &body.path)
+                    .filter(|key| key.impl_at.is_some());
                 if body.arity == 0 && (body.path.contains("promoted[") || !body.path.contains('{'))
                 {
                     dumps
@@ -391,17 +603,56 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
                         .or_default()
                         .insert(body.path.clone(), body.clone());
                 }
+                let alternative = if pairs.is_empty() {
+                    None
+                } else {
+                    residual::read(&target, &pairs, &text, &body)?
+                };
                 if let Some(t) = closure_type(&body) {
+                    // A closure environment two bodies share pairs neither.
+                    if !seen_closures.insert(t.clone()) {
+                        dumps.residual_closures.remove(&t);
+                    } else if let Some(runtime) = &alternative {
+                        dumps.residual_closures.insert(t.clone(), runtime.clone());
+                    }
                     dumps
                         .closures
                         .entry(krate.clone())
                         .or_default()
                         .insert(t, body.clone());
                 }
-                let Some(path) = resolve_impls(root, &body.path) else {
+                // A compiler-generated impl (a derive's) has no source header
+                // to name it by; its body is kept by its source identity.
+                let resolved = resolve_impls(root, root, &body.path);
+                if let Some(path) = &resolved {
+                    body.path.clone_from(path);
+                }
+                let pair = alternative.map(|mut runtime| {
+                    runtime.path.clone_from(&body.path);
+                    let primary = crate::project::sha(text.as_bytes());
+                    let digest = pairs[&primary].clone();
+                    (runtime, primary, digest)
+                });
+                if let Some(key) = definition_key {
+                    if let Some(pair) = &pair {
+                        dumps.residual_definitions.insert(key.clone(), pair.clone());
+                    }
+                    if dumps
+                        .definitions
+                        .insert(key.clone(), body.clone())
+                        .is_some()
+                    {
+                        ambiguous_definitions.insert(key);
+                    }
+                }
+                let Some(path) = resolved else {
                     continue;
                 };
-                body.path.clone_from(&path);
+                if let Some(pair) = pair {
+                    dumps
+                        .residual_bodies
+                        .insert((krate.clone(), path.clone()), pair);
+                }
                 if entry.insert(path.clone(), body).is_some() {
                     ambiguous.push((krate.clone(), path));
                 }
@@ -414,13 +665,26 @@ pub(crate) fn load(root: &Path, dir: &Path) -> Result<Dumps, UorustError> {
             e.remove(&p);
         }
     }
+    for key in ambiguous_definitions {
+        dumps.residual_definitions.remove(&key);
+        dumps.definitions.remove(&key);
+    }
+    if !dir.join(definitions::CATALOGUE).is_file() {
+        dumps.free_body_hashes.clear();
+    }
+    dumps.compiler_identities = definitions::load(root, dir)?;
+    dumps.catalogue_bound = dir.join(definitions::CATALOGUE).is_file();
     Ok(dumps)
 }
 
 /// `m::<impl at src/x.rs:3:1: 3:9>::f` with the impl named by the type it
 /// implements, `m::X::f`; `None` for a closure, a promoted constant or an
-/// impl whose source does not read.
-pub(crate) fn resolve_impls(root: &Path, path: &str) -> Option<String> {
+/// impl whose source does not read. A library-qualified span (absolute, or
+/// under `library/`) reads from `root`; a crate-relative span reads only
+/// from `own_root`, the defining crate's sources, never a same-named file
+/// of another crate (SB-03; source UE-23 of PR #11, Alexander Flom,
+/// 10c8ef5d).
+pub(crate) fn resolve_impls(root: &Path, own_root: &Path, path: &str) -> Option<String> {
     if path.contains("{closure") || path.contains("promoted[") || path.contains("{constant") {
         return None;
     }
@@ -430,7 +694,14 @@ pub(crate) fn resolve_impls(root: &Path, path: &str) -> Option<String> {
         out.push_str(&rest[..at]);
         let after = &rest[at + "<impl at ".len()..];
         let end = after.find('>')?;
-        out.push_str(&impl_type(root, &after[..end])?);
+        let (file, range) = after[..end].split_once(':')?;
+        let source = if Path::new(file).is_absolute() || file.starts_with("library/") {
+            root.join(file)
+        } else {
+            own_root.join(file)
+        };
+        let span = format!("{}:{range}", source.display());
+        out.push_str(&impl_type(Path::new(""), &span)?);
         rest = &after[end + 1..];
     }
     out.push_str(rest);
@@ -504,6 +775,212 @@ pub(super) fn impl_header(root: &Path, span: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn captured_pointer_width_is_unique_and_bound_sb_72() {
+        let layout = layout::DataLayout::parse("captured", "e-p:64:64").unwrap();
+        let other = layout::DataLayout::parse("other", "e-p:32:32").unwrap();
+        let mut dumps = Dumps {
+            target: Some("captured".into()),
+            layouts: vec![layout.clone(), other],
+            ..Dumps::default()
+        };
+        assert_eq!(dumps.source_width(), Some(64));
+        dumps.target = Some("missing".into());
+        assert_eq!(dumps.source_width(), None);
+        dumps.target = Some("captured".into());
+        dumps.layouts.push(layout);
+        assert_eq!(dumps.source_width(), None);
+    }
+
+    /// SB-63 (source UE-85 of PR #11, Alexander Flom, 6239ba7b): a
+    /// compiler-generated impl body (a derive's, whose span names no impl
+    /// header) is kept by its source identity, not dropped with the header
+    /// lookup that cannot name it.
+    #[test]
+    fn generated_compiler_definitions_survive_source_header_lookup_sb_63() {
+        let dir = std::env::temp_dir().join(format!(
+            "uorust-generated-definition-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "#[derive(Default)]\npub struct Mark { pub flag: bool }\n",
+        )
+        .unwrap();
+        let target = dir.join("dumps/lib-generated");
+        std::fs::create_dir_all(&target).unwrap();
+        let body = "fn <impl at src/lib.rs:1:10: 1:17>::default() -> Mark {\n    let mut _0: Mark;\n    bb0: {\n        _0 = Mark { flag: const false };\n        return;\n    }\n}\n";
+        std::fs::write(target.join(format!("derived{DUMPED}")), body).unwrap();
+        let loaded = load(&dir, &dir.join("dumps")).unwrap();
+        assert_eq!(
+            loaded.definitions.len(),
+            1,
+            "compiler-generated body was discarded before identity import"
+        );
+        assert!(loaded.compiler_identities.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// SB-56 (source UE-78 of PR #11, Alexander Flom, 1c23cffc): a body is
+    /// also kept by its compiler source identity (crate, module, impl span,
+    /// name), so a method whose erased owner path another impl shares still
+    /// has its own body; a repeated source identity is ambiguous, in that
+    /// index as in the path index, and no first body is chosen.
+    #[test]
+    fn repeated_compiler_source_identities_remain_ambiguous_sb_56() {
+        let dir = std::env::temp_dir().join(format!(
+            "uorust-ambiguous-definition-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "pub struct Mark;\nimpl Mark { fn from()->u8 { 0 } }\nimpl Mark { fn from()->u8 { 1 } }\n",
+        )
+        .unwrap();
+        let target = dir.join("dumps/lib-definitions");
+        std::fs::create_dir_all(&target).unwrap();
+        let body = |line: usize, value: u8| {
+            format!("fn <impl at src/lib.rs:{line}:1: {line}:10>::from() -> u8 {{\n    let mut _0: u8;\n\n    bb0: {{\n        _0 = const {value}_u8;\n        return;\n    }}\n}}\n")
+        };
+        std::fs::write(target.join(format!("first{DUMPED}")), body(2, 0)).unwrap();
+        let unique = load(&dir, &dir.join("dumps")).unwrap();
+        assert_eq!(unique.definitions.len(), 1);
+        assert!(unique.crates["definitions"].contains_key("Mark::from"));
+        // A second impl of the same erased path: the path index cannot say
+        // which body is `Mark::from`, the source identities can.
+        std::fs::write(target.join(format!("second{DUMPED}")), body(3, 1)).unwrap();
+        let colliding = load(&dir, &dir.join("dumps")).unwrap();
+        assert!(!colliding.crates["definitions"].contains_key("Mark::from"));
+        assert_eq!(colliding.definitions.len(), 2);
+        let at = |line: usize| crate::embedding::Key {
+            krate: "definitions".into(),
+            module: Vec::new(),
+            impl_at: Some(("src/lib.rs".into(), line, 1)),
+            name: "from".into(),
+        };
+        assert!(colliding.definitions[&at(2)].blocks[0]
+            .statements
+            .iter()
+            .any(|s| format!("{s:?}").contains('0')));
+        assert_ne!(
+            format!("{:?}", colliding.definitions[&at(2)].blocks),
+            format!("{:?}", colliding.definitions[&at(3)].blocks)
+        );
+        // The same source identity twice is no one's.
+        std::fs::write(target.join(format!("duplicate{DUMPED}")), body(2, 0)).unwrap();
+        let ambiguous = load(&dir, &dir.join("dumps")).unwrap();
+        assert!(!ambiguous.definitions.contains_key(&at(2)));
+        assert!(ambiguous.definitions.contains_key(&at(3)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// SB-10 (source UE-32 of PR #11, Alexander Flom, 58f8f08f): the dump
+    /// flags encode every body into metadata without a native archive, and
+    /// the pre-LLVM body inventory equals a linked build's byte for byte;
+    /// leaving out the forced encoding is detected.
+    #[test]
+    fn metadata_collection_preserves_pre_llvm_bodies_sb_10() {
+        let dir = std::env::temp_dir().join(format!("uorust-metadata-mir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(
+            dir.join("lib.rs"),
+            "pub fn count(mut n:u32)->u32 { let mut x=0; while n>0 { x+=1;n-=1; } x }\n\
+             fn unused(n:u32)->u32 { n.wrapping_add(1) }\n\
+             pub fn generic<T:Copy>(x:T)->T { x }\n\
+             pub fn closure(x:u32)->u32 { (|| x.wrapping_add(1))() }\n\
+             pub struct Item(pub u8); impl Item { pub fn get(&self)->u8 {self.0} }\n",
+        )
+        .expect("write");
+        let common: Vec<&str> = FLAGS
+            .iter()
+            .copied()
+            .filter(|f| !f.starts_with("--emit=") && *f != "-Zalways-encode-mir")
+            .collect();
+        let mut linked = common.clone();
+        linked.push("--emit=link");
+        let mut linked_encoded = linked.clone();
+        linked_encoded.push("-Zalways-encode-mir");
+        let omitted: Vec<&str> = FLAGS
+            .iter()
+            .copied()
+            .filter(|f| *f != "-Zalways-encode-mir")
+            .collect();
+        let mut inventories = BTreeMap::new();
+        for (name, flags) in [
+            ("linked", linked),
+            ("linked_encoded", linked_encoded),
+            ("production", FLAGS.to_vec()),
+            ("omitted", omitted),
+        ] {
+            let output = dir.join(name);
+            std::fs::create_dir_all(&output).expect("dir");
+            let result = Command::new("rustc")
+                .args([
+                    "--crate-name",
+                    "probe",
+                    "--crate-type",
+                    "lib",
+                    "--edition",
+                    "2021",
+                    "lib.rs",
+                ])
+                .args(flags)
+                .arg("--out-dir")
+                .arg(&output)
+                .arg(format!("-Zdump-mir-dir={}", output.display()))
+                .env("RUSTC_BOOTSTRAP", "1")
+                .current_dir(&dir)
+                .output()
+                .expect("rustc runs");
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let files: BTreeMap<_, _> = std::fs::read_dir(&output)
+                .expect("read")
+                .map(|e| e.expect("entry").path())
+                .filter(|p| p.extension().is_some_and(|e| e == "mir"))
+                .map(|p| {
+                    let name = p.file_name().expect("name").to_owned();
+                    (name, std::fs::read(p).expect("bytes"))
+                })
+                .collect();
+            if name == "production" {
+                assert!(output.join("libprobe.rmeta").is_file());
+                assert!(
+                    !output.join("libprobe.rlib").exists(),
+                    "MIR collection emitted a native archive"
+                );
+            }
+            inventories.insert(name, files);
+        }
+        assert!(!inventories["linked"].is_empty());
+        // Metadata encoding also asks for the runtime-optimized bodies of
+        // private functions that a native link never generates (SC-05): with
+        // encoding both outputs agree at every pass, and the pass the
+        // translator reads agrees with a plain link's.
+        assert_eq!(inventories["linked_encoded"], inventories["production"]);
+        let pre_llvm = |mode| {
+            inventories[mode]
+                .iter()
+                .filter(|(name, _)| name.to_string_lossy().contains(".ElaborateBoxDerefs."))
+                .collect::<BTreeMap<_, _>>()
+        };
+        assert!(!pre_llvm("linked").is_empty());
+        assert_eq!(pre_llvm("linked"), pre_llvm("production"));
+        assert_ne!(
+            pre_llvm("linked"),
+            pre_llvm("omitted"),
+            "missing encoding must be detected"
+        );
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
 
     #[test]
     fn impls_are_named_by_the_type_their_source_implements() {
@@ -515,14 +992,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            resolve_impls(&dir, "a::<impl at src/a.rs:2:1: 2:7>::get").as_deref(),
+            resolve_impls(&dir, &dir, "a::<impl at src/a.rs:2:1: 2:7>::get").as_deref(),
             Some("a::S::get")
         );
         assert_eq!(
-            resolve_impls(&dir, "a::<impl at src/a.rs:3:1: 3:41>::fmt").as_deref(),
+            resolve_impls(&dir, &dir, "a::<impl at src/a.rs:3:1: 3:41>::fmt").as_deref(),
             Some("a::Wrap::fmt")
         );
-        assert_eq!(resolve_impls(&dir, "a::f::{closure#0}"), None);
+        assert_eq!(resolve_impls(&dir, &dir, "a::f::{closure#0}"), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

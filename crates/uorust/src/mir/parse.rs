@@ -177,6 +177,7 @@ pub(crate) fn bodies(text: &str) -> Vec<IrBody> {
                     }
                 }
             } else if let Some(id) = t.strip_prefix("bb").and_then(|r| r.strip_suffix(": {")) {
+                body.has_cleanup |= id.contains("(cleanup)");
                 let id = id.split_whitespace().next().unwrap_or(id);
                 current = id.parse().ok().map(|id| (id, Vec::new()));
             } else if t == "}" {
@@ -401,6 +402,86 @@ pub(crate) fn split_top(text: &str, sep: char) -> Vec<&str> {
         out.push(last);
     }
     out
+}
+
+/// Whether [`split_top`] splits `text` at `sep`: whether `sep` occurs
+/// outside brackets, string literals and char literals.
+///
+/// One pass over the characters with no cursor (so the lift reads it): a
+/// char literal is decided by the characters after its quote, which the
+/// pass reads alongside (`next`, `after`, and whether a quote comes at or
+/// past the third character on, `later`), and the characters it spans are
+/// then skipped as `split_top` skips them.
+pub(crate) fn splits_at_top(text: &str, sep: char) -> bool {
+    let cs: Vec<char> = text.chars().collect();
+    let mut seen = false;
+    let mut backward: Vec<bool> = Vec::new();
+    for c in cs.iter().rev() {
+        seen = seen || *c == '\'';
+        backward.push(seen);
+    }
+    let quote_from: Vec<bool> = backward.into_iter().rev().collect();
+    let next: Vec<Option<char>> = cs.iter().skip(1).map(|c| Some(*c)).chain([None]).collect();
+    let after: Vec<Option<char>> = cs
+        .iter()
+        .skip(2)
+        .map(|c| Some(*c))
+        .chain([None, None])
+        .collect();
+    let later: Vec<bool> = quote_from
+        .iter()
+        .skip(3)
+        .copied()
+        .chain([false, false, false])
+        .collect();
+    let mut depth: i64 = 0;
+    let (mut quoted, mut escaped, mut split) = (false, false, false);
+    let mut prev = ' ';
+    // The characters of a char literal still to skip, then whether it
+    // ends at the next quote.
+    let mut skip: u32 = 0;
+    let mut to_quote = false;
+    for (((c, n1), n2), q3) in cs.iter().zip(next).zip(after).zip(later) {
+        let c = *c;
+        let opens = c == '\'' && !quoted;
+        if skip > 0 {
+            skip = if skip == 2 { 1 } else { 0 };
+        } else if to_quote {
+            to_quote = c != '\'';
+        } else if opens && n1 == Some('\\') && n2.is_some_and(|d| d.is_ascii()) && q3 {
+            // `'\x...'`: up to the next quote past the escaped character.
+            skip = 2;
+            to_quote = true;
+            prev = '\'';
+        } else if opens && n1.is_some() && n1 != Some('\\') && n2 == Some('\'') {
+            // `'x'`.
+            skip = 2;
+            prev = '\'';
+        } else if quoted {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                quoted = false;
+            }
+            prev = c;
+        } else {
+            if c == '"' {
+                quoted = true;
+            } else if c == '(' || c == '[' || c == '{' || c == '<' {
+                depth = depth.checked_add(1).unwrap_or(depth);
+            } else if c == '>' && prev == '-' {
+                // `->` is an arrow, not a closing bracket.
+            } else if c == ')' || c == ']' || c == '}' || c == '>' {
+                depth = depth.checked_sub(1).unwrap_or(depth);
+            } else if c == sep && depth == 0 {
+                split = true;
+            }
+            prev = c;
+        }
+    }
+    split
 }
 
 /// `_n` as a local.
@@ -861,8 +942,12 @@ fn rvalue(text: &str) -> IrRvalue {
             return IrRvalue::Aggregate(IrAggregate::Adt(t[..open].to_string(), None), ops);
         }
     }
+    // rustc can print a nullary constructor with a tuple, array or function
+    // pointer in its owner: those spellings are read by the Rust path
+    // grammar (SC-14; source UE-133 of PR #11, Alexander Flom, 366ac5c5).
     if t.chars()
         .all(|c| c.is_ascii_alphanumeric() || "_:<>, &'".contains(c))
+        || (t.contains("::") && syn::parse_str::<syn::Path>(t).is_ok())
     {
         return IrRvalue::Aggregate(adt(t), Vec::new());
     }
@@ -889,29 +974,98 @@ fn adt(path: &str) -> IrAggregate {
 
 /// A path's segments at the top level, generic arguments kept with theirs
 /// (`Option::<u8>` is one segment).
+///
+/// One pass over the characters, no cursor (so the lift reads it): a `:`
+/// at the top level, the `::` it starts and the `<impl ` after `::<` are
+/// each a state of the pass, with the characters after `::` pending until
+/// the state decides whether `::` separates (it does unless `::<` opens
+/// the segment's generic arguments, and `::<impl X>` is a segment of its
+/// own). Each segment is then the part of `path` its text spans.
 pub(crate) fn split_path(path: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let (mut depth, mut start) = (0i64, 0usize);
-    let bytes = path.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'<' => depth += 1,
-            b'>' => depth -= 1,
-            b':' if depth == 0 && bytes.get(i + 1) == Some(&b':') => {
-                // `::<` opens the generic arguments of this segment, except
-                // `::<impl X>`, a segment of its own.
-                if bytes.get(i + 2) != Some(&b'<') || path[i + 2..].starts_with("<impl ") {
-                    out.push(&path[start..i]);
-                    start = i + 2;
-                }
-                i += 1;
+    let mut segments: Vec<String> = Vec::new();
+    let (mut cur, mut pending) = (String::new(), String::new());
+    let mut depth: i64 = 0;
+    let mut prev = ' ';
+    // 0: none; 1: a `:` at the top level; 2: `::`; 3 to 7: `::` and the
+    // characters of `<impl` read so far.
+    let mut state: u32 = 0;
+    for c in path.chars() {
+        let was = state;
+        state = if was == 1 {
+            if c == ':' {
+                2
+            } else {
+                0
             }
-            _ => {}
+        } else if was == 2 {
+            if c == '<' {
+                3
+            } else {
+                0
+            }
+        } else if was == 3 && c == 'i' {
+            4
+        } else if was == 4 && c == 'm' {
+            5
+        } else if was == 5 && c == 'p' {
+            6
+        } else if was == 6 && c == 'l' {
+            7
+        } else {
+            0
+        };
+        // A lone `:` is text of the segment.
+        if was == 1 && state == 0 {
+            cur.push(':');
         }
-        i += 1;
+        if (was == 2 && state == 0) || (was == 7 && c == ' ') {
+            segments.push(cur);
+            cur = pending;
+            pending = String::new();
+        } else if was >= 3 && state == 0 {
+            cur.push_str("::");
+            cur.push_str(&pending);
+            pending = String::new();
+        }
+        if state >= 3 {
+            pending.push(c);
+        } else if state == 0 {
+            if c == ':' && depth == 0 {
+                state = 1;
+            } else {
+                cur.push(c);
+            }
+        }
+        // `->` is an arrow, not a closing bracket. The depth never passes
+        // the text's length, so neither step overflows.
+        if c == '<' {
+            depth = depth.checked_add(1).unwrap_or(depth);
+        } else if c == '>' && prev != '-' {
+            depth = depth.checked_sub(1).unwrap_or(depth);
+        }
+        prev = c;
     }
-    out.push(&path[start..]);
+    if state == 1 {
+        cur.push(':');
+    }
+    // A trailing `::` separates an empty last segment.
+    if state == 2 {
+        segments.push(cur);
+        cur = String::new();
+    } else if state >= 3 {
+        cur.push_str("::");
+        cur.push_str(&pending);
+    }
+    segments.push(cur);
+    // `path` is the segments joined by `::`: each is the part of what
+    // remains that it starts.
+    let mut out = Vec::new();
+    let mut rest = path;
+    for s in &segments {
+        let tail = rest.strip_prefix(s.as_str()).unwrap_or_default();
+        out.push(rest.strip_suffix(tail).unwrap_or_default());
+        rest = tail.strip_prefix("::").unwrap_or(tail);
+    }
     out
 }
 
@@ -994,10 +1148,17 @@ fn terminator(t: &str) -> Option<IrTerminator> {
         .strip_prefix("switchInt(")
         .and_then(|r| r.strip_suffix(')'))
     {
-        let list = edges.strip_prefix('[')?.strip_suffix(']')?;
+        // rustc's printer writes a terminator of one successor and no
+        // unwind edge bare (`-> bbN`, `TerminatorKind`'s `Debug`), and a
+        // switch's successors are its values' targets then `otherwise`: a
+        // bare switch has no values, and its one target is `otherwise`.
+        let list = match single {
+            Some(only) => format!("otherwise: bb{only}"),
+            None => edges.strip_prefix('[')?.strip_suffix(']')?.to_string(),
+        };
         let mut arms = Vec::new();
         let mut otherwise = None;
-        for e in split_top(list, ',') {
+        for e in split_top(&list, ',') {
             let (v, b) = e.split_once(": ")?;
             let b = block_of(b)?;
             if v == "otherwise" {
@@ -1206,6 +1367,29 @@ fn sum(_1: &[u64], _2: (u8, bool)) -> u64 {
         );
     }
 
+    /// SC-14 (source UE-133 of PR #11, Alexander Flom, 366ac5c5): a
+    /// nullary constructor whose compiler-written owner holds a tuple, an
+    /// array or a function pointer keeps its owner and variant.
+    #[test]
+    fn qualified_nullary_constructors_keep_compound_types_sc_14() {
+        for (owner, variant) in [
+            ("std::option::Option::<(&x::Item, [u8; 3])>", "None"),
+            ("x::Mode::<Result<(u8, bool), x::Error>>", "Idle"),
+            ("x::Mode::<fn(x::Item) -> x::Result>", "Idle"),
+        ] {
+            let text = format!("{owner}::{variant}");
+            assert!(
+                matches!(rvalue(&text),
+                IrRvalue::Aggregate(IrAggregate::Adt(t, Some(v)), fields)
+                    if t == owner && v == variant && fields.is_empty()),
+                "lost compiler constructor {text}"
+            );
+        }
+        for malformed in ["x::Mode::<(u8,, bool)>::Idle", "x::Mode::<[u8; ]>::Idle"] {
+            assert!(matches!(rvalue(malformed), IrRvalue::Other(..)));
+        }
+    }
+
     #[test]
     fn rvalues_read_as_their_kinds() {
         assert!(
@@ -1341,5 +1525,276 @@ fn g() -> u32 {
             p.span = s.span.clone();
         }
         assert_eq!(spanned, plain);
+    }
+
+    // bare switch: a `switchInt` of one successor, as rustc 1.97.1 prints a
+    // match on a one-variant enum after a move out of its field.
+
+    const BARE_SWITCH_TAKE: &str = "// MIR for `take` before ElaborateBoxDerefs
+
+fn take(_1: Holder) -> usize {
+    debug h => _1;
+    let mut _0: usize;
+    let _2: One;
+    let mut _4: &std::string::String;
+    let mut _5: isize;
+    let mut _6: isize;
+    let mut _7: isize;
+    scope 1 {
+        debug one => _2;
+        let _3: std::string::String;
+        scope 2 {
+            debug s => _3;
+        }
+    }
+
+    bb0: {
+        StorageLive(_2);
+        _2 = move (_1.0: One);
+        PlaceMention(_2);
+        StorageLive(_3);
+        _3 = move ((_2 as Only).0: std::string::String);
+        StorageLive(_4);
+        _4 = &_3;
+        _0 = String::len(move _4) -> [return: bb1, unwind: bb5];
+    }
+
+    bb1: {
+        StorageDead(_4);
+        drop(_3) -> [return: bb2, unwind: bb6];
+    }
+
+    bb2: {
+        StorageDead(_3);
+        goto -> bb11;
+    }
+
+    bb3: {
+        StorageDead(_2);
+        goto -> bb13;
+    }
+
+    bb4: {
+        return;
+    }
+
+    bb5 (cleanup): {
+        drop(_3) -> [return: bb6, unwind terminate(cleanup)];
+    }
+
+    bb6 (cleanup): {
+        goto -> bb15;
+    }
+
+    bb7 (cleanup): {
+        goto -> bb16;
+    }
+
+    bb8 (cleanup): {
+        resume;
+    }
+
+    bb9: {
+        goto -> bb3;
+    }
+
+    bb10: {
+        goto -> bb9;
+    }
+
+    bb11: {
+        _5 = discriminant(_2);
+        switchInt(move _5) -> bb10;
+    }
+
+    bb12: {
+        goto -> bb4;
+    }
+
+    bb13: {
+        goto -> bb12;
+    }
+
+    bb14 (cleanup): {
+        goto -> bb7;
+    }
+
+    bb15 (cleanup): {
+        _7 = discriminant(_2);
+        switchInt(move _7) -> bb14;
+    }
+
+    bb16 (cleanup): {
+        goto -> bb8;
+    }
+}
+";
+
+    #[test]
+    fn bare_switch_reads_its_one_target_as_otherwise() {
+        let local = |l| IrPlace {
+            local: l,
+            projection: Vec::new(),
+        };
+        let b = bodies(BARE_SWITCH_TAKE).remove(0);
+        // Every block is read: none is left without its terminator.
+        assert_eq!(b.blocks.len(), 17);
+        assert_eq!(
+            b.blocks[11].terminator,
+            IrTerminator::Switch(IrOperand::Move(local(5)), Vec::new(), 10)
+        );
+        assert_eq!(
+            b.blocks[15].terminator,
+            IrTerminator::Switch(IrOperand::Move(local(7)), Vec::new(), 14)
+        );
+        assert_eq!(b.blocks[11].terminator.successors(), vec![10]);
+        // The bracketed form is read as before.
+        assert_eq!(
+            terminator("switchInt(move _4) -> [0: bb3, otherwise: bb2];"),
+            Some(IrTerminator::Switch(
+                IrOperand::Move(local(4)),
+                vec![(0, 3)],
+                2
+            ))
+        );
+    }
+
+    /// The committed byte scan of `split_path` before the lifted rewrite
+    /// (09d64dd4), kept as the reference the rewrite is held to.
+    fn old_split_path(path: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        let (mut depth, mut start) = (0i64, 0usize);
+        let bytes = path.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'<' => depth += 1,
+                b'>' if i == 0 || bytes[i - 1] != b'-' => depth -= 1,
+                b':' if depth == 0 && bytes.get(i + 1) == Some(&b':') => {
+                    // `::<` opens the generic arguments of this segment, except
+                    // `::<impl X>`, a segment of its own.
+                    if bytes.get(i + 2) != Some(&b'<') || path[i + 2..].starts_with("<impl ") {
+                        out.push(&path[start..i]);
+                        start = i + 2;
+                    }
+                    i += 1;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        out.push(&path[start..]);
+        out
+    }
+    /// Texts of up to 17 pieces drawn from `alphabet` by a fixed xorshift
+    /// sequence: the same texts on every run.
+    fn generated(alphabet: &[&str], count: usize, seed: u64) -> Vec<String> {
+        let mut x = seed;
+        let mut step = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            usize::try_from(x % 1024).expect("small")
+        };
+        (0..count)
+            .map(|_| {
+                let n = step() % 18;
+                (0..n).map(|_| alphabet[step() % alphabet.len()]).collect()
+            })
+            .collect()
+    }
+
+    /// The lifted `split_path` splits every path as the byte scan did:
+    /// written cases of each state (a lone `:`, `::<`, `::<impl `, a
+    /// trailing `::`, `->`, unbalanced brackets, multi-byte text), then
+    /// 40000 generated texts over the characters the states read.
+    #[test]
+    fn split_path_splits_as_the_byte_scan() {
+        let written = [
+            "",
+            ":",
+            "::",
+            ":::",
+            "a::",
+            "::a",
+            "a:b",
+            "a:::b",
+            "a::<b>::c",
+            "a::<impl b>::c",
+            "a::<impl",
+            "a::<imp",
+            "a::<impl b",
+            "a::<implb>::c",
+            "Fn() -> u8::x",
+            ">::a",
+            "a<b::c>::d",
+            "a>::b",
+            "\u{e9}::\u{3000}::<\u{e9}>",
+            " std::mem::MaybeUninit<u8> ",
+        ];
+        let alphabet = [
+            ":", ":", ":", "<", ">", "-", "i", "m", "p", "l", " ", "a", ",", "<impl ", "::",
+            "\u{e9}", "\u{3000}",
+        ];
+        for _ in 0..2 {
+            let texts = written
+                .iter()
+                .map(|t| (*t).to_string())
+                .chain(generated(&alphabet, 40_000, 0x5b19));
+            for text in texts {
+                assert_eq!(split_path(&text), old_split_path(&text), "{text:?}");
+            }
+        }
+    }
+
+    /// `splits_at_top` says whether `split_top` splits, for every text and
+    /// separator: written char literals (`'x'`, `'\''`, `'\u{..}'`, a
+    /// lifetime, an unclosed quote, a multi-byte escaped character),
+    /// strings with escapes, brackets and `->`, then 40000 generated texts
+    /// per separator. What `wrapper` reads of it, one item, is
+    /// `split_top(arg, ',')` of length one.
+    #[test]
+    fn splits_at_top_agrees_with_split_top() {
+        let written = [
+            "",
+            " ",
+            ",",
+            "a,b",
+            "','",
+            "'\\'',x",
+            "'\\u{2c}',x",
+            "'a,b",
+            "'\\",
+            "'\\,",
+            "'\\\u{e9}',x",
+            "'',x",
+            "''',x",
+            "&'a str, u8",
+            "\"a,\\\"b\",c",
+            "Fn(u8, u8) -> u8, x",
+            "a<b, c>",
+            ">,a",
+            "\u{3000}",
+        ];
+        let alphabet = [
+            "'", "'", "\\", "\"", ",", ";", "(", ")", "[", "]", "{", "}", "<", ">", "-", "a", " ",
+            "\u{e9}", "\u{3000}",
+        ];
+        for _ in 0..2 {
+            for (seed, sep) in [(1, ','), (2, ';'), (3, '>'), (4, '('), (5, 'a'), (6, '\'')] {
+                let texts = written.iter().map(|t| (*t).to_string()).chain(generated(
+                    &alphabet,
+                    40_000,
+                    0x5b19 + seed,
+                ));
+                for text in texts {
+                    let items = split_top(&text, sep).len();
+                    assert_eq!(splits_at_top(&text, sep), items >= 2, "{text:?} at {sep:?}");
+                    let one =
+                        !splits_at_top(&text, sep) && text.chars().any(|c| !c.is_whitespace());
+                    assert_eq!(one, items == 1, "{text:?} at {sep:?}");
+                }
+            }
+        }
     }
 }

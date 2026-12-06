@@ -8,8 +8,7 @@
 # release-tag.yml cuts the tag for a green main whose workspace version has none
 # and dispatches this workflow for it (a tag the workflow token pushes starts
 # no `push` run); a tag pushed by hand runs it directly.
-# Windows is built where it builds: its leg may fail without holding back the
-# release, which then carries the other four platforms.
+# All five platform builds must succeed before release publication.
 name: release
 
 on:
@@ -34,6 +33,7 @@ jobs:
     name: prove the exact tagged source passed native acceptance
     outputs:
       source_sha: ${{ steps.receipt.outputs.source_sha }}
+      tag_object: ${{ steps.receipt.outputs.tag_object }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -58,32 +58,27 @@ jobs:
           python3 -I -m unittest discover -s scripts/release -p 'test_qualify_tag.py'
           python3 -I scripts/release/qualify_tag.py --repo "$REPOSITORY" --tag "$TAG"
           printf 'source_sha=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          printf 'tag_object=%s\n' "$(git rev-parse --verify "refs/tags/$TAG")" >> "$GITHUB_OUTPUT"
 
   build:
     needs: qualify
     name: build uorust for ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    continue-on-error: ${{ matrix.optional }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-24.04
-            optional: false
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04-arm
-            optional: false
           - target: x86_64-apple-darwin
             runner: macos-15
-            optional: false
           - target: aarch64-apple-darwin
             runner: macos-15
-            optional: false
           - target: x86_64-pc-windows-msvc
             runner: windows-2025
-            optional: true
     permissions:
       contents: read
       id-token: write
@@ -163,6 +158,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      actions: read
     steps:
       - name: Check out the tagged revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -176,7 +172,7 @@ jobs:
           pattern: uorust-*
           path: dist
           merge-multiple: true
-      - name: Require the four required platforms
+      - name: Require all five supported platforms
         shell: bash
         run: |
           set -euo pipefail
@@ -184,6 +180,8 @@ jobs:
             test -f "dist/uorust-$target.tar.gz" || { echo "missing uorust-$target.tar.gz" >&2; exit 1; }
             test -f "dist/uorust-$target.tar.gz.sha256" || { echo "missing its sum" >&2; exit 1; }
           done
+          test -f "dist/uorust-x86_64-pc-windows-msvc.zip" || { echo "missing Windows archive" >&2; exit 1; }
+          test -f "dist/uorust-x86_64-pc-windows-msvc.zip.sha256" || { echo "missing Windows archive sum" >&2; exit 1; }
           (cd dist && cat ./*.sha256 >SHA256SUMS && sha256sum --check SHA256SUMS)
       - name: Qualify and publish the release platform-availability manifest
         shell: bash
@@ -200,6 +198,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
           REPOSITORY: ${{ github.repository }}
+          EXPECTED_TAG_OBJECT: ${{ needs.qualify.outputs.tag_object }}
         run: |
           set -euo pipefail
           windows_note=$(python3 -I scripts/release/platforms.py dist "$TAG" --windows-note)
@@ -210,16 +209,14 @@ jobs:
 
           Or download the archive for your platform, check it with SHA256SUMS, and verify its provenance:
           gh attestation verify uorust-<target>.tar.gz --repo $REPOSITORY"
-          if gh release view "$TAG" --repo "$REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --repo "$REPOSITORY" --clobber
-          else
-            gh release create "$TAG" dist/* --repo "$REPOSITORY" --title "UORust $TAG" --notes "$notes" --generate-notes --verify-tag
-          fi
+          python3 -I scripts/release/qualify_tag.py --repo "$REPOSITORY" --tag "$TAG" --expected-tag-object "$EXPECTED_TAG_OBJECT"
+          # A release is create-only. Never replace assets from a historical tag;
+          # a failed or partial publication needs an authorized disposition.
+          gh release create "$TAG" dist/* --repo "$REPOSITORY" --title "UORust $TAG" --notes "$notes" --generate-notes --verify-tag
 
-  # crates.io: every publishable crate of the tagged workspace, each after the
-  # crates it depends on (scripts/release/crates.py). A version already on
-  # crates.io is left as it is, so a re-dispatched tag publishes only what is
-  # missing. Without the CARGO_REGISTRY_TOKEN secret the job says so and skips.
+  # crates.io: publish the two authorized packages in dependency order, only
+  # after all exact versions are confirmed absent. Existing versions, missing
+  # credentials and ambiguous lookup or readback are terminal refusals.
   crates:
     name: publish the crates to crates.io
     needs: [qualify, publish]
@@ -227,6 +224,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      actions: read
     steps:
       - name: Check out the tagged revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -238,83 +236,11 @@ jobs:
         shell: bash
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [[ -z ${CARGO_REGISTRY_TOKEN:-} ]]; then
-            echo "::notice title=crates.io skipped::The CARGO_REGISTRY_TOKEN secret is not set (Settings > Secrets and variables > Actions); no crate was published."
-            exit 0
-          fi
-          rustup show active-toolchain || rustup toolchain install
-          cargo metadata --locked --no-deps --format-version 1 >"$RUNNER_TEMP/metadata.json"
-          python3 -I scripts/release/crates.py <"$RUNNER_TEMP/metadata.json" >"$RUNNER_TEMP/order"
-          while read -r crate; do
-            version=$(python3 -I -c 'import json, sys; print(next(p["version"] for p in json.load(open(sys.argv[1]))["packages"] if p["name"] == sys.argv[2]))' "$RUNNER_TEMP/metadata.json" "$crate")
-            if curl -fsS -o /dev/null -A "afflom/UORust release workflow" "https://crates.io/api/v1/crates/$crate/$version"; then
-              echo "$crate $version is already on crates.io"
-              continue
-            fi
-            cargo publish --locked -p "$crate"
-            echo "- published $crate $version" >>"$GITHUB_STEP_SUMMARY"
-          done <"$RUNNER_TEMP/order"
-
-  # Homebrew: Formula/uorust.rb on main, written from this release's
-  # SHA256SUMS by scripts/release/formula.py, so that
-  #   brew tap afflom/uorust https://github.com/afflom/UORust
-  #   brew install afflom/uorust/uorust
-  # installs the newest release. An older tag re-dispatched leaves it.
-  formula:
-    name: point the Homebrew formula at the release
-    needs: publish
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write
-      actions: write
-    steps:
-      - name: Check out main
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: main
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Write the formula from the release's SHA256SUMS and push it to main
-        shell: bash
-        env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag || github.ref_name }}
           REPOSITORY: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          sums="$RUNNER_TEMP/SHA256SUMS"
-          gh release download "$TAG" --repo "$REPOSITORY" --pattern SHA256SUMS --output "$sums"
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          remote="https://github.com/$REPOSITORY.git"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          # Rebase onto a moving main until the push lands; the job's timeout bounds it.
-          while :; do
-            git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch -q "$remote" main
-            git reset -q --hard FETCH_HEAD
-            current=$(sed -n 's/^  version "\(.*\)"$/\1/p' Formula/uorust.rb 2>/dev/null || true)
-            if [[ -n $current ]] && [[ $(printf '%s\n%s\n' "$current" "${TAG#v}" | sort -V | tail -n1) != "${TAG#v}" ]]; then
-              echo "formula: main's formula is at $current, newer than $TAG; left as it is"
-              exit 0
-            fi
-            mkdir -p Formula
-            python3 -I scripts/release/formula.py . "$TAG" "$sums" >Formula/uorust.rb
-            git add Formula/uorust.rb
-            if git diff --cached --quiet; then
-              echo "formula: Formula/uorust.rb already installs $TAG"
-              exit 0
-            fi
-            git commit -q -m "Point the Homebrew formula at $TAG" -m "Written by the release workflow from the SHA256SUMS of $TAG."
-            if git -c "http.extraheader=AUTHORIZATION: basic $auth" push -q "$remote" HEAD:refs/heads/main; then
-              break
-            fi
-          done
-          # A push with the workflow token starts no workflow: gate the new head
-          # and check the channels it changes.
-          for workflow in bootstrap.yml install.yml; do
-            gh workflow run "$workflow" --repo "$REPOSITORY" --ref main
-          done
-          printf '## Homebrew\n\nFormula/uorust.rb installs %s.\n' "$TAG" >>"$GITHUB_STEP_SUMMARY"
+          TAG: ${{ inputs.tag || github.ref_name }}
+          EXPECTED_TAG_OBJECT: ${{ needs.qualify.outputs.tag_object }}
+        run: bash scripts/release/publish-crates.sh
+
+  # The read-only release-formula workflow proposes the current published
+  # Homebrew channel separately. Publication grants no main-write authority.

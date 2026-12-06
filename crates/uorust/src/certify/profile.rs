@@ -148,7 +148,7 @@ impl Profile {
         let derived = Profile {
             scope: vec![String::new()],
             entry: None,
-            package: crate_name(&crate::default_name(workspace)?) + SUFFIX,
+            package: crate_name(&crate::default_name(workspace, false)?) + SUFFIX,
             ..Profile::default()
         };
         let declared = ["workspace", "package"].into_iter().find_map(|owner| {
@@ -314,5 +314,5 @@ pub(crate) fn crate_name(name: &str) -> String {
                 '_'
             }
         })
-        .collect()
+        .collect::<String>()
 }

@@ -158,7 +158,7 @@ statement = "Iterator chains over slices and vectors (iter, map, filter, any, al
 id = "UE-16"
 level = "build"
 suite = "engine"
-statement = "A lifted function never turns unlifted: every function of product code has exactly one row of the lift register, keyed by the κ of its crate path and normalized tokens and typed as lifted, residue (with its cause), foreign (naming the registry crate of its type) or effect (naming the operating-system effect), a lifted row may carry a divergence saying where its definition parts from the Rust function (such as a Unicode table LexLean does not bind) and no other row carries one, and a projection that decides a κ the committed register records as lifted exactly as diverging, or a κ it records as lifted (the fixture's frontier.toml, this workspace's frontier.toml) as anything else is refused; a changed function is a new question, and the unlifted rows are the distance to the requirement that every function lifts, reported as an open claim and never a ceiling"
+statement = "A lifted function never turns unlifted: every function of product code has exactly one row of the lift register, keyed by the κ of its crate path and normalized tokens and typed as lifted, residue (with its cause), foreign (naming the registry crate of its type) or effect (naming the operating-system effect), a lifted row may carry a divergence saying where its definition parts from the Rust function (such as a Unicode table LexLean does not bind) and no other row carries one, and a projection that decides a κ the committed register records as lifted exactly as diverging, or a κ it records as lifted (the fixture's frontier.toml, this workspace's frontier.toml) as anything else is refused; `uorust admit --parent` holds a candidate register against its parent's (read by its rows, whichever tool wrote it) by that law and by one more per function: a κ the parent records as stopped by a construct (its cause and detail) and the candidate counts under another construct is refused unless the candidate shows that construct gone for that function (every row that is not lifted records every construct its signature's types state, and the parent's records the construct while the candidate's does not; a call construct names its callee by its crate path, and that callee was not lifted and is; an effect is reached no more), whether or not the construct still stops another function, so a cause rises only by new questions or by functions whose blocker is shown gone; every function has a row of its own path, the inline modules around it included, so an inline module's homonym of a function is a row of its own and a call is read as the function its own module declares; each [[construct]] row of a projection's frontier.toml whose cause is a type outside the lift carries the sites (file and line) of the declarations its chain means, each name read where the chain writes it (by the use bindings, the child modules and the macro invocations of that module, or as the name the projection gave the type), every declaration of a type declared once per build configuration among them, and lists apart the names it cannot place; a changed function is a new question, and the unlifted rows are the distance to the requirement that every function lifts, reported as an open claim; UE-16 protects each function by its κ, and VR-01 separately constrains the aggregate counts"
 
 [[id]]
 id = "UE-17"
@@ -170,13 +170,19 @@ statement = "The lift translates rustc's MIR mechanically: `uorust mir` dumps ev
 id = "UE-18"
 level = "build"
 suite = "engine"
-statement = "The translator certifies itself: every function of uorust::mir, lift and lex the self register records as lifted is a production root of the self projection, `uorust certify production` exports them with `lexlean production build` (each root the compiler finds ineligible refused with its diagnostic) and replays the bundle with verify-artifact, `uorust certify sync` takes every certified package source into crates/certified byte for byte as the bundle records its SHA-256 with a manifest keying each root by the κ of the Rust function it certifies and the share of the translator reachable from the translate entry that is certified, a hand-written function runs its certified package in place of its body unless `--translator hand` is given, the core register and the self projection and register the certified and the hand-written translator write are required to have equal κ on amd64 and arm64, twice each, and a commit under which more translator functions are uncertified than under its parent is refused, naming each new one with its cause"
+statement = "The translator certifies itself: every function of uorust::mir, lift and lex the self register records as lifted is a production root of the self projection, `uorust certify production` exports them with `lexlean production build` (each root the compiler finds ineligible refused with its diagnostic) and replays the bundle with verify-artifact, `uorust certify sync` takes every certified package source into crates/certified byte for byte as the bundle records its SHA-256 with a manifest keying each root by the κ of the Rust function it certifies and the share of the translator reachable from the translate entry that is certified, a hand-written function runs its certified package in place of its body unless `--translator hand` is given, the core register and the self projection and register the certified and the hand-written translator write are required to have equal κ on amd64 and arm64, twice each, and a commit under which more translator functions are uncertified than under its parent is refused, naming each new one with its cause; the only functions that count leaves out, on both sides, are those model/ratchet-exceptions.toml lists for UE-18 by exact crate path under an owner decision bounding their rows and number (UE-18-A of 2026-12-04: the uncertified translator functions SB-57, SB-63 and SB-68 introduced, at most 17), each entry recording its source line, purpose, blocker, necessity, decision and its removal once it certifies, and an entry that is a pattern or a count, past its decision's bound, absent from the register, certified, certified by the parent or dropped while its function is still uncertified is refused, while a certified function of the parent that no longer lifts is refused listed or not"
 
 [[id]]
 id = "UE-19"
 level = "build"
 suite = "engine"
 statement = "Every body of core's MIR is embedded in LexLean: `uorust embed` writes each body, never refusing one, as a value of the MIR datatype that one fuel-indexed small-step evaluator over frames of values runs, with calls the linker resolves as data and a callee a trait bound leaves abstract named for the caller's dictionary; the constructs the evaluator does not define are read from its own source and every register row carries its embedding's digest and the constructs blocking it, ranked by the bodies they block; and core's stable scalar methods whose closure the evaluator defines are run on inputs drawn from their types' widths both by rustc's build of core and by the evaluator, a theorem per case that `lexlean verify` decides, so a disagreement fails naming its body"
+
+[[id]]
+id = "UE-37"
+level = "build"
+suite = "engine"
+statement = "The evaluator offsets a pointer that an array or slice pointer was cast to along that array: the cast addresses element 0, one level per array the pointee nests, so offset and arith_offset from element 0 to one past the end, forward, backward or by zero, return the element the native build reads, a write through such a pointer lands in place, and core's get_offset_len_noubcheck offsets its slice's element; an offset before element 0 or beyond one past the end and a read one past the end are undefined behavior, and an arith_offset outside the array or an offset across the rows of a nested array is refused as a model limit, never claimed undefined behavior; a pointer to an element cast back to a pointer to its array addresses the whole array again, a cast back from an interior element, from an element reference or to an array of another shape than the one it is in is a model limit, and an offset whose pointee type, by the layout of the call's type argument and never the value in memory, is zero-sized keeps its address and is not bounded by the element count, while an offset whose pointee size the layout table does not hold is refused as a model limit, never claimed undefined behavior (provisional ID, pending owner allocation)"
 
 [[id]]
 id = "UE-20"
@@ -233,6 +239,66 @@ suite = "ci"
 statement = "Generate's regeneration decision is observed in shadow while every writer still runs: before the writers the CI Guard kernel's prediction is recorded from the checkout's commit and tree, the brand authority checked against the website's main by exact ref, the committed outputs, the SDK image and platform and the recipe, and a prior receipt verified against that run's provider metadata; after them the actual outcome and any false eligible prediction are recorded, and no step reads the prediction"
 
 [[id]]
+id = "UT-01"
+level = "build"
+suite = "engine"
+statement = "A method that writes its own struct lifts as state threading, by the model's own rule: a method taking `&mut self` of a struct the lift names and returning nothing lifts as the function from the struct's value to its new value, each `self.f = v;` rebinding the value to the record that `Threading::threadedRecord` of the model gives (every field in declaration order, the written one holding `v` and every other its own value), whose laws Lean proves (a write keeps the fields, the written field reads its value, the last write wins), and the lift calls the definition `lexlean production` exported from that model; a `&mut self` method that returns a value stays a residue row naming its receiver"
+
+[[id]]
+id = "UT-02"
+level = "build"
+suite = "engine"
+statement = "How the program holds each type is read from the embedding apart from the lift: a module project's record carries one [[holding]] row per type its bodies' signatures and locals print, by the path the dump prints it by, and `project --embedding` states in frontier.toml, after its function rows and closure measure, one [[holding]] row per struct or enum of a library or binary target that a record of a declared configuration holds, keyed by the type's crate, item module and name (a printed path naming no type, or two, of its crate is not joined), as owned, shared (behind `Rc`, `Arc` or `Weak`) or interior-mutable (inside `Cell`, `RefCell`, `UnsafeCell`, `OnceCell`, `OnceLock`, `Mutex` or `RwLock`, or behind a raw pointer), the most of every chain the records hold it in, every chain a field of its crate holds it in and what its own fields hold at any depth, with each such chain; a one-segment wrapper name the dump prints is the crate's own type where the crate declares a type of that name, whose holding is what its fields hold; a type no record holds is not stated, and the holding rows change no row, count, total or queue of the lift"
+
+[[id]]
+id = "UE-22"
+level = "build"
+suite = "engine"
+statement = "A write through a nested place threads by the model's own rule: `x.f.0[k] = v`, through named fields of structs the lift names, items of tuples and a last index that is an integer literal into a fixed array or vector, rebinds `x` to the value `Threading::placeWrite` of the model gives, a record write at each field or item step and, at an index, the write of the list's first k+1 elements as entries, so the laws Lean proves of a write (it keeps the entries, the written one reads its value, the last write wins) hold of it; an index the lift does not read as a literal, or a step through any other type, is a residue row naming the place"
+
+[[id]]
+id = "UE-23"
+level = "build"
+suite = "engine"
+statement = "An integer's bytes and a flag's or a unit enum's value lift by the prelude's own definitions: `n.to_le_bytes()` of an unsigned integer of a whole number of bytes is `Prelude::leBytes` of that count, `uN::from_le_bytes(bytes)` is `Prelude::fromLeBytes`, and `b as uN` of a bool is `Prelude::bitOf`, whose laws each projection's Lean run proves (the eight bytes of a value decode to it modulo 2^64, they are eight, a bit is 0 or 1); `e as uN` of an enum whose source sets no discriminant is the match from each variant to its index modulo 2^N; `e as uN` of an enum whose source writes each discriminant it sets as a nonnegative integer literal is the match from each variant to its discriminant modulo 2^N, a variant without one the value after its predecessor's; a cast of an enum whose source sets a discriminant any other way stays a residue row naming them"
+
+[[id]]
+id = "UE-24"
+level = "build"
+suite = "engine"
+statement = "A crate of the workspace reads the types of the workspace crates it depends on by path: its scope holds their enums, structs and data-carrying enums under the names the projection gives them, and a `use` or a written path that starts with such a crate names the type that crate declares there, so a function that takes, returns or builds one lifts as a function of the crate's own types does; a type of a crate it does not depend on stays outside its scope"
+
+[[id]]
+id = "UE-25"
+level = "build"
+suite = "engine"
+statement = "An error converts as Rust converts it: `e?` of a `Result<T, E1>` in a function returning `Result<U, E2>` returns, on an error, the `Err` of the lifted `from` of `impl From<E1> for E2` applied to it, and `v.into()` where an `E2` is wanted is that `from` of `v`; a `?` or an `into` with no lifted conversion between the two types stays a residue row naming it"
+
+[[id]]
+id = "UE-26"
+level = "build"
+suite = "engine"
+statement = "`Self` and the impl's associated types name what the impl binds: `Self` anywhere in a method's signature (`Result<Self, E>`) is the impl's type, and `Self::Error` is the type its `type Error = T;` binds, while the function's κ stays that of its signature as written; a call `T::m(x)` of a generic trait's method (`impl TryFrom<u8> for T`) is the impl whose one parameter has the argument's type, as Rust picks it, and a call no impl of the workspace takes stays a residue row naming it"
+
+[[id]]
+id = "UE-27"
+level = "build"
+suite = "engine"
+statement = "An integer read as a fieldless enum is its variant: in `match x { p => .. unsafe { transmute::<uN, E>(x) } .. }`, an arm whose pattern is literals, ranges and `|` of `x` lifts as one arm per value it admits, each with the variant whose discriminant is that value, the discriminants those the source writes or the variants' indices; where a value names no variant the arm is not read so and the function stays a residue row naming the `unsafe`; the call is read as the intrinsic only when its identity is established: written `core::mem::transmute` or `std::mem::transmute` with both type arguments, in a crate whose sources bind no `core` or `std` (no module, item, `use` or `extern crate` of that name), invoke no macro outside the standard formatting, assertion and collection macros, and carry no attribute or derive outside the built-in ones and the standard derives, and `E` carries exactly `#[repr(uN)]` of the source's width; any other call, a same-named function included, is not read and the function stays a residue row"
+
+[[id]]
+id = "UE-28"
+level = "build"
+suite = "engine"
+statement = "The Solana instruction and pinocchio models declare what the token programs build and test with, as their crates define it: `AccountMeta::new(pubkey, is_signer)` is the meta with `is_writable` true and `AccountMeta::new_readonly` the one with it false, and `pinocchio::hint::likely(b)` and `unlikely(b)` are `b`, so a function that builds account metas into a vector or tests a hinted condition lifts through them; the models change only in `Foreign::foreignModels`, whose export the `model-export` workflow regenerates in the SDK image `prismpm.lock` pins and which the committed `crates/uorust/spec/foreign_model.rs` equals byte for byte; each model pins its package by name, exact version, source and checksum, `Foreign::foreignModel` of a crate gives its pin and of a pin gives its declarations, and each declaration corresponds to the pinned upstream release (pinocchio's raw-pointer AccountInfo is not modeled); a crate reads a model only for an unconditional, unrenamed, non-optional normal dependency that keeps its default features, whose manifest source is the pinned source and which no workspace patch or replace names, where Cargo.lock records the crate itself at its manifest version with one edge to that dependency, exactly one locked package of its name matches that edge, satisfies the manifest's version requirement and is the pinned package, and every model its declarations name is bound too; any other dependency on a modeled crate (another source, version or checksum, a patched package, a rename, an optional, platform-only or default-features-off dependency, a stale lock, a missing or mismatched edge, more than one locked package of its name, or a model it needs unbound) is an open `unbound-foreign-model` refusal naming it and why, its model is not read and its types stay foreign, and a source file of the crate's own whose path spells a model refuses the projection"
+
+[[id]]
+id = "UE-29"
+level = "build"
+suite = "engine"
+statement = "On a host compiled with no directory links, neither Unix symbolic links nor Windows directory symbolic links, embedding a registry crate (`uorust crate --library`) is refused as a typed tool error naming Linux, macOS or WSL before anything is fetched or its register is touched, and never copies a source directory in place of the link its library root needs, so it never reads files that can differ from the sources; the crate census without `--library`, core, std, project and check use no links and build on such a host"
+
+[[id]]
 id = "UE-30"
 level = "build"
 suite = "engine"
@@ -245,10 +311,22 @@ suite = "engine"
 statement = "A string or character literal whose scalar sequence Unicode NFC would change has no LexLean spelling (LexLean source is NFC, LLL1003, and its canonical form writes characters raw), so its function is residue with the stated reason that it is not NFC, and no scalar is normalized or escaped; an NFC literal of any plane still lifts character for character"
 
 [[id]]
+id = "UE-32"
+level = "build"
+suite = "engine"
+statement = "Embedding a registry crate (`uorust crate --library`) links each source directory its library root needs with the host's own directory link, a Unix symbolic link or a Windows directory symbolic link, never a copy; the library root's core, alloc and std are linked before anything is fetched, so a host that refuses the link, as Windows does without Developer Mode or an elevated shell, is refused as a typed tool error naming that remedy and the host's reason, with a seeded register byte for byte as it was and the work directory removed; and every other link the embedding makes, with the layouts check over them, precedes the first change to the register"
+
+[[id]]
+id = "UE-33"
+level = "build"
+suite = "engine"
+statement = "A path the facts hold reads the same on Windows as the paths cargo reports: a verbatim disk or UNC root is read without its prefix, another device namespace keeps it, and spans are relative to the workspace as on Linux; on Windows a path dependency is inside the workspace only by its normalized components, never as a sibling sharing a text prefix and never from a lossy path, and off Windows membership is the native component test, never collapsing a literal backslash or a distinct non-UTF-8 component"
+
+[[id]]
 id = "CI-06"
 level = "build"
 suite = "ci"
-statement = "Each delivery that scripts/ci/push.sh and scripts/ci/land-register.sh perform states one typed outcome as a producer claim, beside an unchanged exit status: a uor-delivery-outcome notice whose JSON names, in order, the outcome, then push.sh's subject, base, head, remote, run and attempt or land-register.sh's crate, measured commit, head, MIR key, run and attempt, then claim producer, push.sh escaping every value so no subject or branch injects a workflow command and land-register.sh stating only fixed words, commits, a crate name and a key; and the step-summary line delivery outcome (producer claim) followed by the outcome; the outcomes are modeled in model/ci-delivery-outcomes.toml, and a refused or failed delivery, including a failed refreshed MIR key lookup, is stated as modeled REFUSED or FAILED"
+statement = "Each delivery that scripts/ci/push.sh and scripts/ci/land-register.sh perform states one typed outcome as a producer claim, beside an unchanged exit status: a uor-delivery-outcome notice whose JSON names, in order, the outcome, then push.sh's subject, base, head, remote, run and attempt or land-register.sh's crate, measured commit, head, MIR key, run and attempt, then claim producer, push.sh escaping every value so no subject or branch injects a workflow command and land-register.sh stating only fixed words, commits, a crate name and a key; and the step-summary line delivery outcome (producer claim) followed by the outcome; the outcomes are modeled in model/ci-delivery-outcomes.toml, and a refused or failed delivery, including a failed refreshed MIR key lookup and a failed ledger record of the refreshed census, is stated as modeled REFUSED or FAILED, its exit status unchanged"
 
 [[id]]
 id = "CI-07"
@@ -256,9 +334,735 @@ level = "build"
 suite = "ci"
 statement = "A pull request into main runs the translator ratchet before merge in one read-only job of certified.yml: the checkout is bound as GitHub's prospective merge commit whose first parent is the event's base and second the event's head, each a full commit id in the history, a changed SDK image or Rust toolchain between base and merge is refused with modeled CI_RATCHET_BOUNDARY_REFUSED, any other binding failure with CI_RATCHET_BINDING_REFUSED, and a base or merge without a readable register or manifest with CI_RATCHET_EVIDENCE_REFUSED before anything is built; the merge's source-generated register is measured against the base's, never the head's own or its fork point's, and every export, diagnosis, land and gate job refuses the pull_request event"
 
+[[id]]
+id = "CI-08"
+level = "build"
+suite = "ci"
+statement = "The ordinary generated-output proposal components package and independently validate only modifications to their exact permitted files, binding the base and direct single-parent candidate to Git objects, the manifest to an externally authenticated digest and the archive inventory and bytes to that diff; stale bases, invalid commit history, protected paths, nonregular files, duplicate manifest keys and mismatched claims or bytes are refused; the components do not authenticate the provider, write a ref, create a pull request or grant acceptance"
+
+[[id]]
+id = "CI-09"
+level = "build"
+suite = "ci"
+statement = "The ordinary proposal custody component checks externally supplied protected producer policy and provider-shaped run and attempt metadata against the current base, verifies repository, workflow, artifact identity and digest, and reads only the bounded manifest and payload entries of the archive; mismatches and unsafe entries are refused; this local component does not authenticate a provider, establish attempt-specific producer authority, reserve a replay identity, write a ref, or grant acceptance"
+
+[[id]]
+id = "VR-01"
+level = "build"
+suite = "ci"
+statement = "The pull-request ratchet of CI-07 holds the workspace frontier, the Verdant parametric ratchet adapted to UORust as a comparison with the bound base: in the same read-only pr-ratchet job, with the binding verified again, the lift registers the strict ratchet generated from the base's and the merge's sources are compared, and the merge may not have fewer lifted functions, more residue functions or more unlifted (residue, foreign and effect) functions than the base, each measure refused on its own with modeled CI_RATCHET_FRONTIER_REFUSED naming every measure that worsened even when another improves; a generated register that is absent, not TOML, without integer [lift] counts, empty, or whose counts do not sum to its functions or do not match its rows is refused with modeled CI_RATCHET_FRONTIER_EVIDENCE_REFUSED and never passes; a function the base lifts that the merge has and does not lift is refused with CI_RATCHET_FRONTIER_REFUSED however the counts move, and the only functions the counts leave out, on both sides, are those the merge's model/ratchet-exceptions.toml lists for VR-01 by exact crate path under an owner decision bounding their rows, number and table (of 2026-12-04: the four SB-02 rows, and at most three D45-3 effect rows), an inventory that is not one refused with CI_RATCHET_FRONTIER_EVIDENCE_REFUSED and an entry absent from the merge's register, lifted there or by the base, outside its decision's table or dropped while its function is still unlifted refused with CI_RATCHET_FRONTIER_REFUSED"
+
+[[id]]
+id = "UE-21"
+level = "build"
+suite = "engine"
+statement = "Every numeric literal of a workspace gets a home by extraction and rewrite: `uorust figures extract` reads every file the compiler reads, with the tool's own reader, into a register of one site per numeric literal (its file, span, token as written, syntactic place, stratum and a key that survives unrelated edits) and one row per figure (name, value, a home of kind authority, parameter, derived or definition, what it cites and its check), and never invents a figure; `figures write` generates a package with no dependencies whose macro for each figure expands to the identical literal token, a typed constant only where a range pattern needs a path, and the LexLean module that declares the same values; `figures rewrite` replaces each figured site by the generated name, a second run changing nothing, keeping the file's formatter layout and its program's tokens, and refuses with a typed reason every site it cannot place soundly (the tokens of a macro whose grammar it does not know, an attribute, a format width or precision, a range bound of no stated type, a line that reads its own column, a layout that moves a line that reads its own line or column); a site on a line that reads its column is placed only when the rule file declares, by `[locations]` with `columns = \"not-behaviour\"` and the declarer's `reason`, that the source columns its locations read are not its behaviour, and then the register states the declaration and records in a `[[moved]]` row for each such site its line, the first column that moves and by how many characters, while a layout that would move any line is refused under the declaration too; and `figures check` fails on a counted site without a figure, a home without a citation, a rewritten site its figure does not list, a stale register, a stale generated package or module, more figures without a check than the rules allow, and a column a rewrite moved that the rules no longer declare not behaviour, and states the declaration it holds the workspace to; and a rewritten workspace lifts as it did: the lift, name resolution and each function's κ read a call of a generated figure's macro, and a typed constant a pattern names, as the literal the generated package the workspace depends on expands it to, so a function lifts to the same definition under the same κ, and a call no literal is read for (a figure the package does not export, a call with arguments, a macro that expands to no one literal) stops its function with that cause"
 
 [[id]]
 id = "UE-38"
 level = "build"
 suite = "engine"
 statement = "A string or character literal holding U+FEFF has no LexLean spelling (written raw it is a byte-order mark LexLean forbids inside a file, LLL1001, and written escaped its canonical form makes it raw again), so its function is residue with the stated reason and the projection never writes it; other characters LexLean accepts still lift"
+
+[[id]]
+id = "UE-39"
+level = "build"
+suite = "engine"
+statement = "A vector extended from a slice appends it as `extend` does: `v.extend_from_slice(s)` of a `Vec<T>` rebinds `v` to the list followed by the elements of `s`, so a function that packs bytes by pushing a tag and extending by an integer's little-endian bytes lifts; the method on any other type stays residue"
+
+[[id]]
+id = "UE-40"
+level = "build"
+suite = "engine"
+statement = "A function that writes through its one `&mut` parameter threads it as a local: a function or method that returns nothing, takes no `&mut self` or `mut self` and has exactly one parameter of a `&mut T` type, bound to a plain name, whose `T` the lift reads (a slice, an array, a vector or a struct it names), lifts as the function to that parameter's new value, each write to one of its places rebinding it as UE-22's write of a local does; where the body uses the borrow other than by reading it, writing one of its places by fields, items and literal indexes or updating it whole by push, extend or extend_from_slice (moving it, passing it on, dereferencing it, reborrowing it mutably, capturing it in a closure, shadowing it, or naming it in a macro whose arguments are not expressions) the function is a residue row naming the borrow; a function that returns a value beside the write, or takes two `&mut` parameters, stays a residue row naming the type"
+
+[[id]]
+id = "UE-41"
+level = "build"
+suite = "engine"
+statement = "A type or const parameter that no token of a function's parameters, result or body names, in a macro's tokens included, is erased: its bounds and where clauses only restrict which types a caller may pick and cannot change the function's value, so the function lifts as a function of its value parameters (pinocchio's `TokenError::to_str<E>`), its κ still that of its signature as written; a parameter named anywhere else, by a parameter or result type, a path, a turbofish or a macro, keeps the function a residue row as generic, and a declaration without a body erases nothing"
+
+[[id]]
+id = "UE-42"
+level = "build"
+suite = "engine"
+statement = "`project --embedding` states a closure measure apart from the lift: a `[closure]` table of counts, broken down by the table of each row it covers, and one `[[embedded]]` row per function whose body is embedded-closed in every declared configuration, naming a κ and the function the register holds for it; the measure never changes a row's table, the register's rows, totals, queue or `[lift]` counts, is counted neither a lift nor a proof, and is written only when asked; the register refuses an embedded row whose κ no row holds, whose function is not that κ's, or that repeats a κ, a misstated count, embedded rows without `[closure]`, and a digest that is not SHA-256, and the join leaves open a body that is open in any configuration, a configuration that does not cover its modules, a declared configuration with no record, a record of another source tree, and a body that drops or calls a value; `uorust admit --parent` holds the measure as an admission law apart from the lift: a κ the parent's measure states closed that the candidate still holds and does not lift is stated closed by the candidate's measure in every configuration the parent's states it closed in (a candidate that states no measure states none), or the candidate is refused naming the function, its κ and the configurations it drops, unless the run authorizes that semantic transition for exactly that κ (`--reopen KAPPA`, once per κ, never a blanket switch); an authorization that is not a κ, names a κ the parent's measure does not state closed, or names one the candidate does not reopen, is refused"
+
+[[id]]
+id = "UE-43"
+level = "build"
+suite = "engine"
+statement = "Each workspace package with a library target is its own native-library project (route UR-R29) under `library/<cargo-name>/` beside the workspace project, which states no `NativeLibrary` value and no library model: the project holds its one value, the Prelude, the profile's model and the Behavior declarations its admitted roots reach under the workspace's names, each module within the stated max_file_bytes; its export roots are the admitted roots among the public lifted functions defined in its library target's own files (never by crate name, so a same-named library of another package or a binary adds nothing) and the closed claims any package's tests make over them, and its acceptance roots those claims; a root the pinned native-library build or verification would refuse the whole library for is refused alone as a typed `library-root` row naming the root and its cause while the others are kept, and a package whose Cargo metadata the profile does not admit, or that yields no export or no acceptance root, gets no project and an `undefined-slot` row naming the manifest field or the empty list (provisional ID, pending owner allocation)"
+
+[[id]]
+id = "UE-44"
+level = "build"
+suite = "engine"
+statement = "A dependency resource that is one string literal (data a crate ships with a `.rs` suffix for `include!` or `include_str!`) cannot define, rename or invoke a caller-location reader, so `figures` reads it as inert: it introduces no location reader and does not taint unrelated figure rewrites, while a dependency file that does not parse otherwise remains unknown and a real tracked reader in a dependency remains detected"
+
+[[id]]
+id = "UE-45"
+level = "build"
+suite = "engine"
+statement = "A closed assertion of a test is accepted under the callee its own Rust scope resolves the written path to, keyed by the path as written, with that callee's lifted signature and axioms from whichever package defines it: an explicitly qualified associated function (`One::empty(..)`) keeps its owner, so a short name two owners share neither loses the library acceptance root nor binds the other owner's function, and a path to an owner that resolves to no lifted function is refused; a crate name that libraries of two workspace packages share resolves, for a reader, to its own package's library, and to nothing where neither is its own"
+
+[[id]]
+id = "SB-02"
+level = "build"
+suite = "engine"
+statement = "Unconditional exported numeric parameter macros of workspace libraries preserve the surface lift: an absolute invocation through a declared Cargo dependency alias with no arguments and one empty matcher expanding to one numeric literal is read as that literal, with the source facts and function identities unchanged; conditional, ambiguous, argument-taking and unknown macros remain residue"
+
+[[id]]
+id = "SB-03"
+level = "build"
+suite = "engine"
+statement = "A library embedding resolves crate-relative MIR implementation spans against that crate's mounted sources and explicitly library-qualified spans against the library tree, preserving body keys and refusing to borrow a same-named source file from another crate"
+
+[[id]]
+id = "SB-04"
+level = "build"
+suite = "engine"
+statement = "The surface lifter refuses a recursive-descent parameter outside the caller's formal parameters with typed form residue, and preserves valid single-parameter descent without panicking or emitting a definition for the invalid case"
+
+[[id]]
+id = "SB-05"
+level = "build"
+suite = "engine"
+statement = "Surface declarations are emitted after the declarations their expression calls name across source files, preserving mutually recursive groups and ignoring apparent calls inside string literals"
+
+[[id]]
+id = "SB-08"
+level = "build"
+suite = "engine"
+statement = "MIR translations of methods with the same owner and short name receive stable source-qualified names, independent of which compiler bodies are selected, without dropping a homonym as a collision"
+
+[[id]]
+id = "SB-09"
+level = "build"
+suite = "engine"
+statement = "MIR proof trials are partitioned by their dependency graph into bounded batches that keep recursive components together, reject zero budgets, dangling dependencies and oversized recursive components, reuse actual SDK verdicts without omitting eligible translations, and attribute opening-line diagnostics to the declaration that opens there rather than its predecessor"
+
+[[id]]
+id = "SB-10"
+level = "build"
+suite = "engine"
+statement = "The MIR dump flags (mir::FLAGS) encode every body into metadata with `--emit=metadata` and `-Zalways-encode-mir`: compiled with those flags alone a target emits its metadata and no native archive, and its pre-LLVM body inventory and bytes equal a linked build's, including private, generic, closure and impl bodies; omitting the forced MIR encoding is detected"
+
+[[id]]
+id = "SB-16"
+level = "build"
+suite = "engine"
+statement = "A changed native translation may reuse prior SDK-observed axiom policies as trial hints, but its new digest always requires actual SDK verification; incorrect hints are corrected by verifier diagnostics and never confer proof status"
+
+[[id]]
+id = "SB-21"
+level = "build"
+suite = "engine"
+statement = "Native proof trials verify Behavior and its actual dependency closure through the pinned SDK, persist the SDK's structured result for machine feedback, and reuse unchanged proved and refused translation digests without new verifier calls; full-project acceptance remains a separate complete gate"
+
+[[id]]
+id = "SB-24"
+level = "build"
+suite = "engine"
+statement = "Selecting a subset of compiler bodies preserves historical proved and refused verdicts for other selections, so returning to the full selection reuses matching digests with zero verification; a stale digest for a live translation still requires actual SDK verification, and only the frontier states current lifting eligibility"
+
+[[id]]
+id = "SB-28"
+level = "build"
+suite = "engine"
+statement = "A requested machine report from prove writes the final verdict-backed projection and derives its census, remaining work and ranked blockers from that projection, binds its bytes to the running tool and actual verdict register, and distinguishes translation closure from full-project SDK acceptance; unchanged campaigns reuse SDK decisions with zero verifier calls and output errors remain typed"
+
+[[id]]
+id = "SB-32"
+level = "build"
+suite = "engine"
+statement = "Native SDK source locations are attributed against the exact root trial Behavior module even when a projection also contains library Behavior modules, so concrete function refusals are retained instead of repeated as inconclusive batches"
+
+[[id]]
+id = "SB-37"
+level = "build"
+suite = "engine"
+statement = "A partial compiler selection whose caller is blocked by a missing transitive callee cannot invalidate the caller's reusable SDK verdict; cached history never admits the blocked caller, restoring complete inputs replays without verifier calls, and changed eligible translations still require current SDK decisions"
+
+[[id]]
+id = "SB-58"
+level = "build"
+suite = "engine"
+statement = "Shared auxiliary proof kernels retain exact-input SDK axiom observations independently of their owners' emission order; current observations transfer only between identical declaration contents; retained observations are policy hints requiring SDK revalidation and never change the kernel's statement or proof"
+
+[[id]]
+id = "SB-11"
+level = "build"
+suite = "engine"
+statement = "Locked serde_json values and numbers have explicit recursive carrier models for passive transport, preserving numeric storage variants and object iteration order across feature representations; unmodeled comparisons, representation-dependent operations and wrong-checksum readings stay refused"
+
+[[id]]
+id = "SB-14"
+level = "build"
+suite = "engine"
+statement = "Owned Box, Rc and Arc slice pointers retain their ordered element sequences for transport, reads and cloning, while pointer counts and mutable cell elements without a heap model remain refused"
+
+[[id]]
+id = "SB-15"
+level = "build"
+suite = "engine"
+statement = "The locked default bitvec 1.0.1 BitVec model retains its logical Boolean sequence for transport and logical length; raw backing storage, allocation capacity and wrong archive checksums remain refused"
+
+[[id]]
+id = "SB-20"
+level = "build"
+suite = "engine"
+statement = "Native type lowering reuses lock-admitted registry carrier readings for passive values, including BigInt, BigRational, JSON and default BitVec; incorrect archive checksums and unmodeled operations remain refused"
+
+[[id]]
+id = "SB-27"
+level = "build"
+suite = "engine"
+statement = "Native BigInt and BigRational unary observations and identities resolved by the compiler through num-traits Zero, One and Signed or the Ratio accessors lower to their checksum-admitted stored-value readings, including noncanonical raw ratio pairs; wrong checksums and unsupported operations stay refused"
+
+[[id]]
+id = "SB-35"
+level = "build"
+suite = "engine"
+statement = "Native standard Rc and Arc transport, construction, cloning and readonly access reuse the source content representation, while reference counts, pointer identity, shared mutable cells and unrelated same-named types remain outside that content model"
+
+[[id]]
+id = "SB-78"
+level = "build"
+suite = "engine"
+statement = "A locked registered number alias retains its admitted type reading (num-rational 0.4.2 BigRational, the crate's alias of Ratio<BigInt>, as its stored (Int * Int) pair; num-bigint 0.4.8 BigInt as Int) wherever the package depends on the crate by its own name as a normal dependency and Cargo.lock pins exactly that registry archive checksum, by a use or by its path; an incorrect archive checksum, another version, a renamed or shadowed crate, a Cargo configuration that replaces the source (refused as source-replaced) or a macro that may declare a module of the crate's name keeps it unlifted, and no equality of the stored ratio pair is read"
+
+[[id]]
+id = "SB-19"
+level = "build"
+suite = "engine"
+statement = "Native field reads and aggregate construction check each operand against its destination field representation before emitting a tuple, array, variant or structure; a representation change between a source integer field and a native word (such as `i32` held as `Int64` and as a two's-complement `Nat`) is typed `field representation` residue, and a compatible native tuple remains a translation candidate"
+
+[[id]]
+id = "SB-33"
+level = "build"
+suite = "engine"
+statement = "Native enum matches bind variant fields under the typed immutable value matched rather than the compiler local that held it, so copied references and tuple-pattern aliases retain the established variant, a value changed by a later write cannot reuse a stale binding, and a field read outside a match on its variant remains refused"
+
+[[id]]
+id = "SB-41"
+level = "build"
+suite = "engine"
+statement = "Compiler-derived natural control-flow regions compose through explicit exit-state packets: a nested loop's helper returns a region datatype with a Return constructor and one Exit constructor per region exit carrying the live values the region writes, and its caller continues each exit, supporting nested loops, distinct exits and early returns without cyclic continuations; irreducible or partially overlapping regions, edges to missing blocks, and nested regions holding memory or mutable-borrow state remain typed refusals, and the SDK still decides every termination and overflow obligation"
+
+[[id]]
+id = "SC-14"
+level = "build"
+suite = "engine"
+statement = "The MIR reader preserves qualified nullary constructors whose compiler-written type arguments contain compound Rust types and sends them through the existing aggregate model"
+
+[[id]]
+id = "SB-56"
+level = "build"
+suite = "engine"
+statement = "Compiler bodies retain authoritative implementation source sites when erased owner/method paths collide, allowing registered trait and inherent methods to bind to their own unique MIR body without guessing from a shared method name; only a registered trait implementation's method satisfies a qualified trait call's fallback to its owner's path, and duplicate compiler source identities remain ambiguous"
+
+[[id]]
+id = "SB-87"
+level = "build"
+suite = "engine"
+statement = "In core's scope (compiler-owned bodies), fixed-width plain MIR integer `Add`, `Sub` and `Mul` reuse the existing modular `wrapping_add`, `wrapping_sub` and `wrapping_mul` intrinsic kernels with no range obligation; explicit overflow assertions and the unchecked operations keep their obligations, workspace bodies keep the range obligation of a plain operation, and a pointer-sized width that differs between the declared targets or a non-integer carrier remains refused"
+
+[[id]]
+id = "SB-79"
+level = "build"
+suite = "engine"
+statement = "Qualified type paths in fields and signatures (crate::, self::, super:: and a path through the scope's own child modules) are resolved in their declaring module before localization, distinguishing homonymous declarations and retaining the binding of bare imported types; a qualified path that leads to no declaration of the crate stays refused, and a shared name written through a path in a function body still reads as no type"
+
+[[id]]
+id = "SB-18"
+level = "build"
+suite = "engine"
+statement = "Renamed imports (use .. as) of workspace types retain their declared type in fields and signatures of their scope, and a function's own type parameters and its impl block's shadow such a module import rather than being rebound to it"
+
+[[id]]
+id = "SC-03"
+level = "build"
+suite = "engine"
+statement = "Native MIR captures an enum's discriminant when it is read: a saved tag is the variant the enum held at the read, whether it is returned, switched on or stored into a field after the enum is replaced, and its integer at the destination's type, including a payload enum and a signed destination, comes from the same constructor and integer kernel as core's `discriminant_value` intrinsic; a tag stored at a non-integer type stays refused"
+
+[[id]]
+id = "SB-88"
+level = "build"
+suite = "engine"
+statement = "A MIR `Transmute` cast and core's `transmute` intrinsic share one typed native representation kernel: a fixed-width word and its byte array relate in the declared targets' one byte order, a `char` destination states its scalar validity and a `str` destination its UTF-8 validity as obligations, and a pointer view made from a raw pointer, targets whose byte orders differ and layouts of different sizes remain refused"
+
+[[id]]
+id = "SB-57"
+level = "build"
+suite = "engine"
+statement = "Compiler-qualified trait calls bind registered source definitions by resolved owner, trait identity and closed type arguments through a common identity index, in the calling question's own scope (a closure's in its function's); overloaded traits, aliases, inherent methods and same-named unrelated traits remain distinct, and ambiguous identities are refused"
+
+[[id]]
+id = "SB-63"
+level = "build"
+suite = "engine"
+statement = "Compiler-generated local implementation dependencies retain their exact source identities and import actual closed MIR bodies using same-compilation qualified owner and trait metadata: the dump catalogues each impl body's compiler-qualified identity bound to its exact dump bytes, the workspace sources, the dump configuration and the pinned compiler, and a caller imports the body through the ordinary lowering under a content-bound name with its exact interface; mismatched source/body bindings and ambiguous origins cannot supply a method model"
+
+[[id]]
+id = "SB-68"
+level = "build"
+suite = "engine"
+statement = "Compiler aggregate constructor forms resolve through admitted source algebraic declarations and preserve declared field identity and order; record-shaped enum variants and capitalized module struct paths cannot be confused, and each operand fills exactly one declared field (duplicate, missing, unknown and mixed named/positional fields are refused)"
+
+[[id]]
+id = "SB-23"
+level = "build"
+suite = "engine"
+statement = "Native standard HashMap and HashSet transport reuses the source lift's unordered collection carriers without requiring a value model for the hasher parameter; hasher inspection, iteration-order observations and unsupported element types remain refused, while workspace homonyms retain their own types"
+
+[[id]]
+id = "SB-38"
+level = "build"
+suite = "engine"
+statement = "Native HashMap get, contains_key, len and is_empty read the existing unordered logical carrier through shared standard-library models, using primitive or already-admitted derived equality without inventing iteration order; custom key equality, hasher observations and unordered iteration remain typed refusals"
+
+[[id]]
+id = "SB-39"
+level = "build"
+suite = "engine"
+statement = "Native first-class calls reuse admitted immutable workspace signatures and exact standard Rc/Arc AsRef, Borrow and Deref content adapters; mutable signatures, custom owners and mismatched targets remain typed residue"
+
+[[id]]
+id = "SB-42"
+level = "build"
+suite = "engine"
+statement = "Native standard inherent calls import the existing source translator's semantic models through compiler-owned paths and exact source/native type bindings, retaining their declaration dependencies and SDK obligations, including immutable compiler closure environments reified through the same callable interface; mutable inputs, incompatible carriers, partial panic models, divergent readings and custom owners remain refused"
+
+[[id]]
+id = "SB-55"
+level = "build"
+suite = "engine"
+statement = "Native calls of admitted parameterless source definitions materialize explicit SDK applications through the common call boundary, in returned values, constructed fields and mutable final state; the original dependency bindings remain mandatory"
+
+[[id]]
+id = "SB-59"
+level = "build"
+suite = "engine"
+statement = "Native calls import existing source semantics for immutable ABI-compatible receiver and associated call forms, including parameterless standard factories, through the common source model binder; workspace lookalikes and mutable or incompatible interfaces remain typed residue"
+
+[[id]]
+id = "SC-04"
+level = "build"
+suite = "engine"
+statement = "Native callers may import closed free functions from source-bound workspace path modules through their exact compiler bodies and dependency frames: a literal `#[path]` module reachable from one target root, inside the workspace, contributes its unconditional, non-generic, safe free functions bound to its source digest and to their own dump files, a call binds the function of the module the caller's target names, registered functions keep their own provider, and a changed module refuses the catalogue of other source bytes"
+
+[[id]]
+id = "SC-05"
+level = "build"
+suite = "engine"
+statement = "A native lowering residue may retry the same function through the pinned compiler's paired runtime MIR, preserving its argument and result interface, dependency checks and SDK proof requirements: the dump pairs each function's primary body with the runtime-optimized body of the same item from the same compiler invocation by their exact bytes, only a residue of the dump's own body for that path asks for the pair, a pair of another path or interface supplies nothing, and the candidate listing records the primary residue and both dump digests"
+
+[[id]]
+id = "SC-06"
+level = "build"
+suite = "engine"
+statement = "A native translation with a blocked transitive call may select a content-bound compiler provider with a closed dependency graph, retaining ordinary providers where possible and requiring the existing SDK proof: a function's paired runtime body is a second provider, a provider is viable only where every native function it calls is provided, unavailable providers are pruned transitively with recursive components kept, the first viable provider is taken, and primary bytes paired with two runtime bodies pair neither"
+
+[[id]]
+id = "SC-15"
+level = "build"
+suite = "engine"
+statement = "The finite native-provider domain retains its greatest dependency-closed set, preferring the earliest viable body. Invalidation visits each provider incidence at most twice, including recursive components. SDK body verification remains separate: a full trial lists each native function's providers by their native calls with the selected provider, and no other trial lists them"
+
+[[id]]
+id = "SC-09"
+level = "build"
+suite = "engine"
+statement = "A refused compiler closure can use its paired runtime body when its owner, argument types and complete capture layout match, preserving ordinary dependency checks and SDK proof requirements: the runtime body must name the same closure, have the same closure type and the same ordered, named and typed captures, a closure environment two bodies share pairs neither, and the caller keeps its own primary body"
+
+[[id]]
+id = "SC-10"
+level = "build"
+suite = "engine"
+statement = "A uniquely catalogued implementation may recover its own compiler-paired body across otherwise ambiguous method paths, subject to exact source, compiler-catalogue and interface bindings: an impl body's pair is kept by its compiler source identity, read only while it is that identity's own body and the compiler-definition catalogue binds the same primary dump bytes, and an identity two bodies share has no pair"
+
+[[id]]
+id = "SC-11"
+level = "build"
+suite = "engine"
+statement = "A caller may recover a locally refused compiler-generated dependency from its catalogue-bound paired implementation in the dependency's own target frame, while the caller keeps its primary body: an imported compiler body (a catalogued implementation or a literal path module's free function) carries its pair, a primary body that lowers takes precedence, the pair's calls are bound in the dependency's frame, and without the pair the dependency stays refused"
+
+[[id]]
+id = "SC-16"
+level = "build"
+suite = "engine"
+statement = "Native dependencies from literal path modules can carry their source-bound fieldless enums across the compiler ABI. Qualified module identity and source digest select the enum: a literal path module's enum of unconditional unit variants with implicit discriminants is read in declaration order under a name bound to its crate, path and module digest, only where a free function's own dump of that module binds the same digest in a crate of one target, read by its exact rustc-qualified path, and declared where a translation names it; conditional variants, data variants and explicit discriminants remain outside"
+
+[[id]]
+id = "SB-44"
+level = "build"
+suite = "engine"
+statement = "Compiler calls compose source-lifted generic dependencies through the existing source generic-call binder, retaining exact type-parameter identities, coherent trait dictionary methods and dependency evidence; missing implementations, incompatible dictionary signatures, mutable interfaces and native ABI mismatches remain typed refusals"
+
+
+[[id]]
+id = "SB-12"
+level = "build"
+suite = "engine"
+statement = "Passive Rc and Arc ownership of RefCell and Cell retains allocation identity in explicit reference carriers rather than snapshotting mutable contents; transport and cloning lift, while allocation, content reads and writes, owner counts, value equality and native export without a heap model remain refused"
+
+[[id]]
+id = "SB-13"
+level = "build"
+suite = "engine"
+statement = "Generated structure fields and recursive size-proof records retain the pinned LexLean canonical layout when qualified and nested type names exceed an inline line's width"
+
+[[id]]
+id = "SB-17"
+level = "build"
+suite = "engine"
+statement = "Workspace type aliases retain the scope of their defining module when expanded inside fields and signatures, including nested tuple arguments, generic parameter shadowing and homonymous types at the use site; unresolved alias targets remain refused"
+
+[[id]]
+id = "SB-43"
+level = "build"
+suite = "engine"
+statement = "Native type lowering imports closed source semantic type readings when its own reading is absent, preserving native primitive ABI priority and admitted SDK identities without inventing shared-cell contents, locks, reference counts or pointer equality; incompatible scalar, callable and unregistered nominal readings remain typed refusals"
+
+[[id]]
+id = "SB-45"
+level = "build"
+suite = "engine"
+statement = "Compiler bodies reuse declared source type-parameter readings and preserve them through SDK-owned products and generated control-flow declarations with explicit generic dependency bindings; generic drop effects, unresolved dictionary dispatch and unsupported state remain typed residue rather than receiving invented meanings"
+
+[[id]]
+id = "SB-47"
+level = "build"
+suite = "engine"
+statement = "Compiler struct views preserve every declared field through SDK products, retaining unavailable field meanings as parametric values while compiling known field access and update; incomplete shapes, recursive unfolding, opaque operations, unresolved dispatch and unmodeled drop effects remain typed residue"
+
+[[id]]
+id = "SB-49"
+level = "build"
+suite = "engine"
+statement = "Parametric map entries use the canonical SDK product carrier across type rendering, schema dependencies, source collection operations and existing standard semantic templates, preserving the closed-type ABI and refusing key operations without admitted comparison evidence"
+
+[[id]]
+id = "SB-82"
+level = "build"
+suite = "engine"
+statement = "Native generic bodies reuse admitted source trait dictionaries through compiler-owned trait identities, exact carrier bindings and shared loop-state transport; unregistered, mismatched and unsupported mutable dictionaries remain refused"
+
+[[id]]
+id = "SB-64"
+level = "build"
+suite = "engine"
+statement = "Native signatures and bodies share rigid type-flow constraints anchored in complete source field views; compiler value transport preserves those existing abstract carriers without inventing operations, effects or unanchored type models"
+
+[[id]]
+id = "SB-65"
+level = "build"
+suite = "engine"
+statement = "Exact compiler type equalities specialize existing opaque source carrier parameters throughout one coherent native frame; unrelated identities, incompatible representations and unknown operations remain refused"
+
+[[id]]
+id = "SB-67"
+level = "build"
+suite = "engine"
+statement = "Standard compiler calls reuse existing source semantic models through parametric native carrier interfaces and the coherent generic binder; payload operations without admitted semantics and mutable schemas remain refused"
+
+[[id]]
+id = "SB-81"
+level = "build"
+suite = "engine"
+statement = "First-class tuple-variant constructors reuse admitted enum schemas and native aggregate kernels through shared typed callable bindings; unavailable schemas, named-field variants and incompatible scalar carriers remain refused"
+
+[[id]]
+id = "SB-50"
+level = "build"
+suite = "engine"
+statement = "Compiler constant operands reuse exact admitted source constant definitions through target and module identities, retaining their semantic dependency closure; ambiguous declarations, function items, unavailable initializers and incompatible or mutable carriers remain typed residue"
+
+[[id]]
+id = "SB-69"
+level = "build"
+suite = "engine"
+statement = "Source and native auxiliary definitions share one complete declaration dependency graph, including function values; providers precede consumers across the auxiliary/native boundary, quoted text creates no dependency, and mutual groups stay intact"
+
+[[id]]
+id = "SB-75"
+level = "build"
+suite = "engine"
+statement = "Closed inherent constants of source-owned types import through the existing source initializer and native constant ABI, retaining owner/module identities and Self bindings; generic, trait, aliased and unresolved owners supply no constant model"
+
+[[id]]
+id = "SB-30"
+level = "build"
+suite = "engine"
+statement = "Native proof digests are one versioned scheme: a digest binds a canonical serialization of the shared source and type context, the bundled semantic assets, the pinned SDK lock, the limits and the proof strategy, plus the translation's native dependency closure, and carries its scheme prefix; a verdict of another scheme or context never admits a translation and is kept as history when its function is decided again, so changing a source callee invalidates its callers' decisions while unchanged replay reuses them; a failure of the shared proof context stops the campaign without recording any function verdict"
+
+[[id]]
+id = "SB-31"
+level = "build"
+suite = "engine"
+statement = "A native trial verifies the reachable declaration closure of its own proof obligations, including transitive definitions, type schemas and mutual groups, instead of unrelated source acceptance roots, while full-project acceptance still fails on its own false assertions; a trial that fails without an attributed diagnostic and cannot be reduced records no function verdict and ends the campaign as inconclusive"
+
+[[id]]
+id = "SB-46"
+level = "build"
+suite = "engine"
+statement = "Native proof reuse binds the emitted dependency closure and pinned SDK assets, preserving intact original decisions across unrelated source-context changes while invalidating reached body or schema changes; decision metadata is learned only under its exact original compatible binding, and no proof status is fabricated"
+
+[[id]]
+id = "SB-73"
+level = "build"
+suite = "engine"
+statement = "Native compiler assertion outcomes preserve computed success and panic state under a distinct identity bound to the original question; an alternate representation can replace the original normal-return interface only through verified conversion and equivalence, never from a stored refusal alone; unsupported cleanup, returned borrows and heap-state effects remain open"
+
+[[id]]
+id = "SB-74"
+level = "build"
+suite = "engine"
+statement = "Computed native call outcomes propagate through exact direct dependency interfaces with tracked mutable state on success and panic; a normal-only caller cannot consume an outcome ABI and a failed call cannot execute its normal successor; alternate outcome evidence cannot substitute for original-interface proof"
+
+[[id]]
+id = "SB-76"
+level = "build"
+suite = "engine"
+statement = "Native callable memory-state propagation binds a compiler closure's exact input and returned state interface; a direct closure call threads memory and mutable values through a single evaluation, while unsupported or mismatched effect interfaces cannot masquerade as pure callable values"
+
+[[id]]
+id = "SB-52"
+level = "build"
+suite = "engine"
+statement = "Native verification retains intact prior decisions when dependency contexts alternate, admitting a stored decision only at its exact original current-scheme digest or rooted model binding and retaining its original status and observed axiom policy; changed dependencies, ambiguous historical decisions and unverified contexts require actual SDK decisions"
+
+[[id]]
+id = "SB-36"
+level = "build"
+suite = "engine"
+statement = "Native primitive checked negation, wrapping negation, unsigned magnitude and signum derive from exact compiler integer width and signedness, and lock-admitted exact numeric carriers preserve negation semantics"
+
+[[id]]
+id = "SB-80"
+level = "build"
+suite = "engine"
+statement = "Compiler-owned primitive namespaces bind existing native type, constant and unary kernels without changing semantics; workspace lookalikes and mismatched owners remain refused"
+
+[[id]]
+id = "SB-89"
+level = "build"
+suite = "engine"
+statement = "Rooted native proof contexts share one immutable lexical dependency index per combined model, retaining exact declaration bytes, UTF-8 boundaries and mutual groups across independently selected roots"
+
+[[id]]
+id = "SB-86"
+level = "build"
+suite = "engine"
+statement = "Source and imported native declarations share one lexical dependency order before emission, preserving mutual groups and retaining invalid cyclic or conflicting declarations for SDK refusal"
+
+[[id]]
+id = "SB-96"
+level = "build"
+suite = "engine"
+statement = "Zero-input source kernels may return empty containers over otherwise unsupported payload interfaces only when an exact owner and result reading and literal typed empty constructor establish that no payload state is materialized"
+
+[[id]]
+id = "SB-62"
+level = "build"
+suite = "engine"
+statement = "Proof campaigns reuse exact dependency-scoped projected packages for attributable SDK-observed axiom-policy-only retries, preserving statements, proofs and all other inputs, and bind admission only to verified exact projection identities"
+
+[[id]]
+id = "SB-94"
+level = "build"
+suite = "engine"
+statement = "Dependency-ordered bounded native proof batches reuse an immutable model catalogue while applying exact verdict bindings and observed policy corrections, with fresh projection reconciliation before admission"
+
+[[id]]
+id = "SB-48"
+level = "build"
+suite = "engine"
+statement = "Compiler mutations retain the incoming carrier throughout place-update recursion and refuse incompatible storage leaves unless an admitted representation conversion exists"
+
+[[id]]
+id = "SB-34"
+level = "build"
+suite = "engine"
+statement = "Matching-width mathematical source integers cross native fields, aggregates and nonthreaded calls through exact width-derived conversion kernels with range obligations"
+
+[[id]]
+id = "SB-51"
+level = "build"
+suite = "engine"
+statement = "Compiler representation boundaries normalize fixed-width signed source values through the pinned SDK integer conversion and shared width-derived word codec"
+
+[[id]]
+id = "SB-53"
+level = "build"
+suite = "engine"
+statement = "Native signed word values cross source integer boundaries through balanced content-bound pinned SDK bit operations with exact width checks"
+
+[[id]]
+id = "SB-54"
+level = "build"
+suite = "engine"
+statement = "Admitted integer representations compose through products, lists, options, results and collection entries while preserving shape and ordering"
+
+[[id]]
+id = "SB-66"
+level = "build"
+suite = "engine"
+statement = "Compiler downcasts of admitted single-constructor data reuse content-bound SDK projection kernels and constructor identity proofs; incompatible variants, open type parameters and unknown schemas remain refused"
+
+[[id]]
+id = "SB-70"
+level = "build"
+suite = "engine"
+statement = "Compiler-qualified source semantic imports use exact source ABI representations through shared native/source codec kernels on input and result, refusing mutable or unsupported interfaces"
+
+[[id]]
+id = "SB-71"
+level = "build"
+suite = "engine"
+statement = "Compiler-qualified standard trait calls on closed primitive owners reuse source semantics through exact owner, trait, method and ABI bindings"
+
+[[id]]
+id = "SB-77"
+level = "build"
+suite = "engine"
+statement = "Native calls import existing source semantics for exact lock-admitted registry owners and compiler-resolved language operators through shared immutable ABI kernels"
+
+[[id]]
+id = "SB-72"
+level = "build"
+suite = "engine"
+statement = "Pointer-sized source/native imports use the captured compilation target and its uniquely matching compiler layout, through existing width-derived kernels; incompatible target contracts remain refused"
+
+[[id]]
+id = "SB-60"
+level = "build"
+suite = "engine"
+statement = "Imported model type dependencies resolve through actual local algebraic declarations and content-bound qualified Prelude type declarations; terms, unknown names and unrelated namespaces do not establish type authority"
+
+[[id]]
+id = "SB-61"
+level = "build"
+suite = "engine"
+statement = "Compiler-generated administrative call results inside recursive regions are evaluated once through a shared typed constructor frame; recursive evidence includes the actual enclosing match binder and path hypothesis, and ordinary nonrecursive bindings retain their existing form"
+
+[[id]]
+id = "SB-93"
+level = "build"
+suite = "engine"
+statement = "Resolved qualified workspace type identities survive later registry and local alias rewrites, including parent reexports and nested types; unresolved qualified paths and ambiguous external glob bindings do not borrow a local declaration identity"
+
+[[id]]
+id = "SB-25"
+level = "build"
+suite = "engine"
+statement = "Ordinary workspace native scopes bind language-fixed binary32 and binary64 from core primitive format constants, preserving local root type declarations and using exact existing IEEE transport, literal, arithmetic, classification and bit-conversion kernels; unsupported calls remain refused"
+
+[[id]]
+id = "SB-26"
+level = "build"
+suite = "engine"
+statement = "Source Option and Result propagation preserves the current values of threaded mutable parameters on early failure and normal success; direct caller forwarding rebinds distinct whole mutable states in callee parameter order before propagation; unsupported aliasing remains refused"
+
+[[id]]
+id = "SB-29"
+level = "build"
+suite = "engine"
+statement = "Locked BigInt constructors convert explicit unsigned source words and exact compiler-derived primitive words through a bounded width-driven binary integer reading; signed native words preserve two's-complement meaning, rational integer construction preserves the stored pair, and unknown widths, foreign identities and unadmitted locks remain refused"
+
+[[id]]
+id = "SC-01"
+level = "build"
+suite = "engine"
+statement = "Source type annotations reuse the existing checksum-bound alias graph and scoped name identities for recursive alias substitution, while generic parameters, lexical shadows, incompatible alias arity and unverified archives remain protected"
+
+[[id]]
+id = "SB-83"
+level = "build"
+suite = "engine"
+statement = "Native type interfaces import closed compiler-library declaration schemas from the exact pinned Rust source archive through the existing core declaration instancer; incompatible, conditional, ambiguous and unbound schemas remain refused without adding operation semantics"
+
+[[id]]
+id = "SB-90"
+level = "build"
+suite = "engine"
+statement = "Pinned closed compiler record schemas are imported when native ABI lowering declines a type even if a source-only carrier fallback exists; native model carriers retain priority and conditional, ambiguous, unbound and foreign schemas cannot acquire a native schema"
+
+[[id]]
+id = "SB-84"
+level = "build"
+suite = "engine"
+statement = "Native calls import compiler-library dependency closures from exact pinned compiler bodies through the existing library resolver and shared MIR lowering, propagating discovered library panic outcomes into identity-bound outcome qualification while preserving consumer carriers and producer identity; changed, ambiguous, unbound and incompatible library interfaces remain refused without operation-specific semantic models"
+
+[[id]]
+id = "SB-85"
+level = "build"
+suite = "engine"
+statement = "Compiler-library dependency bodies use the exact pinned compiler optimization stage through the existing resolver and native ABI, retaining typed borrowed record state without handwritten operation models; source, target, pass and producer mismatches remain refused"
+
+[[id]]
+id = "SB-95"
+level = "build"
+suite = "engine"
+statement = "Native dependency closure imports retained compiler-owned library captures beyond core through the existing resolver and ABI lowering, bound to capture record output digest source toolchain and target, preserving existing preferred models and refusing changed or incompatible inputs"
+
+[[id]]
+id = "SB-92"
+level = "build"
+suite = "engine"
+statement = "The immutable content-validated compiler graph reuses complete linkage queries including callee argument types and destination, preserving both exact body instances and typed absence without changing caller scopes, emitted models or SDK proof admission"
+
+[[id]]
+id = "SB-91"
+level = "build"
+suite = "engine"
+statement = "Compiler-owned closed record dependencies retain their canonical and consumer type identities, including schemas introduced by imported body locals, and use the existing native type declaration kernel; foreign, ambiguous and unbound schemas remain refused"
+
+[[id]]
+id = "SB-97"
+level = "build"
+suite = "engine"
+statement = "Imported compiler dependency queries retain admitted caller ABI readings through exact declaration namespace normalization, including nested type components, while unknown foreign types and conflicting readings remain refused and caller scopes remain unchanged"
+
+[[id]]
+id = "SB-98"
+level = "build"
+suite = "engine"
+statement = "Compiler-owned returned mutable borrows reuse the existing forward and backward native lowering kernels in one exact imported scope, with both ABIs checked before caller state transport; unadmitted memory and panic borrowed interfaces remain refused"
+
+[[id]]
+id = "SB-99"
+level = "build"
+suite = "engine"
+statement = "Imported compiler generic bodies retain concrete consumer trait dispatch through the existing source type identity resolver and method index, importing already admitted definitions with exact ABI checks while foreign ambiguous and incompatible identities remain refused"
+
+[[id]]
+id = "SC-08"
+level = "build"
+suite = "engine"
+statement = "A qualified standard trait call on a primitive receiver may import its unique concrete implementation from the target-matched compiler library, retaining trait ownership, type bindings and the normal proof boundary"
+
+[[id]]
+id = "SC-02"
+level = "build"
+suite = "engine"
+statement = "Compiler constant dependencies reuse the complete exact Factory core capture and existing native kernels under their owning source and target graph, with source-verified unconditional default providers and foreign override target and capture controls"
+
+[[id]]
+id = "SC-12"
+level = "build"
+suite = "engine"
+statement = "Qualified standard-library calls may draw on the retained std compiler capture at its exact source and target binding, preserving prior providers and refusing foreign owners"
+
+[[id]]
+id = "SC-07"
+level = "build"
+suite = "engine"
+statement = "An exact SDK refusal of a native model can select a paired compiler representation with the same native interface for a separately bound SDK decision"
+
+[[id]]
+id = "SC-13"
+level = "build"
+suite = "engine"
+statement = "A source refusal naming a registry dependency can enter native projection under the same compiler identity, field-view and SDK verdict rules as any other body, preserving the foreign refusal when its semantics are unavailable"

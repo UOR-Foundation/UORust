@@ -431,8 +431,8 @@ impl Admission {
 /// violation in the project is left out.
 pub(crate) fn class(cause: &str, prefix: &str) -> String {
     let line = cause.lines().next().unwrap_or_default();
-    let line = match line.rfind(" (") {
-        Some(at) if line.ends_with(')') => &line[..at],
+    let line = match line.rsplit_once(" (") {
+        Some((head, _)) if line.ends_with(')') => head,
         _ => line,
     };
     let own = format!("{prefix}.");
@@ -2106,10 +2106,10 @@ fn diagnostics(result: &serde_json::Value) -> Vec<String> {
 /// The first production root a diagnostic names, `<prefix><name>` in
 /// backquotes, by its definition.
 pub(crate) fn first_root(message: &str, prefix: &str) -> Option<String> {
-    let at = message.find(&format!("`{prefix}"))? + 1 + prefix.len();
-    let rest = &message[at..];
-    let end = rest.find('`')?;
-    Some(rest[..end].to_string())
+    let needle = format!("`{prefix}");
+    let (_, rest) = message.split_once(&needle)?;
+    let (root, _) = rest.split_once('`')?;
+    Some(root.to_string())
 }
 
 /// Run `lexlean <args> --diagnostic-format json` in `dir`: its command
@@ -2390,13 +2390,19 @@ impl Profile {
 }
 
 /// Whether a definition's text takes a function: a parameter of a `Fn` type.
-fn higher_order(text: &str) -> bool {
-    let Some(at) = text.find("parameters: [") else {
-        return false;
-    };
-    let rest = &text[at..];
-    let end = rest.find("result:").unwrap_or(rest.len());
-    rest[..end].contains("(Fn ")
+pub(crate) fn higher_order(text: &str) -> bool {
+    // Neither "result:" nor "(Fn " can begin inside "parameters: [", so
+    // what follows the marker is searched as the text from it was.
+    match text.split_once("parameters: [") {
+        None => false,
+        Some((_, rest)) => {
+            let params = match rest.split_once("result:") {
+                Some((params, _)) => params,
+                None => rest,
+            };
+            params.contains("(Fn ")
+        }
+    }
 }
 
 /// The file of the production project that lists the roots it could not
@@ -3939,6 +3945,46 @@ impl Profile {
 mod tests {
     use super::*;
 
+    /// A refusal's class, its first root and whether a definition is higher
+    /// order read the text as they did before they were written in forms the
+    /// lift reads (UE-18).
+    #[test]
+    fn refusal_text_readers_keep_their_answers() {
+        assert_eq!(
+            class(
+                "found `Uorust.Behavior.f` in a::b and `x` (at Uorust.Behavior.f)\nmore",
+                "Uorust.Behavior"
+            ),
+            "found `_` in _ and `x`"
+        );
+        assert_eq!(class("plain (not closed", "P"), "plain (not closed");
+        assert_eq!(
+            first_root(
+                "root `Uorust.Behavior.fooRoot` refused `x`",
+                "Uorust.Behavior."
+            ),
+            Some("fooRoot".to_string())
+        );
+        assert_eq!(
+            first_root("root `Uorust.Behavior.open", "Uorust.Behavior."),
+            None
+        );
+        assert!(higher_order("parameters: [(Fn Nat Nat)], result: Nat"));
+        assert!(!higher_order("parameters: [Nat], result: (Fn Nat Nat)"));
+        assert!(higher_order("result: Nat, parameters: [(Fn A B)]"));
+        assert!(!higher_order("no parameters here"));
+    }
+
+    /// A package's crate name is its name lowercased, each character but
+    /// an ASCII alphanumeric written `_`.
+    #[test]
+    fn crate_names_are_lowercase_ascii() {
+        assert_eq!(
+            profile::crate_name("Uorust-Certified.x9"),
+            "uorust_certified_x9"
+        );
+    }
+
     fn register(rows: &[(&str, &str, Status)]) -> Register {
         let mut r = Register::default();
         for (kappa, function, status) in rows {
@@ -3948,6 +3994,7 @@ mod tests {
                     function: (*function).to_string(),
                     status: status.clone(),
                     divergence: None,
+                    stops: None,
                 },
             );
         }
@@ -5966,6 +6013,7 @@ mod tests {
                 function: "meter::apply_both".to_string(),
                 status: Status::Lifted("Behavior::applyBoth".into()),
                 divergence: None,
+                stops: None,
             },
         );
         let profile = keyed_profile();
@@ -6132,5 +6180,124 @@ mod tests {
             stated: stated.to_string(),
             program: PathBuf::from("/nonexistent/uorust-test-stand-in/lexlean"),
         }
+    }
+
+    /// The free functions and constants of product code of this package,
+    /// lib and bin targets, outside `#[cfg(test)]` modules: each as its
+    /// target (`None` for the library), its module path and its name, the
+    /// sites the projection's homonym rule reads (`project::homonym_fns`).
+    fn product_value_sites() -> Vec<(Option<String>, Vec<String>, String)> {
+        fn walk(
+            items: &[syn::Item],
+            target: &Option<String>,
+            module: &[String],
+            out: &mut Vec<(Option<String>, Vec<String>, String)>,
+        ) {
+            for item in items {
+                let (attrs, name) = match item {
+                    syn::Item::Fn(f) => (&f.attrs, f.sig.ident.to_string()),
+                    syn::Item::Const(c) => (&c.attrs, c.ident.to_string()),
+                    syn::Item::Mod(m) => {
+                        if crate::ingest::test_only(&m.attrs) {
+                            continue;
+                        }
+                        if let Some((_, inner)) = &m.content {
+                            let mut path = module.to_vec();
+                            path.push(m.ident.to_string());
+                            walk(inner, target, &path, out);
+                        }
+                        continue;
+                    }
+                    _ => continue,
+                };
+                if !crate::ingest::test_only(attrs) {
+                    out.push((target.clone(), module.to_vec(), name));
+                }
+            }
+        }
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = vec![src.clone()];
+        let mut out = Vec::new();
+        while let Some(path) = files.pop() {
+            if path.is_dir() {
+                files.extend(
+                    std::fs::read_dir(&path)
+                        .expect("a source directory")
+                        .map(|e| e.expect("an entry").path()),
+                );
+                continue;
+            }
+            let rel = path.strip_prefix(&src).expect("under src");
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            let Some(stem) = rel.strip_suffix(".rs") else {
+                continue;
+            };
+            let (target, module): (Option<String>, Vec<String>) = match stem {
+                "main" => (Some("uorust".to_string()), Vec::new()),
+                "lib" => (None, Vec::new()),
+                _ => (
+                    None,
+                    stem.trim_end_matches("/mod")
+                        .split('/')
+                        .map(str::to_string)
+                        .collect(),
+                ),
+            };
+            let text = std::fs::read_to_string(&path).expect("a source file");
+            let file = syn::parse_file(&text).expect("a source file parses");
+            walk(&file.items, &target, &module, &mut out);
+        }
+        out
+    }
+
+    /// UE-18: the certified translator replays its packages byte for byte,
+    /// so a certified root lifts under the definition name its package
+    /// exports. The projection qualifies a free function's name by its
+    /// module wherever another module of the package (or its binary)
+    /// declares a function or constant of that name, or a qualified name
+    /// reads as its own; a homonym added anywhere in the package would
+    /// rename the root's definition (`lift::refused` beside the library
+    /// route's slot check, PR #45 af0db66d) and so change the package the
+    /// manifest records. Every root the manifest records under its own
+    /// unqualified name therefore has that name to itself.
+    #[test]
+    fn a_certified_root_keeps_its_definition_name_ue_18() {
+        let manifest = Manifest::read(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../certified/manifest.toml"),
+        )
+        .expect("the manifest");
+        assert!(!manifest.roots.is_empty());
+        let sites = product_value_sites();
+        let mut by_name: BTreeMap<&str, usize> = BTreeMap::new();
+        for (_, _, name) in &sites {
+            *by_name.entry(name.as_str()).or_default() += 1;
+        }
+        // The names homonyms are given: their target (where it is not the
+        // library), their module and their own name, joined.
+        let given: BTreeSet<String> = sites
+            .iter()
+            .filter(|(_, _, name)| by_name[name.as_str()] > 1)
+            .map(|(target, module, name)| {
+                let mut parts: Vec<&str> = target.iter().map(String::as_str).collect();
+                parts.extend(module.iter().map(String::as_str));
+                parts.push(name);
+                crate::lift::local_name(&parts.join("_"))
+            })
+            .collect();
+        let mut renamed = Vec::new();
+        for root in &manifest.roots {
+            let name = root.function.rsplit("::").next().unwrap_or_default();
+            if root.definition != crate::lift::local_name(name) {
+                continue;
+            }
+            let shared = by_name.get(name).copied().unwrap_or(0);
+            if shared > 1 || given.contains(&root.definition) {
+                renamed.push(format!("{} ({shared} sites of `{name}`)", root.function));
+            }
+        }
+        assert!(
+            renamed.is_empty(),
+            "certified roots whose definition a homonym renames: {renamed:?}"
+        );
     }
 }

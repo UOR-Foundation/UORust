@@ -59,10 +59,9 @@ pub(crate) fn call(ty: &Ty, left: &str, right: &str) -> String {
 
 /// Whether the projection declares `Ordering` as `std::cmp::Ordering`.
 pub(crate) fn has_ordering(types: &Types) -> bool {
-    types
-        .enums
-        .get(ORDERING)
-        .is_some_and(|vs| vs.iter().map(String::as_str).eq(ORDERINGS))
+    types.enums.get(ORDERING).is_some_and(|vs| {
+        vs.len() == ORDERINGS.len() && vs.iter().zip(ORDERINGS).all(|(v, o)| v == o)
+    })
 }
 
 /// The derives under which a type's equality and order are structural.
@@ -83,11 +82,14 @@ fn derived_in(ty: &Ty, types: &Types, assumed: &BTreeSet<String>) -> bool {
         // its value, not as the natural: no derived total order holds.
         Ty::Int(_)
         | Ty::Integer(_)
+        | Ty::Unbounded
+        | Ty::Ratio
         | Ty::Float(_)
         | Ty::Signed(_)
         | Ty::ParseError
         | Ty::Path
-        | Ty::Fn(..) => false,
+        | Ty::Fn(..)
+        | Ty::Param(_) => false,
         Ty::Option(t) | Ty::List(t) | Ty::Set(t, true) => derived_in(t, types, assumed),
         Ty::Set(_, false) | Ty::Map(_, _, false) => false,
         Ty::Map(k, v, true) | Ty::Outcome(k, v) => {
@@ -230,6 +232,7 @@ fn emit(ty: &Ty, types: &Types, state: Emitted) -> Emitted {
             .any(|m| matches!(m, Ty::List(_)) || parts(m, types).contains(m));
     for m in &members {
         decls.push(Decl::Definition {
+            type_parameters: Vec::new(),
             name: name(m),
             parameters: vec![("left".into(), m.render()), ("right".into(), m.render())],
             result: ORDERING.into(),
@@ -422,13 +425,16 @@ fn body(ty: &Ty, types: &Types) -> Expr {
         },
         Ty::Int(_)
         | Ty::Integer(_)
+        | Ty::Unbounded
+        | Ty::Ratio
         | Ty::Float(_)
         | Ty::Signed(_)
         | Ty::ParseError
         | Ty::Path
         | Ty::Set(..)
         | Ty::Map(..)
-        | Ty::Fn(..) => Expr::Flat(ordering_value("Equal")),
+        | Ty::Fn(..)
+        | Ty::Param(_) => Expr::Flat(ordering_value("Equal")),
     }
 }
 
@@ -442,6 +448,7 @@ pub(crate) fn tests() -> Vec<Decl> {
     ORDERINGS
         .iter()
         .map(|v| Decl::Definition {
+            type_parameters: Vec::new(),
             name: is(v),
             parameters: vec![("value".into(), ORDERING.into())],
             result: "Bool".into(),
@@ -451,7 +458,7 @@ pub(crate) fn tests() -> Vec<Decl> {
                     .iter()
                     .map(|w| Arm {
                         pattern: format!("{ORDERING}.{w}"),
-                        body: Expr::Flat((v == w).to_string()),
+                        body: Expr::Flat(format!("{}", v == w)),
                     })
                     .collect(),
             },
@@ -468,15 +475,15 @@ pub(crate) fn tests() -> Vec<Decl> {
 pub(crate) fn operator(op: &str, ty: &Ty, left: &str, right: &str) -> Option<String> {
     let c = call(ty, left, right);
     let test = |v: &str| format!("({} {c})", is(v));
-    Some(match op {
-        "==" => test("Equal"),
-        "!=" => format!("(not {})", test("Equal")),
-        "<" => test("Less"),
-        ">" => test("Greater"),
-        "<=" => format!("(not {})", test("Greater")),
-        ">=" => format!("(not {})", test("Less")),
-        _ => return None,
-    })
+    match op {
+        "==" => Some(test("Equal")),
+        "!=" => Some(format!("(not {})", test("Equal"))),
+        "<" => Some(test("Less")),
+        ">" => Some(test("Greater")),
+        "<=" => Some(format!("(not {})", test("Greater"))),
+        ">=" => Some(format!("(not {})", test("Less"))),
+        _ => None,
+    }
 }
 
 /// The reversal of an `Ordering`: `Ordering::reverse`.
@@ -486,6 +493,7 @@ pub(crate) const REVERSE: &str = "reverse_Ordering";
 pub(crate) fn reverse() -> Decl {
     let flip = BTreeMap::from([("Less", "Greater"), ("Equal", "Equal"), ("Greater", "Less")]);
     Decl::Definition {
+        type_parameters: Vec::new(),
         name: REVERSE.into(),
         parameters: vec![("value".into(), ORDERING.into())],
         result: ORDERING.into(),
@@ -612,6 +620,7 @@ fn laws(ty: &Ty, variants: &[String]) -> Vec<Decl> {
     let less = is("Less");
     vec![
         Decl::Theorem {
+            type_parameters: Vec::new(),
             name: format!("{compare}_reflexive"),
             parameters: vec![("a".into(), t.clone())],
             statement: format!("(({compare} a a) = {})", ordering_value("Equal")),
@@ -619,6 +628,7 @@ fn laws(ty: &Ty, variants: &[String]) -> Vec<Decl> {
             axioms: Vec::new(),
         },
         Decl::Theorem {
+            type_parameters: Vec::new(),
             name: format!("{compare}_antisymmetric"),
             parameters: vec![("a".into(), t.clone()), ("b".into(), t.clone())],
             statement: format!("(({compare} a b) = ({REVERSE} ({compare} b a)))"),
@@ -626,6 +636,7 @@ fn laws(ty: &Ty, variants: &[String]) -> Vec<Decl> {
             axioms: Vec::new(),
         },
         Decl::Theorem {
+            type_parameters: Vec::new(),
             name: format!("{compare}_transitive"),
             parameters: vec![
                 ("a".into(), t.clone()),
