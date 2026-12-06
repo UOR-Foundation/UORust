@@ -288,7 +288,7 @@ impl Verdicts {
                                     .map(str::to_string)
                                     .ok_or_else(|| bad(format!("axiom of {decl} is not a string")))
                             })
-                            .collect::<Result<Vec<_>, _>>()?,
+                            .collect::<Result<Vec<_>, UorustError>>()?,
                     );
                 }
             }
@@ -573,6 +573,12 @@ mod tests {
         for malformed in ["axioms = true", "axioms = { f = [1] }"] {
             assert!(Verdicts::parse(path, &format!("{row}{malformed}\n")).is_err());
         }
+        let malformed = format!("{row}axioms = {{ f = [\"propext\", 1] }}\n");
+        assert!(matches!(
+            Verdicts::parse(path, &malformed),
+            Err(UorustError::Malformed { path: at, reason })
+                if at == path && reason == "axiom of f is not a string"
+        ));
     }
 
     #[test]
