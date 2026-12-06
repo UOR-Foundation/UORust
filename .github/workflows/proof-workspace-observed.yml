@@ -1,0 +1,148 @@
+# Restore exact pre-proof inputs and observe real verifier calls. Never merge this branch.
+name: proof-workspace-observed
+on:
+  push:
+    branches: [qualification/one-big-beautiful-push]
+    paths: ['.github/workflows/proof-workspace-observed.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: one-big-beautiful-push-qualification
+  cancel-in-progress: false
+jobs:
+  observe:
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == '2b134963c1827f39c49f5d9d8b0b8a731d70569e'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    env:
+      CANDIDATE: a59dfc02ecc7200e50f38201c5b05e77468c24ab
+      BASE: f4332bf073b45ec8c9fda44ca98deff353cdb37f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Restore checksum-bound pre-proof tree, not accepted proof
+        id: recover
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = 822f3419027c281d36796ef77dae7eebe8355071
+          test "$(git rev-parse origin/main)" = "$BASE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          mkdir -p target/qualification-evidence/trace target/qual-trace-bin target/qual-cargo-home
+          git show "$GITHUB_SHA:scripts/ci/recover-pre-proof.py" >target/recover-pre-proof.py
+          test "$(git hash-object target/recover-pre-proof.py)" = be81089a782daaf85bc5808e362e7317bde0955f
+          git show "$GITHUB_SHA:scripts/ci/qualification-lexlean.py" >target/qual-trace-bin/lexlean
+          test "$(git hash-object target/qual-trace-bin/lexlean)" = dabd4b950ce6d7d9c55b9c3a335a018449c7e34c
+          chmod +x target/qual-trace-bin/lexlean
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15965273241/zip" >target/prior-writer.zip
+          python3 -I target/recover-pre-proof.py target/prior-writer.zip target/pre-proof.patch
+          git apply --index --check target/pre-proof.patch
+          git apply --index target/pre-proof.patch
+          test "$(git write-tree)" = 4a4c87f185267752619fe35752c6f5a24944a16c
+          test -z "$(git diff --name-only)"
+          echo '9c4c2d2ad1393aee1568a6de902b4b23173c816ae88dc5b260c4b4589dab639b  lift-verdicts.toml' | sha256sum -c -
+          git rev-parse HEAD HEAD^{tree} origin/main >target/qualification-evidence/identity.txt
+          git write-tree >target/qualification-evidence/pre-proof-tree.txt
+          cp lift-verdicts.toml target/qualification-evidence/pre-proof-verdicts.toml
+          sha256sum prismpm.lock rust-toolchain.toml target/qual-trace-bin/lexlean target/pre-proof.patch >target/qualification-evidence/locks.sha256
+          printf 'prior_run=47589881382\nprior_artifact=15965273241\nrun=%s\nattempt=%s\nworkflow=%s\nacceptance=false\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" >target/qualification-evidence/producer.txt
+      - name: Reserve disk
+        run: |
+          set -euo pipefail
+          if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted && ${RUNNER_OS:-} == Linux ]]; then
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          fi
+          df -h / /var/lib/docker
+      - name: Recapture workspace MIR (not retained by prior allocation)
+        id: mir
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          scripts/ci/sdk.sh 'set -euo pipefail
+          export CARGO_HOME="$PWD/target/qual-cargo-home"
+          cargo run -q --locked -p uorust -- mir . --out target/mir
+          ' 2>&1 | tee target/qualification-evidence/mir.log
+          (cd target/mir && find . -type f -print0 | sort -z | xargs -0 sha256sum) >target/qualification-evidence/mir-inputs.sha256
+      - name: Observe exact workspace proof with per-call receipts and process CPU samples
+        id: proof
+        timeout-minutes: 38
+        run: |
+          set -euo pipefail
+          scripts/ci/sdk.sh 'set -euo pipefail
+          export CARGO_HOME="$PWD/target/qual-cargo-home"
+          export UORUST_QUAL_REAL_LEXLEAN="$(command -v lexlean)"
+          export UORUST_QUAL_TRACE="$PWD/target/qualification-evidence/trace"
+          export UORUST_QUAL_PER_CALL_SECONDS=240
+          export UORUST_QUAL_DEADLINE="$(( $(date +%s) + 2040 ))"
+          lexlean --version >target/qualification-evidence/real-version.txt 2>&1
+          export PATH="$PWD/target/qual-trace-bin:$PATH"
+          lexlean --version >target/qualification-evidence/wrapped-version.txt 2>&1
+          cmp target/qualification-evidence/real-version.txt target/qualification-evidence/wrapped-version.txt
+          touch "$UORUST_QUAL_TRACE/trace.jsonl"
+          tail -n +1 -F "$UORUST_QUAL_TRACE/trace.jsonl" &
+          watcher=$!
+          (
+            while :; do
+              date -u +%FT%TZ
+              if command -v ps >/dev/null; then
+                ps -eo pid,ppid,stat,etime,time,pcpu,rss,comm || true
+              else
+                echo "ps unavailable"
+              fi
+              sleep 15
+            done
+          ) >target/qualification-evidence/process-samples.log 2>&1 &
+          sampler=$!
+          trap "kill $watcher $sampler 2>/dev/null || true" EXIT
+          timeout --signal=TERM --kill-after=15s 35m cargo run -q --locked -p uorust -- prove . --out target/uorust-prove --scratch target/mir-prove --name uorust --last-modified 2026-11-11T00:00:00Z --mir target/mir --verdicts lift-verdicts.toml --proof-batch-size 8
+          ' 2>&1 | tee target/qualification-evidence/prove.log
+      - name: Complete remaining canonical writers only after successful workspace proof
+        id: finish
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          scripts/ci/sdk.sh 'set -euo pipefail; export CARGO_HOME="$PWD/target/qual-cargo-home"; just register model-write' 2>&1 | tee target/qualification-evidence/finish.log
+      - name: Retain exact state and raw receipts on success or failure
+        if: always()
+        env:
+          RECOVER: ${{ steps.recover.outcome }}
+          MIR: ${{ steps.mir.outcome }}
+          PROOF: ${{ steps.proof.outcome }}
+          FINISH: ${{ steps.finish.outcome }}
+        run: |
+          set -euo pipefail
+          mkdir -p target/qualification-evidence
+          printf 'recover=%s\nmir=%s\nproof=%s\nfinish=%s\nacceptance=false\n' "$RECOVER" "$MIR" "$PROOF" "$FINISH" >target/qualification-evidence/outcomes.txt
+          git status --porcelain --untracked-files=all >target/qualification-evidence/status.txt
+          git add -A
+          git diff --cached --binary HEAD >target/qualification-evidence/generated.patch
+          git diff --cached --name-status HEAD >target/qualification-evidence/generated-paths.txt
+          git write-tree >target/qualification-evidence/generated-tree.txt
+          cp lift-verdicts.toml target/qualification-evidence/checkpoint-verdicts.toml
+          sha256sum target/qualification-evidence/generated.patch target/qualification-evidence/checkpoint-verdicts.toml >target/qualification-evidence/checkpoints.sha256
+          paths=()
+          for p in mir mir-prove; do
+            if [[ -d "target/$p" ]]; then paths+=("$p"); fi
+          done
+          if (( ${#paths[@]} )); then
+            if timeout --kill-after=10s 4m tar --exclude=.lexlean --exclude='*/.lexlean/*' -czf target/qualification-evidence/proof-inputs.tar.gz -C target "${paths[@]}"; then
+              sha256sum target/qualification-evidence/proof-inputs.tar.gz >target/qualification-evidence/proof-inputs.sha256
+            else
+              mv target/qualification-evidence/proof-inputs.tar.gz target/qualification-evidence/proof-inputs.incomplete
+              echo 'incomplete capture; not reusable' >target/qualification-evidence/archive-status.txt
+            fi
+          fi
+      - name: Upload phase and proof receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: proof-workspace-observed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/qualification-evidence
+          retention-days: 14
+          if-no-files-found: error
