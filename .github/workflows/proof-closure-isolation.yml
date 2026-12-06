@@ -1,5 +1,5 @@
 # Read-only candidate qualification. Never publish or admit a proof.
-name: r5-model-repair-preflight
+name: canonical-self-model-repair
 on:
   push:
     branches: [qualification/one-big-beautiful-push]
@@ -11,28 +11,28 @@ concurrency:
   cancel-in-progress: false
 jobs:
   preflight:
-    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == 'f1b6e49203951033660fbf06b82351c6c02ca8a0'
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == 'b6a17a3aeb5a2b27c15a0ec4ee6daee10871e5fe'
     runs-on: ubuntu-24.04
-    timeout-minutes: 32
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 5a0309157adc8024062816b6739441f55c18321a
+          ref: a0de7574b8a9bf41faba6d98f7f8378d7d521f3f
           fetch-depth: 0
           persist-credentials: false
       - name: Bind source and SDK
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 5a0309157adc8024062816b6739441f55c18321a
+          test "$(git rev-parse HEAD)" = a0de7574b8a9bf41faba6d98f7f8378d7d521f3f
           test "$(git rev-parse HEAD^)" = b66ea905d1d77f80bfc621b9cec8844d434eb6ab
-          test "$(git rev-parse HEAD^{tree})" = 00f90822a5f1024730b9881285fd9852b5e5437c
+          test "$(git rev-parse HEAD^{tree})" = 9878f6b635d5d68f6077bd7763f63c67bac3415a
           test "$(git rev-parse origin/main)" = f4332bf073b45ec8c9fda44ca98deff353cdb37f
           echo 'afd870ad28f323212ff11d1aa12b567ba584de7428be7aae567b6b0e7121d19f  prismpm.lock' | sha256sum -c -
           cmp prismpm.lock crates/uorust/assets/prismpm.lock
           mkdir -p target/qualification-evidence
           printf 'source=%s\nparent=%s\nbase=%s\nworkflow=%s\nrun=%s\nacceptance=false\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD^)" "$(git rev-parse origin/main)" "$GITHUB_SHA" "$GITHUB_RUN_ID" >target/qualification-evidence/producer.txt
-      - name: Run conformance gates and focused refusal controls
-        timeout-minutes: 28
+      - name: Regenerate canonical model and exercise downstream gates
+        timeout-minutes: 36
         run: |
           set -euo pipefail
           scripts/ci/sdk.sh 'set -euo pipefail
@@ -48,19 +48,20 @@ jobs:
             tail -n 50 "$e/$label.log"
             echo "$label exit=$code"
           }
-          capture format cargo fmt --all
           capture format-check cargo fmt --all -- --check
+          capture self-model-write just self-model-write
+          capture self-model-check just self-model-check
           capture model-check just model
           capture template-check just template-check
-          capture self-model-check just self-model-check
-          capture audit-tests cargo test -p xtask --locked audit::tests
-          capture verdict-tests cargo test -p uorust --lib --locked mir::verdict::tests
-          capture hygiene-tests cargo test -p uorust --lib --locked lex::hygiene::tests
-          capture lint cargo clippy -p uorust --lib --locked -- -D warnings
+          capture lint just lint
+          if test "$(cat "$e/self-model-write.exit")" = 0 && test "$(cat "$e/self-model-check.exit")" = 0; then
+            capture test just test
+            capture deny just deny
+          fi
           git diff --binary b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/candidate.patch"
           git diff --name-only b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/changed-paths.txt"
           git diff --check b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/diff-check.txt"
-          for name in format format-check model-check template-check self-model-check audit-tests verdict-tests hygiene-tests lint; do
+          for name in format-check self-model-write self-model-check model-check template-check lint test deny; do
             test -s "$e/$name.exit"
           done
           for receipt in "$e"/*.exit; do
@@ -75,7 +76,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: r5-model-repair-preflight-${{ github.run_id }}-${{ github.run_attempt }}
+          name: canonical-self-model-repair-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/qualification-evidence
           retention-days: 14
           if-no-files-found: error
