@@ -1,5 +1,5 @@
 # Read-only candidate qualification. Never publish or admit a proof.
-name: proof-source-repair-preflight
+name: r5-model-repair-preflight
 on:
   push:
     branches: [qualification/one-big-beautiful-push]
@@ -11,28 +11,28 @@ concurrency:
   cancel-in-progress: false
 jobs:
   preflight:
-    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == 'fc76a247f11ed77372c269fd6ac2419a580e0482'
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == 'f1b6e49203951033660fbf06b82351c6c02ca8a0'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 0e8aa14d376cd95b3e615adcef68effe410f7139
+          ref: 5a0309157adc8024062816b6739441f55c18321a
           fetch-depth: 0
           persist-credentials: false
       - name: Bind source and SDK
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 0e8aa14d376cd95b3e615adcef68effe410f7139
-          test "$(git rev-parse HEAD^)" = 8aa11d97d6b0facfa4bb2ccab56f2953a720211c
-          test "$(git rev-parse HEAD^{tree})" = e6c9e62b7f98a51ca932b6981984105f851a72c8
+          test "$(git rev-parse HEAD)" = 5a0309157adc8024062816b6739441f55c18321a
+          test "$(git rev-parse HEAD^)" = b66ea905d1d77f80bfc621b9cec8844d434eb6ab
+          test "$(git rev-parse HEAD^{tree})" = 00f90822a5f1024730b9881285fd9852b5e5437c
           test "$(git rev-parse origin/main)" = f4332bf073b45ec8c9fda44ca98deff353cdb37f
           echo 'afd870ad28f323212ff11d1aa12b567ba584de7428be7aae567b6b0e7121d19f  prismpm.lock' | sha256sum -c -
           cmp prismpm.lock crates/uorust/assets/prismpm.lock
           mkdir -p target/qualification-evidence
           printf 'source=%s\nparent=%s\nbase=%s\nworkflow=%s\nrun=%s\nacceptance=false\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD^)" "$(git rev-parse origin/main)" "$GITHUB_SHA" "$GITHUB_RUN_ID" >target/qualification-evidence/producer.txt
-      - name: Run actual model writer and focused source controls
-        timeout-minutes: 21
+      - name: Run conformance gates and focused refusal controls
+        timeout-minutes: 28
         run: |
           set -euo pipefail
           scripts/ci/sdk.sh 'set -euo pipefail
@@ -50,15 +50,22 @@ jobs:
           }
           capture format cargo fmt --all
           capture format-check cargo fmt --all -- --check
-          capture model-write just model-write
           capture model-check just model
-          capture codec cargo test -p uorust --lib --locked fixed_signed_word_boundaries_preserve_identity_sb_51_sb_53
-          capture call-index cargo test -p uorust --lib --locked call_indices_track_the_inserted_call
-          capture existing-name-control cargo test -p uorust --lib --locked a_body_is_read_with_what_it_writes_of_types
+          capture template-check just template-check
+          capture self-model-check just self-model-check
+          capture audit-tests cargo test -p xtask --locked audit::tests
+          capture verdict-tests cargo test -p uorust --lib --locked mir::verdict::tests
+          capture hygiene-tests cargo test -p uorust --lib --locked lex::hygiene::tests
           capture lint cargo clippy -p uorust --lib --locked -- -D warnings
-          git diff --binary 8aa11d97d6b0facfa4bb2ccab56f2953a720211c -- >"$e/candidate.patch"
-          git diff --name-only 8aa11d97d6b0facfa4bb2ccab56f2953a720211c -- >"$e/changed-paths.txt"
-          git diff --check 8aa11d97d6b0facfa4bb2ccab56f2953a720211c -- >"$e/diff-check.txt"
+          git diff --binary b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/candidate.patch"
+          git diff --name-only b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/changed-paths.txt"
+          git diff --check b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/diff-check.txt"
+          for name in format format-check model-check template-check self-model-check audit-tests verdict-tests hygiene-tests lint; do
+            test -s "$e/$name.exit"
+          done
+          for receipt in "$e"/*.exit; do
+            test "$(cat "$receipt")" = 0 || exit 1
+          done
           '
       - name: Preserve positive and negative evidence
         if: always()
@@ -68,7 +75,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: proof-source-repair-preflight-${{ github.run_id }}-${{ github.run_attempt }}
+          name: r5-model-repair-preflight-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/qualification-evidence
           retention-days: 14
           if-no-files-found: error
