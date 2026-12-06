@@ -1,0 +1,104 @@
+# Isolated resource-budget diagnostic; no canonical verdict or policy change.
+name: proof-child-budget-diagnostic
+on:
+  push:
+    branches: [qualification/one-big-beautiful-push]
+    paths: ['.github/workflows/proof-child-budget-diagnostic.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: one-big-beautiful-push-qualification
+  cancel-in-progress: false
+jobs:
+  replay:
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == 'b6ddafa6bea5875ec79b6c01a80f5716af2c9b96'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: a59dfc02ecc7200e50f38201c5b05e77468c24ab
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source and recover exactly the previously checked trial
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = a59dfc02ecc7200e50f38201c5b05e77468c24ab
+          test "$(git rev-parse HEAD^{tree})" = 822f3419027c281d36796ef77dae7eebe8355071
+          test "$(git rev-parse origin/main)" = f4332bf073b45ec8c9fda44ca98deff353cdb37f
+          echo 'afd870ad28f323212ff11d1aa12b567ba584de7428be7aae567b6b0e7121d19f  prismpm.lock' | sha256sum -c -
+          mkdir -p target/qualification-evidence
+          git show "$GITHUB_SHA:scripts/ci/recover-exact-trial.py" >target/recover-exact-trial.py
+          test "$(git hash-object target/recover-exact-trial.py)" = 650e493815b7993a2485fd5d5fd4f48cf5b6c2be
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15968356592/zip" >target/prior-compact.zip
+          python3 -I target/recover-exact-trial.py target/prior-compact.zip target/mir-prove
+          (cd target/mir-prove && find . -type f -print0 | sort -z | xargs -0 sha256sum) >target/qualification-evidence/trial-inputs.sha256
+          printf 'source=%s\nrun=%s\nattempt=%s\nworkflow=%s\nprior_artifact=15968356592\nchild_timeout_ms=900000\nacceptance=false\n' "$(git rev-parse HEAD)" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" >target/qualification-evidence/producer.txt
+          git show "$GITHUB_SHA:scripts/ci/timeout-probe.py" >target/timeout-probe.py
+          test "$(git hash-object target/timeout-probe.py)" = ee2526e4f73a77cf1a1970669ed031eff07a542c
+          python3 -I target/timeout-probe.py prepare target/mir-prove target/qualification-evidence
+      - name: SDK relock, exact semantic-input check and bounded resource diagnostic
+        timeout-minutes: 22
+        run: |
+          set -euo pipefail
+          scripts/ci/sdk.sh 'set -euo pipefail
+          root="$PWD"
+          evidence="$root/target/qualification-evidence"
+          real="$(command -v lexlean)"
+          test "$(sha256sum "$real" | cut -d" " -f1)" = 5ffeb81962a84821cd3630e7599b469c49076696f3a4c60910ac82e65d253ee6
+          "$real" --version >"$evidence/sdk-version.txt" 2>&1
+          cd "$root/target/mir-prove"
+          "$real" lock >"$evidence/lock.log" 2>"$evidence/lock.stderr"
+          "$real" lock --check >"$evidence/lock-check.log" 2>&1
+          python3 -I "$root/target/timeout-probe.py" seal "$PWD" "$evidence"
+          sha256sum -c "$evidence/diagnostic-inputs.sha256" >"$evidence/input-verification.log"
+          date -u +%FT%TZ >"$evidence/check-start.txt"
+          set +e
+          timeout --signal=TERM --kill-after=15s 2m "$real" check src/Behavior.lex.tex --diagnostic-format json >"$evidence/check.json" 2>"$evidence/check.stderr"
+          code=$?
+          set -e
+          printf "%s\n" "$code" >"$evidence/check-exit.txt"
+          test "$code" = 0
+          python3 -c "import json,sys; assert json.load(open(sys.argv[1]))[\"success\"] is True" "$evidence/check.json"
+          sha256sum -c "$evidence/diagnostic-inputs.sha256" >"$evidence/pre-verify-inputs.log"
+          (
+            while :; do
+              date -u +%FT%TZ
+              ps -eo pid,ppid,stat,etime,time,pcpu,rss,comm | awk "NR==1 || /lean|lake|timeout/"
+              sleep 30
+            done
+          ) >"$evidence/process-samples.log" 2>&1 &
+          sampler=$!
+          tail -n +1 -F "$evidence/process-samples.log" &
+          watcher=$!
+          trap "kill $sampler $watcher 2>/dev/null || true" EXIT
+          date -u +%FT%TZ | tee "$evidence/verify-start.txt"
+          set +e
+          timeout --signal=TERM --kill-after=15s 18m "$real" verify src/Behavior.lex.tex --diagnostic-format json >"$evidence/verify.json" 2>"$evidence/verify.stderr"
+          code=$?
+          set -e
+          date -u +%FT%TZ | tee "$evidence/verify-end.txt"
+          printf "%s\n" "$code" >"$evidence/verify-exit.txt"
+          echo "Diagnostic verifier exit: $code (124/137 means interrupted, not refusal)"
+          sha256sum -c "$evidence/diagnostic-inputs.sha256" >"$evidence/post-verify-inputs.log"
+          test "$code" = 0
+          python3 -c "import json,sys; assert json.load(open(sys.argv[1]))[\"success\"] is True" "$evidence/verify.json"
+          '
+      - name: Preserve raw verifier receipt and timing
+        if: always()
+        run: |
+          mkdir -p target/qualification-evidence
+          if [[ -d target/mir-prove/src ]]; then
+            cp target/mir-prove/src/Behavior.lex.tex target/qualification-evidence/Behavior.lex.tex
+          fi
+          (cd target/qualification-evidence && find . -type f ! -name evidence.sha256 -print0 | sort -z | xargs -0 sha256sum) >target/qualification-evidence/evidence.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: proof-child-budget-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/qualification-evidence
+          retention-days: 14
+          if-no-files-found: error
