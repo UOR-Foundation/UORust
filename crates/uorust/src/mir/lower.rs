@@ -2502,7 +2502,11 @@ impl Fun<'_, '_> {
         // exp /= 2 }`): the helper's invariants.
         let mut invariants: Vec<(String, bool)> = Vec::new();
         // Rejected speculation must not leak names, declarations or evidence.
+        // The packed carrier is a global, monomorphic record. Generic
+        // state already has a parameter-bound unpacked representation;
+        // emitting a global record for it would leave free type variables.
         let packet_base = (params.len() > 1
+            && params.iter().all(|(_, _, ty)| ty.parameters().is_empty())
             && carried.is_empty()
             && memory.is_none()
             && new.is_none()
