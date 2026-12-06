@@ -7004,20 +7004,31 @@ fn native_digests_are_versioned_and_legacy_decisions_never_admit_sb_30() {
         candidates,
         listed_candidates(&text(&again, uorust::mir::CANDIDATES))
     );
-    // The committed register is of the legacy scheme: readable as it was
-    // written, and no decision of it admits a translation of the current one.
+    // The canonical fixture has migrated to the current scheme. Its
+    // retained historical rows are the original legacy verifier evidence.
+    // Exercise those exact observations in isolation, never downgrade the
+    // current fixture or reinterpret a current proof as legacy evidence.
     let committed = verdicts(&mir_fixture().join("lift-verdicts.toml"));
-    assert!(committed
-        .rows
-        .values()
-        .all(|v| digest_version(&v.digest) == 1));
     let original = std::fs::read_to_string(mir_fixture().join("lift-verdicts.toml")).expect("text");
     assert_eq!(
         committed.to_text(),
         original,
         "reading changed the evidence"
     );
-    let legacy = walk(committed.clone(), Trial::Off);
+    let mut legacy_register = uorust::mir::verdict::Verdicts::default();
+    for (key, row) in &committed.history {
+        if digest_version(&row.digest) == 1 {
+            assert!(
+                legacy_register.rows.insert(key.clone(), row.clone()).is_none(),
+                "ambiguous legacy evidence for {key}"
+            );
+        }
+    }
+    assert!(!legacy_register.rows.is_empty());
+    for function in ["walk::capped_sum", "walk::distinct", "walk::count"] {
+        assert!(legacy_register.rows.values().any(|v| v.function == function));
+    }
+    let legacy = walk(legacy_register.clone(), Trial::Off);
     for function in ["walk::capped_sum", "walk::distinct", "walk::count"] {
         assert!(
             !lifted_functions(&legacy).contains(&function.to_string()),
@@ -7036,7 +7047,7 @@ fn native_digests_are_versioned_and_legacy_decisions_never_admit_sb_30() {
         .find(|(f, _, _)| f == "walk::capped_sum")
         .expect("capped_sum is a candidate")
         .clone();
-    let mut current = committed.clone();
+    let mut current = legacy_register;
     current.retire(&std::collections::BTreeMap::from([(
         kappa.as_str(),
         digest.as_str(),
