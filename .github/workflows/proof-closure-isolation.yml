@@ -1,5 +1,5 @@
 # Read-only candidate qualification. Never publish or admit a proof.
-name: app-acceptance-diagnostic
+name: surface-regression-isolation
 on:
   push:
     branches: [qualification/one-big-beautiful-push]
@@ -11,9 +11,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   preflight:
-    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == '48eb00e7b0ded12e4b76a1fc074583c79a3df505'
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == '5d721bd3c09837ff4442c9b5d2e28ed26f1c5f3c'
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -32,12 +32,17 @@ jobs:
           cmp prismpm.lock crates/uorust/assets/prismpm.lock
           mkdir -p target/qualification-evidence
           printf 'source=%s\nparent=%s\nbase=%s\nworkflow=%s\nrun=%s\nacceptance=false\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD^)" "$(git rev-parse origin/main)" "$GITHUB_SHA" "$GITHUB_RUN_ID" >target/qualification-evidence/producer.txt
-      - name: Reconstruct canonical app inputs and capture actual verification outcome
-        timeout-minutes: 18
+      - name: Compare surface-only decisions before MIR fallback
+        timeout-minutes: 21
         run: |
           set -euo pipefail
           scripts/ci/sdk.sh 'set -euo pipefail
           e=target/qualification-evidence
+          mkdir -p target/surface-isolation
+          test ! -e "$e/head-surface.toml"
+          test ! -e "$e/base-surface.toml"
+          git worktree add --detach target/surface-isolation/base f4332bf073b45ec8c9fda44ca98deff353cdb37f
+          trap "git worktree remove --force target/surface-isolation/base" EXIT
           capture() {
             local label="$1"
             shift
@@ -48,23 +53,37 @@ jobs:
             set -e
             printf "%s\n" "$code" >"$e/$label.exit"
             printf "%s\n" "$((SECONDS-started))" >"$e/$label.seconds"
-            tail -n 80 "$e/$label.log"
-            echo "$label exit=$code"
+            tail -n 30 "$e/$label.log"
           }
-          capture self-model-write just self-model-write
-          git diff --binary >"$e/generated.patch"
-          git diff --name-only >"$e/generated-paths.txt"
-          git diff --check >"$e/diff-check.txt"
-          test "$(cat "$e/self-model-write.exit")" = 0
-          capture app timeout --signal=TERM --kill-after=15s 12m just app
-          if test -f .prism-proof.log; then
-            cp .prism-proof.log "$e/prism-proof.log"
-          fi
-          if test -d .prism-proof; then
-            find .prism-proof -type f -printf "%p %s\n" | sort >"$e/prism-proof-inventory.txt"
-          fi
-          test -s "$e/app.exit"
-          test "$(cat "$e/app.exit")" = 0
+          capture head-surface timeout --signal=TERM --kill-after=15s 8m cargo run -q --locked -p uorust -- project . --out target/surface-isolation/head-projection --name uorust --last-modified 2026-11-11T00:00:00Z --register "$e/head-surface.toml"
+          capture base-surface timeout --signal=TERM --kill-after=15s 8m bash -c "cd target/surface-isolation/base && CARGO_TARGET_DIR=../../../target cargo run -q --locked -p uorust -- project . --out ../base-projection --name uorust --last-modified 2026-11-11T00:00:00Z --register ../../qualification-evidence/base-surface.toml"
+          test "$(cat "$e/head-surface.exit")" = 0
+          test "$(cat "$e/base-surface.exit")" = 0
+          test -s "$e/head-surface.toml"
+          test -s "$e/base-surface.toml"
+          python3 -I - "$e" << "PY"
+          import json, pathlib, sys, tomllib
+          root = pathlib.Path(sys.argv[1])
+          targets = [
+              "uorust::mir::lower::Fun<\x27_, \x27_>::mention", "uorust::lift::Acc::saw",
+              "uorust::mir::int::helper", "uorust::lift::none_of", "uorust::lift::conversion",
+              "uorust::lift::method_outcome_ok", "uorust::lift::positive", "uorust::lift::some_of",
+              "uorust::lift::some", "uorust::order::name", "xtask::scaffold::id_is_well_formed",
+              "uorust::lift::walk", "uorust::project::compiler_semantics", "uorust::lift::insert_all",
+              "uorust::lift::Ty::same", "uorust::lift::nested_ok", "uorust::mir::lower::threaded_result",
+              "uorust::order::lexicographic", "uorust::order::call",
+          ]
+          def rows(path):
+              doc = tomllib.loads(path.read_text())
+              return {name: [{"status": status, **row} for status in ("lifted", "residue", "foreign", "effect")
+                             for row in doc.get(status, []) if row.get("function") == name] for name in targets}
+          base = rows(root / "base-surface.toml")
+          head = rows(root / "head-surface.toml")
+          assert len(targets) == len(set(targets)) == 19
+          result = [{"function": name, "base": base[name], "head": head[name]} for name in targets]
+          (root / "surface-decisions.json").write_text(json.dumps(result, indent=2) + "\n")
+          print(json.dumps(result, indent=2))
+          PY
           '
       - name: Preserve positive and negative evidence
         if: always()
@@ -74,7 +93,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: app-acceptance-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
+          name: surface-regression-isolation-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/qualification-evidence
           retention-days: 14
           if-no-files-found: error
