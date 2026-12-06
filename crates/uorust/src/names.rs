@@ -1050,8 +1050,9 @@ impl Walker {
     }
 
     fn push(&mut self, call: Call) -> Hint {
+        let index = self.calls.len();
         self.calls.push(call);
-        Hint::Result(self.calls.len() - 1)
+        Hint::Result(index)
     }
 
     fn block(&mut self, block: &syn::Block) -> Hint {
@@ -3525,6 +3526,14 @@ mod tests {
         let file: syn::File = syn::parse_str(source).expect("a file");
         let names = FileNames::of(&file);
         names.fns.into_values().next().expect("a function").calls
+    }
+
+    #[test]
+    fn call_indices_track_the_inserted_call() {
+        let calls = body_calls("fn f() { let a = first(); let b = second(a); third(b); }");
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[1].args, [Hint::Result(0)]);
+        assert_eq!(calls[2].args, [Hint::Result(1)]);
     }
 
     #[test]
