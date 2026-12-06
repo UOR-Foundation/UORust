@@ -338,7 +338,7 @@ fn a_stale_translation_is_tried_with_its_prior_policy_hints_sb_16() {
 /// `src/Behavior.lex.tex` is read against that module, the one the verifier
 /// was given, even when the projection also holds a library's Behavior
 /// module whose path sorts first, so the concrete refusal is recorded at
-/// once instead of the trial being split as inconclusive.
+/// on the first fresh projection instead of splitting the trial as inconclusive.
 #[test]
 fn feedback_reads_the_root_behavior_not_a_library_one_sb_32() {
     let tmp = std::env::temp_dir().join(format!("uorust-cli-root-feedback-{}", std::process::id()));
@@ -394,12 +394,19 @@ fn feedback_reads_the_root_behavior_not_a_library_one_sb_32() {
     );
     // The stand-in reports one refusal at the opening line of a root
     // obligation of `capped` while it is in the trial, and nothing it
-    // could decide by otherwise.
-    let answer = "line=$(grep -n '^  name: holds_betaCapped_0,$' src/Behavior.lex.tex | cut -d: -f1)\n\
+    // could decide by otherwise. A cached refusal must first be confirmed
+    // on a fresh projection; an unrelated trial must never inherit it.
+    let attribution = tmp.join("attribution.log");
+    let answer = format!(
+        "line=$(grep -n '^  name: holds_betaCapped_0,$' src/Behavior.lex.tex | cut -d: -f1)\n\
          if [ \"$1\" = check ] && [ -n \"$line\" ]; then\n\
-         printf '{\"success\": false, \"diagnostics\": [{\"code\": \"LLV7002\", \"message\": \"stand-in refusal\", \"primary\": {\"path\": \"src/Behavior.lex.tex\", \"line_start\": %s}}]}\\n' \"$line\"\n\
-         else echo 'no verifier'; exit 1; fi";
-    let run = prove_workspace_with_stand_in(&tmp, &ws.to_string_lossy(), "w", answer);
+         printf 'root-refusal\\n' >> '{}'\n\
+         printf '{{\"success\": false, \"diagnostics\": [{{\"code\": \"LLV7002\", \"message\": \"stand-in refusal\", \"primary\": {{\"path\": \"src/Behavior.lex.tex\", \"line_start\": %s}}}}]}}\\n' \"$line\"\n\
+         else printf 'other-trial\\n' >> '{}'; echo 'no verifier'; exit 1; fi",
+        attribution.display(),
+        attribution.display()
+    );
+    let run = prove_workspace_with_stand_in(&tmp, &ws.to_string_lossy(), "w", &answer);
     assert!(!run.status.success());
     assert!(
         tmp.join("trial/library/alpha/src/Behavior.lex.tex")
@@ -408,9 +415,14 @@ fn feedback_reads_the_root_behavior_not_a_library_one_sb_32() {
     );
     let log = std::fs::read_to_string(tmp.join("lexlean.log")).expect("invocations");
     assert_eq!(
-        log.lines().count(),
-        2,
-        "the refusal was not attributed at once: {log}"
+        log.lines().collect::<Vec<_>>(),
+        vec!["check src/Behavior.lex.tex --diagnostic-format json"; 3],
+        "expected cached refusal, fresh confirmation, then unrelated trial: {log}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&attribution).expect("attribution trace"),
+        "root-refusal\nroot-refusal\nother-trial\n",
+        "the root refusal must be confirmed once and never attributed to another trial"
     );
     let register = uorust::mir::verdict::Verdicts::read(&tmp.join("verdicts.toml"))
         .expect("the verdicts the campaign wrote");
