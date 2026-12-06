@@ -1,0 +1,44 @@
+# Repackage existing immutable evidence only; no SDK allocation or proof decision.
+name: proof-observed-evidence-recovery
+on:
+  push:
+    branches: [qualification/one-big-beautiful-push]
+    paths: ['.github/workflows/proof-observed-evidence-recovery.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: one-big-beautiful-push-qualification
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == '7a479998b60100d86d4c52957b1e3032da77bc7f'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Bind exact recovery script and download original evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git hash-object scripts/ci/recover-observed.py)" = ec72801ccc7e5ddb86a98f3e36181c9ac8e08c23
+          mkdir -p target/evidence-recovery
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15967133111/zip" >target/evidence-recovery/original.zip
+          echo '6cf8ff2e0ad9118581fc554b1427021fa3f835faa266ae6715f1908f0d58cad9  target/evidence-recovery/original.zip' | sha256sum -c -
+      - name: Recover receipts and verify exact trial input manifest
+        run: |
+          set -euo pipefail
+          python3 -I scripts/ci/recover-observed.py target/evidence-recovery/original.zip target/evidence-recovery/compact
+      - name: Preserve compact evidence independently of the oversized MIR archive
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: proof-observed-compact-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/evidence-recovery/compact
+          include-hidden-files: true
+          retention-days: 14
+          if-no-files-found: error
