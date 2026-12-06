@@ -14072,16 +14072,26 @@ mod tests {
             }
         }
         let nested = Ty::Map(
-            Box::new(Ty::Map(Box::new(param.clone()), Box::new(scalar.clone()), true)),
+            Box::new(Ty::Map(
+                Box::new(param.clone()),
+                Box::new(scalar.clone()),
+                true,
+            )),
             Box::new(flag.clone()),
             false,
         );
         assert_eq!(nested.parameters(), BTreeSet::from(["K".into()]));
-        assert_eq!(nested.render(), format!("(List {})", nested.entry().render()));
+        assert_eq!(
+            nested.render(),
+            format!("(List {})", nested.entry().render())
+        );
         assert_eq!(nested.mentions(), nested.entry().mentions());
         assert_eq!(Ty::Pair(vec![]).render(), "Unit");
         assert_eq!(Ty::Pair(vec![scalar.clone()]).render(), "Nat");
-        assert_eq!(Ty::Pair(vec![scalar, param, flag]).render(), "(Nat * ('K * Flag))");
+        assert_eq!(
+            Ty::Pair(vec![scalar, param, flag]).render(),
+            "(Nat * ('K * Flag))"
+        );
     }
 
     #[test]

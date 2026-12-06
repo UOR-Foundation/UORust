@@ -560,9 +560,7 @@ pub fn proof_batches(
 
 /// Reduce a failed batch without separating recursive components or
 /// changing dependency order. A single irreducible component has no split.
-fn smaller_batches(
-    graph: &BTreeMap<String, BTreeSet<String>>,
-) -> Option<Vec<BTreeSet<String>>> {
+fn smaller_batches(graph: &BTreeMap<String, BTreeSet<String>>) -> Option<Vec<BTreeSet<String>>> {
     for budget in graph.len().div_ceil(2)..graph.len() {
         if let Ok(parts) = proof_batches(graph, budget) {
             return Some(parts);

@@ -7019,14 +7019,20 @@ fn native_digests_are_versioned_and_legacy_decisions_never_admit_sb_30() {
     for (key, row) in &committed.history {
         if digest_version(&row.digest) == 1 {
             assert!(
-                legacy_register.rows.insert(key.clone(), row.clone()).is_none(),
+                legacy_register
+                    .rows
+                    .insert(key.clone(), row.clone())
+                    .is_none(),
                 "ambiguous legacy evidence for {key}"
             );
         }
     }
     assert!(!legacy_register.rows.is_empty());
     for function in ["walk::capped_sum", "walk::distinct", "walk::count"] {
-        assert!(legacy_register.rows.values().any(|v| v.function == function));
+        assert!(legacy_register
+            .rows
+            .values()
+            .any(|v| v.function == function));
     }
     let legacy = walk(legacy_register.clone(), Trial::Off);
     for function in ["walk::capped_sum", "walk::distinct", "walk::count"] {
