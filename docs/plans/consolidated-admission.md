@@ -32,7 +32,7 @@ Consolidate the accelerated development candidates and the integrated staging fo
 - [ ] Independent Codex review and eligible accountable-owner approval, no auto-merge or branch bypass without applicable authority. Record Q11 sequencing exception in PR.
 - [ ] Release containment: both main and candidate workspace version are 0.4.0 and v0.4.0 exists; nevertheless release-bump.yml observes green main and can bump version, and release-tag.yml can tag and dispatch release when that new version has no tag. Before merging, establish an authorized effective release hold/approval arrangement so dedicated Windows Q11 can run on resulting main before release; do not silently disable or alter existing release policy. #85 remains open until actual native evidence. Post-main ARM/Pages, Q9/Q10/Q14, Q21/Q22 and applicable release/install verification remain separate obligations.
 
-No PR opened, no hosted dispatch, no generated-output edit, no merge or release. Existing mandatory qualification sequence in accel-1-qualification-ledger.md and accel-1-sb22-preflight.md prevails; this packet does not grant approval. 
+No PR opened, no hosted dispatch, no generated-output edit, no merge or release. Existing mandatory qualification sequence in accel-1-qualification-ledger.md and accel-1-sb22-preflight.md prevails; this packet does not grant approval.
 
 ### Static readiness delta (2026-12-04)
 

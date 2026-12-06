@@ -1136,7 +1136,7 @@ fn proof_context(
     let doc = serde_json::json!({
         "spec": "uorust/native-proof-context/3",
         "proof_strategy": "reachable-declarations/1",
-        "sdk": sha(include_str!("../../../prismpm.lock").as_bytes()),
+        "sdk": sha(include_str!("../assets/prismpm.lock").as_bytes()),
         "assets": crate::assets::FIXED
             .iter()
             .map(|(name, text)| serde_json::json!([name, sha(text.as_bytes())]))
@@ -5933,7 +5933,7 @@ fn planned_proof_contexts(
         "project": project_name,
         "compiler_semantics": compiler_semantics(),
         "proof_strategy": "reachable-declarations/1",
-        "sdk": sha(include_str!("../../../prismpm.lock").as_bytes()),
+        "sdk": sha(include_str!("../assets/prismpm.lock").as_bytes()),
         "assets": crate::assets::FIXED.iter()
             .map(|(name, text)| serde_json::json!([name, sha(text.as_bytes())]))
             .collect::<Vec<_>>(),

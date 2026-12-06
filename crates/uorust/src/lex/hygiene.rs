@@ -1,6 +1,6 @@
 //! Capture-avoiding local names for the combined Behavior namespace.
 //! This pass changes binders, never declaration identities or proof claims.
-use super::{Decl, Expr, binding_words, render_decl};
+use super::{binding_words, render_decl, Decl, Expr};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Scope = BTreeMap<String, String>;
@@ -9,7 +9,8 @@ type Checked<T> = Result<T, &'static str>;
 
 fn ident(s: &str) -> bool {
     let mut b = s.bytes();
-    b.next().is_some_and(|x| x.is_ascii_alphabetic() || x == b'_')
+    b.next()
+        .is_some_and(|x| x.is_ascii_alphabetic() || x == b'_')
         && b.all(|x| x.is_ascii_alphanumeric() || x == b'_')
 }
 
@@ -40,19 +41,31 @@ impl<'a> Term<'a> {
                     loop {
                         match bytes.get(i) {
                             Some(b'\\') => i += 2,
-                            Some(b'"') => { i += 1; break; }
+                            Some(b'"') => {
+                                i += 1;
+                                break;
+                            }
                             Some(_) => i += 1,
                             None => return Err("unterminated literal"),
                         }
                     }
                 }
                 b'(' | b'[' | b'{' => {
-                    stack.push((index, match bytes[i] { b'(' => b')', b'[' => b']', _ => b'}' }));
+                    stack.push((
+                        index,
+                        match bytes[i] {
+                            b'(' => b')',
+                            b'[' => b']',
+                            _ => b'}',
+                        },
+                    ));
                     i += 1;
                 }
                 b')' | b']' | b'}' => {
                     let (open, close) = stack.pop().ok_or("unmatched delimiter")?;
-                    if close != bytes[i] { return Err("mismatched delimiter"); }
+                    if close != bytes[i] {
+                        return Err("mismatched delimiter");
+                    }
                     ends.insert(open, index);
                     i += 1;
                 }
@@ -63,28 +76,42 @@ impl<'a> Term<'a> {
                             i += 1;
                         } else if bytes[i] == b':'
                             && bytes.get(i + 1) == Some(&b':')
-                            && bytes.get(i + 2).is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_') {
+                            && bytes
+                                .get(i + 2)
+                                .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+                        {
                             // Namespace separators are atomic; a single colon
                             // belongs to the surrounding ascription/binder.
                             i += 2;
                         } else if bytes[i] == b'.'
-                            && bytes.get(i + 1).is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_') {
+                            && bytes
+                                .get(i + 1)
+                                .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+                        {
                             i += 1;
-                        } else { break; }
+                        } else {
+                            break;
+                        }
                     }
                 }
                 _ => {
                     let ch = text[i..].chars().next().ok_or("invalid token")?;
                     i += ch.len_utf8();
-                    if let Some(op) = ["<=?", "=>", ":=", "||", "&&", "<=", ">=", "<?", "=?" ,"->", "<->", "/\\"]
-                        .iter().find(|op| text[start..].starts_with(**op)) {
+                    if let Some(op) = [
+                        "<=?", "=>", ":=", "||", "&&", "<=", ">=", "<?", "=?", "->", "<->", "/\\",
+                    ]
+                    .iter()
+                    .find(|op| text[start..].starts_with(**op))
+                    {
                         i = start + op.len();
                     }
                 }
             }
             tokens.push((start, i));
         }
-        if !stack.is_empty() { return Err("unclosed delimiter"); }
+        if !stack.is_empty() {
+            return Err("unclosed delimiter");
+        }
         Ok(Self { text, tokens, ends })
     }
     fn word(&self, i: usize) -> &str {
@@ -107,24 +134,52 @@ impl<'a> Term<'a> {
             edits.insert(i, new.clone());
         }
     }
-    fn bind_at(&self, i: usize, env: &mut Scope, edits: &mut Edits, h: &mut Hygiene<'_>) -> Checked<()> {
+    fn bind_at(
+        &self,
+        i: usize,
+        env: &mut Scope,
+        edits: &mut Edits,
+        h: &mut Hygiene<'_>,
+    ) -> Checked<()> {
         let old = self.word(i);
-        if !ident(old) { return Err("unsupported binder"); }
+        if !ident(old) {
+            return Err("unsupported binder");
+        }
         let new = h.bind(old, env);
-        if new != old { edits.insert(i, new); }
+        if new != old {
+            edits.insert(i, new);
+        }
         Ok(())
     }
-    fn typed(&self, a: usize, b: usize, env: &mut Scope, edits: &mut Edits, h: &mut Hygiene<'_>) -> Checked<()> {
+    fn typed(
+        &self,
+        a: usize,
+        b: usize,
+        env: &mut Scope,
+        edits: &mut Edits,
+        h: &mut Hygiene<'_>,
+    ) -> Checked<()> {
         let p = self.top(a, b);
-        if p.len() < 3 || self.word(p[1]) != ":" { return Err("unsupported typed binder"); }
+        if p.len() < 3 || self.word(p[1]) != ":" {
+            return Err("unsupported typed binder");
+        }
         self.bind_at(p[0], env, edits, h)
     }
-    fn walk(&self, mut a: usize, b: usize, env: &Scope, edits: &mut Edits, h: &mut Hygiene<'_>) -> Checked<()> {
+    fn walk(
+        &self,
+        mut a: usize,
+        b: usize,
+        env: &Scope,
+        edits: &mut Edits,
+        h: &mut Hygiene<'_>,
+    ) -> Checked<()> {
         while a < b {
             let word = self.word(a);
             if word != "(" {
                 if let Some(&end) = self.ends.get(&a) {
-                    if self.changed_in(a + 1, end, env) { return Err("opaque term requires binder substitution"); }
+                    if self.changed_in(a + 1, end, env) {
+                        return Err("opaque term requires binder substitution");
+                    }
                     a = end + 1;
                 } else {
                     self.use_at(a, env, edits);
@@ -134,28 +189,59 @@ impl<'a> Term<'a> {
             }
             let end = *self.ends.get(&a).ok_or("unclosed form")?;
             let p = self.top(a + 1, end);
-            if p.is_empty() { a = end + 1; continue; }
+            if p.is_empty() {
+                a = end + 1;
+                continue;
+            }
             let head = self.word(p[0]);
             let args = &p[1..];
-            let find = |word: &str| args.iter().position(|&i| self.word(i) == word).ok_or("missing form delimiter");
+            let find = |word: &str| {
+                args.iter()
+                    .position(|&i| self.word(i) == word)
+                    .ok_or("missing form delimiter")
+            };
             match head {
                 "match" => {
-                    let bars: Vec<_> = args.iter().enumerate().filter_map(|(k, &i)| (self.word(i) == "|").then_some(k)).collect();
+                    let bars: Vec<_> = args
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(k, &i)| (self.word(i) == "|").then_some(k))
+                        .collect();
                     let first = *bars.first().ok_or("match without branches")?;
                     self.walk(a + 2, args[first], env, edits, h)?;
-                    for (k, next) in bars.iter().copied().zip(bars.iter().copied().skip(1).chain(std::iter::once(args.len()))) {
+                    for (k, next) in bars.iter().copied().zip(
+                        bars.iter()
+                            .copied()
+                            .skip(1)
+                            .chain(std::iter::once(args.len())),
+                    ) {
                         let arm = &args[k + 1..next];
-                        let eq = arm.iter().position(|&i| self.word(i) == "=>").ok_or("match without arrow")?;
-                        if eq == 0 { return Err("match without constructor"); }
+                        let eq = arm
+                            .iter()
+                            .position(|&i| self.word(i) == "=>")
+                            .ok_or("match without arrow")?;
+                        if eq == 0 {
+                            return Err("match without constructor");
+                        }
                         let mut inner = env.clone();
-                        for &i in &arm[1..eq] { self.bind_at(i, &mut inner, edits, h)?; }
-                        self.walk(arm[eq] + 1, args.get(next).copied().unwrap_or(end), &inner, edits, h)?;
+                        for &i in &arm[1..eq] {
+                            self.bind_at(i, &mut inner, edits, h)?;
+                        }
+                        self.walk(
+                            arm[eq] + 1,
+                            args.get(next).copied().unwrap_or(end),
+                            &inner,
+                            edits,
+                            h,
+                        )?;
                     }
                 }
                 "let" => {
                     let assign = find(":=")?;
                     let semi = find(";")?;
-                    if assign < 3 || semi <= assign { return Err("unsupported let"); }
+                    if assign < 3 || semi <= assign {
+                        return Err("unsupported let");
+                    }
                     self.walk(args[assign] + 1, args[semi], env, edits, h)?;
                     let mut inner = env.clone();
                     self.typed(args[0], args[assign], &mut inner, edits, h)?;
@@ -168,7 +254,9 @@ impl<'a> Term<'a> {
                         let close = *self.ends.get(&i).ok_or("unsupported lambda binder")?;
                         match self.word(i) {
                             "[" if head == "fun" => {
-                                for q in self.top(i + 1, close) { self.use_at(q, env, edits); }
+                                for q in self.top(i + 1, close) {
+                                    self.use_at(q, env, edits);
+                                }
                             }
                             "(" => self.typed(i + 1, close, &mut inner, edits, h)?,
                             _ => return Err("unsupported lambda binder"),
@@ -177,22 +265,43 @@ impl<'a> Term<'a> {
                     self.walk(args[arrow] + 1, end, &inner, edits, h)?;
                 }
                 "project" => {
-                    if args.len() != 2 || !ident(self.word(args[1])) { return Err("unsupported projection"); }
+                    if args.len() != 2 || !ident(self.word(args[1])) {
+                        return Err("unsupported projection");
+                    }
                     self.walk(args[0], args[1], env, edits, h)?;
                 }
                 "record" => {
                     for &i in args.iter().skip(1) {
-                        if self.word(i) == "[" { continue; }
-                        if self.word(i) != "{" { return Err("unsupported record"); }
+                        if self.word(i) == "[" {
+                            continue;
+                        }
+                        if self.word(i) != "{" {
+                            return Err("unsupported record");
+                        }
                         let close = *self.ends.get(&i).ok_or("unclosed record")?;
                         let cols = self.top(i + 1, close);
                         let mut start = 0;
-                        for stop in cols.iter().enumerate().filter_map(|(k, &q)| (self.word(q) == ",").then_some(k)).chain(std::iter::once(cols.len())) {
+                        for stop in cols
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(k, &q)| (self.word(q) == ",").then_some(k))
+                            .chain(std::iter::once(cols.len()))
+                        {
                             let field = &cols[start..stop];
                             start = stop + 1;
-                            if field.is_empty() { continue; }
-                            if field.len() < 3 || self.word(field[1]) != ":=" { return Err("unsupported record field"); }
-                            self.walk(field[1] + 1, cols.get(stop).copied().unwrap_or(close), env, edits, h)?;
+                            if field.is_empty() {
+                                continue;
+                            }
+                            if field.len() < 3 || self.word(field[1]) != ":=" {
+                                return Err("unsupported record field");
+                            }
+                            self.walk(
+                                field[1] + 1,
+                                cols.get(stop).copied().unwrap_or(close),
+                                env,
+                                edits,
+                                h,
+                            )?;
                         }
                     }
                 }
@@ -203,24 +312,58 @@ impl<'a> Term<'a> {
                         if args.get(1).is_some_and(|&i| self.word(i) == "[") {
                             begin = self.ends[&args[1]] + 1;
                         }
-                        let stop = if head == "prim" { find(":").ok().map(|k| args[k]) }
-                            else if head == "checked" { find("with").ok().map(|k| args[k]) } else { None };
+                        let stop = if head == "prim" {
+                            find(":").ok().map(|k| args[k])
+                        } else if head == "checked" {
+                            find("with").ok().map(|k| args[k])
+                        } else {
+                            None
+                        };
                         self.walk(begin, stop.unwrap_or(end), env, edits, h)?;
                     }
                 }
-                "apply" | "if" | "cons" | "first" | "second" | "not" => self.walk(a + 2, end, env, edits, h)?,
+                "apply" | "if" | "cons" | "first" | "second" | "not" => {
+                    self.walk(a + 2, end, env, edits, h)?
+                }
                 _ => {
                     let infix = args.first().map(|&i| self.word(i));
                     if infix == Some(":") {
-                        if args.len() != 2 { return Err("unsupported ascription"); }
+                        if args.len() != 2 {
+                            return Err("unsupported ascription");
+                        }
                         self.walk(p[0], args[0], env, edits, h)?;
-                    }
-                    else if head == "(" || matches!(infix, Some("=" | "+" | "-" | "*" | "<" | ">" | "<=" | ">=" | "<=?" | "&&" | "||" | "," | "->" | "<->" | "<?" | "=?" | "/" | "/\\")) {
+                    } else if head == "("
+                        || matches!(
+                            infix,
+                            Some(
+                                "=" | "+"
+                                    | "-"
+                                    | "*"
+                                    | "<"
+                                    | ">"
+                                    | "<="
+                                    | ">="
+                                    | "<=?"
+                                    | "&&"
+                                    | "||"
+                                    | ","
+                                    | "->"
+                                    | "<->"
+                                    | "<?"
+                                    | "=?"
+                                    | "/"
+                                    | "/\\"
+                            )
+                        )
+                    {
                         self.walk(a + 1, end, env, edits, h)?;
                     } else {
                         // Ordinary call heads name global functions. Local function
                         // values use the explicit apply form.
-                        let begin = args.first().filter(|&&i| self.word(i) == "[").map_or(a + 2, |i| self.ends[i] + 1);
+                        let begin = args
+                            .first()
+                            .filter(|&&i| self.word(i) == "[")
+                            .map_or(a + 2, |i| self.ends[i] + 1);
                         self.walk(begin, end, env, edits, h)?;
                     }
                 }
@@ -250,9 +393,13 @@ impl Hygiene<'_> {
             loop {
                 let name = format!("uorustBound{}", self.next);
                 self.next += 1;
-                if !self.globals.contains(&name) && self.occupied.insert(name.clone()) { break name; }
+                if !self.globals.contains(&name) && self.occupied.insert(name.clone()) {
+                    break name;
+                }
             }
-        } else { old.to_owned() };
+        } else {
+            old.to_owned()
+        };
         env.insert(old.to_owned(), new.clone());
         new
     }
@@ -265,12 +412,18 @@ impl Hygiene<'_> {
     fn expr(&mut self, expr: &mut Expr, env: &Scope) -> Checked<()> {
         match expr {
             Expr::Flat(text) => *text = self.term(text, env)?,
-            Expr::If { condition, then, otherwise } => {
+            Expr::If {
+                condition,
+                then,
+                otherwise,
+            } => {
                 self.expr(condition, env)?;
                 self.expr(then, env)?;
                 self.expr(otherwise, env)?;
             }
-            Expr::Let { name, value, body, .. } => {
+            Expr::Let {
+                name, value, body, ..
+            } => {
                 self.expr(value, env)?;
                 let mut inner = env.clone();
                 *name = self.bind(name, &mut inner);
@@ -283,7 +436,9 @@ impl Hygiene<'_> {
                     let mut inner = env.clone();
                     let mut edits = Edits::new();
                     let parts = pattern.top(0, pattern.tokens.len());
-                    if parts.is_empty() { return Err("empty match pattern"); }
+                    if parts.is_empty() {
+                        return Err("empty match pattern");
+                    }
                     for &i in parts.iter().skip(1) {
                         pattern.bind_at(i, &mut inner, &mut edits, self)?;
                     }
@@ -300,20 +455,36 @@ impl Hygiene<'_> {
             Decl::Definition { parameters, .. } | Decl::Theorem { parameters, .. } => parameters,
             _ => return Ok(()),
         };
-        for (name, _) in parameters { *name = self.bind(name, &mut env); }
+        for (name, _) in parameters {
+            *name = self.bind(name, &mut env);
+        }
         match decl {
-            Decl::Definition { body, recursive, termination, .. } => {
+            Decl::Definition {
+                body,
+                recursive,
+                termination,
+                ..
+            } => {
                 self.expr(body, &env)?;
                 if let Some(arg) = recursive {
-                    if let Some(new) = env.get(arg) { *arg = new.clone(); }
+                    if let Some(new) = env.get(arg) {
+                        *arg = new.clone();
+                    }
                 }
-                if let Some((measure, _)) = termination { *measure = self.term(measure, &env)?; }
+                if let Some((measure, _)) = termination {
+                    *measure = self.term(measure, &env)?;
+                }
             }
-            Decl::Theorem { statement, proof, .. } => {
+            Decl::Theorem {
+                statement, proof, ..
+            } => {
                 *statement = self.term(statement, &env)?;
                 // Proof metadata is not term syntax. Refuse an ambiguous
                 // parameter substitution rather than guessing its role.
-                if binding_words(proof).iter().any(|(_, _, w)| env.get(*w).is_some_and(|v| v != *w)) {
+                if binding_words(proof)
+                    .iter()
+                    .any(|(_, _, w)| env.get(*w).is_some_and(|v| v != *w))
+                {
                     return Err("opaque proof requires binder substitution");
                 }
             }
@@ -329,16 +500,29 @@ impl Hygiene<'_> {
 /// Never partially rewrite a declaration on failure.
 pub(super) fn declarations(decls: &mut [Decl]) {
     let globals: BTreeSet<_> = decls.iter().map(|d| d.name().to_owned()).collect();
-    if globals.len() != decls.len() { return; }
+    if globals.len() != decls.len() {
+        return;
+    }
     for decl in decls {
-        if !matches!(decl, Decl::Definition { .. } | Decl::Theorem { .. }) { continue; }
+        if !matches!(decl, Decl::Definition { .. } | Decl::Theorem { .. }) {
+            continue;
+        }
         let rendered = render_decl(decl);
-        let occupied = binding_words(&rendered).into_iter().map(|(_, _, w)| w.to_owned()).collect();
-        let mut h = Hygiene { globals: &globals, occupied, next: 0 };
+        let occupied = binding_words(&rendered)
+            .into_iter()
+            .map(|(_, _, w)| w.to_owned())
+            .collect();
+        let mut h = Hygiene {
+            globals: &globals,
+            occupied,
+            next: 0,
+        };
         let mut candidate = decl.clone();
         match h.decl(&mut candidate) {
             Ok(()) => *decl = candidate,
-            Err(reason) if h.next > 0 => eprintln!("Behavior hygiene refused {}: {reason}", decl.name()),
+            Err(reason) if h.next > 0 => {
+                eprintln!("Behavior hygiene refused {}: {reason}", decl.name())
+            }
             Err(_) => {}
         }
     }
@@ -350,7 +534,9 @@ mod tests {
     fn fixed(body: &str, parameter: bool) -> String {
         let mut root = Decl::value("root", "Nat", body.into());
         if parameter {
-            if let Decl::Definition { parameters, .. } = &mut root { parameters.push(("f".into(), "Nat".into())); }
+            if let Decl::Definition { parameters, .. } = &mut root {
+                parameters.push(("f".into(), "Nat".into()));
+            }
         }
         let mut ds = vec![Decl::value("f", "Nat", "0".into()), root];
         declarations(&mut ds);
@@ -363,29 +549,73 @@ mod tests {
     #[test]
     fn scope_roles_and_freshness() {
         for (body, param, expected) in [
-            ("(let f : Nat := (f); (f + 1))", false, "(let uorustBound0 : Nat := (f); (uorustBound0 + 1))"),
-            ("(match f | Option.some f => f | Option.none => (f))", false, "Option.some uorustBound0 => uorustBound0"),
-            ("(let f : Nat := 0; (let f : Nat := f; f))", false, "(let uorustBound1 : Nat := uorustBound0; uorustBound1)"),
+            (
+                "(let f : Nat := (f); (f + 1))",
+                false,
+                "(let uorustBound0 : Nat := (f); (uorustBound0 + 1))",
+            ),
+            (
+                "(match f | Option.some f => f | Option.none => (f))",
+                false,
+                "Option.some uorustBound0 => uorustBound0",
+            ),
+            (
+                "(let f : Nat := 0; (let f : Nat := f; f))",
+                false,
+                "(let uorustBound1 : Nat := uorustBound0; uorustBound1)",
+            ),
             ("(project f f)", true, "(project uorustBound0 f)"),
             ("(apply f (ref f))", true, "(apply uorustBound0 (ref f))"),
-            ("(record Type {f := f})", true, "(record Type {f := uorustBound0})"),
-            ("(let f : Nat := uorustBound0; f)", false, "(let uorustBound1 : Nat := uorustBound0; uorustBound1)"),
+            (
+                "(record Type {f := f})",
+                true,
+                "(record Type {f := uorustBound0})",
+            ),
+            (
+                "(let f : Nat := uorustBound0; f)",
+                false,
+                "(let uorustBound1 : Nat := uorustBound0; uorustBound1)",
+            ),
             ("(prim op f : f)", true, "(prim op uorustBound0 : f)"),
-            ("(fun [f] (f : Nat) => f)", true, "(fun [uorustBound0] (uorustBound1 : Nat) => uorustBound1)"),
-            ("(forall (f : Nat), (f = 0))", false, "(forall (uorustBound0 : Nat), (uorustBound0 = 0))"),
-            (r#"(let f : Nat := 0; "f")"#, false, r#"(let uorustBound0 : Nat := 0; "f")"#),
+            (
+                "(fun [f] (f : Nat) => f)",
+                true,
+                "(fun [uorustBound0] (uorustBound1 : Nat) => uorustBound1)",
+            ),
+            (
+                "(forall (f : Nat), (f = 0))",
+                false,
+                "(forall (uorustBound0 : Nat), (uorustBound0 = 0))",
+            ),
+            (
+                r#"(let f : Nat := 0; "f")"#,
+                false,
+                r#"(let uorustBound0 : Nat := 0; "f")"#,
+            ),
         ] {
-            assert!(fixed(body, param).contains(expected), "{body}: {}", fixed(body, param));
+            assert!(
+                fixed(body, param).contains(expected),
+                "{body}: {}",
+                fixed(body, param)
+            );
         }
     }
     #[test]
     fn qualified_calls_and_ascription_are_distinct() {
         let term = Term::read("(Prelude::textTrim f)").unwrap();
-        assert_eq!((0..term.tokens.len()).map(|i| term.word(i)).collect::<Vec<_>>(),
-            ["(", "Prelude::textTrim", "f", ")"]);
+        assert_eq!(
+            (0..term.tokens.len())
+                .map(|i| term.word(i))
+                .collect::<Vec<_>>(),
+            ["(", "Prelude::textTrim", "f", ")"]
+        );
         let term = Term::read("(f:Nat)").unwrap();
-        assert_eq!((0..term.tokens.len()).map(|i| term.word(i)).collect::<Vec<_>>(),
-            ["(", "f", ":", "Nat", ")"]);
+        assert_eq!(
+            (0..term.tokens.len())
+                .map(|i| term.word(i))
+                .collect::<Vec<_>>(),
+            ["(", "f", ":", "Nat", ")"]
+        );
         for (body, expected) in [
             ("(Prelude::textTrim f)", "(Prelude::textTrim uorustBound0)"),
             ("(Prelude::textTrim (Prelude::textTrim f))", "(Prelude::textTrim (Prelude::textTrim uorustBound0))"),
@@ -420,7 +650,12 @@ mod tests {
             }
             let mut ds = vec![Decl::value("f", "Nat", "0".into()), root];
             declarations(&mut ds);
-            let Decl::Definition { parameters, body, .. } = &ds[1] else { panic!("definition") };
+            let Decl::Definition {
+                parameters, body, ..
+            } = &ds[1]
+            else {
+                panic!("definition")
+            };
             assert_eq!(parameters[0].0, "uorustBound0");
             assert_eq!(body.flat(), expected);
         }
@@ -429,20 +664,53 @@ mod tests {
     #[test]
     fn structured_expression_recursion_and_proof_refusal() {
         let mut def = Decl::value("root", "Nat", "0".into());
-        if let Decl::Definition { parameters, body, recursive, termination, .. } = &mut def {
+        if let Decl::Definition {
+            parameters,
+            body,
+            recursive,
+            termination,
+            ..
+        } = &mut def
+        {
             parameters.push(("f".into(), "Nat".into()));
-            *body = Expr::Let { name: "f".into(), ty: "Nat".into(), value: Box::new(Expr::Flat("f".into())), body: Box::new(Expr::Flat("f".into())) };
+            *body = Expr::Let {
+                name: "f".into(),
+                ty: "Nat".into(),
+                value: Box::new(Expr::Flat("f".into())),
+                body: Box::new(Expr::Flat("f".into())),
+            };
             *recursive = Some("f".into());
             *termination = Some(("f".into(), vec!["f".into()]));
         }
-        let theorem = Decl::Theorem { name: "proofRoot".into(), type_parameters: vec![], parameters: vec![("f".into(), "Nat".into())], statement: "(f = f)".into(), proof: "exact{term: f}".into(), axioms: vec![] };
+        let theorem = Decl::Theorem {
+            name: "proofRoot".into(),
+            type_parameters: vec![],
+            parameters: vec![("f".into(), "Nat".into())],
+            statement: "(f = f)".into(),
+            proof: "exact{term: f}".into(),
+            axioms: vec![],
+        };
         let unchanged = render_decl(&theorem);
         let mut ds = vec![Decl::value("f", "Nat", "0".into()), def, theorem];
         declarations(&mut ds);
-        let Decl::Definition { body, recursive, termination, .. } = &ds[1] else { panic!("definition") };
-        assert_eq!(body.flat(), "(let uorustBound1 : Nat := uorustBound0; uorustBound1)");
+        let Decl::Definition {
+            body,
+            recursive,
+            termination,
+            ..
+        } = &ds[1]
+        else {
+            panic!("definition")
+        };
+        assert_eq!(
+            body.flat(),
+            "(let uorustBound1 : Nat := uorustBound0; uorustBound1)"
+        );
         assert_eq!(recursive.as_deref(), Some("uorustBound0"));
-        assert_eq!(termination.as_ref().unwrap(), &(String::from("uorustBound0"), vec![String::from("f")]));
+        assert_eq!(
+            termination.as_ref().unwrap(),
+            &(String::from("uorustBound0"), vec![String::from("f")])
+        );
         assert_eq!(render_decl(&ds[2]), unchanged);
     }
     // The independent archived-module reader supplies these rows only in the
@@ -474,28 +742,44 @@ mod tests {
         let output = std::env::var("UORUST_HYGIENE_OUTPUT").expect("output path");
         let rows: Vec<CorpusRow> = serde_json::from_slice(&std::fs::read(input).unwrap()).unwrap();
         assert_eq!(rows.len(), 2634);
-        let mut decls: Vec<Decl> = rows.into_iter().map(|r| match r.kind.as_str() {
-            "definition" => Decl::Definition {
-                name: r.name, type_parameters: r.type_parameters, parameters: r.parameters,
-                result: r.result.unwrap(), body: Expr::Flat(r.body.unwrap()),
-                axioms: r.axioms, recursive: r.recursive, termination: r.termination,
-                mutual: r.mutual,
-            },
-            "theorem" => Decl::Theorem {
-                name: r.name, type_parameters: r.type_parameters, parameters: r.parameters,
-                statement: r.statement.unwrap(), proof: r.proof.unwrap(), axioms: r.axioms,
-            },
-            // Only their names participate in the hygiene pass. The harness
-            // preserves every original schema byte in the replay.
-            "structure" | "inductive" => Decl::Structure {
-                name: r.name, type_parameters: vec![], fields: vec![],
-            },
-            other => panic!("unexpected declaration kind {other}"),
-        }).collect();
+        let mut decls: Vec<Decl> = rows
+            .into_iter()
+            .map(|r| match r.kind.as_str() {
+                "definition" => Decl::Definition {
+                    name: r.name,
+                    type_parameters: r.type_parameters,
+                    parameters: r.parameters,
+                    result: r.result.unwrap(),
+                    body: Expr::Flat(r.body.unwrap()),
+                    axioms: r.axioms,
+                    recursive: r.recursive,
+                    termination: r.termination,
+                    mutual: r.mutual,
+                },
+                "theorem" => Decl::Theorem {
+                    name: r.name,
+                    type_parameters: r.type_parameters,
+                    parameters: r.parameters,
+                    statement: r.statement.unwrap(),
+                    proof: r.proof.unwrap(),
+                    axioms: r.axioms,
+                },
+                // Only their names participate in the hygiene pass. The harness
+                // preserves every original schema byte in the replay.
+                "structure" | "inductive" => Decl::Structure {
+                    name: r.name,
+                    type_parameters: vec![],
+                    fields: vec![],
+                },
+                other => panic!("unexpected declaration kind {other}"),
+            })
+            .collect();
         declarations(&mut decls);
-        let rendered: BTreeMap<String, String> = decls.iter()
+        let rendered: BTreeMap<String, String> = decls
+            .iter()
             .filter(|d| matches!(d, Decl::Definition { .. } | Decl::Theorem { .. }))
-            .map(|d| (d.name().to_owned(), render_decl(d))).collect();
+            .map(|d| (d.name().to_owned(), render_decl(d)))
+            .collect();
         declarations(&mut decls);
         for d in &decls {
             if let Some(expected) = rendered.get(d.name()) {
@@ -504,5 +788,4 @@ mod tests {
         }
         std::fs::write(output, serde_json::to_vec(&rendered).unwrap()).unwrap();
     }
-
 }

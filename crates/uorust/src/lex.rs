@@ -816,7 +816,9 @@ fn projection_field_offsets(text: &str) -> std::collections::BTreeSet<usize> {
     }
     fn bare(word: &str) -> bool {
         let mut bytes = word.bytes();
-        bytes.next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
             && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
     }
     let bytes = text.as_bytes();
@@ -836,11 +838,16 @@ fn projection_field_offsets(text: &str) -> std::collections::BTreeSet<usize> {
                     b'[' => b']',
                     _ => b'}',
                 };
-                stack.push(Frame { close, items: Vec::new() });
+                stack.push(Frame {
+                    close,
+                    items: Vec::new(),
+                });
                 i += 1;
             }
             b')' | b']' | b'}' => {
-                let Some(frame) = stack.pop() else { return BTreeSet::new() };
+                let Some(frame) = stack.pop() else {
+                    return BTreeSet::new();
+                };
                 if frame.close != bytes[i] {
                     return BTreeSet::new();
                 }
@@ -859,18 +866,26 @@ fn projection_field_offsets(text: &str) -> std::collections::BTreeSet<usize> {
                 while i < bytes.len() {
                     match bytes[i] {
                         b'\\' => i += 2,
-                        b'"' => { i += 1; closed = true; break; }
+                        b'"' => {
+                            i += 1;
+                            closed = true;
+                            break;
+                        }
                         _ => i += 1,
                     }
                 }
-                if !closed { return BTreeSet::new(); }
+                if !closed {
+                    return BTreeSet::new();
+                }
                 if let Some(frame) = stack.last_mut() {
                     frame.items.push((start, i));
                 }
             }
             _ => {
-                while i < bytes.len() && !bytes[i].is_ascii_whitespace()
-                    && !matches!(bytes[i], b'(' | b')' | b'[' | b']' | b'{' | b'}' | b'"') {
+                while i < bytes.len()
+                    && !bytes[i].is_ascii_whitespace()
+                    && !matches!(bytes[i], b'(' | b')' | b'[' | b']' | b'{' | b'}' | b'"')
+                {
                     i += 1;
                 }
                 if let Some(frame) = stack.last_mut() {
@@ -879,7 +894,11 @@ fn projection_field_offsets(text: &str) -> std::collections::BTreeSet<usize> {
             }
         }
     }
-    if stack.is_empty() { offsets } else { BTreeSet::new() }
+    if stack.is_empty() {
+        offsets
+    } else {
+        BTreeSet::new()
+    }
 }
 
 /// References in the emitter's semantic fields (SB-69). Use the same word

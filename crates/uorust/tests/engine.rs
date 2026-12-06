@@ -1647,10 +1647,8 @@ fn lifted_functions(files: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
 /// just as an absolute capture root does (SB-63).
 #[test]
 fn relative_mir_capture_root_retains_compiler_definitions_sb_63() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
-        "mir-relative-root-{}",
-        std::process::id()
-    ));
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("mir-relative-root-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
@@ -1676,7 +1674,8 @@ fn relative_mir_capture_root_retains_compiler_definitions_sb_63() {
         .output()
         .unwrap();
     assert!(capture.status.success(), "{capture:?}");
-    let catalogue = std::fs::read_to_string(root.join("capture/compiler-definitions.toml")).unwrap();
+    let catalogue =
+        std::fs::read_to_string(root.join("capture/compiler-definitions.toml")).unwrap();
     let catalogue: toml::Value = toml::from_str(&catalogue).unwrap();
     let definitions = catalogue["definition"].as_array().unwrap();
     let derived = definitions
