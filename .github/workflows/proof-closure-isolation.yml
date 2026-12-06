@@ -1,5 +1,5 @@
 # Read-only candidate qualification. Never publish or admit a proof.
-name: targeted-delivery-repair
+name: ratchet-coordinate-and-feedback
 on:
   push:
     branches: [qualification/one-big-beautiful-push]
@@ -11,28 +11,28 @@ concurrency:
   cancel-in-progress: false
 jobs:
   preflight:
-    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == 'f67f0a1ee1bf3627a49cac23990a85393d077680'
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == '5c87eec200a65d83ae6d50bac6e1684c9d2c3901'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 71b2fb70d0d7ebaa5e9893c0c8a8c85afd0cf824
+          ref: 99ce1ef3815c8c3ce8e1ec8e459eecb72b4ed41c
           fetch-depth: 0
           persist-credentials: false
       - name: Bind source and SDK
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 71b2fb70d0d7ebaa5e9893c0c8a8c85afd0cf824
-          test "$(git rev-parse HEAD^)" = cbf7b1cef6b5db62f92209799bee9d1db0b1cec9
+          test "$(git rev-parse HEAD)" = 99ce1ef3815c8c3ce8e1ec8e459eecb72b4ed41c
+          test "$(git rev-parse HEAD^)" = 71b2fb70d0d7ebaa5e9893c0c8a8c85afd0cf824
           git merge-base --is-ancestor b66ea905d1d77f80bfc621b9cec8844d434eb6ab HEAD
-          test "$(git rev-parse HEAD^{tree})" = cc74ae7674fdd035475610d12aa3a29473ebe9b8
+          test "$(git rev-parse HEAD^{tree})" = 1e91482b86a78ce1774d83fc63458f738b09d120
           test "$(git rev-parse origin/main)" = f4332bf073b45ec8c9fda44ca98deff353cdb37f
           echo 'afd870ad28f323212ff11d1aa12b567ba584de7428be7aae567b6b0e7121d19f  prismpm.lock' | sha256sum -c -
           cmp prismpm.lock crates/uorust/assets/prismpm.lock
           mkdir -p target/qualification-evidence
           printf 'source=%s\nparent=%s\nbase=%s\nworkflow=%s\nrun=%s\nacceptance=false\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD^)" "$(git rev-parse origin/main)" "$GITHUB_SHA" "$GITHUB_RUN_ID" >target/qualification-evidence/producer.txt
-      - name: Qualify staged corrections and regenerate fixture
+      - name: Verify exact ratchet source bindings and CLI feedback
         timeout-minutes: 30
         run: |
           set -euo pipefail
@@ -55,25 +55,23 @@ jobs:
           capture self-model-check just self-model-check
           capture model-check just model
           capture template-check just template-check
-          capture ci03 python3 -I scripts/ci/test_admit_crates.py
           capture lint just lint
-          capture sampled cargo test -p uorust --lib --locked sampled_float_widths_match_captured_stable_formats
-          capture audit cargo test -p xtask --locked audit::tests
-          capture timeout-control cargo test -p uorust --lib --locked behavior_timeout_reduces_only_splittable_dependency_batches
-          capture cm02 cargo test -p repo-conformance --test bdd --locked
+          capture bdd timeout --signal=TERM --kill-after=15s 5m just bdd
+          capture cli-feedback timeout --signal=TERM --kill-after=15s 3m cargo test -p uorust --test cli --locked feedback_reads_the_root_behavior_not_a_library_one_sb_32 -- --nocapture
           git diff --binary b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/candidate.patch"
           git diff --name-only b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/changed-paths.txt"
           git diff --check b66ea905d1d77f80bfc621b9cec8844d434eb6ab -- >"$e/diff-check.txt"
           capture fixtures timeout --signal=TERM --kill-after=15s 5m just fixtures
-          git status --porcelain -- crates/uorust/tests/fixtures/thermostat-prism >"$e/fixture-status.txt"
           git diff --binary -- crates/uorust/tests/fixtures/thermostat-prism >"$e/fixture-tracked.patch"
+          git status --porcelain -- crates/uorust/tests/fixtures/thermostat-prism >"$e/fixture-status.txt"
           if test "$(cat "$e/fixtures.exit")" = 0; then
             tar -czf "$e/thermostat-prism.tar.gz" -C crates/uorust/tests/fixtures thermostat-prism
-            capture cli-fixture timeout --signal=TERM --kill-after=15s 3m cargo test -p uorust --test cli --locked the_cli_projects_and_checks_the_fixture_ue_01 -- --nocapture
-            capture cli-feedback timeout --signal=TERM --kill-after=15s 3m cargo test -p uorust --test cli --locked feedback_reads_the_root_behavior_not_a_library_one_sb_32 -- --nocapture
+            capture cli-project timeout --signal=TERM --kill-after=15s 3m cargo test -p uorust --test cli --locked project_and_check_print_what_they_did -- --nocapture
           fi
-          capture deny just deny
-          for name in format format-check self-model-write self-model-check model-check template-check ci03 lint sampled audit timeout-control cm02 fixtures cli-fixture cli-feedback deny; do
+          capture engine-digest timeout --signal=TERM --kill-after=15s 3m cargo test -p uorust --test engine --locked native_digests_are_versioned_and_legacy_decisions_never_admit_sb_30 -- --nocapture
+          capture engine-map timeout --signal=TERM --kill-after=15s 3m cargo test -p uorust --test engine --locked parametric_map_carriers_share_sdk_products_sb_49 -- --nocapture
+          capture app timeout --signal=TERM --kill-after=15s 5m just app
+          for name in format format-check self-model-write self-model-check model-check template-check lint bdd cli-feedback fixtures cli-project engine-digest engine-map app; do
             test -s "$e/$name.exit"
           done
           for receipt in "$e"/*.exit; do
@@ -88,7 +86,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: targeted-delivery-repair-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ratchet-coordinate-and-feedback-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/qualification-evidence
           retention-days: 14
           if-no-files-found: error
