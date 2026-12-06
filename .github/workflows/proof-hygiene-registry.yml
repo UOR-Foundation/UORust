@@ -1,0 +1,97 @@
+# Scoped regression after correcting the source digest inventory.
+name: proof-hygiene-registry
+on:
+  push:
+    branches: [qualification/one-big-beautiful-push]
+    paths: ['.github/workflows/proof-hygiene-registry.yml']
+permissions:
+  contents: read
+concurrency:
+  group: one-big-beautiful-push-qualification
+  cancel-in-progress: false
+jobs:
+  regression:
+    if: github.ref == 'refs/heads/qualification/one-big-beautiful-push' && github.event.before == '2f6854d082fa164e59b7a51930655a04331c51f3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CANDIDATE: a59dfc02ecc7200e50f38201c5b05e77468c24ab
+      BASE: f4332bf073b45ec8c9fda44ca98deff353cdb37f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact source and digest inventory
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = 822f3419027c281d36796ef77dae7eebe8355071
+          test "$(git rev-parse origin/main)" = "$BASE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          mkdir -p target/qualification-evidence target/qual-cargo-home
+          git rev-parse HEAD HEAD^{tree} origin/main >target/qualification-evidence/identity.txt
+          git diff --name-only b50b36ee33a37992337eaea6b42df1f345c9c35d HEAD >target/qualification-evidence/changed-paths.txt
+          test "$(cat target/qualification-evidence/changed-paths.txt)" = crates/uorust/src/registry/library.rs
+          python3 -I - <<'PY'
+          from pathlib import Path
+          import re
+          src = Path("crates/uorust/src")
+          s = (src / "registry/library.rs").read_text()
+          roster = s.split("const CODE:", 1)[1].split("];", 1)[0]
+          pairs = re.findall(r'"(src/[^"]+\.rs)",\s*include_str!\("\.\./([^"]+)"\)', roster)
+          actual = sorted("src/" + p.relative_to(src).as_posix() for p in src.rglob("*.rs") if p.is_file())
+          assert len(pairs) == len(actual) == 66
+          assert sorted(a for a, b in pairs) == actual
+          assert all(a == "src/" + b for a, b in pairs)
+          assert '; 67] = [' in roster
+          assert '("CARGO_PKG_VERSION", env!("CARGO_PKG_VERSION"))' in roster
+          print("66 source files and 66 include paths match; version entry retained")
+          PY
+      - name: Native targeted source-digest test
+        id: targeted
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          scripts/ci/sdk.sh 'set -euo pipefail
+          export CARGO_HOME="$PWD/target/qual-cargo-home"
+          cargo fmt --all
+          git diff --binary HEAD -- crates/uorust/src >target/qualification-evidence/source-format.patch
+          cargo test --locked -p uorust --lib registry::library::tests::stdlink_the_code_digest_names_every_source_file_of_the_tool -- --exact --nocapture
+          ' 2>&1 | tee target/qualification-evidence/targeted.log
+          grep -F '1 passed; 0 failed' target/qualification-evidence/targeted.log
+      - name: Full library regression and scoped lint
+        id: full
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          scripts/ci/sdk.sh 'set -euo pipefail
+          export CARGO_HOME="$PWD/target/qual-cargo-home"
+          set +e
+          cargo test --locked -p uorust --lib >target/qualification-evidence/full-regression.log 2>&1
+          tests=$?
+          cargo clippy --locked -p uorust --lib -- -D warnings >target/qualification-evidence/lint.log 2>&1
+          lint=$?
+          set -e
+          cat target/qualification-evidence/full-regression.log
+          cat target/qualification-evidence/lint.log
+          printf "tests=%s\nlint=%s\nacceptance=false\n" "$tests" "$lint" >target/qualification-evidence/exit-codes.txt
+          test "$tests" = 0 && test "$lint" = 0
+          '
+      - name: Retain outcome
+        if: always()
+        env:
+          TARGETED: ${{ steps.targeted.outcome }}
+          FULL: ${{ steps.full.outcome }}
+        run: |
+          mkdir -p target/qualification-evidence
+          printf 'targeted=%s\nfull=%s\nacceptance=false\n' "$TARGETED" "$FULL" >target/qualification-evidence/outcomes.txt
+      - name: Upload exact scoped evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: proof-hygiene-registry-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/qualification-evidence
+          retention-days: 14
+          if-no-files-found: error
