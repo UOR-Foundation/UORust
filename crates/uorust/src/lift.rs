@@ -192,9 +192,15 @@ impl Ty {
             Self::Outcome(t, e) => format!("(Result {} {})", t.render(), e.render()),
             Self::List(t) | Self::Set(t, _) => format!("(List {})", t.render()),
             Self::Tuple(ts) => format!("Tuple{}", ts.iter().map(|t| t.tag()).collect::<String>()),
-            Self::Pair(ts) => product_types(ts),
-            // The list of its entries, each the tuple of a key and a value.
-            Self::Map(..) => format!("(List {})", self.entry().render()),
+            Self::Pair(ts) => product_types(&ts.iter().map(Ty::render).collect::<Vec<String>>()),
+            // Recurse on the original key and value, not a rebuilt entry.
+            Self::Map(k, v, _) => {
+                if !k.parameters().is_empty() || !v.parameters().is_empty() {
+                    format!("(List ({} * {}))", k.render(), v.render())
+                } else {
+                    format!("(List Tuple{}{})", k.tag(), v.tag())
+                }
+            }
             Self::Fn(ins, out) => format!(
                 "(Fn ({}) {})",
                 ins.iter()
@@ -212,7 +218,7 @@ impl Ty {
         match self {
             Self::Map(k, v, _) => {
                 let fields = vec![(**k).clone(), (**v).clone()];
-                if fields.iter().any(|t| !t.parameters().is_empty()) {
+                if !k.parameters().is_empty() || !v.parameters().is_empty() {
                     Ty::Pair(fields)
                 } else {
                     Ty::Tuple(fields)
@@ -251,7 +257,13 @@ impl Ty {
             Self::List(t) | Self::Set(t, _) => format!("List{}", t.tag()),
             Self::Tuple(ts) => format!("Tuple{}", ts.iter().map(|t| t.tag()).collect::<String>()),
             Self::Pair(ts) => format!("Pair{}", ts.iter().map(|t| t.tag()).collect::<String>()),
-            Self::Map(..) => format!("List{}", self.entry().tag()),
+            Self::Map(k, v, _) => {
+                if !k.parameters().is_empty() || !v.parameters().is_empty() {
+                    format!("ListPair{}{}", k.tag(), v.tag())
+                } else {
+                    format!("ListTuple{}{}", k.tag(), v.tag())
+                }
+            }
             Self::Fn(ins, out) => format!(
                 "Fn{}To{}",
                 ins.iter().map(Ty::tag).collect::<String>(),
@@ -285,8 +297,15 @@ impl Ty {
                 out
             }
             Self::Option(t) | Self::List(t) | Self::Set(t, _) => t.mentions(),
-            // Its entry: the tuple of a key and a value.
-            Self::Map(..) => self.entry().mentions(),
+            // A closed entry needs a generated tuple; an open product does not.
+            Self::Map(k, v, _) => {
+                let mut out = k.mentions();
+                out.extend(v.mentions());
+                if k.parameters().is_empty() && v.parameters().is_empty() {
+                    out.insert(Ty::Tuple(vec![(**k).clone(), (**v).clone()]));
+                }
+                out
+            }
             Self::Outcome(t, e) => {
                 let mut out = t.mentions();
                 out.extend(e.mentions());
@@ -309,24 +328,34 @@ impl Ty {
             Self::Param(n) => BTreeSet::from([n.clone()]),
             Self::Option(t) | Self::List(t) | Self::Set(t, _) => t.parameters(),
             Self::Outcome(a, b) | Self::Map(a, b, _) => {
-                a.parameters().union(&b.parameters()).cloned().collect()
+                let mut out = a.parameters();
+                out.extend(b.parameters());
+                out
             }
-            Self::Tuple(ts) | Self::Pair(ts) => ts.iter().flat_map(Self::parameters).collect(),
-            Self::Fn(ins, out) => ins
-                .iter()
-                .chain(std::iter::once(out.as_ref()))
-                .flat_map(Self::parameters)
-                .collect(),
+            Self::Tuple(ts) | Self::Pair(ts) => {
+                let mut out = BTreeSet::new();
+                for t in ts {
+                    out.extend(t.parameters());
+                }
+                out
+            }
+            Self::Fn(ins, result) => {
+                let mut out = result.parameters();
+                for t in ins {
+                    out.extend(t.parameters());
+                }
+                out
+            }
             _ => BTreeSet::new(),
         }
     }
 }
 
-fn product_types(ts: &[Ty]) -> String {
+fn product_types(ts: &[String]) -> String {
     match ts {
         [] => "Unit".into(),
-        [t] => t.render(),
-        [first, rest @ ..] => format!("({} * {})", first.render(), product_types(rest)),
+        [t] => t.clone(),
+        [first, rest @ ..] => format!("({first} * {})", product_types(rest)),
     }
 }
 
@@ -14020,6 +14049,39 @@ mod tests {
         assert_eq!(types.resolve("Policy"), "registry::Policy");
         let missing = format!("{}missing", super::FROZEN_TYPE_PREFIX);
         assert_eq!(types.resolve(&missing), missing);
+    }
+
+    #[test]
+    fn map_carrier_queries_match_entry_representation_and_preserve_descent() {
+        let scalar = Ty::Nat(Some(8));
+        let flag = Ty::Named("Flag".into());
+        let param = Ty::Param("K".into());
+        let callback = Ty::Fn(vec![param.clone()], Box::new(flag.clone()));
+        for key in [scalar.clone(), flag.clone(), param.clone(), callback] {
+            for value in [Ty::Bool, param.clone(), Ty::List(Box::new(flag.clone()))] {
+                for ordered in [false, true] {
+                    let map = Ty::Map(Box::new(key.clone()), Box::new(value.clone()), ordered);
+                    let entry = map.entry();
+                    assert_eq!(map.render(), format!("(List {})", entry.render()));
+                    assert_eq!(map.tag(), format!("List{}", entry.tag()));
+                    assert_eq!(map.mentions(), entry.mentions());
+                    let mut params = key.parameters();
+                    params.extend(value.parameters());
+                    assert_eq!(map.parameters(), params);
+                }
+            }
+        }
+        let nested = Ty::Map(
+            Box::new(Ty::Map(Box::new(param.clone()), Box::new(scalar.clone()), true)),
+            Box::new(flag.clone()),
+            false,
+        );
+        assert_eq!(nested.parameters(), BTreeSet::from(["K".into()]));
+        assert_eq!(nested.render(), format!("(List {})", nested.entry().render()));
+        assert_eq!(nested.mentions(), nested.entry().mentions());
+        assert_eq!(Ty::Pair(vec![]).render(), "Unit");
+        assert_eq!(Ty::Pair(vec![scalar.clone()]).render(), "Nat");
+        assert_eq!(Ty::Pair(vec![scalar, param, flag]).render(), "(Nat * ('K * Flag))");
     }
 
     #[test]
