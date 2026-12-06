@@ -164,6 +164,24 @@ fn shared_context_error(d: &Diagnostic) -> bool {
             && !d.message.contains(".Behavior"))
 }
 
+/// A child timeout in the root Behavior module is a resource failure, not
+/// evidence against a translation. Restrict the cheaper retry path to the
+/// SDK's exact module-level timeout form; mixed or other diagnostics still
+/// require the ordinary fresh-projection reconciliation.
+fn behavior_timeout(diagnostics: &[Diagnostic]) -> bool {
+    let [d] = diagnostics else {
+        return false;
+    };
+    d.code == "LLS8002"
+        && d.path == "lexlean.toml"
+        && d.message
+            .strip_prefix("child_timeout_ms exceeded by `lean` in phase ")
+            .and_then(|s| s.split_once(": configured "))
+            .is_some_and(|(phase, limits)| {
+                phase.ends_with(".Behavior") && limits.contains(", observed ")
+            })
+}
+
 /// The error of a trial that failed without a diagnostic any one translation
 /// owns. It is no function's verdict: nothing is recorded, so no
 /// counterexample or refusal is fabricated for a function the verifier did
@@ -540,6 +558,19 @@ pub fn proof_batches(
     Ok(batches)
 }
 
+/// Reduce a failed batch without separating recursive components or
+/// changing dependency order. A single irreducible component has no split.
+fn smaller_batches(
+    graph: &BTreeMap<String, BTreeSet<String>>,
+) -> Option<Vec<BTreeSet<String>>> {
+    for budget in graph.len().div_ceil(2)..graph.len() {
+        if let Ok(parts) = proof_batches(graph, budget) {
+            return Some(parts);
+        }
+    }
+    None
+}
+
 /// Decide every undecided translation of the workspace at `root`, writing
 /// the verdict register to `verdicts` after each decision, in trials of at
 /// most `maximum` translations (SB-09).
@@ -742,6 +773,18 @@ pub fn prove(
         // but it cannot establish a refusal against a stale catalogue.
         // Reproject before attributing a non-policy failure.
         if reused && corrections.is_none() {
+            // A verified SDK resource timeout proves nothing, even about
+            // cached bytes. Reduce the work before the next fresh projection
+            // rather than replaying the same oversized trial to its limit.
+            if behavior_timeout(&diagnostics) {
+                if let Some(parts) = smaller_batches(&trial_graph(&all)) {
+                    for part in parts.into_iter().rev() {
+                        groups.push_front(Trial::Only(part));
+                    }
+                    force_fresh = true;
+                    continue;
+                }
+            }
             force_fresh = true;
             groups.push_front(trial);
             continue;
@@ -825,14 +868,7 @@ pub fn prove(
         // dependency order. Splitting a component would leave a member's
         // undecided callee out of its trial and lose that work, so a trial
         // that is one component is refused whole (SB-09).
-        let graph = trial_graph(&all);
-        let mut parts = None;
-        for budget in graph.len().div_ceil(2)..graph.len() {
-            if parts.is_none() {
-                parts = proof_batches(&graph, budget).ok();
-            }
-        }
-        if let Some(parts) = parts {
+        if let Some(parts) = smaller_batches(&trial_graph(&all)) {
             for part in parts.into_iter().rev() {
                 groups.push_front(Trial::Only(part));
             }
@@ -1350,6 +1386,51 @@ definition{name: unrelated, result: Nat, body: 2}
             ..prelude
         };
         assert!(!shared_context_error(&behavior));
+    }
+
+    #[test]
+    fn behavior_timeout_reduces_only_splittable_dependency_batches() {
+        let timeout = Diagnostic {
+            code: "LLS8002".into(),
+            message: "child_timeout_ms exceeded by `lean` in phase Uorust.Behavior: configured 300000, observed 300005 ms".into(),
+            path: "lexlean.toml".into(),
+            line: 1,
+        };
+        assert!(behavior_timeout(std::slice::from_ref(&timeout)));
+        assert!(!shared_context_error(&timeout));
+        let prelude = Diagnostic {
+            message: timeout.message.replace("Uorust.Behavior", "Uorust.Prelude"),
+            ..timeout.clone()
+        };
+        assert!(!behavior_timeout(std::slice::from_ref(&prelude)));
+        let semantic = Diagnostic {
+            code: "LLV7002".into(),
+            ..timeout.clone()
+        };
+        assert!(!behavior_timeout(std::slice::from_ref(&semantic)));
+        assert!(!behavior_timeout(&[timeout, semantic]));
+        assert!(!behavior_timeout(&[]));
+
+        let graph = BTreeMap::from([
+            ("a".to_string(), BTreeSet::new()),
+            ("b".to_string(), BTreeSet::from(["a".into()])),
+            ("c".to_string(), BTreeSet::from(["d".into()])),
+            ("d".to_string(), BTreeSet::from(["c".into()])),
+        ]);
+        let batches = smaller_batches(&graph).unwrap();
+        assert_eq!(
+            batches,
+            vec![
+                BTreeSet::from(["a".into(), "b".into()]),
+                BTreeSet::from(["c".into(), "d".into()]),
+            ]
+        );
+        let cycle = BTreeMap::from([
+            ("c".to_string(), BTreeSet::from(["d".into()])),
+            ("d".to_string(), BTreeSet::from(["c".into()])),
+        ]);
+        assert!(smaller_batches(&cycle).is_none());
+        assert!(smaller_batches(&BTreeMap::new()).is_none());
     }
 
     #[test]
