@@ -1,0 +1,192 @@
+# Candidate qualification only; do not merge this workflow.
+name: 102 targeted MIR proof isolation
+on:
+  push:
+    branches: [qualify/102-sdk-repin]
+    paths: [.github/workflows/102-mir-proof-isolation.yml]
+permissions: {}
+concurrency:
+  group: uorust-102-sdk-candidate-generation
+  cancel-in-progress: false
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 48
+    permissions:
+      contents: read
+      packages: read
+    env:
+      SUBJECT: 06b76702160f909e38650fe99928d5115c2fdf93
+      BASE: f4332bf073b45ec8c9fda44ca98deff353cdb37f
+      IMAGE: ghcr.io/uor-foundation/prismpm-sdk-patched@sha256:19e03e93b7d67247b16c274b297980c598ee9c0f1b519d60fcee71addc07e45f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 06b76702160f909e38650fe99928d5115c2fdf93
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind exact candidate bytes and base
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SUBJECT"
+          test "$(git rev-parse HEAD^{tree})" = 884dd0f0b071d752c2ea3f94b49f368cf0d59c10
+          test "$(git rev-parse HEAD^)" = 0eb6b59d2822d0bb9283d9a04f4966eac1f19809
+          test "$(git rev-parse origin/main)" = "$BASE"
+          test -z "$(git status --porcelain)"
+          echo '226402d72c46bb81784c58603a47a44c03fb972c2a071dd21ea9e48fd8b4f66c  prismpm.lock' | sha256sum -c -
+          cmp prismpm.lock crates/uorust/assets/prismpm.lock
+          echo '46f106529c23c989021520b6a8a7865b2d34e4612d1e683d723135dbea8d7fa3  template.lock' | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          sha=lambda b:"sha256:"+hashlib.sha256(b).hexdigest()
+          t=json.loads(Path("template.lock").read_bytes())
+          p=json.loads(Path("prismpm.lock").read_bytes())
+          assert t["sdk_image"]==p["sdk_image"]==os.environ["IMAGE"]
+          assert json.loads(Path(".devcontainer/devcontainer.json").read_bytes())["image"]==p["sdk_image"]
+          assert sha(p["sdk_index"].encode())==p["sdk_image"].split("@")[1]
+          for f in t["policy_files"]:
+              assert sha(Path(f["path"]).read_bytes())==f["sha256"],f
+          assert sha(json.dumps(t["policy_files"],sort_keys=True,separators=(",",":")).encode())==t["policy_tree_sha256"]
+          PY
+          mkdir -p target/qualification-evidence
+          printf 'source=%s\nbase=%s\nimage=%s\nworkflow=%s\nrun=%s\nacceptance=false\n' "$SUBJECT" "$BASE" "$IMAGE" "$GITHUB_SHA" "$GITHUB_RUN_ID" >target/qualification-evidence/producer.txt
+          cp lift-verdicts.toml target/qualification-evidence/prior-verdicts.toml
+      - name: Pull exact candidate SDK without persisting credentials
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ $RUNNER_ENVIRONMENT == github-hosted ]]; then
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          fi
+          config=$(mktemp -d)
+          trap 'rm -rf "$config"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker --config "$config" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker --config "$config" pull "$IMAGE"
+      - name: Prepare isolated diagnostic compiler
+        run: |
+          set -euo pipefail
+          e=target/qualification-evidence
+          git worktree add --detach target/proof-diagnostic-compiler "$SUBJECT"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("target/proof-diagnostic-compiler/crates/uorust/src/mir/prove.rs")
+          s=p.read_text()
+          def edit(a,b):
+              global s
+              assert s.count(a)==1, a
+              s=s.replace(a,b)
+          edit('    summary.projections += 1;\n    let catalogue =', '    let trace_start = std::time::Instant::now();\n    eprintln!("proof_trace catalogue_start");\n    summary.projections += 1;\n    let catalogue =')
+          edit('    let listed = candidates(&catalogue)?;', '''    let listed = candidates(&catalogue)?;
+              eprintln!("proof_trace catalogue_done elapsed={:?} listed={}", trace_start.elapsed(), listed.len());
+              let graph = trial_graph(&listed);
+              let wanted = ["uorust::mir::int::helper", "uorust::lift::some", "xtask::scaffold::id_is_well_formed", "uorust::project::compiler_semantics"];
+              let mut needed = BTreeSet::new();
+              for name in wanted {
+                  let rows: Vec<_> = listed.iter().filter(|r| r.function == name && r.trial).collect();
+                  eprintln!("proof_trace required_root {name} pending={}", rows.len());
+                  if rows.len() != 1 {
+                      return Err(UorustError::Tool(format!("diagnostic required root not uniquely pending: {name}")));
+                  }
+                  needed.insert(rows[0].kappa.clone());
+              }
+              loop {
+                  let prior = needed.len();
+                  let more: Vec<_> = needed.iter().flat_map(|k| graph.get(k).into_iter().flatten().cloned()).collect();
+                  needed.extend(more);
+                  if needed.len() == prior { break; }
+              }
+              let selected_graph: BTreeMap<String, BTreeSet<String>> = graph.into_iter().filter(|(k, _)| needed.contains(k)).collect();
+              eprintln!("proof_trace selected_dependency_closure={}", selected_graph.len());
+              for r in listed.iter().filter(|r| needed.contains(&r.kappa)) {
+                  eprintln!("proof_trace candidate {} {} {} deps={:?}", r.function, r.kappa, r.digest, r.dependencies);
+              }''')
+          edit('proof_batches(&trial_graph(&listed), maximum)?','proof_batches(&selected_graph, maximum)?')
+          edit('    while let Some(trial) = groups.pop_front() {','    while let Some(trial) = groups.pop_front() {\n        eprintln!("proof_trace trial_start elapsed={:?} remaining={}", trace_start.elapsed(), groups.len());')
+          edit('        let on_trial: Vec<&Trialled> = all.iter().filter(|c| c.trial).collect();','        let on_trial: Vec<&Trialled> = all.iter().filter(|c| c.trial).collect();\n        eprintln!("proof_trace projection_done elapsed={:?} reused={} roots={:?}", trace_start.elapsed(), reused, on_trial.iter().map(|c| &c.function).collect::<Vec<_>>());')
+          edit('        let Some(diagnostics) = verify(scratch)? else {','        eprintln!("proof_trace verify_start elapsed={:?} run={}", trace_start.elapsed(), summary.runs);\n        let result = verify(scratch)?;\n        eprintln!("proof_trace verify_done elapsed={:?} run={} success={}", trace_start.elapsed(), summary.runs, result.is_none());\n        let Some(diagnostics) = result else {')
+          edit('    for phase in ["check", "verify"] {\n        let run =','    for phase in ["check", "verify"] {\n        let phase_start = std::time::Instant::now();\n        eprintln!("proof_trace sdk_phase_start {phase}");\n        let run =')
+          edit('        let receipt = dir.join("uorust-proof-result.json");','        eprintln!("proof_trace sdk_phase_done {phase} elapsed={:?} exit={}", phase_start.elapsed(), run.status);\n        let receipt = dir.join("uorust-proof-result.json");')
+          p.write_text(s)
+          PY
+          git -C target/proof-diagnostic-compiler diff --binary HEAD >"$e/diagnostic-compiler.patch"
+          test -s "$e/diagnostic-compiler.patch"
+          git diff --exit-code HEAD --
+      - name: Isolate extraction and required dependency proofs
+        timeout-minutes: 40
+        run: |
+          set -euo pipefail
+          e=target/qualification-evidence
+          set +e
+          scripts/ci/sdk.sh 'set -euo pipefail
+            e=target/qualification-evidence
+            echo "49cb72f60ac3f9640057a0fa7944057a86afa1bb1a1656fc8639aceb357720d3  /usr/local/bin/lexlean" | sha256sum -c -
+            capture() {
+              local name="$1"; shift; local started=$SECONDS; local code
+              set +e
+              "$@" 2>&1 | tee "$e/$name.log"
+              code=${PIPESTATUS[0]}
+              set -e
+              echo "$code" >"$e/$name.exit"
+              echo "$((SECONDS-started))" >"$e/$name.seconds"
+              echo "$name exit=$code seconds=$((SECONDS-started))"
+              return "$code"
+            }
+            export CARGO_TARGET_DIR="$PWD/target/proof-diagnostic-build"
+            capture build timeout --kill-after=15s 7m cargo build --locked --manifest-path target/proof-diagnostic-compiler/Cargo.toml -p uorust --bin uorust
+            bin="$CARGO_TARGET_DIR/debug/uorust"
+            capture mir timeout --kill-after=15s 8m "$bin" mir . --out target/mir
+            cp lift-verdicts.toml "$e/diagnostic-verdicts.toml"
+            capture proof timeout --kill-after=20s 22m "$bin" prove . --out target/diagnostic-projection --scratch target/diagnostic-trial --name uorust --last-modified 2026-11-11T00:00:00Z --mir target/mir --verdicts "$e/diagnostic-verdicts.toml"
+          ' 2>&1 | tee "$e/execution.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          echo "$code" >"$e/execution.exit"
+          test "$code" -eq 0
+      - name: Preserve diagnostic custody and reject stale verdicts
+        if: always()
+        run: |
+          set -euo pipefail
+          e=target/qualification-evidence
+          python3 - <<'PY'
+          import hashlib,json,shutil,tomllib
+          from pathlib import Path
+          e=Path("target/qualification-evidence")
+          scratch=Path("target/diagnostic-trial")
+          if scratch.is_dir():
+              for p in scratch.rglob("*"):
+                  if p.is_symlink() or not p.is_file() or ".lexlean" in p.relative_to(scratch).parts: continue
+                  rel=p.relative_to(scratch)
+                  if p.suffix not in {".tex",".toml",".lock",".json",".md"}: continue
+                  dst=e/"last-trial"/rel
+                  dst.parent.mkdir(parents=True,exist_ok=True)
+                  shutil.copyfile(p,dst)
+          prior=e/"prior-verdicts.toml"
+          current=e/"diagnostic-verdicts.toml"
+          if not current.exists():
+              (e/"root-assessment.json").write_text('{"fresh":false,"reason":"no diagnostic register"}\n')
+              raise SystemExit(1)
+          names={"uorust::mir::int::helper","uorust::lift::some","xtask::scaffold::id_is_well_formed","uorust::project::compiler_semantics"}
+          old={v["function"]:v for v in tomllib.loads(prior.read_text())["verdict"] if v["function"] in names}
+          rows=[v for v in tomllib.loads(current.read_text())["verdict"] if v["function"] in names]
+          fresh=[v["function"] for v in rows if v["status"]=="proved" and v.get("model_context_sha256") and v!=old.get(v["function"])]
+          complete=(e/"proof.exit").exists() and (e/"proof.exit").read_text().strip()=="0"
+          (e/"root-assessment.json").write_text(json.dumps({"acceptance":False,"prover_completed":complete,"fresh_diagnostic_rows":fresh,"rows":rows},indent=2)+"\n")
+          print(f"fresh diagnostic roots: {len(set(fresh))}/4; completed={complete}; acceptance=false")
+          assert complete and set(fresh)==names
+          PY
+      - name: Manifest retained evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          e=target/qualification-evidence
+          git diff --exit-code HEAD --
+          (cd "$e" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum) >"$e/SHA256SUMS"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: 102-mir-proof-isolation
+          path: target/qualification-evidence/
+          retention-days: 14
+          if-no-files-found: error
