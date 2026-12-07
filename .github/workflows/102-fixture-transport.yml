@@ -1,0 +1,104 @@
+# Transport exact independently verified fixture bytes to review-only branch.
+name: 102 fixture artifact transport
+on:
+  push:
+    branches: [qualify/102-fixture-recovery]
+    paths: [.github/workflows/102-fixture-transport.yml]
+permissions: {}
+concurrency:
+  group: uorust-102-fixture-transport
+  cancel-in-progress: false
+jobs:
+  transport:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: write
+      actions: read
+    env:
+      SUBJECT: 06b76702160f909e38650fe99928d5115c2fdf93
+      BASE: f4332bf073b45ec8c9fda44ca98deff353cdb37f
+      TREE: 1b78042dd1d542d72f617a81596686e5ec98aa55
+      DEST: refs/heads/stage/102-fixture-custody
+      ARCHIVE_SHA: de1e357fe00b929a1c46fb660c250d9daadea7777685849aadac26a3a1502979
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 06b76702160f909e38650fe99928d5115c2fdf93
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recover exact immutable artifact and reconstruct tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SUBJECT"
+          test "$(git rev-parse origin/main)" = "$BASE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          archive="$RUNNER_TEMP/fixture.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16080121883/zip" >"$archive"
+          printf '%s  %s\n' "$ARCHIVE_SHA" "$archive" | sha256sum -c -
+          export GIT_INDEX_FILE="$RUNNER_TEMP/fixture-index"
+          git read-tree "$SUBJECT"
+          python3 -I - "$archive" <<'PY'
+          import hashlib,json,os,subprocess,sys,zipfile
+          from pathlib import PurePosixPath
+          prefix='crates/uorust/tests/fixtures/thermostat-prism/'
+          sha=lambda b: hashlib.sha256(b).hexdigest()
+          def git(*args,data=None):
+              return subprocess.check_output(['git','--no-replace-objects',*args],input=data).decode().strip()
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              entries=[i for i in z.infolist() if not i.is_dir()]
+              assert len(entries)==84 and len({i.filename for i in entries})==84 and sum(i.file_size for i in entries)<16*1024*1024
+              assert z.testzip() is None
+              files={i.filename:z.read(i) for i in entries}
+          for root in ['', 'custody/']:
+              manifest=root+'SHA256SUMS'
+              pairs=[l.split('  ',1) for l in files[manifest].decode().splitlines()]
+              names=[root+n.removeprefix('./') for h,n in pairs]
+              assert len(set(names))==len(names)
+              assert set(names)=={n for n in files if n.startswith(root) and n!=manifest}
+              assert all(sha(files[n])==h for (h,_),n in zip(pairs,names))
+          assert files['fixtures.exit'].strip()==b'0'
+          producer=dict(l.split('=',1) for l in files['producer.txt'].decode().splitlines())
+          assert producer==dict(source=os.environ['SUBJECT'],base=os.environ['BASE'],image='ghcr.io/uor-foundation/prismpm-sdk-patched@sha256:19e03e93b7d67247b16c274b297980c598ee9c0f1b519d60fcee71addc07e45f',workflow='1af0f3a8e2dabec52e088f65cf029d5a4b35afe0',run='47864284952',acceptance='false')
+          d=json.loads(files['custody/census.json'])
+          assert d['subject']==os.environ['SUBJECT'] and d['tree']==os.environ['TREE'] and d['acceptance'] is False and not d['errors']
+          assert sha(files['custody/generated.patch'])==d['patchSha256']
+          rows=d['rows']
+          assert len(rows)==len({r['path'] for r in rows})==76
+          pairs=sorted((r['status'],r['path']) for r in rows)
+          assert sha(''.join(f'{s}\t{p}\n' for s,p in pairs).encode())=='4b8636dde60670031931f5cbe0cf774c06255485ebaca69c246020ead79c3e8a'
+          expected={'A':('000000','100644'),'M':('100644','100644'),'D':('100644','000000')}
+          assert set(n for n in files if n.startswith('custody/files/'))=={'custody/files/'+r['path'] for r in rows if r['status']!='D'}
+          for r in rows:
+              p=r['path']; status=r['status']
+              assert p.startswith(prefix) and all(x not in {'','.','..'} for x in p.split('/'))
+              assert (r['oldMode'],r['newMode'])==expected[status]
+              old=git('ls-tree',os.environ['SUBJECT'],'--',p)
+              if status=='A': assert not old and r['oldBlob']=='0'*40
+              else:
+                  assert old.split('\t',1)[0]=='100644 blob '+r['oldBlob']
+                  data=subprocess.check_output(['git','cat-file','blob',r['oldBlob']])
+                  assert sha(data)==r['oldSha256']
+              if status=='D':
+                  git('update-index','--force-remove','--',p)
+              else:
+                  data=files['custody/files/'+p]
+                  assert sha(data)==r['newSha256']
+                  oid=git('hash-object','-w','--stdin',data=data)
+                  assert oid==r['newBlob']
+                  git('update-index','--add','--cacheinfo','100644',oid,p)
+          assert git('write-tree')==os.environ['TREE']
+          print('76 exact paths; tree verified')
+          PY
+          test "$(git write-tree)" = "$TREE"
+          commit=$(printf 'stage: recover exact canonical fixture bytes\n\nArtifact 16080121883; review only; acceptance=false.\n' | git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit-tree "$TREE" -p "$SUBJECT")
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          remote="https://github.com/$GITHUB_REPOSITORY.git"
+          # Never push anywhere except this exact staging ref, with lease.
+          test "$DEST" = refs/heads/stage/102-fixture-custody
+          test "$(git ls-remote "$remote" "$DEST" | cut -f1)" = "$SUBJECT"
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" push --force-with-lease="$DEST:$SUBJECT" "$remote" "$commit:$DEST"
+          test "$(git ls-remote "$remote" "$DEST" | cut -f1)" = "$commit"
+          printf 'review_commit=%s\ntree=%s\nacceptance=false\n' "$commit" "$TREE" | tee -a "$GITHUB_STEP_SUMMARY"
