@@ -52,18 +52,6 @@ jobs:
           mkdir -p target/qualification-evidence
           printf 'source=%s\nbase=%s\nimage=%s\nworkflow=%s\nrun=%s\nacceptance=false\n' "$SUBJECT" "$BASE" "$IMAGE" "$GITHUB_SHA" "$GITHUB_RUN_ID" >target/qualification-evidence/producer.txt
           cp lift-verdicts.toml target/qualification-evidence/prior-verdicts.toml
-      - name: Pull exact candidate SDK without persisting credentials
-        env:
-          GHCR_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if [[ $RUNNER_ENVIRONMENT == github-hosted ]]; then
-            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
-          fi
-          config=$(mktemp -d)
-          trap 'rm -rf "$config"' EXIT
-          printf '%s' "$GHCR_TOKEN" | docker --config "$config" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker --config "$config" pull "$IMAGE"
       - name: Prepare isolated diagnostic compiler
         run: |
           set -euo pipefail
@@ -107,12 +95,24 @@ jobs:
           edit('        let on_trial: Vec<&Trialled> = all.iter().filter(|c| c.trial).collect();','        let on_trial: Vec<&Trialled> = all.iter().filter(|c| c.trial).collect();\n        eprintln!("proof_trace projection_done elapsed={:?} reused={} roots={:?}", trace_start.elapsed(), reused, on_trial.iter().map(|c| &c.function).collect::<Vec<_>>());')
           edit('        let Some(diagnostics) = verify(scratch)? else {','        eprintln!("proof_trace verify_start elapsed={:?} run={}", trace_start.elapsed(), summary.runs);\n        let result = verify(scratch)?;\n        eprintln!("proof_trace verify_done elapsed={:?} run={} success={}", trace_start.elapsed(), summary.runs, result.is_none());\n        let Some(diagnostics) = result else {')
           edit('    for phase in ["check", "verify"] {\n        let run =','    for phase in ["check", "verify"] {\n        let phase_start = std::time::Instant::now();\n        eprintln!("proof_trace sdk_phase_start {phase}");\n        let run =')
-          edit('        let receipt = dir.join("uorust-proof-result.json");','        eprintln!("proof_trace sdk_phase_done {phase} elapsed={:?} exit={}", phase_start.elapsed(), run.status);\n        let receipt = dir.join("uorust-proof-result.json");')
+          edit('        let receipt = dir.join("uorust-proof-result.json");\n        std::fs::write(&receipt, &run.stdout)', '        eprintln!("proof_trace sdk_phase_done {phase} elapsed={:?} exit={}", phase_start.elapsed(), run.status);\n        let receipt = dir.join("uorust-proof-result.json");\n        std::fs::write(&receipt, &run.stdout)')
           p.write_text(s)
           PY
           git -C target/proof-diagnostic-compiler diff --binary HEAD >"$e/diagnostic-compiler.patch"
           test -s "$e/diagnostic-compiler.patch"
           git diff --exit-code HEAD --
+      - name: Pull exact candidate SDK without persisting credentials
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ $RUNNER_ENVIRONMENT == github-hosted ]]; then
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          fi
+          config=$(mktemp -d)
+          trap 'rm -rf "$config"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker --config "$config" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker --config "$config" pull "$IMAGE"
       - name: Isolate extraction and required dependency proofs
         timeout-minutes: 40
         run: |
