@@ -9,88 +9,88 @@ spec = "uorust/verdicts/1"
 [[verdict]]
 kappa = "0520ec10db16e929cd8004aa5c36ee538d88b254d9e98a13f776a9fee2fc83e8"
 function = "walk::capped_sum"
-digest = "uorust/native-proof-digest/2:76b36f52f797468e2fc29a8e32c4ccdef6f153fb1e5b263d8dc6f48a51bc6974"
-model_context_sha256 = "4f11373ce2f6fa27d3629cae313dcfd044bfd0d0690d82d276c5073c9b3be18b"
+digest = "uorust/native-proof-digest/2:488e0bee45ec36e64c03f7f509aa22e63d0e4c732e5ce93e91786e9af3040c04"
+model_context_sha256 = "bc368091c7bf6f26e46d9e44fa70ac6776a3424f4a03c458eef1758f5cc1d349"
 status = "proved"
 axioms = { holds_walkCappedSum_0 = ["propext"], walkCappedSum = ["Quot.sound", "propext"] }
 
 [[verdict]]
 kappa = "23ecb9f545055ae9c2ea1b8a779173dae935bbdb90a90c4ddcf79c5a4d8eb32f"
 function = "walk::any_above"
-digest = "uorust/native-proof-digest/2:c3895084faad6d66a41c26dd82da6286f2a623141ec25a1da908e416b988f277"
-model_context_sha256 = "8d4c35e7f6d5340704381039dde7c7c947d6ba2c72efee7346cfef99056a9783"
-status = "refused"
-cause = "LLV7002: Lean rejected `Walk.Behavior` (error lean.unknownIdentifier): Unknown identifier `limit`"
+digest = "uorust/native-proof-digest/2:08fc4d28a39763b2ce70af8a35fa213533a97b3b319e0b27a19bfd07b6dcd60f"
+model_context_sha256 = "65c46fbccc7abc5f5a5e8a620f47934b21a3df5e99f02fe294cfb41b3caa35d8"
+status = "proved"
+axioms = { holds_walkAnyAbove_0 = ["propext"], stdSliceIterIterAnyClosureSrcLibRs1673916742U32 = ["Quot.sound", "propext"], walkAnyAbove = ["Quot.sound", "propext"] }
 
 [[verdict]]
 kappa = "38a061380e7872cbfcbfb89fb14f8b7cb176bedc7a1bd30a6fa957848ca98ebb"
 function = "walk::through_raw"
-digest = "uorust/native-proof-digest/2:2a29f0dc86e6db56d625ace119b4b8615c263d989555894ea41e78bb25f5a967"
-model_context_sha256 = "6a809563266cf2ec7c38609cf7b1ed216ea962b6f1b78acc9508b5a084361fe8"
+digest = "uorust/native-proof-digest/2:764fe93c7fb4476a0f613e8c3c90ab611ba412e159a90d0174fb4f9e469978c5"
+model_context_sha256 = "e1fb0a3e67dda7fac36ba5af4424f5650540363383d8f18553fb2bee64e4e9ca"
 status = "proved"
 axioms = { holds_walkThroughRaw_0 = ["Classical.choice", "Quot.sound", "propext"], holds_walkThroughRaw_1 = ["Classical.choice", "Quot.sound", "propext"] }
 
 [[verdict]]
 kappa = "594db3015dad06f3b27fdd5213540c6a8f8d55ce86d6fd985e76139f7ef4b6ef"
 function = "walk::first_blank"
-digest = "uorust/native-proof-digest/2:25b6ab8104e4be71d39fb010e3036cbd04a68c4f2efc986b6822a98eb447475f"
-model_context_sha256 = "a55b47e775de467a5558a46eeb059bf1fa179511dd92e2b52f0fd96de55c837d"
+digest = "uorust/native-proof-digest/2:12c301b224a4d77177a6b5a83805270a3626d83749a502c4e1ddbea570d55abb"
+model_context_sha256 = "496266de21bd815b75fa88f341bb8951571da6dff69645eafb5111a0285fdcef"
 status = "proved"
 axioms = { decreases_walkFirstBlankLoop1_0 = ["Classical.choice", "Quot.sound", "propext"], holds_walkFirstBlank_0 = ["propext"], holds_walkFirstBlank_1 = ["Classical.choice", "Quot.sound", "propext"], walkFirstBlank = ["Classical.choice", "Quot.sound", "propext"], walkFirstBlankLoop1 = ["Classical.choice", "Quot.sound", "propext"] }
 
 [[verdict]]
 kappa = "6783f5d021c2a4f1192e0b3979ca4ca082085b84380e1c2d2abaa545cc4019e0"
 function = "walk::first_named"
-digest = "uorust/native-proof-digest/2:b41dfc8a4f484cc189beab60f151435e34dd51f2598ab4db8d084b724739bc35"
-model_context_sha256 = "c0f1925103629fe9967218e2b5ba7d988176a94b253e7612e4c84d169e049bf6"
+digest = "uorust/native-proof-digest/2:ccda8afbb5747e6d61f312d55a5b0630c08e52e599d506abafd0f1ed255f830a"
+model_context_sha256 = "5a9df46d2ea6dd11a7dd2f965a0d4c21bd57afc1e3f7b8f861eca23186db464c"
 status = "proved"
 axioms = { closureFirstNamed0 = ["Classical.choice", "Quot.sound", "propext"], decreases_stdSliceIterIterFindClosureSrcLibRs1802318026StrLoop1_0 = ["Classical.choice", "Quot.sound", "propext"], holds_walkFirstNamed_0 = ["propext"], stdSliceIterIterFindClosureSrcLibRs1802318026Str = ["Classical.choice", "Quot.sound", "propext"], stdSliceIterIterFindClosureSrcLibRs1802318026StrLoop1 = ["Classical.choice", "Quot.sound", "propext"], walkFirstNamed = ["Classical.choice", "Quot.sound", "propext"], walkFirstNamedLoop1 = ["Classical.choice", "Quot.sound", "propext"] }
 
 [[verdict]]
 kappa = "86a512a81a9f13f1618129aeeb8ad5502a5b5f5b34f80e7386896b29b26f3ce7"
 function = "walk::first_negative"
-digest = "uorust/native-proof-digest/2:0c70c15d645220d55aa4c020c0025bd3540c0b576a4888b8c33d84208d4234c5"
-model_context_sha256 = "3c46c16a20b569ab16051bb625b58a5101868e5a912d515051f270234bb0bfe5"
+digest = "uorust/native-proof-digest/2:20475c1756f293496ee68b513c34345bf1a5568f54b7cb5b68d71a129b5dfe21"
+model_context_sha256 = "03bd4f6071f64b8b55dc5addf3deacd61c29261a77de1dd044e2de7ae1c4bcf3"
 status = "proved"
 axioms = { holds_walkFirstNegative_0 = ["propext"], walkFirstNegative = ["Quot.sound", "propext"] }
 
 [[verdict]]
 kappa = "8ae97d071c314712f0ba17c7bf819fffc13f176a947d64f0e0240081af0d8bfd"
 function = "walk::above"
-digest = "uorust/native-proof-digest/2:9e1c1278333d5b8d5e5e884aa9c2bae71b54f3da7aa97513e2d762c9005a4072"
-model_context_sha256 = "6ff76cdfe7b5339b1628411fc4c3479272aba8e5e4541aa52250b4ad79aa9b6b"
+digest = "uorust/native-proof-digest/2:ab98f099a059c8289d7a8a9f0a8c32716d5fdfc10dee19ec1fafaa796bef5714"
+model_context_sha256 = "7213f65c2b9c17f97a3f7a9135965518ac7e9e7a90e6bc9d5dd43c8093f42845"
 status = "proved"
 axioms = { holds_walkAbove_0 = ["propext"], walkAbove = ["Quot.sound", "propext"] }
 
 [[verdict]]
 kappa = "92f29729e59db6f0ba761fd066a311b0e1e7a7ee3974ce2a343a7651623672b0"
 function = "walk::count"
-digest = "uorust/native-proof-digest/2:ef239253496f4c4bbe7ee8bc10727853f9b5b333b14394efb408b5ecf801879b"
-model_context_sha256 = "353845db881a1aaf1f32b73209d162b5dbf0e6cec07508474de26b15ffe9c832"
+digest = "uorust/native-proof-digest/2:14df3c0d30bd6059ab898157691a083f80d1cc6fa814b5b0924e8effe328cc82"
+model_context_sha256 = "758d382be6c5bb2fe69a700fcf2095677e942687d6866ec8d979a66735b3843a"
 status = "refused"
 cause = "LLV7002: Lean rejected `Walk.Behavior` (error): omega could not prove the goal:"
 
 [[verdict]]
 kappa = "bf5318cb32224baecdb3585eb7804388dee5e3f754b73a02e8f01808b72e52d5"
 function = "walk::first_rise"
-digest = "uorust/native-proof-digest/2:040e808fe810e3b1a33906d59f977b0e680f82b8dd0380fe5f8e01d6ae68f046"
-model_context_sha256 = "052d43ad53b6694995fa1cd57734a1696117818c69b1a680d65cfdfc9ee89ac7"
+digest = "uorust/native-proof-digest/2:dc3d76ea8e4d41e626118c0704eb2d9840d0b56a39c1cab5d413318ae6326517"
+model_context_sha256 = "f94e90635b8b4230d660e34bc351f779ea81f04200906cf9faf1866ed962bf56"
 status = "proved"
 axioms = { walkFirstRise = ["Quot.sound", "propext"] }
 
 [[verdict]]
 kappa = "d6d4c3ec732cd359ab313d2963c46547e12bb699424b2bc2af204fbd3f942c78"
 function = "walk::sum_until"
-digest = "uorust/native-proof-digest/2:8b0ddf549191bba1682833fef22d891d4bfa8a4207c1c9c814dd223884aca8f6"
-model_context_sha256 = "7841319a02ab88b806ef7d45b974e210b19e3c896c64989ce7b979e5b00353e9"
+digest = "uorust/native-proof-digest/2:edea05ff9c6bc0d856eebc974251254ee3f6a664a3ff8fb7906ce32dd78c840e"
+model_context_sha256 = "5893e5025b8aa1f84b1f92ba7060ddc49fa129ac59d34b37453943f780e6e633"
 status = "proved"
 axioms = { walkSumUntil = ["Quot.sound", "propext"] }
 
 [[verdict]]
 kappa = "fcac649f47a26500433f3a829d444108d50bb4e7069ac410688cd157c78b644e"
 function = "walk::distinct"
-digest = "uorust/native-proof-digest/2:a88235f6c79de0a2b8eaf7b976cf10e2ab492f14c639aed7e67309e900cfb030"
-model_context_sha256 = "b55fc45658ebcf2418847dced3b151020c043e34d08af53c82c79a7ca16a9074"
+digest = "uorust/native-proof-digest/2:1991febcd6f13b83e17c456ff703984299ab6d82cd587a220cd257c55c67eb0b"
+model_context_sha256 = "518f7c37a4f334aef3ca21df3f153c3feaad760dc0847ac3a1b8fe6aa0a7bcb9"
 status = "proved"
 axioms = { stdInsertString = ["Classical.choice", "Quot.sound", "propext"], walkDistinct = ["Classical.choice", "Quot.sound", "propext"] }
 
@@ -168,5 +168,93 @@ axioms = { walkFirstRise = ["Quot.sound", "propext"] }
 kappa = "d6d4c3ec732cd359ab313d2963c46547e12bb699424b2bc2af204fbd3f942c78"
 function = "walk::sum_until"
 digest = "987596c4fc7e0be7a098ee4166b78585964008e59368c8883d294d78dd4c168d"
+status = "proved"
+axioms = { walkSumUntil = ["Quot.sound", "propext"] }
+
+[[superseded]]
+kappa = "92f29729e59db6f0ba761fd066a311b0e1e7a7ee3974ce2a343a7651623672b0"
+function = "walk::count"
+digest = "uorust/native-proof-digest/2:ef239253496f4c4bbe7ee8bc10727853f9b5b333b14394efb408b5ecf801879b"
+model_context_sha256 = "353845db881a1aaf1f32b73209d162b5dbf0e6cec07508474de26b15ffe9c832"
+status = "refused"
+cause = "LLV7002: Lean rejected `Walk.Behavior` (error): omega could not prove the goal:"
+
+[[superseded]]
+kappa = "8ae97d071c314712f0ba17c7bf819fffc13f176a947d64f0e0240081af0d8bfd"
+function = "walk::above"
+digest = "uorust/native-proof-digest/2:9e1c1278333d5b8d5e5e884aa9c2bae71b54f3da7aa97513e2d762c9005a4072"
+model_context_sha256 = "6ff76cdfe7b5339b1628411fc4c3479272aba8e5e4541aa52250b4ad79aa9b6b"
+status = "proved"
+axioms = { holds_walkAbove_0 = ["propext"], walkAbove = ["Quot.sound", "propext"] }
+
+[[superseded]]
+kappa = "23ecb9f545055ae9c2ea1b8a779173dae935bbdb90a90c4ddcf79c5a4d8eb32f"
+function = "walk::any_above"
+digest = "uorust/native-proof-digest/2:c3895084faad6d66a41c26dd82da6286f2a623141ec25a1da908e416b988f277"
+model_context_sha256 = "8d4c35e7f6d5340704381039dde7c7c947d6ba2c72efee7346cfef99056a9783"
+status = "refused"
+cause = "LLV7002: Lean rejected `Walk.Behavior` (error lean.unknownIdentifier): Unknown identifier `limit`"
+
+[[superseded]]
+kappa = "0520ec10db16e929cd8004aa5c36ee538d88b254d9e98a13f776a9fee2fc83e8"
+function = "walk::capped_sum"
+digest = "uorust/native-proof-digest/2:76b36f52f797468e2fc29a8e32c4ccdef6f153fb1e5b263d8dc6f48a51bc6974"
+model_context_sha256 = "4f11373ce2f6fa27d3629cae313dcfd044bfd0d0690d82d276c5073c9b3be18b"
+status = "proved"
+axioms = { holds_walkCappedSum_0 = ["propext"], walkCappedSum = ["Quot.sound", "propext"] }
+
+[[superseded]]
+kappa = "594db3015dad06f3b27fdd5213540c6a8f8d55ce86d6fd985e76139f7ef4b6ef"
+function = "walk::first_blank"
+digest = "uorust/native-proof-digest/2:25b6ab8104e4be71d39fb010e3036cbd04a68c4f2efc986b6822a98eb447475f"
+model_context_sha256 = "a55b47e775de467a5558a46eeb059bf1fa179511dd92e2b52f0fd96de55c837d"
+status = "proved"
+axioms = { decreases_walkFirstBlankLoop1_0 = ["Classical.choice", "Quot.sound", "propext"], holds_walkFirstBlank_0 = ["propext"], holds_walkFirstBlank_1 = ["Classical.choice", "Quot.sound", "propext"], walkFirstBlank = ["Classical.choice", "Quot.sound", "propext"], walkFirstBlankLoop1 = ["Classical.choice", "Quot.sound", "propext"] }
+
+[[superseded]]
+kappa = "6783f5d021c2a4f1192e0b3979ca4ca082085b84380e1c2d2abaa545cc4019e0"
+function = "walk::first_named"
+digest = "uorust/native-proof-digest/2:b41dfc8a4f484cc189beab60f151435e34dd51f2598ab4db8d084b724739bc35"
+model_context_sha256 = "c0f1925103629fe9967218e2b5ba7d988176a94b253e7612e4c84d169e049bf6"
+status = "proved"
+axioms = { closureFirstNamed0 = ["Classical.choice", "Quot.sound", "propext"], decreases_stdSliceIterIterFindClosureSrcLibRs1802318026StrLoop1_0 = ["Classical.choice", "Quot.sound", "propext"], holds_walkFirstNamed_0 = ["propext"], stdSliceIterIterFindClosureSrcLibRs1802318026Str = ["Classical.choice", "Quot.sound", "propext"], stdSliceIterIterFindClosureSrcLibRs1802318026StrLoop1 = ["Classical.choice", "Quot.sound", "propext"], walkFirstNamed = ["Classical.choice", "Quot.sound", "propext"], walkFirstNamedLoop1 = ["Classical.choice", "Quot.sound", "propext"] }
+
+[[superseded]]
+kappa = "86a512a81a9f13f1618129aeeb8ad5502a5b5f5b34f80e7386896b29b26f3ce7"
+function = "walk::first_negative"
+digest = "uorust/native-proof-digest/2:0c70c15d645220d55aa4c020c0025bd3540c0b576a4888b8c33d84208d4234c5"
+model_context_sha256 = "3c46c16a20b569ab16051bb625b58a5101868e5a912d515051f270234bb0bfe5"
+status = "proved"
+axioms = { holds_walkFirstNegative_0 = ["propext"], walkFirstNegative = ["Quot.sound", "propext"] }
+
+[[superseded]]
+kappa = "38a061380e7872cbfcbfb89fb14f8b7cb176bedc7a1bd30a6fa957848ca98ebb"
+function = "walk::through_raw"
+digest = "uorust/native-proof-digest/2:2a29f0dc86e6db56d625ace119b4b8615c263d989555894ea41e78bb25f5a967"
+model_context_sha256 = "6a809563266cf2ec7c38609cf7b1ed216ea962b6f1b78acc9508b5a084361fe8"
+status = "proved"
+axioms = { holds_walkThroughRaw_0 = ["Classical.choice", "Quot.sound", "propext"], holds_walkThroughRaw_1 = ["Classical.choice", "Quot.sound", "propext"] }
+
+[[superseded]]
+kappa = "fcac649f47a26500433f3a829d444108d50bb4e7069ac410688cd157c78b644e"
+function = "walk::distinct"
+digest = "uorust/native-proof-digest/2:a88235f6c79de0a2b8eaf7b976cf10e2ab492f14c639aed7e67309e900cfb030"
+model_context_sha256 = "b55fc45658ebcf2418847dced3b151020c043e34d08af53c82c79a7ca16a9074"
+status = "proved"
+axioms = { stdInsertString = ["Classical.choice", "Quot.sound", "propext"], walkDistinct = ["Classical.choice", "Quot.sound", "propext"] }
+
+[[superseded]]
+kappa = "bf5318cb32224baecdb3585eb7804388dee5e3f754b73a02e8f01808b72e52d5"
+function = "walk::first_rise"
+digest = "uorust/native-proof-digest/2:040e808fe810e3b1a33906d59f977b0e680f82b8dd0380fe5f8e01d6ae68f046"
+model_context_sha256 = "052d43ad53b6694995fa1cd57734a1696117818c69b1a680d65cfdfc9ee89ac7"
+status = "proved"
+axioms = { walkFirstRise = ["Quot.sound", "propext"] }
+
+[[superseded]]
+kappa = "d6d4c3ec732cd359ab313d2963c46547e12bb699424b2bc2af204fbd3f942c78"
+function = "walk::sum_until"
+digest = "uorust/native-proof-digest/2:8b0ddf549191bba1682833fef22d891d4bfa8a4207c1c9c814dd223884aca8f6"
+model_context_sha256 = "7841319a02ab88b806ef7d45b974e210b19e3c896c64989ce7b979e5b00353e9"
 status = "proved"
 axioms = { walkSumUntil = ["Quot.sound", "propext"] }
