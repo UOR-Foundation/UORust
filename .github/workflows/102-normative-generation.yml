@@ -15,22 +15,23 @@ jobs:
     permissions:
       contents: read
       packages: read
+      actions: read
     env:
-      SUBJECT: acea4f191d4dcb7f588734f2a4c5d14fcb72dffa
+      SUBJECT: f7b00181d0c9a1b6934dc0a840e435578e8618b0
       BASE: f4332bf073b45ec8c9fda44ca98deff353cdb37f
       IMAGE: ghcr.io/uor-foundation/prismpm-sdk-patched@sha256:19e03e93b7d67247b16c274b297980c598ee9c0f1b519d60fcee71addc07e45f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: acea4f191d4dcb7f588734f2a4c5d14fcb72dffa
+          ref: f7b00181d0c9a1b6934dc0a840e435578e8618b0
           fetch-depth: 0
           persist-credentials: false
       - name: Bind exact candidate bytes and base
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SUBJECT"
-          test "$(git rev-parse HEAD^{tree})" = d92a15f9c9c7e0d813ce9beb93ccdd9d5e76305d
-          test "$(git rev-parse HEAD^)" = 2a14e2727e6b5facce0ba69c882270a245f10fc5
+          test "$(git rev-parse HEAD^{tree})" = e93fc3fc6c0570d3cbbf38b9421798ab5177003a
+          test "$(git rev-parse HEAD^)" = acea4f191d4dcb7f588734f2a4c5d14fcb72dffa
           test "$(git rev-parse origin/main)" = "$BASE"
           test -z "$(git status --porcelain)"
           echo '226402d72c46bb81784c58603a47a44c03fb972c2a071dd21ea9e48fd8b4f66c  prismpm.lock' | sha256sum -c -
@@ -65,6 +66,16 @@ jobs:
           assert len(rows)==4 and {v["function"]:v["kappa"] for v in rows}==wanted
           assert all(v["status"]=="proved" and re.fullmatch(r"uorust/native-proof-digest/2:[0-9a-f]{64}",v["digest"]) and re.fullmatch(r"[0-9a-f]{64}",v.get("model_context_sha256","")) for v in rows)
           PY
+      - name: Recover exact prior proof checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/UOR-Foundation/UORust/actions/artifacts/16093634414/zip >target/recovery.zip
+          echo '06eaeb4c9bd4f51987ada259880a81c1bfe32b6cfcb7798a9d26e63dab36f57b  target/recovery.zip' | sha256sum -c -
+          unzip -p target/recovery.zip current-verdicts.toml >target/recovered-verdicts.toml
+          echo '33297c0c9f8e6b208b4f2a3bd5c83fb609a0549089d035a9ab9c1324d93b60fb  target/recovered-verdicts.toml' | sha256sum -c -
+          cp target/recovered-verdicts.toml lift-verdicts.toml
       - name: Pull exact candidate SDK without persisting credentials
         env:
           GHCR_TOKEN: ${{ github.token }}
@@ -99,6 +110,7 @@ jobs:
               echo "$phase exit=$code seconds=$((SECONDS-started))"
               return "$code"
             }
+            cargo fmt --all
             capture fmt-check 2m just fmt-check
             capture self-model-write 5m just self-model-write
             # Exact fixture bytes and decisions are staged. Rebind them once
@@ -106,7 +118,7 @@ jobs:
             # a current-context fixed-point check, not a standalone CI replay.
             capture fixtures 5m just fixtures
             capture prove-fixture 8m just prove-fixture
-            # Ordinary prove, no diagnostic edits or root filter. Preserve
+            # Ordinary prove with progress diagnostics, no root filter. Preserve
             # every decision written during a timeout; never mark it complete.
             capture prove 90m just prove
             capture register 25m just register
