@@ -16,9 +16,10 @@ cause = "LLV7002: Lean rejected `Uorust.Behavior` (error): omega could not prove
 [[verdict]]
 kappa = "1139af8f4a7b37589a0151e0714c0bb3ed03ed42f2525fe74bdb7a8030dbf095"
 function = "uorust::mir::int::helper"
-digest = "37767cad88cb273b544451ab73ac75fb652ef2d791e5ee9a308a17a4374488a1"
+digest = "uorust/native-proof-digest/2:5c301e07d62a96c7bf0a8514167d09f22efdad698b2691de6db271bf539d30b6"
+model_context_sha256 = "15da1d382b3e90b7b2da4a125654e4fbae3e968e0b3888d6dff9a30e03e9a465"
 status = "proved"
-axioms = { stdSliceIterIterFindClosureCratesUorustSrcMirIntRs3142531428MirIntHelper = ["Quot.sound", "propext"], uorustHelper = ["Quot.sound", "propext"] }
+axioms = { decreases_stdSliceIterIterFindClosureCratesUorustSrcMirIntRs3902539028MirIntHelperLoop1_0 = ["Quot.sound", "propext"], stdSliceIterIterFindClosureCratesUorustSrcMirIntRs3902539028MirIntHelper = ["Quot.sound", "propext"], stdSliceIterIterFindClosureCratesUorustSrcMirIntRs3902539028MirIntHelperLoop1 = ["Quot.sound", "propext"], uorustHelper = ["Quot.sound", "propext"] }
 
 [[verdict]]
 kappa = "41446ba2a55750fec6fb1679d32967cd3c557acc2f935c1c7d254a61bbaee227"
@@ -30,20 +31,23 @@ cause = "LLT4001: phase link: Boolean comparison left operand has type Int64, ex
 [[verdict]]
 kappa = "4feab33361b371e47eb831675c36c6c5dbdaa8a3229aad69b870157fb2525228"
 function = "uorust::lift::some"
-digest = "bc646ec745475c1162dd37b91454c15765693ab60f31a448e3ba58860eae3f61"
+digest = "uorust/native-proof-digest/2:1f982736e4ceacd2ae302c341a42b2fbfe8368ee8471be79e18c155a45e0fe7c"
+model_context_sha256 = "e81cf27dc9966b2bb5e77e0f2e79e03cbd400f8697b97b3fb482d936c2b77cd6"
 status = "proved"
 
 [[verdict]]
 kappa = "555d440d164f287a06826e1909b3cb8497463dc459dd3cc131455a98580f3928"
 function = "xtask::scaffold::id_is_well_formed"
-digest = "140bedb51c36e72e856308d28260733c3f61d9d50672001c930a7c711c54538c"
+digest = "uorust/native-proof-digest/2:116a00bf72cff6da49f964b212a3d63705429773d8d73f18f38d8bf1b06800bc"
+model_context_sha256 = "d3bc890319faddebc90843d8816d2696e02c4588751e8d25f39932121d2cacc2"
 status = "proved"
 axioms = { idIsWellFormed = ["Classical.choice", "Quot.sound", "propext"] }
 
 [[verdict]]
 kappa = "5aac8762f5147ad5909a640b69df20e968a078b6ade8e59fc89990209af98b28"
 function = "uorust::project::compiler_semantics"
-digest = "6f9f68853c76e9aa176628735a26ca85d30fb568e2f26081fc9e8c51874ecc1c"
+digest = "uorust/native-proof-digest/2:de2cc505d9815f165c266e83b7d3299c09348515e597f6a05b1786ed0f7e05ea"
+model_context_sha256 = "959d569adf9ddf76459a354b8e188e912bd43001bc7d0dda6d6dddbb9bcf89c4"
 status = "proved"
 axioms = { uorustCompilerSemantics = ["Classical.choice", "Quot.sound", "propext"] }
 
@@ -59,3 +63,30 @@ kappa = "6de4c8ec05979ad95602c832c8f8adc48ad49cb8907800d2fa126bafb9ac19db"
 function = "uorust::lift::refused"
 digest = "862116e3d76cd28bd06737f00a9695b26ca2e4debd89b4334dc05b2d67c8f816"
 status = "proved"
+
+[[superseded]]
+kappa = "555d440d164f287a06826e1909b3cb8497463dc459dd3cc131455a98580f3928"
+function = "xtask::scaffold::id_is_well_formed"
+digest = "140bedb51c36e72e856308d28260733c3f61d9d50672001c930a7c711c54538c"
+status = "proved"
+axioms = { idIsWellFormed = ["Classical.choice", "Quot.sound", "propext"] }
+
+[[superseded]]
+kappa = "4feab33361b371e47eb831675c36c6c5dbdaa8a3229aad69b870157fb2525228"
+function = "uorust::lift::some"
+digest = "bc646ec745475c1162dd37b91454c15765693ab60f31a448e3ba58860eae3f61"
+status = "proved"
+
+[[superseded]]
+kappa = "5aac8762f5147ad5909a640b69df20e968a078b6ade8e59fc89990209af98b28"
+function = "uorust::project::compiler_semantics"
+digest = "6f9f68853c76e9aa176628735a26ca85d30fb568e2f26081fc9e8c51874ecc1c"
+status = "proved"
+axioms = { uorustCompilerSemantics = ["Classical.choice", "Quot.sound", "propext"] }
+
+[[superseded]]
+kappa = "1139af8f4a7b37589a0151e0714c0bb3ed03ed42f2525fe74bdb7a8030dbf095"
+function = "uorust::mir::int::helper"
+digest = "37767cad88cb273b544451ab73ac75fb652ef2d791e5ee9a308a17a4374488a1"
+status = "proved"
+axioms = { stdSliceIterIterFindClosureCratesUorustSrcMirIntRs3142531428MirIntHelper = ["Quot.sound", "propext"], uorustHelper = ["Quot.sound", "propext"] }
