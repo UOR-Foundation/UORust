@@ -1,0 +1,134 @@
+# Candidate qualification only; do not merge this workflow.
+name: 102 SDK candidate generation
+on:
+  push:
+    branches: [qualify/102-sdk-repin]
+    paths: [.github/workflows/102-sdk-candidate-generation.yml]
+permissions: {}
+concurrency:
+  group: uorust-102-sdk-candidate-generation
+  cancel-in-progress: false
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 115
+    permissions:
+      contents: read
+      packages: read
+    env:
+      SUBJECT: 06b76702160f909e38650fe99928d5115c2fdf93
+      BASE: f4332bf073b45ec8c9fda44ca98deff353cdb37f
+      IMAGE: ghcr.io/uor-foundation/prismpm-sdk-patched@sha256:19e03e93b7d67247b16c274b297980c598ee9c0f1b519d60fcee71addc07e45f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 06b76702160f909e38650fe99928d5115c2fdf93
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind exact candidate bytes and base
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SUBJECT"
+          test "$(git rev-parse HEAD^{tree})" = 884dd0f0b071d752c2ea3f94b49f368cf0d59c10
+          test "$(git rev-parse HEAD^)" = 0eb6b59d2822d0bb9283d9a04f4966eac1f19809
+          test "$(git rev-parse origin/main)" = "$BASE"
+          test -z "$(git status --porcelain)"
+          echo '226402d72c46bb81784c58603a47a44c03fb972c2a071dd21ea9e48fd8b4f66c  prismpm.lock' | sha256sum -c -
+          cmp prismpm.lock crates/uorust/assets/prismpm.lock
+          echo '46f106529c23c989021520b6a8a7865b2d34e4612d1e683d723135dbea8d7fa3  template.lock' | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          sha=lambda b:"sha256:"+hashlib.sha256(b).hexdigest()
+          t=json.loads(Path("template.lock").read_bytes())
+          p=json.loads(Path("prismpm.lock").read_bytes())
+          assert t["sdk_image"]==p["sdk_image"]==os.environ["IMAGE"]
+          assert json.loads(Path(".devcontainer/devcontainer.json").read_bytes())["image"]==p["sdk_image"]
+          assert sha(p["sdk_index"].encode())==p["sdk_image"].split("@")[1]
+          for f in t["policy_files"]:
+              assert sha(Path(f["path"]).read_bytes())==f["sha256"],f
+          assert sha(json.dumps(t["policy_files"],sort_keys=True,separators=(",",":")).encode())==t["policy_tree_sha256"]
+          PY
+          mkdir -p target/qualification-evidence
+          printf 'source=%s\nbase=%s\nimage=%s\nworkflow=%s\nrun=%s\nacceptance=false\n' "$SUBJECT" "$BASE" "$IMAGE" "$GITHUB_SHA" "$GITHUB_RUN_ID" >target/qualification-evidence/producer.txt
+          cp lift-verdicts.toml target/qualification-evidence/prior-verdicts.toml
+      - name: Pull exact candidate SDK without persisting credentials
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ $RUNNER_ENVIRONMENT == github-hosted ]]; then
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          fi
+          config=$(mktemp -d)
+          trap 'rm -rf "$config"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker --config "$config" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker --config "$config" pull "$IMAGE"
+      - name: Run canonical generation in candidate SDK
+        timeout-minutes: 104
+        run: |
+          set -euo pipefail
+          e=target/qualification-evidence
+          set +e
+          scripts/ci/sdk.sh 'set -euo pipefail
+            e=target/qualification-evidence
+            echo "49cb72f60ac3f9640057a0fa7944057a86afa1bb1a1656fc8639aceb357720d3  /usr/local/bin/lexlean" | sha256sum -c -
+            lean --version
+            lexlean --version
+            prismpm lock check
+            for recipe in fmt self-model-write fixtures prove-fixture prove register model-write; do
+              started=$SECONDS
+              set +e
+              timeout --signal=TERM --kill-after=20s 65m just "$recipe" 2>&1 | tee "$e/$recipe.log"
+              code=${PIPESTATUS[0]}
+              set -e
+              printf "%s\n" "$code" >"$e/$recipe.exit"
+              printf "%s\n" "$((SECONDS-started))" >"$e/$recipe.seconds"
+              echo "$recipe exit=$code seconds=$((SECONDS-started))"
+              if [[ "$recipe" == prove ]]; then cp lift-verdicts.toml "$e/current-verdicts.toml"; fi
+              if [[ "$recipe" == register ]]; then cp frontier.toml "$e/current-frontier.toml"; fi
+              test "$code" -eq 0
+            done
+            just template-check
+          ' 2>&1 | tee "$e/generation.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          echo "$code" >"$e/generation.exit"
+          test "$code" -eq 0
+      - name: Inspect required proof results
+        if: always()
+        run: |
+          set -euo pipefail
+          e=target/qualification-evidence
+          test -s "$e/current-verdicts.toml"
+          python3 - <<'PY'
+          import json,tomllib
+          from pathlib import Path
+          e=Path("target/qualification-evidence")
+          wanted={"uorust::mir::int::helper","uorust::lift::some","xtask::scaffold::id_is_well_formed","uorust::project::compiler_semantics"}
+          before=tomllib.loads((e/"prior-verdicts.toml").read_text())
+          after=tomllib.loads((e/"current-verdicts.toml").read_text())
+          rows=[v for v in after["verdict"] if v["function"] in wanted]
+          prior=[v for v in before["verdict"] if v["function"] in wanted]
+          (e/"required-roots.json").write_text(json.dumps({"prior":prior,"current":rows},indent=2,sort_keys=True)+"\n")
+          print(json.dumps(rows,indent=2))
+          assert {v["function"] for v in rows}==wanted
+          assert all(v["status"]=="proved" for v in rows)
+          PY
+      - name: Retain generated patch and evidence without admission
+        if: always()
+        run: |
+          set -euo pipefail
+          e=target/qualification-evidence
+          mkdir -p "$e"
+          git diff --binary HEAD >"$e/generated.patch"
+          git status --porcelain --untracked-files=all >"$e/status.txt"
+          git diff --check
+          (cd "$e" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum) >"$e/SHA256SUMS"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: 102-sdk-candidate-generation
+          path: target/qualification-evidence/
+          if-no-files-found: error
+          retention-days: 14
