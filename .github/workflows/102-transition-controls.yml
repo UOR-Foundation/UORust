@@ -14,15 +14,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 59347ca1c62519cfab5c2de90a81a8b8f9f18463
+          ref: ddcf44942b16cb7a052e77afdc591d5196870fb3
           fetch-depth: 0
           persist-credentials: false
       - name: Bind review object and run existing and transition controls
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 59347ca1c62519cfab5c2de90a81a8b8f9f18463
-          test "$(git rev-parse HEAD^{tree})" = 4f4a687af57ddd2cd49fe6f44f93c5936466687d
-          test "$(git rev-parse HEAD^)" = e0f82f930adfdd9d67b3b0e4f0dda09d5f909784
+          test "$(git rev-parse HEAD)" = ddcf44942b16cb7a052e77afdc591d5196870fb3
+          test "$(git rev-parse HEAD^{tree})" = 0a3a1012fa68c717168598c8955b49e4a5d3c9e3
+          test "$(git rev-parse HEAD^)" = 7b84c4ae7d136c7561769cbc3bcff62695a232f7
           python3 -I scripts/ci/test_pr_ratchet.py
           python3 -I scripts/ci/test_pr_ratchet.py --only vr-01
           git diff --exit-code HEAD --
