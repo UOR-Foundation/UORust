@@ -11,7 +11,7 @@ concurrency:
 jobs:
   generate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 48
+    timeout-minutes: 65
     permissions:
       contents: read
       packages: read
@@ -65,7 +65,28 @@ jobs:
               global s
               assert s.count(a)==1, a
               s=s.replace(a,b)
-          edit('    summary.projections += 1;\n    let catalogue =', '    let trace_start = std::time::Instant::now();\n    eprintln!("proof_trace catalogue_start");\n    summary.projections += 1;\n    let catalogue =')
+          edit('    summary.projections += 1;\n    let catalogue =', '''    // Diagnostic only: exact previously observed dependency-free pending roots.
+              // Prior successful SDK package policies are hints, not decisions.
+              let required: BTreeSet<String> = [
+                  "1139af8f4a7b37589a0151e0714c0bb3ed03ed42f2525fe74bdb7a8030dbf095",
+                  "4feab33361b371e47eb831675c36c6c5dbdaa8a3229aad69b870157fb2525228",
+                  "555d440d164f287a06826e1909b3cb8497463dc459dd3cc131455a98580f3928",
+                  "5aac8762f5147ad5909a640b69df20e968a078b6ade8e59fc89990209af98b28",
+              ].into_iter().map(str::to_string).collect();
+              let helper = learned.entry("1139af8f4a7b37589a0151e0714c0bb3ed03ed42f2525fe74bdb7a8030dbf095".into()).or_default();
+              for name in [
+                  "stdSliceIterIterFindClosureCratesUorustSrcMirIntRs3902539028MirIntHelper",
+                  "stdSliceIterIterFindClosureCratesUorustSrcMirIntRs3902539028MirIntHelperLoop1",
+                  "decreases_stdSliceIterIterFindClosureCratesUorustSrcMirIntRs3902539028MirIntHelperLoop1_0",
+                  "uorustHelper",
+              ] {
+                  helper.insert(name.to_string(), vec!["Quot.sound".into(), "propext".into()]);
+              }
+              let trace_start = std::time::Instant::now();
+              eprintln!("proof_trace exact_fresh_projection_start");
+              summary.projections += 1;
+              let catalogue =''')
+          edit('                trial: Trial::All,\n                learned: learned.clone(),','                trial: Trial::Only(required.clone()),\n                learned: learned.clone(),')
           edit('    let listed = candidates(&catalogue)?;', '''    let listed = candidates(&catalogue)?;
               eprintln!("proof_trace catalogue_done elapsed={:?} listed={}", trace_start.elapsed(), listed.len());
               let graph = trial_graph(&listed);
@@ -87,10 +108,16 @@ jobs:
               }
               let selected_graph: BTreeMap<String, BTreeSet<String>> = graph.into_iter().filter(|(k, _)| needed.contains(k)).collect();
               eprintln!("proof_trace selected_dependency_closure={}", selected_graph.len());
+              if needed != required || trial_graph(&listed) != selected_graph || selected_graph.values().any(|d| !d.is_empty()) {
+                  return Err(UorustError::Tool("diagnostic: fresh projection root closure differs from prior dependency-free selection".into()));
+              }
+              let mut fresh_first = Some(catalogue.clone());
               for r in listed.iter().filter(|r| needed.contains(&r.kappa)) {
                   eprintln!("proof_trace candidate {} {} {} deps={:?}", r.function, r.kappa, r.digest, r.dependencies);
               }''')
           edit('proof_batches(&trial_graph(&listed), maximum)?','proof_batches(&selected_graph, maximum)?')
+          edit('    let mut retry: Option<PolicyRetry> = None;', '    if groups.len() != 1 {\n        return Err(UorustError::Tool("diagnostic: exact fresh projection requires one batch".into()));\n    }\n    let mut retry: Option<PolicyRetry> = None;')
+          edit('        } else if let Some((files, all)) = (!force_fresh && catalogue_valid)', '        } else if let Some(first) = fresh_first.take() {\n            let (files, all) = scoped_trial(first)?;\n            (files, all, false)\n        } else if let Some((files, all)) = (!force_fresh && catalogue_valid)')
           edit('    while let Some(trial) = groups.pop_front() {','    while let Some(trial) = groups.pop_front() {\n        eprintln!("proof_trace trial_start elapsed={:?} remaining={}", trace_start.elapsed(), groups.len());')
           edit('        let on_trial: Vec<&Trialled> = all.iter().filter(|c| c.trial).collect();','        let on_trial: Vec<&Trialled> = all.iter().filter(|c| c.trial).collect();\n        eprintln!("proof_trace projection_done elapsed={:?} reused={} roots={:?}", trace_start.elapsed(), reused, on_trial.iter().map(|c| &c.function).collect::<Vec<_>>());')
           edit('        let Some(diagnostics) = verify(scratch)? else {','        eprintln!("proof_trace verify_start elapsed={:?} run={}", trace_start.elapsed(), summary.runs);\n        let result = verify(scratch)?;\n        eprintln!("proof_trace verify_done elapsed={:?} run={} success={}", trace_start.elapsed(), summary.runs, result.is_none());\n        let Some(diagnostics) = result else {')
@@ -98,6 +125,7 @@ jobs:
           edit('        let receipt = dir.join("uorust-proof-result.json");\n        std::fs::write(&receipt, &run.stdout)', '        eprintln!("proof_trace sdk_phase_done {phase} elapsed={:?} exit={}", phase_start.elapsed(), run.status);\n        let receipt = dir.join("uorust-proof-result.json");\n        std::fs::write(&receipt, &run.stdout)')
           p.write_text(s)
           PY
+          printf '%s\n' 'prior_run=47861329301' 'prior_artifact=16082895032' 'prior_zip_sha256=97655b3bbe2e5522124320ddf700eefee016f080555abef840833b6219631566' 'prior_behavior_sha256=cef358baf1a13f8bbcf568bff126834ad895db58c0f6b07dbedf669eaef16227' 'policy_hints_only=true' >"$e/prior-policy-custody.txt"
           git -C target/proof-diagnostic-compiler diff --binary HEAD >"$e/diagnostic-compiler.patch"
           test -s "$e/diagnostic-compiler.patch"
           git diff --exit-code HEAD --
@@ -114,7 +142,7 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | docker --config "$config" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker --config "$config" pull "$IMAGE"
       - name: Isolate extraction and required dependency proofs
-        timeout-minutes: 40
+        timeout-minutes: 60
         run: |
           set -euo pipefail
           e=target/qualification-evidence
@@ -138,7 +166,7 @@ jobs:
             bin="$CARGO_TARGET_DIR/debug/uorust"
             capture mir timeout --kill-after=15s 8m "$bin" mir . --out target/mir
             cp lift-verdicts.toml "$e/diagnostic-verdicts.toml"
-            capture proof timeout --kill-after=20s 22m "$bin" prove . --out target/diagnostic-projection --scratch target/diagnostic-trial --name uorust --last-modified 2026-11-11T00:00:00Z --mir target/mir --verdicts "$e/diagnostic-verdicts.toml"
+            capture proof timeout --kill-after=20s 44m "$bin" prove . --out target/diagnostic-projection --scratch target/diagnostic-trial --name uorust --last-modified 2026-11-11T00:00:00Z --mir target/mir --verdicts "$e/diagnostic-verdicts.toml"
           ' 2>&1 | tee "$e/execution.log"
           code=${PIPESTATUS[0]}
           set -e
