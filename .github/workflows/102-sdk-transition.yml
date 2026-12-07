@@ -1,0 +1,193 @@
+# One-time, read-only measurement of identical main source across exact SDKs.
+# Not a merge gate override. No publishing, no ref update, no lock edits.
+name: 102 SDK transition baseline
+on:
+  push:
+    branches: [qualify/102-sdk-transition]
+    paths: [.github/workflows/102-sdk-transition.yml]
+permissions: {}
+concurrency:
+  group: uorust-102-sdk-transition
+  cancel-in-progress: false
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: old
+            image: ghcr.io/afflom/prismpm-sdk-patched@sha256:c1bfe8d5d3b3473a2c2ca6fdd417158a3e9f5fff3b24dcbf587fe21d6fd9b635
+          - lane: new
+            image: ghcr.io/uor-foundation/prismpm-sdk-patched@sha256:19e03e93b7d67247b16c274b297980c598ee9c0f1b519d60fcee71addc07e45f
+    env:
+      SUBJECT: f4332bf073b45ec8c9fda44ca98deff353cdb37f
+      IMAGE: ${{ matrix.image }}
+      LANE: ${{ matrix.lane }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f4332bf073b45ec8c9fda44ca98deff353cdb37f
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind exact original baseline source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SUBJECT"
+          test "$(git rev-parse HEAD^{tree})" = 1e66cf05f74d30499a402d7aa836fb22e6293985
+          test "$(git rev-parse origin/main)" = "$SUBJECT"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object prismpm.lock)" = 532d890ca21eae1466df2b15bb77bb67ef978cb9
+          test "$(git hash-object rust-toolchain.toml)" = db1e135499c796ad13ebab74ae7aeb90a421f8f7
+          mkdir -p target/transition-evidence
+          e=target/transition-evidence
+          printf 'source=%s\ntree=%s\nimage=%s\nlane=%s\nworkflow=%s\nrun=%s\nacceptance=false\n' "$SUBJECT" "$(git rev-parse HEAD^{tree})" "$IMAGE" "$LANE" "$GITHUB_SHA" "$GITHUB_RUN_ID" >"$e/producer.txt"
+          cp frontier.toml "$e/original-frontier.toml"
+          cp crates/certified/manifest.toml "$e/original-certified.toml"
+          cp lift-verdicts.toml "$e/original-verdicts.toml"
+          cp prismpm.lock "$e/original-lock.json"
+      - name: Pull exact lane SDK
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ $RUNNER_ENVIRONMENT == github-hosted ]]; then
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          fi
+          config=$(mktemp -d)
+          trap 'rm -rf "$config"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker --config "$config" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker --config "$config" pull "$IMAGE"
+          docker image inspect "$IMAGE" >target/transition-evidence/image.json
+      - name: Regenerate baseline with unchanged main source
+        timeout-minutes: 43
+        run: |
+          set -euo pipefail
+          e=target/transition-evidence
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          mkdir -p "$scratch/prismpm-home/.docker"
+          printf '{}\n' >"$scratch/prismpm-home/.docker/config.json"
+          # Explicit diagnostic image selection, not a production lock change.
+          # Both lanes use exactly the same original committed source, lock,
+          # verdict register, certified manifest, toolchain and command.
+          set +e
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --group-add "$(stat -c '%g' /var/run/docker.sock)" \
+            --volume "$PWD:$PWD" --volume "$scratch:/tmp" \
+            --volume /var/run/docker.sock:/var/run/docker.sock \
+            --workdir "$PWD" --env HOME=/tmp/prismpm-home \
+            --env DOCKER_CONFIG=/tmp/prismpm-home/.docker \
+            --env BUILDX_CONFIG=/tmp/prismpm-buildx \
+            --env PRISMPM_EPHEMERAL_HOME=1 --env LANE \
+            "$IMAGE" bash -c '
+              set -euo pipefail
+              e=target/transition-evidence
+              rustc --version --verbose >"$e/rustc.txt"
+              lexlean --version >"$e/lexlean.txt"
+              lean --version >"$e/lean.txt"
+              sha256sum /usr/local/bin/lexlean >"$e/compiler.sha256"
+              if [[ $LANE == new ]]; then
+                echo "49cb72f60ac3f9640057a0fa7944057a86afa1bb1a1656fc8639aceb357720d3  /usr/local/bin/lexlean" | sha256sum -c -
+              fi
+              capture() {
+                local phase="$1" budget="$2"; shift 2
+                local started=$SECONDS code
+                set +e
+                timeout --kill-after=20s "$budget" "$@" 2>&1 | tee "$e/$phase.log"
+                code=${PIPESTATUS[0]}
+                set -e
+                printf "%s\n" "$code" >"$e/$phase.exit"
+                printf "%s\n" "$((SECONDS-started))" >"$e/$phase.seconds"
+                return "$code"
+              }
+              capture mir 12m cargo run -q --locked -p uorust -- mir . --out target/mir
+              cp frontier.toml "$e/regenerated-frontier.toml"
+              capture projection 27m cargo run -q --locked -p uorust -- project . --out target/transition-projection --name uorust --last-modified 2026-11-11T00:00:00Z --register "$e/regenerated-frontier.toml" --mir target/mir --verdicts lift-verdicts.toml
+            ' 2>&1 | tee "$e/lane.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          printf '%s\n' "$code" >"$e/lane.exit"
+          test "$code" -eq 0
+      - name: Preserve baseline custody
+        if: always()
+        run: |
+          set -euo pipefail
+          e=target/transition-evidence
+          git diff --exit-code HEAD --
+          test -z "$(git status --porcelain --untracked-files=all)"
+          (cd "$e" && find . -type f ! -path ./SHA256SUMS -print0 | sort -z | xargs -0 sha256sum) >"$e/SHA256SUMS"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: 102-sdk-transition-${{ matrix.lane }}
+          path: target/transition-evidence/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+  compare:
+    runs-on: ubuntu-24.04
+    needs: baseline
+    if: always()
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: 102-sdk-transition-*
+          path: evidence
+      - name: Compare baseline identities without relaxing ratchets
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,tomllib
+          from pathlib import Path
+          root=Path('evidence')
+          def read(lane):
+              p=root/('102-sdk-transition-'+lane)
+              for line in (p/'SHA256SUMS').read_text().splitlines():
+                  h,n=line.split('  ',1)
+                  assert hashlib.sha256((p/n).read_bytes()).hexdigest()==h,n
+              assert (p/'lane.exit').read_text().strip()=='0'
+              assert all((p/(phase+'.exit')).read_text().strip()=='0' for phase in ('mir','projection'))
+              d=tomllib.loads((p/'regenerated-frontier.toml').read_text())
+              tables=('lifted','residue','foreign','effect')
+              counts={t:len(d.get(t,[])) for t in tables}
+              assert counts=={t:d['lift'][t] for t in tables}
+              assert sum(counts.values())==d['lift']['functions']>0
+              rows={}
+              for t in tables:
+                  for row in d.get(t,[]):
+                      key=(row['function'],row['kappa'])
+                      assert key not in rows,key
+                      rows[key]=t
+              return p,counts,rows
+          old,oc,orr=read('old')
+          new,nc,nrr=read('new')
+          for name in ('original-frontier.toml','original-certified.toml','original-verdicts.toml','original-lock.json','rustc.txt','lean.txt'):
+              assert (old/name).read_bytes()==(new/name).read_bytes(),name
+          lost=[list(k) for k,t in orr.items() if t=='lifted' and nrr.get(k)!='lifted']
+          manifest=tomllib.loads((old/'original-certified.toml').read_text())
+          # Preserve every originally certified identity, even if old replay
+          # itself fails to reproduce it. No silently reduced denominator.
+          old_lift={k[1] for k,t in orr.items() if t=='lifted'}
+          new_lift={k[1] for k,t in nrr.items() if t=='lifted'}
+          certified={r['kappa'] for r in manifest['root']}
+          report=dict(acceptance=False,old=oc,new=nc,old_only=len(orr.keys()-nrr.keys()),new_only=len(nrr.keys()-orr.keys()),lost=lost,certified_missing_old=sorted(certified-old_lift),certified_missing_new=sorted(certified-new_lift),certified_total=len(certified),same_source_baseline=True)
+          Path('evidence/transition-comparison.json').write_text(json.dumps(report,indent=2,sort_keys=True)+'\n')
+          print(json.dumps(report,indent=2))
+          assert not lost and not report['certified_missing_old'] and not report['certified_missing_new']
+          assert nc['lifted']>=oc['lifted'] and nc['residue']<=oc['residue'] and sum(nc[t] for t in ('residue','foreign','effect'))<=sum(oc[t] for t in ('residue','foreign','effect'))
+          assert not report['old_only'] and not report['new_only']
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: 102-sdk-transition-comparison
+          path: evidence/transition-comparison.json
+          if-no-files-found: warn
+          retention-days: 14
