@@ -1,0 +1,28 @@
+# Isolated Python acceptance for review-only PR102 transition bridge.
+name: 102 SDK transition controls
+on:
+  push:
+    branches: [qualify/102-transition-controls]
+    paths: [.github/workflows/102-transition-controls.yml]
+permissions: {}
+jobs:
+  controls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f5c48e0f2fec368ad758199e98a8d1a29e19225c
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind review object and run existing and transition controls
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = f5c48e0f2fec368ad758199e98a8d1a29e19225c
+          test "$(git rev-parse HEAD^{tree})" = a76a5e443fe02c73dd24fa69744da4e4b8851cef
+          test "$(git rev-parse HEAD^)" = acea4f191d4dcb7f588734f2a4c5d14fcb72dffa
+          python3 -I scripts/ci/test_pr_ratchet.py
+          python3 -I scripts/ci/test_pr_ratchet.py --only vr-01
+          git diff --exit-code HEAD --
