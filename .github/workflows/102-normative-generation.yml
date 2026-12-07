@@ -1,0 +1,172 @@
+# Candidate qualification only; do not merge this workflow.
+name: 102 normative generation
+on:
+  push:
+    branches: [qualify/102-sdk-repin]
+    paths: [.github/workflows/102-normative-generation.yml]
+permissions: {}
+concurrency:
+  group: uorust-102-sdk-candidate-generation
+  cancel-in-progress: false
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 165
+    permissions:
+      contents: read
+      packages: read
+    env:
+      SUBJECT: acea4f191d4dcb7f588734f2a4c5d14fcb72dffa
+      BASE: f4332bf073b45ec8c9fda44ca98deff353cdb37f
+      IMAGE: ghcr.io/uor-foundation/prismpm-sdk-patched@sha256:19e03e93b7d67247b16c274b297980c598ee9c0f1b519d60fcee71addc07e45f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: acea4f191d4dcb7f588734f2a4c5d14fcb72dffa
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind exact candidate bytes and base
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SUBJECT"
+          test "$(git rev-parse HEAD^{tree})" = d92a15f9c9c7e0d813ce9beb93ccdd9d5e76305d
+          test "$(git rev-parse HEAD^)" = 2a14e2727e6b5facce0ba69c882270a245f10fc5
+          test "$(git rev-parse origin/main)" = "$BASE"
+          test -z "$(git status --porcelain)"
+          echo '226402d72c46bb81784c58603a47a44c03fb972c2a071dd21ea9e48fd8b4f66c  prismpm.lock' | sha256sum -c -
+          cmp prismpm.lock crates/uorust/assets/prismpm.lock
+          echo '46f106529c23c989021520b6a8a7865b2d34e4612d1e683d723135dbea8d7fa3  template.lock' | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          sha=lambda b:"sha256:"+hashlib.sha256(b).hexdigest()
+          t=json.loads(Path("template.lock").read_bytes())
+          p=json.loads(Path("prismpm.lock").read_bytes())
+          assert t["sdk_image"]==p["sdk_image"]==os.environ["IMAGE"]
+          assert json.loads(Path(".devcontainer/devcontainer.json").read_bytes())["image"]==p["sdk_image"]
+          assert sha(p["sdk_index"].encode())==p["sdk_image"].split("@")[1]
+          for f in t["policy_files"]:
+              assert sha(Path(f["path"]).read_bytes())==f["sha256"],f
+          assert sha(json.dumps(t["policy_files"],sort_keys=True,separators=(",",":")).encode())==t["policy_tree_sha256"]
+          PY
+          mkdir -p target/qualification-evidence
+          printf 'source=%s\nbase=%s\nimage=%s\nworkflow=%s\nrun=%s\nacceptance=false\n' "$SUBJECT" "$BASE" "$IMAGE" "$GITHUB_SHA" "$GITHUB_RUN_ID" >target/qualification-evidence/producer.txt
+          echo '29002d99a8c9d41782fc79b9eed02a701894b3b3198a2f3c60ed8617ffd2b5fa  lift-verdicts.toml' | sha256sum -c -
+          git show 4bdfccd97e5a1407d93a3deb3c2b536c56049826:scripts/ci/candidate_custody.py >target/candidate_custody.py
+          test "$(git hash-object target/candidate_custody.py)" = fb5e2cf3898167256f74c9d0a61e519c7663f1d3
+          python3 -m py_compile target/candidate_custody.py
+          cp lift-verdicts.toml target/qualification-evidence/prior-verdicts.toml
+          cp crates/uorust/tests/fixtures/mir-path/lift-verdicts.toml target/qualification-evidence/prior-fixture-verdicts.toml
+          python3 - <<'PY'
+          import re,tomllib
+          from pathlib import Path
+          wanted={"uorust::mir::int::helper":"1139af8f4a7b37589a0151e0714c0bb3ed03ed42f2525fe74bdb7a8030dbf095","uorust::lift::some":"4feab33361b371e47eb831675c36c6c5dbdaa8a3229aad69b870157fb2525228","xtask::scaffold::id_is_well_formed":"555d440d164f287a06826e1909b3cb8497463dc459dd3cc131455a98580f3928","uorust::project::compiler_semantics":"5aac8762f5147ad5909a640b69df20e968a078b6ade8e59fc89990209af98b28"}
+          rows=[v for v in tomllib.loads(Path("lift-verdicts.toml").read_text())["verdict"] if v["function"] in wanted]
+          assert len(rows)==4 and {v["function"]:v["kappa"] for v in rows}==wanted
+          assert all(v["status"]=="proved" and re.fullmatch(r"uorust/native-proof-digest/2:[0-9a-f]{64}",v["digest"]) and re.fullmatch(r"[0-9a-f]{64}",v.get("model_context_sha256","")) for v in rows)
+          PY
+      - name: Pull exact candidate SDK without persisting credentials
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ $RUNNER_ENVIRONMENT == github-hosted ]]; then
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          fi
+          config=$(mktemp -d)
+          trap 'rm -rf "$config"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker --config "$config" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker --config "$config" pull "$IMAGE"
+      - name: Run ordinary unmodified generation and retain each phase
+        timeout-minutes: 150
+        run: |
+          set -euo pipefail
+          e=target/qualification-evidence
+          set +e
+          scripts/ci/sdk.sh 'set -euo pipefail
+            e=target/qualification-evidence
+            echo "49cb72f60ac3f9640057a0fa7944057a86afa1bb1a1656fc8639aceb357720d3  /usr/local/bin/lexlean" | sha256sum -c -
+            prismpm lock check
+            capture() {
+              local phase="$1" budget="$2"; shift 2
+              local started=$SECONDS code
+              set +e
+              timeout --signal=TERM --kill-after=20s "$budget" "$@" 2>&1 | tee "$e/$phase.log"
+              code=${PIPESTATUS[0]}
+              set -e
+              printf "%s\n" "$code" >"$e/$phase.exit"
+              printf "%s\n" "$((SECONDS-started))" >"$e/$phase.seconds"
+              echo "$phase exit=$code seconds=$((SECONDS-started))"
+              return "$code"
+            }
+            capture fmt-check 2m just fmt-check
+            capture self-model-write 5m just self-model-write
+            # Exact fixture bytes and decisions are staged. Rebind them once
+            # in the complete ordinary generation on the final seed; this is
+            # a current-context fixed-point check, not a standalone CI replay.
+            capture fixtures 5m just fixtures
+            capture prove-fixture 8m just prove-fixture
+            # Ordinary prove, no diagnostic edits or root filter. Preserve
+            # every decision written during a timeout; never mark it complete.
+            capture prove 90m just prove
+            capture register 25m just register
+            capture model-write 3m just model-write
+            capture template-check 5m just template-check
+          ' 2>&1 | tee "$e/generation.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          printf '%s\n' "$code" >"$e/generation.exit"
+          test "$code" -eq 0
+      - name: Capture complete worktree delta even on failure
+        if: always()
+        run: |
+          set -euo pipefail
+          e=target/qualification-evidence
+          mkdir -p "$e"
+          cp lift-verdicts.toml "$e/current-verdicts.toml"
+          cp frontier.toml "$e/current-frontier.toml"
+          cp crates/uorust/tests/fixtures/mir-path/lift-verdicts.toml "$e/current-fixture-verdicts.toml"
+          git status --porcelain --untracked-files=all >"$e/status.txt"
+          python3 -I target/candidate_custody.py . "$SUBJECT" "$e/custody"
+          git diff --cached --exit-code
+      - name: Require completed ordinary proof and fresh rooted register
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,re,tomllib
+          from pathlib import Path
+          e=Path("target/qualification-evidence")
+          phases=["fmt-check","self-model-write","fixtures","prove-fixture","prove","register","model-write","template-check"]
+          results={p:(e/(p+".exit")).read_text().strip() if (e/(p+".exit")).exists() else "not-executed" for p in phases}
+          wanted={"uorust::mir::int::helper","uorust::lift::some","xtask::scaffold::id_is_well_formed","uorust::project::compiler_semantics"}
+          doc=tomllib.loads((e/"current-verdicts.toml").read_text())
+          rows=[v for v in doc["verdict"] if v["function"] in wanted]
+          prior=tomllib.loads((e/"prior-verdicts.toml").read_text())
+          before={v["function"]:v for v in prior["verdict"] if v["function"] in wanted}
+          valid=len(rows)==4 and {v["function"] for v in rows}==wanted and all(v["status"]=="proved" and re.fullmatch(r"uorust/native-proof-digest/2:[0-9a-f]{64}",v["digest"]) and re.fullmatch(r"[0-9a-f]{64}",v.get("model_context_sha256","")) for v in rows)
+          frontier=tomllib.loads((e/"current-frontier.toml").read_text())
+          actual=[v for v in frontier.get("lifted",[]) if v["function"] in wanted]
+          lifted=len(actual)==4 and {v["function"]:v["kappa"] for v in actual}=={v["function"]:v["kappa"] for v in rows}
+          complete=all(v=="0" for v in results.values()) and (e/"generation.exit").exists() and (e/"generation.exit").read_text().strip()=="0"
+          census=e/"custody/census.json"
+          custody=census.exists() and not json.loads(census.read_text())["errors"] and (e/"custody/SHA256SUMS").exists()
+          report={"acceptance":False,"canonical_generation_completed":complete,"custody_complete":custody,"root_shape_valid":bool(valid),"required_frontier_lifts":lifted,"phases":results,"roots":rows,"changed_roots":[v["function"] for v in rows if v!=before.get(v["function"])]}
+          (e/"normative-assessment.json").write_text(json.dumps(report,indent=2,sort_keys=True)+"\n")
+          print(json.dumps(report,sort_keys=True))
+          assert complete and custody and valid and lifted
+          PY
+      - name: Manifest retained evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          e=target/qualification-evidence
+          (cd "$e" && find . -type f ! -path ./SHA256SUMS -print0 | sort -z | xargs -0 sha256sum) >"$e/SHA256SUMS"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: 102-normative-generation
+          path: target/qualification-evidence/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
