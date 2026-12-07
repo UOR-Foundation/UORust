@@ -1,0 +1,140 @@
+# Diagnostic only: no package writes, no lock updates, no release or admission.
+name: 707 SDK layer preflight
+on:
+  push:
+    branches: [qualify/707-sdk-layer-preflight]
+    paths: [.github/workflows/707-sdk-layer-preflight.yml]
+permissions:
+  contents: read
+jobs:
+  layer:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, arch: amd64, machine: x86_64}
+          - {runner: ubuntu-24.04-arm, arch: arm64, machine: aarch64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      ARCH: ${{ matrix.arch }}
+      MACHINE: ${{ matrix.machine }}
+      BASE: ghcr.io/afflom/prismpm-sdk-patched@sha256:c1bfe8d5d3b3473a2c2ca6fdd417158a3e9f5fff3b24dcbf587fe21d6fd9b635
+      REVISION: d891f35726bc9015093574dbd53ff26f17402cd7
+      SUBJECT: b66ea905d1d77f80bfc621b9cec8844d434eb6ab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify subject and build exact compatibility compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$MACHINE"
+          test "$(git rev-parse HEAD^)" = "$SUBJECT"
+          test "$(git diff --name-only "$SUBJECT" HEAD)" = ".github/workflows/707-sdk-layer-preflight.yml"
+          git init -q "$RUNNER_TEMP/lexlean"
+          git -C "$RUNNER_TEMP/lexlean" fetch -q --depth 1 https://github.com/UOR-Foundation/lexlean.git "$REVISION"
+          git -C "$RUNNER_TEMP/lexlean" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/lexlean" rev-parse HEAD)" = "$REVISION"
+          test "$(cat "$RUNNER_TEMP/lexlean/lean-toolchain")" = "leanprover/lean4:v4.32.1"
+          cd "$RUNNER_TEMP/lexlean"
+          cargo build --locked --release --package lexlean
+          test -z "$(git status --porcelain --untracked-files=no)"
+          target/release/lexlean --version
+      - name: Assemble only the LexLean overlay using existing builder
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 sdk-patch/assemble.py layer "$ARCH" "lexlean=$RUNNER_TEMP/lexlean/target/release/lexlean" "$BASE" out
+      - name: Verify exact base and byte-bound overlay inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import copy, hashlib, importlib.util, io, json, os, pathlib, tarfile
+          from pathlib import Path
+          spec = importlib.util.spec_from_file_location("assembler", "sdk-patch/assemble.py")
+          a = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(a)
+          digest = lambda b: "sha256:" + hashlib.sha256(b).hexdigest()
+          arch = os.environ["ARCH"]
+          base = os.environ["BASE"]
+          lock = json.loads(Path("prismpm.lock").read_text())
+          p = next(x for x in lock["platforms"] if x["platform"] == "linux/" + arch)
+          name, idx = base.split("@")
+          assert lock["sdk_image"] == base or lock["sdk_index"] == idx
+          source = a.Repo(name.split("/", 1)[1], "pull")
+          raw = source.get("manifests/" + idx, a.OCI_INDEX)
+          assert digest(raw) == idx
+          child = next(x for x in json.loads(raw)["manifests"] if x["platform"]["architecture"] == arch)
+          assert child["digest"] == p["manifest_digest"]
+          raw = source.get("manifests/" + child["digest"], a.OCI_MANIFEST)
+          assert digest(raw) == child["digest"]
+          original = json.loads(raw)
+          out = Path("out")
+          candidate = json.loads((out / "manifest.json").read_bytes())
+          assert candidate["layers"][:-2] == original["layers"]
+          assert len(candidate["layers"]) == len(original["layers"]) + 2
+          assert {k:v for k,v in candidate.items() if k not in ("config","layers")} == {k:v for k,v in original.items() if k not in ("config","layers")}
+          old_config_raw = source.get("blobs/" + original["config"]["digest"])
+          assert digest(old_config_raw) == original["config"]["digest"]
+          old_config = json.loads(old_config_raw)
+          new_config_raw = (out / "config.json").read_bytes()
+          assert digest(new_config_raw) == candidate["config"]["digest"]
+          assert len(new_config_raw) == candidate["config"]["size"]
+          new_config = json.loads(new_config_raw)
+          assert {k:v for k,v in new_config.items() if k not in ("history","rootfs")} == {k:v for k,v in old_config.items() if k not in ("history","rootfs")}
+          assert new_config["history"][:-2] == old_config["history"]
+          assert new_config["rootfs"]["diff_ids"][:-2] == old_config["rootfs"]["diff_ids"]
+          def files(blob):
+              with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as t:
+                  members = t.getmembers()
+                  assert len({m.name for m in members}) == len(members)
+                  assert all(m.isfile() or m.isdir() for m in members)
+                  return {m.name:t.extractfile(m).read() for m in members if m.isfile()}
+          old_meta_row = original["layers"][-1]
+          old_meta_raw = source.get("blobs/" + old_meta_row["digest"])
+          assert digest(old_meta_raw) == old_meta_row["digest"]
+          old_meta = files(old_meta_raw)
+          old_inv = old_meta[a.INVENTORY]
+          assert digest(old_inv) == p["inventory_digest"]
+          assert old_inv == p["inventory_document"].encode()
+          expected = copy.deepcopy(json.loads(old_inv))
+          binary = (Path(os.environ["RUNNER_TEMP"]) / "lexlean/target/release/lexlean").read_bytes()
+          new_digest = digest(binary)
+          hits = [x for x in expected["artifacts"] if x["id"] == "lexlean"]
+          commands = [x for x in expected["commands"] if x["command"] == "lexlean"]
+          assert len(hits) == len(commands) == 1
+          assert hits[0]["digest"] != new_digest
+          hits[0]["digest"] = new_digest
+          commands[0]["sha256"] = new_digest.split(":")[1]
+          new_inv = a.canonical(expected)
+          payloads = []
+          import gzip
+          for n, row in enumerate(candidate["layers"][-2:]):
+              blob = (out / row["digest"].split(":")[1]).read_bytes()
+              assert digest(blob) == row["digest"] and len(blob) == row["size"]
+              assert digest(gzip.decompress(blob)) == new_config["rootfs"]["diff_ids"][-2+n]
+              payloads.append(files(blob))
+          overlay, terminal = payloads
+          checksum_path = "opt/prismpm/share/inventory.sha256"
+          checksum = (digest(new_inv).split(":")[1] + "  /" + a.INVENTORY + "\n").encode()
+          assert overlay == {"usr/local/bin/lexlean": binary, a.INVENTORY: new_inv, checksum_path: checksum}
+          expected_terminal = dict(old_meta)
+          expected_terminal[a.INVENTORY] = new_inv
+          if checksum_path in expected_terminal:
+              expected_terminal[checksum_path] = checksum
+          assert terminal == expected_terminal, "terminal metadata altered outside inventory or stale checksum"
+          evidence = {"arch": arch, "base": base, "base_manifest": child["digest"], "source": os.environ["REVISION"], "candidate_manifest": digest((out / "manifest.json").read_bytes()), "binary": new_digest, "inventory": digest(new_inv), "preserved_artifacts": len(expected["artifacts"])-1, "preserved_commands": len(expected["commands"])-1, "published": False}
+          (out / "preflight.json").write_text(json.dumps(evidence, sort_keys=True)+"\n")
+          print(json.dumps(evidence, sort_keys=True))
+          PY
+          (cd out && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: 707-sdk-layer-${{ matrix.arch }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
