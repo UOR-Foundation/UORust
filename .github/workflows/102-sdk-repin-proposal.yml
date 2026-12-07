@@ -1,0 +1,172 @@
+# Diagnostic proposal only: never merge this workflow or publish from it.
+name: 102 SDK repin proposal
+on:
+  push:
+    branches: [qualify/102-sdk-repin]
+    paths: [.github/workflows/102-sdk-repin-proposal.yml]
+permissions: {}
+concurrency:
+  group: uorust-102-sdk-repin-proposal
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: read
+    env:
+      SUBJECT: 0eb6b59d2822d0bb9283d9a04f4966eac1f19809
+      IMAGE: ghcr.io/uor-foundation/prismpm-sdk-patched@sha256:19e03e93b7d67247b16c274b297980c598ee9c0f1b519d60fcee71addc07e45f
+      ACTION_REFERENCE: UOR-Foundation/PrismPM/action@35e9f01d5415ed4b0b64c152238f291546957ec4
+      TEMPLATE_REVISION: 8d3a83b5c98874ed2bdf492637ab1f3668df0598
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Bind exact subject and existing policy before rendering
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$SUBJECT"
+          test "$(git diff --name-only "$SUBJECT" HEAD)" = ".github/workflows/102-sdk-repin-proposal.yml"
+          git checkout --detach "$SUBJECT"
+          test -z "$(git status --porcelain)"
+          test "$(git hash-object bootstrap/render.mjs)" = f172c82c6a6248ef3b43641875874829c0e7d34e
+          cmp prismpm.lock crates/uorust/assets/prismpm.lock
+          mkdir -p "$RUNNER_TEMP/repin-evidence"
+          printf 'subject=%s\nproducer=%s\nimage=%s\nacceptance=false\n' "$SUBJECT" "$GITHUB_SHA" "$IMAGE" >"$RUNNER_TEMP/repin-evidence/producer.txt"
+          python3 - <<'PY'
+          import json,hashlib
+          from pathlib import Path
+          sha=lambda b:"sha256:"+hashlib.sha256(b).hexdigest()
+          t=json.loads(Path("template.lock").read_bytes())
+          assert t["template_revision"]=="8d3a83b5c98874ed2bdf492637ab1f3668df0598"
+          assert t["sdk_image"]==json.loads(Path("prismpm.lock").read_bytes())["sdk_image"]
+          for p in t["policy_files"]:
+              actual=sha(Path(p["path"]).read_bytes())
+              assert actual==p["sha256"], (p["path"],actual,p["sha256"])
+          PY
+      - name: Extract both exact candidate platform inventories and render
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ $RUNNER_ENVIRONMENT == github-hosted ]]; then
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          fi
+          bundle=$(mktemp -d)
+          config=$(mktemp -d)
+          cid=
+          cleanup() {
+            if [[ -n $cid ]]; then docker rm "$cid" >/dev/null; fi
+            rm -rf "$bundle" "$config"
+          }
+          trap cleanup EXIT
+          printf '%s' "$GHCR_TOKEN" | docker --config "$config" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker --config "$config" buildx imagetools inspect --raw "$IMAGE" >"$bundle/index.json"
+          echo '19e03e93b7d67247b16c274b297980c598ee9c0f1b519d60fcee71addc07e45f  '"$bundle/index.json" | sha256sum -c -
+          docker --config "$config" pull --platform linux/amd64 "$IMAGE"
+          docker run --rm -i --pull never --user "$(id -u):$(id -g)" --network none \
+            --cap-drop ALL --security-opt no-new-privileges --entrypoint node "$IMAGE" \
+            /opt/prismpm/platform-lock.mjs index "$IMAGE" <"$bundle/index.json" >"$bundle/children.txt"
+          test "$(wc -l <"$bundle/children.txt")" -eq 2
+          while read -r architecture child_ref; do
+            case "$architecture" in
+              amd64) expected=1da5d3e7ec5ab6d056dfb939dfd68f422b369b22fa97ff78211b7b0b462c8cef ;;
+              arm64) expected=e1aa63b7ca2a68648c07d0007b1842eea5bf7106d70b661118f6e92219d5cdeb ;;
+              *) exit 1 ;;
+            esac
+            test "$child_ref" = "ghcr.io/uor-foundation/prismpm-sdk-patched@sha256:$expected"
+            mkdir "$bundle/$architecture"
+            docker --config "$config" pull --platform "linux/$architecture" "$child_ref"
+            docker image inspect --format '{{json .}}' "$child_ref" >"$bundle/$architecture/image.json"
+            cid=$(docker create --platform "linux/$architecture" "$child_ref")
+            docker cp "$cid:/opt/prismpm/share/inventory.json" "$bundle/$architecture/inventory.json"
+            docker cp "$cid:/opt/prismpm/share/standards.lock" "$bundle/$architecture/standards.lock"
+            docker rm "$cid" >/dev/null
+            cid=
+          done <"$bundle/children.txt"
+          docker run --rm --pull never --user "$(id -u):$(id -g)" --network none \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --volume "$PWD:/workspace" --volume "$bundle:/sdk-platforms:ro" \
+            --workdir /workspace --entrypoint node "$IMAGE" \
+            /workspace/bootstrap/render.mjs "$IMAGE" "$ACTION_REFERENCE" "$TEMPLATE_REVISION" /sdk-platforms
+          cp prismpm.lock crates/uorust/assets/prismpm.lock
+          cmp prismpm.lock crates/uorust/assets/prismpm.lock
+          git diff --check
+          git diff --binary >"$RUNNER_TEMP/repin-evidence/repin.patch"
+          test -s "$RUNNER_TEMP/repin-evidence/repin.patch"
+      - name: Verify exact narrow change and preserve generated proposal
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,json,os,subprocess
+          from pathlib import Path
+          old=lambda p:subprocess.check_output(["git","show","HEAD:"+p])
+          read=lambda p:Path(p).read_bytes()
+          sha=lambda b:"sha256:"+hashlib.sha256(b).hexdigest()
+          before=json.loads(old("prismpm.lock")); after=json.loads(read("prismpm.lock"))
+          assert after["sdk_image"]==os.environ["IMAGE"]
+          assert sha(after["sdk_index"].encode())==after["sdk_image"].split("@")[1]
+          for key in ("schema","sdk_version","standards_lock"):
+              assert before[key]==after[key],key
+          assert set(before)==set(after)
+          expected={
+              "linux/amd64":("1da5d3e7ec5ab6d056dfb939dfd68f422b369b22fa97ff78211b7b0b462c8cef","49cb72f60ac3f9640057a0fa7944057a86afa1bb1a1656fc8639aceb357720d3","7cbcfc60f9e75c23faa0b93b75281d0f1bb8e20a46b024eafbe2c928d8d2dc2d"),
+              "linux/arm64":("e1aa63b7ca2a68648c07d0007b1842eea5bf7106d70b661118f6e92219d5cdeb","1f15bfc8bc972f2dbebb97cc748af12cc0b22708c7b5bcc06214ff4787f69dfb","93f905f6482e44e595eb0c5e7b84c8a502a85dab7dc999b76638b25606563931")}
+          oldp={p["platform"]:p for p in before["platforms"]}
+          newp={p["platform"]:p for p in after["platforms"]}
+          assert set(oldp)==set(newp)==set(expected)
+          report=[]
+          for arch,(manifest,binary,inventory) in expected.items():
+              a=oldp[arch]; b=newp[arch]
+              assert set(a)==set(b)
+              assert b["manifest_digest"]=="sha256:"+manifest
+              assert b["inventory_digest"]==sha(b["inventory_document"].encode())=="sha256:"+inventory
+              ad=json.loads(a["inventory_document"]); bd=json.loads(b["inventory_document"])
+              assert set(ad)==set(bd) and ad["schema"]==bd["schema"]
+              assert ad["artifacts"]==a["inventory"] and bd["artifacts"]==b["inventory"]
+              for key,identity,digest in (("artifacts","id","digest"),("commands","command","sha256")):
+                  x={v[identity]:v for v in ad[key]}; y={v[identity]:v for v in bd[key]}
+                  assert len(x)==len(ad[key]) and len(y)==len(bd[key]) and set(x)==set(y)
+                  assert y["lexlean"]==dict(x["lexlean"],**{digest:"sha256:"+binary})
+                  assert all(x[k]==y[k] for k in x if k!="lexlean")
+              report.append({"platform":arch,"manifest":b["manifest_digest"],"inventory":b["inventory_digest"],"unchanged_artifacts":len(bd["artifacts"])-1,"unchanged_commands":len(bd["commands"])-1})
+          files=set(subprocess.check_output(["git","diff","--name-only"],text=True).splitlines())
+          mandatory={"prismpm.lock","crates/uorust/assets/prismpm.lock","template.lock",".devcontainer/devcontainer.json"}
+          assert mandatory<=files,files
+          for p in files-mandatory:
+              assert p.startswith(".github/workflows/") and p.endswith((".yml",".yaml")),p
+              assert read(p)==old(p).replace(before["sdk_image"].encode(),after["sdk_image"].encode()),p
+          d0=json.loads(old(".devcontainer/devcontainer.json")); d1=json.loads(read(".devcontainer/devcontainer.json"))
+          assert d1==dict(d0,image=after["sdk_image"])
+          t0=json.loads(old("template.lock")); t1=json.loads(read("template.lock"))
+          for k in set(t0)-{"sdk_image","policy_files","policy_tree_sha256"}:
+              assert t0[k]==t1[k],k
+          assert t1["sdk_image"]==after["sdk_image"]
+          assert [x["path"] for x in t0["policy_files"]]==[x["path"] for x in t1["policy_files"]]
+          for a,b in zip(t0["policy_files"],t1["policy_files"]):
+              assert b["sha256"]==sha(read(b["path"]))
+              if b["path"] not in files: assert a==b
+          canonical=json.dumps(t1["policy_files"],sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()
+          assert t1["policy_tree_sha256"]==sha(canonical)
+          assert read("prismpm.lock")==read("crates/uorust/assets/prismpm.lock")
+          assert not subprocess.check_output(["git","ls-files","--others","--exclude-standard"])
+          e=Path(os.environ["RUNNER_TEMP"])/"repin-evidence"
+          (e/"scope.json").write_text(json.dumps({"subject":os.environ["SUBJECT"],"image":after["sdk_image"],"files":sorted(files),"platforms":report,"acceptance":False},sort_keys=True,indent=2)+"\n")
+          for p in mandatory:
+              (e/p.replace("/","__")).write_bytes(read(p))
+          print(json.dumps(report,indent=2))
+          PY
+          cd "$RUNNER_TEMP/repin-evidence"
+          sha256sum * >SHA256SUMS
+          cat scope.json
+      - name: Retain generated evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: 102-sdk-repin-proposal
+          path: ${{ runner.temp }}/repin-evidence/
+          if-no-files-found: error
+          retention-days: 7
