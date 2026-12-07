@@ -3,7 +3,7 @@ name: 102 SDK transition controls
 on:
   push:
     branches: [qualify/102-transition-controls]
-    paths: [.github/workflows/102-transition-controls.yml]
+    paths: [.github/workflows/102-transition-controls.yml, scripts/ci/test_pr_ratchet.py, scripts/ci/pr_ratchet.py]
 permissions: {}
 jobs:
   controls:
