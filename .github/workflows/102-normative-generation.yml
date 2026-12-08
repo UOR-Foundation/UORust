@@ -1,5 +1,5 @@
-# Temporary PR102 targeted remediation only; never merge.
-name: 102 tuple regression qualification
+# Isolated diagnostic only. Never merge; no proof or admission replay.
+name: 102 tuple surface preflight
 on:
   push:
     branches: [qualify/102-sdk-repin]
@@ -9,43 +9,41 @@ concurrency:
   group: uorust-102-sdk-candidate-generation
   cancel-in-progress: false
 jobs:
-  qualify:
+  preflight:
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 35
     permissions:
       contents: read
       packages: read
     env:
-      SUBJECT: 8619b0442356c252b09e170419acd512a3ac17a3
+      SUBJECT: 0a26f8da2201ff6f253d76439899a97842fc1846
       CHECKPOINT: 9a6f1e244bce24f6382a9ca69fec29ef076d1b4a
       BASE: f4332bf073b45ec8c9fda44ca98deff353cdb37f
       IMAGE: ghcr.io/uor-foundation/prismpm-sdk-patched@sha256:19e03e93b7d67247b16c274b297980c598ee9c0f1b519d60fcee71addc07e45f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 8619b0442356c252b09e170419acd512a3ac17a3
+          ref: 0a26f8da2201ff6f253d76439899a97842fc1846
           fetch-depth: 0
           persist-credentials: false
-      - name: Bind exact correction and preserved proof evidence
+      - name: Bind exact source, checkpoint and locks
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SUBJECT"
-          test "$(git rev-parse HEAD^{tree})" = 66f6f6815c3d1dcb88041f24ba555b9e91b985c5
+          test "$(git rev-parse HEAD^{tree})" = 856c4eac358380773cf9800ef115cd4938e92a76
           test "$(git rev-parse HEAD^)" = "$CHECKPOINT"
           test "$(git rev-parse origin/main)" = "$BASE"
           test "$(git diff --name-only "$CHECKPOINT" "$SUBJECT")" = crates/uorust/src/lift.rs
-          test "$(git hash-object crates/uorust/src/lift.rs)" = 3a849403a6f55461d77a2898b13fdc0eab0693db
+          test "$(git hash-object crates/uorust/src/lift.rs)" = d23729b9025db570a22f25f043cc4a58d8f131f9
           test "$(git hash-object lift-verdicts.toml)" = 344b24d5506c669670df243f8667a0bb309ed58e
           test "$(git hash-object frontier.toml)" = dcaf3a8576306e855d44d8e367a86b4a431fb8a6
-          test -z "$(git status --porcelain)"
           echo '226402d72c46bb81784c58603a47a44c03fb972c2a071dd21ea9e48fd8b4f66c  prismpm.lock' | sha256sum -c -
           cmp prismpm.lock crates/uorust/assets/prismpm.lock
           echo '46f106529c23c989021520b6a8a7865b2d34e4612d1e683d723135dbea8d7fa3  template.lock' | sha256sum -c -
-          mkdir -p target/qualification-evidence
-          printf 'source=%s\ncheckpoint=%s\nbase=%s\nimage=%s\nworkflow=%s\nrun=%s\nacceptance=false\n' "$SUBJECT" "$CHECKPOINT" "$BASE" "$IMAGE" "$GITHUB_SHA" "$GITHUB_RUN_ID" >target/qualification-evidence/producer.txt
-          git show 4bdfccd97e5a1407d93a3deb3c2b536c56049826:scripts/ci/candidate_custody.py >target/candidate_custody.py
-          test "$(git hash-object target/candidate_custody.py)" = fb5e2cf3898167256f74c9d0a61e519c7663f1d3
-      - name: Pull immutable SDK
+          test -z "$(git status --porcelain)"
+          mkdir -p target/surface-evidence
+          printf 'source=%s\ncheckpoint=%s\nbase=%s\nimage=%s\nworkflow=%s\nrun=%s\nacceptance=false\n' "$SUBJECT" "$CHECKPOINT" "$BASE" "$IMAGE" "$GITHUB_SHA" "$GITHUB_RUN_ID" >target/surface-evidence/producer.txt
+      - name: Retrieve pinned SDK
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: |
@@ -57,14 +55,12 @@ jobs:
           trap 'rm -rf "$config"' EXIT
           printf '%s' "$GHCR_TOKEN" | docker --config "$config" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker --config "$config" pull "$IMAGE"
-      - name: Focused semantic tests and one fresh register projection
-        timeout-minutes: 85
+      - name: Qualify semantics and surface translation only
+        timeout-minutes: 25
         run: |
           set -euo pipefail
-          e=target/qualification-evidence
-          set +e
           scripts/ci/sdk.sh 'set -euo pipefail
-            e=target/qualification-evidence
+            e=target/surface-evidence
             echo "49cb72f60ac3f9640057a0fa7944057a86afa1bb1a1656fc8639aceb357720d3  /usr/local/bin/lexlean" | sha256sum -c -
             prismpm lock check
             capture() {
@@ -79,81 +75,55 @@ jobs:
               echo "$phase exit=$code seconds=$((SECONDS-started))"
               return "$code"
             }
-            capture fmt-check 2m just fmt-check
-            capture tuple-tests 20m cargo test -p uorust --lib --locked tuple_rendering_preserves_generalized_products
-            capture self-model-write 3m just self-model-write
-            # The previous proof campaign is preserved, not replayed.
-            # This single projection is necessary to decide the changed source.
-            capture register 50m just register
-            capture model-write 3m just model-write
-            capture template-check 5m just template-check
-          ' 2>&1 | tee "$e/qualification.log"
-          code=${PIPESTATUS[0]}
-          set -e
-          printf '%s\n' "$code" >"$e/qualification.exit"
-          test "$code" -eq 0
-      - name: Retain generated delta even on failure
+            capture fmt 2m just fmt-check
+            capture tuple-tests 10m cargo test -p uorust --lib --locked tuple_rendering_preserves_generalized_products
+            # A fresh, separate output directory and NO register/MIR flags:
+            # diagnostic surface-only projection, not acceptance or proof.
+            capture surface 12m cargo run -q --locked -p uorust -- project . --out target/tuple-surface-diagnostic --name uorust --last-modified 2026-11-11T00:00:00Z
+          '
+      - name: Inspect exact new surface classifications; preserve tracked registers
         if: always()
         run: |
           set -euo pipefail
-          e=target/qualification-evidence
-          mkdir -p "$e"
-          cp lift-verdicts.toml "$e/current-verdicts.toml"
-          cp frontier.toml "$e/current-frontier.toml"
-          git status --porcelain --untracked-files=all >"$e/status.txt"
-          python3 -I target/candidate_custody.py . "$SUBJECT" "$e/custody"
-          git diff --cached --exit-code
-      - name: Require restored existing lifts and preserved proof identity
-        if: always()
-        run: |
-          set -euo pipefail
+          mkdir -p target/surface-evidence
           python3 - <<'PY'
-          import json,os,sys
+          import hashlib,json,os,tomllib
           from pathlib import Path
-          sys.path.insert(0,"scripts/ci")
-          import pr_ratchet as pr
-          e=Path("target/qualification-evidence")
-          phases=["fmt-check","tuple-tests","self-model-write","register","model-write","template-check"]
-          results={p:(e/(p+".exit")).read_text().strip() if (e/(p+".exit")).exists() else "not-executed" for p in phases}
-          repo=os.getcwd()
-          bc,br=pr.totals(pr.show(repo,os.environ["BASE"],"frontier.toml"),"authenticated base")
-          cc,cr=pr.totals(pr.show(repo,os.environ["CHECKPOINT"],"frontier.toml"),"preserved checkpoint")
-          hc,hr=pr.totals(Path("frontier.toml").read_bytes(),"candidate")
-          wanted=["uorust::lift::tuple_item","uorust::lift::tuple_value"]
-          restored={p:hr.get(p,["absent"])[0] for p in wanted}
-          roots=["uorust::mir::int::helper","uorust::lift::some","xtask::scaffold::id_is_well_formed","uorust::project::compiler_semantics"]
-          root_lifts={p:hr.get(p,["absent"])[0] for p in roots}
-          unchanged=Path("lift-verdicts.toml").read_bytes()==pr.show(repo,os.environ["CHECKPOINT"],"lift-verdicts.toml")
-          report={"acceptance":False,"phases":results,"restored":restored,"root_lifts":root_lifts,"verdicts_unchanged":unchanged,"base_lost":pr.lost(br,hr),"checkpoint_lost":pr.lost(cr,hr),"base_counts":bc,"head_counts":hc,"raw_deficits":pr.compare(bc,hc)}
-          try:
-              listed=pr.excepted(repo,{"merge":os.environ["SUBJECT"],"base":os.environ["BASE"]},br,hr)
-              report["adjusted_deficits"]=pr.compare(pr.counted(bc,br,listed),pr.counted(hc,hr,listed))
-          except pr.Refused as error:
-              report["inventory_refusal"]=error.reason
-          (e/"targeted-assessment.json").write_text(json.dumps(report,sort_keys=True,indent=2)+"\n")
-          print(json.dumps(report,sort_keys=True))
-          assert all(v=="0" for v in results.values())
-          assert (e/"qualification.exit").read_text().strip()=="0"
-          assert all(v=="lifted" for v in restored.values()) and all(v=="lifted" for v in root_lifts.values())
-          assert unchanged and not report["base_lost"] and not report["checkpoint_lost"]
-          assert not json.loads((e/"custody/census.json").read_text())["errors"]
+          e=Path("target/surface-evidence")
+          fresh=Path("target/tuple-surface-diagnostic/frontier.toml")
+          wanted=["uorust::lift::tuple_item","uorust::lift::tuple_value","uorust::embed::Cx<'_>::float","uorust::embed::Cx<'_>::slots"]
+          result={"acceptance":False,"diagnostic_only":True,"surface":{},"phases":{p:(e/(p+".exit")).read_text().strip() if (e/(p+".exit")).exists() else "not-executed" for p in ["fmt","tuple-tests","surface"]}}
+          if fresh.is_file() and result["phases"]["surface"]=="0":
+              raw=fresh.read_bytes()
+              (e/"diagnostic-frontier.toml").write_bytes(raw)
+              result["diagnostic_frontier_sha256"]=hashlib.sha256(raw).hexdigest()
+              d=tomllib.loads(raw.decode())
+              for category in ["lifted","residue","foreign","effect"]:
+                  for row in d.get(category,[]):
+                      if row["function"] in wanted:
+                          result["surface"][row["function"]]={"classification":category,**row}
+              result["fresh_surface_observed"]=True
+          else:
+              result["fresh_surface_observed"]=False
+          (e/"assessment.json").write_text(json.dumps(result,sort_keys=True,indent=2)+"\n")
+          print(json.dumps(result,sort_keys=True))
+          assert all(v=="0" for v in result["phases"].values())
+          assert result["fresh_surface_observed"]
+          assert all(result["surface"].get(p,{}).get("classification")=="lifted" for p in wanted[:2])
           PY
-      - name: Preserve completed projection for possible exact-input reuse
+          test "$(git hash-object frontier.toml)" = dcaf3a8576306e855d44d8e367a86b4a431fb8a6
+          test "$(git hash-object lift-verdicts.toml)" = 344b24d5506c669670df243f8667a0bb309ed58e
+          git diff --exit-code
+      - name: Hash diagnostic evidence
         if: always()
         run: |
           set -euo pipefail
-          e=target/qualification-evidence
-          if [[ -f "$e/register.exit" && $(cat "$e/register.exit") == 0 ]]; then
-            test -d target/uorust-self
-            test -z "$(find target/uorust-self -type l -print -quit)"
-            tar -C target -czf "$e/projected-workspace.tar.gz" uorust-self
-          fi
-          (cd "$e" && find . -type f ! -path ./SHA256SUMS -print0 | sort -z | xargs -0 sha256sum) >"$e/SHA256SUMS"
+          mkdir -p target/surface-evidence
+          (cd target/surface-evidence && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum) >target/surface-evidence/SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: 102-targeted-tuple-qualification
-          path: target/qualification-evidence/
-          include-hidden-files: true
+          name: 102-tuple-surface-diagnostic
+          path: target/surface-evidence/
           if-no-files-found: error
           retention-days: 14
