@@ -211,6 +211,104 @@ class Boundary(unittest.TestCase):
                     self.case(pr.EVIDENCE, "not readable TOML", **{side: {path: "[[residue]\n"}})
 
 
+class Transition102(unittest.TestCase):
+    """Synthetic history controls, not evidence of the real SDK run."""
+    def setUp(self):
+        old = json.dumps({"sdk_image": IMAGE})
+        new = json.dumps({"sdk_image": OTHER_IMAGE})
+        self.fx = Fixture(head_change={
+            "prismpm.lock": new, "crates/uorust/assets/prismpm.lock": new})
+        self.addCleanup(self.fx.close)
+        self.event_file = pathlib.Path(self.fx.dir) / ".git/transition-event.json"
+        self.event = {
+            "number": 102, "repository": {"full_name": "UOR-Foundation/UORust"},
+            "pull_request": {"number": 102,
+                "base": {"ref": "main", "sha": self.fx.base,
+                         "repo": {"full_name": "UOR-Foundation/UORust"}},
+                "head": {"ref": "wip/chatgpt-accel1-sb22-preflight", "sha": self.fx.head,
+                         "repo": {"full_name": "UOR-Foundation/UORust"}}}}
+        self.rule = dict(pr.TRANSITION_102, base=self.fx.base, seed=self.fx.head,
+                         old_image=IMAGE, new_image=OTHER_IMAGE,
+                         old_lock=hashlib.sha256(json.dumps({"platforms": [], "sdk_image": IMAGE}).encode()).hexdigest(),
+                         new_lock=hashlib.sha256(new.encode()).hexdigest())
+        patch = unittest.mock.patch.object(pr, "TRANSITION_102", self.rule)
+        patch.start()
+        self.addCleanup(patch.stop)
+        env = unittest.mock.patch.dict(os.environ, {
+            "GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_REPOSITORY": "UOR-Foundation/UORust",
+            "GITHUB_SHA": self.fx.merge, "GITHUB_EVENT_PATH": str(self.event_file)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def bind(self):
+        self.event_file.write_text(json.dumps(self.event))
+        return self.fx.bind()
+
+    def deny(self):
+        with self.assertRaises(pr.Refused) as caught:
+            self.bind()
+        self.assertEqual(caught.exception.code, pr.BOUNDARY)
+
+    def test_exact_transition_binds_new_image(self):
+        record = self.bind()
+        self.assertEqual(record["sdk_image"], OTHER_IMAGE)
+        self.assertEqual(record["sdk_transition"]["base_register_sha256"], self.rule["baseline"])
+
+    def test_wrong_event_or_repository_is_refused(self):
+        for field, value in (("GITHUB_EVENT_NAME", "push"), ("GITHUB_REPOSITORY", "other/repo"),
+                             ("GITHUB_SHA", self.fx.base), ("GITHUB_ACTIONS", "false")):
+            with self.subTest(field=field), unittest.mock.patch.dict(os.environ, {field: value}):
+                self.deny()
+        self.event["number"] = 103
+        self.deny()
+
+    def test_wrong_head_or_fork_is_refused(self):
+        self.event["pull_request"]["head"]["ref"] = "other"
+        self.deny()
+        self.event["pull_request"]["head"]["ref"] = self.rule["head_ref"]
+        self.event["pull_request"]["head"]["repo"]["full_name"] = "other/repo"
+        self.deny()
+
+    def test_wrong_frozen_base_seed_or_lock_is_refused(self):
+        for field in ("base", "seed", "old_lock", "new_lock"):
+            old = self.rule[field]
+            self.rule[field] = "0" * len(old)
+            try:
+                with self.subTest(field=field):
+                    self.deny()
+            finally:
+                self.rule[field] = old
+
+    def test_rust_boundary_never_uses_transition(self):
+        original = pr.toolchain
+        with unittest.mock.patch.object(pr, "toolchain", side_effect=lambda repo, rev, label:
+                original(repo, rev, label) + (b"changed" if label == "merge" else b"")):
+            self.deny()
+
+    def test_fresh_baseline_hash_is_required_before_comparison(self):
+        self.event_file.write_text(json.dumps(self.event))
+        base = ("0" * 64, {}, {})
+        with unittest.mock.patch.object(pr, "read", return_value=base) as read:
+            with self.assertRaises(pr.Refused) as caught:
+                pr.frontier(self.fx.dir, self.fx.base, self.fx.head, self.fx.merge)
+            self.assertEqual(caught.exception.code, pr.BOUNDARY)
+            self.assertIn("fresh strict baseline differs", caught.exception.reason)
+            self.assertEqual(read.call_count, 1)
+
+    def test_matching_baseline_still_runs_strict_frontier(self):
+        self.event_file.write_text(json.dumps(self.event))
+        old = {"functions": 1, "lifted": 1, "residue": 0, "foreign": 0, "effect": 0}
+        new = {"functions": 1, "lifted": 0, "residue": 1, "foreign": 0, "effect": 0}
+        base = (self.rule["baseline"], old, {"f": ("lifted", {})})
+        candidate = ("1" * 64, new, {"f": ("residue", {})})
+        with unittest.mock.patch.object(pr, "read", side_effect=[base, candidate]), \
+                unittest.mock.patch.object(pr, "excepted", return_value=[]):
+            with self.assertRaises(pr.Refused) as caught:
+                pr.frontier(self.fx.dir, self.fx.base, self.fx.head, self.fx.merge)
+            self.assertEqual(caught.exception.code, pr.FRONTIER)
+
+
 class Cli(unittest.TestCase):
     def run_main(self, fx, argv):  # also called as Cli.run_main(None, fx, argv)
         out, err = io.StringIO(), io.StringIO()
@@ -1048,6 +1146,13 @@ REQUIRED_NAMES = (
     "StrictRecipe.test_mains_unstrict_ratchet_is_unchanged",
     "StrictRecipe.test_the_frontier_reads_the_pair_the_strict_ratchet_wrote",
     "StrictRecipe.test_the_strict_check_precedes_every_build",
+    "Transition102.test_exact_transition_binds_new_image",
+    "Transition102.test_fresh_baseline_hash_is_required_before_comparison",
+    "Transition102.test_matching_baseline_still_runs_strict_frontier",
+    "Transition102.test_rust_boundary_never_uses_transition",
+    "Transition102.test_wrong_event_or_repository_is_refused",
+    "Transition102.test_wrong_frozen_base_seed_or_lock_is_refused",
+    "Transition102.test_wrong_head_or_fork_is_refused",
     "Workflow.test_each_planted_defect_is_refused",
     "Workflow.test_each_planted_frontier_defect_is_refused",
     "Workflow.test_the_committed_workflow_passes",

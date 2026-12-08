@@ -152,6 +152,7 @@ jobs:
 
   publish:
     name: attach the archives to the release
+    environment: release
     needs: [qualify, build]
     if: ${{ success() }}
     runs-on: ubuntu-24.04
@@ -219,6 +220,7 @@ jobs:
   # credentials and ambiguous lookup or readback are terminal refusals.
   crates:
     name: publish the crates to crates.io
+    environment: release
     needs: [qualify, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
