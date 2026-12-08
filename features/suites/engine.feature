@@ -138,3 +138,15 @@ Feature: engine
     Given functions comparing a character with U+FEFF and returning a string that starts with it
     When the suite exercises UE-38
     Then each is residue with the stated reason, no U+FEFF is written to the projection, and U+2060 still lifts
+
+  @UE-46 @build
+  Scenario: An integer method written as a path lifts as the method call
+    Given functions that call a checked or saturating integer method as `u32::checked_add(a, b)`
+    When the suite exercises UE-46
+    Then each lifts to the definition its method form lifts to, and a first argument of another type or a width the method form refuses is residue
+
+  @UE-47 @build
+  Scenario: A question mark that ends a block lifts as the flat statements
+    Given functions that bind or pass a block ending in `?` among their own statements
+    When the suite exercises UE-47
+    Then each lifts to the definition the flat form lifts to, and a block whose local a later statement names is left as residue

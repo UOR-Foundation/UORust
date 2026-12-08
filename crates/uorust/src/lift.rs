@@ -11853,6 +11853,91 @@ mod tests {
         assert!(out.contains("(prim quotient a 2 0 : Nat)"), "{out}");
     }
 
+    /// An integer method written as a path is the method call (UE-46).
+    #[test]
+    fn path_form_integer_methods_lift_as_the_method_call_ue_46() {
+        // The projector of LexLean writes `u32::checked_add(a, b)`; it is the
+        // method call `a.checked_add(b)`, and lifts to the same definition.
+        for (ty, method) in [
+            ("u8", "checked_add"),
+            ("u32", "checked_add"),
+            ("u32", "checked_sub"),
+            ("u32", "checked_mul"),
+            ("u64", "checked_add"),
+            ("u64", "saturating_sub"),
+            ("i64", "checked_add"),
+        ] {
+            let result = if method.starts_with("checked") {
+                format!("Option<{ty}>")
+            } else {
+                ty.to_string()
+            };
+            let dotted = format!("fn f(a: {ty}, b: {ty}) -> {result} {{ a.{method}(b) }}");
+            let pathed = format!("fn f(a: {ty}, b: {ty}) -> {result} {{ {ty}::{method}(a, b) }}");
+            assert_eq!(
+                lift(&pathed, &plain()).expect("the path form lifts"),
+                lift(&dotted, &plain()).expect("the method form lifts"),
+                "{pathed}"
+            );
+        }
+        // The path names the type: a literal takes it.
+        let out = lift(
+            "fn f(b: u8) -> Option<u8> { u8::checked_add(200, b) }",
+            &plain(),
+        )
+        .expect("lifts");
+        assert!(out.contains("((200 + b) <? 256)"), "{out}");
+        // A first argument of another type is not this method, and a width
+        // the method form refuses is refused in the path form too.
+        assert_eq!(
+            lift(
+                "fn f(a: u8, b: u8) -> Option<u8> { u32::checked_add(a, b) }",
+                &plain()
+            ),
+            Err(Residue::Form(
+                "u32::checked_add of another type".to_string()
+            ))
+        );
+        assert_eq!(
+            lift(
+                "fn f(a: usize, b: usize) -> Option<usize> { usize::checked_add(a, b) }",
+                &plain()
+            ),
+            Err(Residue::Width(".checked_add on usize".to_string()))
+        );
+    }
+
+    /// A `?` that ends a block is the `?` after the block's statements (UE-47).
+    #[test]
+    fn a_question_mark_inside_a_block_lifts_as_the_flat_statements_ue_47() {
+        // The projector of LexLean binds a block that ends in `?`. It is the
+        // block's statements and then the `?` among the function's own.
+        let flat =
+            "fn f(a: u8) -> Option<u8> { let x = a; let y = x.checked_add(1)?; y.checked_add(2) }";
+        let nested = "fn f(a: u8) -> Option<u8> { let y = { let x = a; x.checked_add(1)? }; y.checked_add(2) }";
+        assert_eq!(
+            lift(nested, &plain()).expect("the block form lifts"),
+            lift(flat, &plain()).expect("the flat form lifts")
+        );
+        // A `?` before the block's end, and a block in an argument.
+        let inner = "fn f(a: u8) -> Option<u8> { let y = { let x = a.checked_add(1)?; x }; y.checked_add(2) }";
+        let out = lift(inner, &plain()).expect("a ? before the end lifts");
+        assert!(out.contains("Option.none"), "{out}");
+        let argument = "fn f(a: u8) -> Option<u8> { Some({ let x = a; x.checked_add(1)? }) }";
+        let out = lift(argument, &plain()).expect("a block in an argument lifts");
+        assert!(out.contains("Option.none"), "{out}");
+        // A later statement that names what the block binds would read
+        // another binding once the block is flat: the block stays, and the
+        // `?` in it is residue as before.
+        let shadow = "fn f(x: u8) -> Option<u8> { let y = { let x = 7u8; let z = x.checked_add(1)?; z }; y.checked_add(x) }";
+        assert_eq!(
+            lift(shadow, &plain()),
+            Err(Residue::Form(
+                "? below the function's own statements".to_string()
+            ))
+        );
+    }
+
     #[test]
     fn signed_strings_options_and_lets_lift() {
         let out = lift("fn neg(a: i64) -> bool { a < 0 }", &plain()).expect("lifts");

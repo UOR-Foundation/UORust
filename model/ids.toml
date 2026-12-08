@@ -262,3 +262,15 @@ id = "UE-38"
 level = "build"
 suite = "engine"
 statement = "A string or character literal holding U+FEFF has no LexLean spelling (written raw it is a byte-order mark LexLean forbids inside a file, LLL1001, and written escaped its canonical form makes it raw again), so its function is residue with the stated reason and the projection never writes it; other characters LexLean accepts still lift"
+
+[[id]]
+id = "UE-46"
+level = "build"
+suite = "engine"
+statement = "An inherent method of a primitive integer written as a path (`u32::checked_add(a, b)`, the form LexLean's rust-core projection writes its arithmetic in) lifts to the definition its method form `a.checked_add(b)` lifts to, for every primitive integer type and every method the method form lifts, a literal first argument taking the type the path names; a first argument of another type is residue, and a width or method the method form leaves as residue is residue with the same reason"
+
+[[id]]
+id = "UE-47"
+level = "build"
+suite = "engine"
+statement = "A `?` that ends a block, where the block is bound by a `let` or is an argument among a function's own statements (`let y = { let x = a; f(x)? };`, the form LexLean's rust-core projection writes a checked call in), lifts as the block's statements followed by the `?` at the function's own statements, to the definition the flat form lifts to, and so does a `?` before the end of a block a `let` binds; where a later statement names a local the block binds the block is not flattened and its `?` is residue as before"
