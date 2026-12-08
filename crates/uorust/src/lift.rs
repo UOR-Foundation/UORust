@@ -3716,11 +3716,50 @@ fn path_call(
             return flat_lift(s, byte_list, acc);
         }
     }
+    // `u32::checked_add(a, b)` (UE-46): an inherent method of a primitive integer
+    // named by its path. Rust reads it as `a.checked_add(b)` with `a` of
+    // that type, so it lifts as the method call it is; a first argument of
+    // another type is no program Rust accepts, and stays residue.
+    if let ([owner, name], [receiver, rest @ ..]) = (segments.as_slice(), c.args.as_slice()) {
+        if let Some(ty) = primitive_integer(owner).filter(|_| !env.types.declares(owner)) {
+            let ((r, rt), acc) = flat_of(receiver, env, ctx, acc, Some(&ty))?;
+            if rt != ty {
+                return Err(Residue::Form(format!("{owner}::{name} of another type")));
+            }
+            let m = rs::ExprMethodCall {
+                receiver: Box::new(receiver.clone()),
+                method: name.clone(),
+                turbofish: None,
+                args: rest.to_vec(),
+            };
+            return method_on(&m, name, r, rt, env, ctx, acc, want);
+        }
+    }
     let (known, acc) = std_call(&segments, &call_args, env, ctx, acc, want)?;
     if let Some(lifted) = known {
         return Ok((lifted, acc));
     }
     fn_call(c, &segments, env, ctx, acc)
+}
+
+/// The type a primitive integer's name stands for, as a path's first segment
+/// writes it (`u32::checked_add`).
+fn primitive_integer(name: &str) -> Option<Ty> {
+    Some(match name {
+        "u8" => Ty::Nat(Some(8)),
+        "u16" => Ty::Nat(Some(16)),
+        "u32" => Ty::Nat(Some(32)),
+        "u64" => Ty::Nat(Some(64)),
+        "u128" => Ty::Nat(Some(128)),
+        "usize" => Ty::Nat(None),
+        "i8" => Ty::Int(8),
+        "i16" => Ty::Int(16),
+        "i32" => Ty::Int(32),
+        "i64" => Ty::Int(64),
+        "i128" => Ty::Integer(Some(128)),
+        "isize" => Ty::Integer(None),
+        _ => return None,
+    })
 }
 
 /// A constructor of the standard library the lift knows, by its path's
