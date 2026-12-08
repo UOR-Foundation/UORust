@@ -11,7 +11,7 @@ concurrency:
 jobs:
   generate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 225
+    timeout-minutes: 100
     permissions:
       contents: read
       packages: read
@@ -66,17 +66,63 @@ jobs:
           assert len(rows)==4 and {v["function"]:v["kappa"] for v in rows}==wanted
           assert all(v["status"]=="proved" and re.fullmatch(r"uorust/native-proof-digest/2:[0-9a-f]{64}",v["digest"]) and re.fullmatch(r"[0-9a-f]{64}",v.get("model_context_sha256","")) for v in rows)
           PY
-      - name: Recover exact prior proof checkpoint
+      - name: Recover authenticated completed proof campaign
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/UOR-Foundation/UORust/actions/artifacts/16093634414/zip >target/recovery.zip
-          echo '06eaeb4c9bd4f51987ada259880a81c1bfe32b6cfcb7798a9d26e63dab36f57b  target/recovery.zip' | sha256sum -c -
-          unzip -p target/recovery.zip current-verdicts.toml >target/recovered-verdicts.toml
-          echo '33297c0c9f8e6b208b4f2a3bd5c83fb609a0549089d035a9ab9c1324d93b60fb  target/recovered-verdicts.toml' | sha256sum -c -
-          cp target/recovered-verdicts.toml lift-verdicts.toml
-          cp lift-verdicts.toml target/qualification-evidence/resumed-verdicts.toml
+          e=target/qualification-evidence
+          gh api repos/UOR-Foundation/UORust/actions/artifacts/16196978736/zip >target/recovery.zip
+          echo 'c1b3eee5e038725595ca4aea3ed2f6ce239519bf12543ad1c9ba5b3b0983d548  target/recovery.zip' | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,zipfile
+          from pathlib import Path
+          e=Path("target/qualification-evidence")
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          with zipfile.ZipFile("target/recovery.zip") as z:
+              assert z.testzip() is None
+              names=z.namelist()
+              assert len(names)==len(set(names))
+              assert all(not pathlib.PurePosixPath(n).is_absolute() and ".." not in pathlib.PurePosixPath(n).parts for n in names)
+              lines=z.read("SHA256SUMS").decode().splitlines()
+              manifest={n.removeprefix("./"):h for h,n in (line.split("  ",1) for line in lines)}
+              assert len(lines)==len(manifest)==33 and set(manifest)==set(names)-{"SHA256SUMS"}
+              assert all(sha(z.read(n))==h for n,h in manifest.items())
+              producer=dict(line.split("=",1) for line in z.read("producer.txt").decode().splitlines())
+              assert producer=={"source":os.environ["SUBJECT"],"base":os.environ["BASE"],"image":os.environ["IMAGE"],"workflow":"4d54e33e47f5b56de129368e9aca25e429d74b41","run":"48093979550","acceptance":"false"}
+              prior=json.loads(z.read("normative-assessment.json"))
+              completed=["fmt-check","self-model-write","fixtures","prove-fixture","prove"]
+              assert prior["phases"]==(dict.fromkeys(completed,"0")|{"register":"124","model-write":"not-executed","template-check":"not-executed"})
+              assert prior["custody_complete"] and prior["root_shape_valid"] and not prior["canonical_generation_completed"] and not prior["acceptance"]
+              assert z.read("prove.exit").strip()==b"0" and z.read("prove.seconds").strip()==b"7433"
+              assert z.read("register.exit").strip()==b"124"
+              census=json.loads(z.read("custody/census.json"))
+              assert census["subject"]==os.environ["SUBJECT"] and not census["errors"]
+              assert len(census["rows"])==1
+              row=census["rows"][0]
+              assert row["path"]=="lift-verdicts.toml" and row["status"]=="M" and row["oldBlob"]=="d898a2ee5da38abcfc4747db87aa7f025b264ecf" and row["newBlob"]=="344b24d5506c669670df243f8667a0bb309ed58e" and row["oldMode"]==row["newMode"]=="100644"
+              verdict=z.read("current-verdicts.toml")
+              assert verdict==z.read("custody/files/lift-verdicts.toml") and sha(verdict)==row["newSha256"]=="22eaf71b27d009a54da3de641573fbe48e63d710b2ea4a6579e5ad1d26d4fd25"
+              assert hashlib.sha1(b"blob "+str(len(verdict)).encode()+b"\0"+verdict).hexdigest()==row["newBlob"]
+              assert z.read("prior-verdicts.toml")==Path("lift-verdicts.toml").read_bytes()
+              assert z.read("current-frontier.toml")==Path("frontier.toml").read_bytes()
+              assert z.read("current-fixture-verdicts.toml")==Path("crates/uorust/tests/fixtures/mir-path/lift-verdicts.toml").read_bytes()
+              assert sha(z.read("custody/generated.patch"))==census["patchSha256"]
+              inner=[line.split("  ",1) for line in z.read("custody/SHA256SUMS").decode().splitlines()]
+              assert len(inner)==3 and all(sha(z.read("custody/"+n.removeprefix("./")))==h for h,n in inner)
+              for p in completed:
+                  for suffix in ("exit","seconds","log"):
+                      n=f"{p}.{suffix}"
+                      (e/n).write_bytes(z.read(n))
+                  assert (e/(p+".exit")).read_text().strip()=="0"
+              for n in ("producer.txt","normative-assessment.json","register.log","register.exit","register.seconds"):
+                  (e/("recovery-"+n)).write_bytes(z.read(n))
+              Path("lift-verdicts.toml").write_bytes(verdict)
+              (e/"resumed-verdicts.toml").write_bytes(verdict)
+              (e/"phase-provenance.json").write_text(json.dumps({"inherited":{p:48093979550 for p in completed},"fresh":{"register":os.environ["GITHUB_RUN_ID"],"model-write":os.environ["GITHUB_RUN_ID"],"template-check":os.environ["GITHUB_RUN_ID"]},"artifact":16196978736,"archive_sha256":"c1b3eee5e038725595ca4aea3ed2f6ce239519bf12543ad1c9ba5b3b0983d548"},sort_keys=True)+"\n")
+          PY
+          test "$(git hash-object lift-verdicts.toml)" = 344b24d5506c669670df243f8667a0bb309ed58e
+          test "$(git status --porcelain --untracked-files=all)" = ' M lift-verdicts.toml'
       - name: Pull exact candidate SDK without persisting credentials
         env:
           GHCR_TOKEN: ${{ github.token }}
@@ -89,8 +135,8 @@ jobs:
           trap 'rm -rf "$config"' EXIT
           printf '%s' "$GHCR_TOKEN" | docker --config "$config" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker --config "$config" pull "$IMAGE"
-      - name: Run exact-source resumed generation and retain each phase
-        timeout-minutes: 210
+      - name: Resume register and remaining generation phases only
+        timeout-minutes: 80
         run: |
           set -euo pipefail
           e=target/qualification-evidence
@@ -111,17 +157,10 @@ jobs:
               echo "$phase exit=$code seconds=$((SECONDS-started))"
               return "$code"
             }
-            capture fmt-check 2m just fmt-check
-            capture self-model-write 5m just self-model-write
-            # Exact fixture bytes and decisions are staged. Rebind them once
-            # in the complete ordinary generation on the final seed; this is
-            # a current-context fixed-point check, not a standalone CI replay.
-            capture fixtures 5m just fixtures
-            capture prove-fixture 8m just prove-fixture
-            # Ordinary unchanged source and no root filter. Diagnostic run 47901733536 measured ~17.4m per fresh projection; allow bounded retry budget without changing source identities. Preserve
-            # every decision written during a timeout; never mark it complete.
-            capture prove 150m just prove
-            capture register 25m just register
+            # Completed exact-source proof and preceding phase evidence is authenticated above.
+            # The prior full-register projection exceeded its 25-minute cap.
+            # Allow one bounded continuation; do not rerun the successful prover.
+            capture register 60m just register
             capture model-write 3m just model-write
             capture template-check 5m just template-check
           ' 2>&1 | tee "$e/generation.log"
@@ -141,7 +180,7 @@ jobs:
           git status --porcelain --untracked-files=all >"$e/status.txt"
           python3 -I target/candidate_custody.py . "$SUBJECT" "$e/custody"
           git diff --cached --exit-code
-      - name: Require completed ordinary proof and fresh rooted register
+      - name: Require authenticated completed proof and fresh rooted register
         if: always()
         run: |
           set -euo pipefail
@@ -163,7 +202,8 @@ jobs:
           complete=all(v=="0" for v in results.values()) and (e/"generation.exit").exists() and (e/"generation.exit").read_text().strip()=="0"
           census=e/"custody/census.json"
           custody=census.exists() and not json.loads(census.read_text())["errors"] and (e/"custody/SHA256SUMS").exists()
-          report={"acceptance":False,"canonical_generation_completed":complete,"custody_complete":custody,"root_shape_valid":bool(valid),"required_frontier_lifts":lifted,"phases":results,"roots":rows,"changed_roots":[v["function"] for v in rows if v!=before.get(v["function"])]}
+          provenance=json.loads((e/"phase-provenance.json").read_text())
+          report={"phase_provenance":provenance,"acceptance":False,"canonical_generation_completed":complete,"custody_complete":custody,"root_shape_valid":bool(valid),"required_frontier_lifts":lifted,"phases":results,"roots":rows,"changed_roots":[v["function"] for v in rows if v!=before.get(v["function"])]}
           (e/"normative-assessment.json").write_text(json.dumps(report,indent=2,sort_keys=True)+"\n")
           print(json.dumps(report,sort_keys=True))
           assert complete and custody and valid and lifted
