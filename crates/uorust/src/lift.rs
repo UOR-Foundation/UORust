@@ -405,7 +405,9 @@ pub(crate) fn tuple_item(ty: &Ty, whole: &str, i: usize) -> String {
     match ty {
         Ty::Pair(ts) => {
             let rest = format!("{}{}{}", "(second ".repeat(i), whole, ")".repeat(i));
-            if i + 1 == ts.len() {
+            // `i + 1` would carry an overflow obligation the lift refuses;
+            // the saturating difference is the same test and total.
+            if ts.len().saturating_sub(i) == 1 {
                 rest
             } else {
                 format!("(first {rest})")
