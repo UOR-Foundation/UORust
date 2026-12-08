@@ -17,7 +17,7 @@ cause = "LLV7002: Lean rejected `Uorust.Behavior` (error): omega could not prove
 kappa = "1139af8f4a7b37589a0151e0714c0bb3ed03ed42f2525fe74bdb7a8030dbf095"
 function = "uorust::mir::int::helper"
 digest = "uorust/native-proof-digest/2:5c301e07d62a96c7bf0a8514167d09f22efdad698b2691de6db271bf539d30b6"
-model_context_sha256 = "15da1d382b3e90b7b2da4a125654e4fbae3e968e0b3888d6dff9a30e03e9a465"
+model_context_sha256 = "e7bd9db493b003137e9d534fcf1d76bba3554e27238fb156e3728e96c555013f"
 status = "proved"
 axioms = { decreases_stdSliceIterIterFindClosureCratesUorustSrcMirIntRs3902539028MirIntHelperLoop1_0 = ["Quot.sound", "propext"], stdSliceIterIterFindClosureCratesUorustSrcMirIntRs3902539028MirIntHelper = ["Quot.sound", "propext"], stdSliceIterIterFindClosureCratesUorustSrcMirIntRs3902539028MirIntHelperLoop1 = ["Quot.sound", "propext"], uorustHelper = ["Quot.sound", "propext"] }
 
@@ -32,22 +32,30 @@ cause = "LLT4001: phase link: Boolean comparison left operand has type Int64, ex
 kappa = "4feab33361b371e47eb831675c36c6c5dbdaa8a3229aad69b870157fb2525228"
 function = "uorust::lift::some"
 digest = "uorust/native-proof-digest/2:1f982736e4ceacd2ae302c341a42b2fbfe8368ee8471be79e18c155a45e0fe7c"
-model_context_sha256 = "e81cf27dc9966b2bb5e77e0f2e79e03cbd400f8697b97b3fb482d936c2b77cd6"
+model_context_sha256 = "843a6b944a22ae3a625ae520dda2d4a9990e628d96c1fc908621a7afdd25366c"
 status = "proved"
 
 [[verdict]]
 kappa = "555d440d164f287a06826e1909b3cb8497463dc459dd3cc131455a98580f3928"
 function = "xtask::scaffold::id_is_well_formed"
 digest = "uorust/native-proof-digest/2:116a00bf72cff6da49f964b212a3d63705429773d8d73f18f38d8bf1b06800bc"
-model_context_sha256 = "d3bc890319faddebc90843d8816d2696e02c4588751e8d25f39932121d2cacc2"
+model_context_sha256 = "4f197b1487f5fed8c4b92694efd4f98ab1d589f1edc72cdc5b1d4dbe334419c0"
 status = "proved"
 axioms = { idIsWellFormed = ["Classical.choice", "Quot.sound", "propext"] }
+
+[[verdict]]
+kappa = "59908e952e31d24d1953f23f84090bb76b366527e927213599d48bd9f89f8249"
+function = "uorust::embed::Cx<'_>::float"
+digest = "uorust/native-proof-digest/2:1730319491db0d5969cb8b90a222f49e9f8ea3c34d032011a3cb36323699586f"
+model_context_sha256 = "a42010559a7b5e9f27a552794fe5f32b14cff9dc711a929b0bd001bee90f7f5f"
+status = "proved"
+axioms = { cxFloat = ["Classical.choice", "Quot.sound", "propext"] }
 
 [[verdict]]
 kappa = "5aac8762f5147ad5909a640b69df20e968a078b6ade8e59fc89990209af98b28"
 function = "uorust::project::compiler_semantics"
 digest = "uorust/native-proof-digest/2:de2cc505d9815f165c266e83b7d3299c09348515e597f6a05b1786ed0f7e05ea"
-model_context_sha256 = "959d569adf9ddf76459a354b8e188e912bd43001bc7d0dda6d6dddbb9bcf89c4"
+model_context_sha256 = "6b5c37b4cca5b1949928bd5ab2f76d12117dd9141b0e738b94c53e66ba3d6e63"
 status = "proved"
 axioms = { uorustCompilerSemantics = ["Classical.choice", "Quot.sound", "propext"] }
 
@@ -59,10 +67,70 @@ status = "refused"
 cause = "LLV7002: Lean rejected `Uorust.Behavior` (error): omega could not prove the goal:"
 
 [[verdict]]
+kappa = "683bbec1a541d8d8e23dc16f725f87412cfa1f15330adc6f046c5b4f0ca98a95"
+function = "uorust::embed::Cx<'_>::slots"
+digest = "uorust/native-proof-digest/2:b5b7c9f62998577f615839d221cb5b5e2c78325253ab72f31b9fe68cdeea7002"
+model_context_sha256 = "c0d68ddcc392e3d564f51d042ac39c4a8e7a9057cf0a529d88e207ef07c36eeb"
+status = "proved"
+
+[[verdict]]
+kappa = "6a56559292cff5e1dad5c61139490c5aa5b1bc4a7ac13b15132aa9baa079599c"
+function = "uorust::ownership::render_chain"
+digest = "uorust/native-proof-digest/2:08512bb8daf8f5dbed54a2ddc8d1d47d55ea1428f6b92f18beaa357da4b6ea88"
+model_context_sha256 = "361cff7f2c4a10e3889096819f64013941230e86979bbe606015fef106b2afc4"
+status = "refused"
+cause = "LLV7002: Lean rejected `Uorust.Behavior` (error): omega could not prove the goal:"
+
+[[verdict]]
 kappa = "6de4c8ec05979ad95602c832c8f8adc48ad49cb8907800d2fa126bafb9ac19db"
 function = "uorust::lift::refused"
 digest = "862116e3d76cd28bd06737f00a9695b26ca2e4debd89b4334dc05b2d67c8f816"
 status = "proved"
+
+[[verdict]]
+kappa = "70599df537fe6a760656c5ef0d63eed70bd9dffc6e50d97df503bfe4a54e8ee7"
+function = "uorust::mir::lower::saved_tag"
+digest = "uorust/native-proof-digest/2:7715e60b615fc7cd4a99e3ebbd2c3aee109c02a0211f0dcd60c602470730c195"
+model_context_sha256 = "21675643a0912bdbcc76c4bc06c28263952d94a41dd4bff0b159ff13011b9325"
+status = "proved"
+
+[[verdict]]
+kappa = "7fe4d07941986d356712f796a339ae680b5f5d93a45b2afb5b712c1c3fbcb9b3"
+function = "uorust::mir::lower::Fun<'_, '_>::grow"
+digest = "uorust/native-proof-digest/2:548e5b41e58ec5437103b377d1d4ab45066b180bae62f1e196886a20694f18d2"
+model_context_sha256 = "f70584b95e2c62ffa7de6e4f1229de044402414417634369e370560078695e10"
+status = "refused"
+cause = "LLV7002: Lean rejected `Uorust.Behavior` (error): omega could not prove the goal:"
+
+[[verdict]]
+kappa = "92df3d1179ca12d05be1b6727cc937525c85c242d4c71584a8448c1c8b0a4b96"
+function = "uorust::names::Walker::push"
+digest = "uorust/native-proof-digest/2:c452181ecb582da9d7b0bbde782c064e2d30e13324fe793e9a2b48e2e58c6bbd"
+model_context_sha256 = "416fbd0c0f8497e22ecf923e7813bb09a4a10dbda0bd17209113643e4eef31c0"
+status = "proved"
+
+[[verdict]]
+kappa = "9e42b9023e88b8013c19c4e40aaf38df397a253bba09334fd7443b567b3ce043"
+function = "uorust::certified::f"
+digest = "uorust/native-proof-digest/2:ce29a10038c20c4dd9d8b0bbbd303fc308c5cae47880f687d15f5a21bed29101"
+model_context_sha256 = "a287dfa0cefc7d8fd6335b9e52cda1ebf0686b3e2fb7fff097cdaf32fa2a9a6a"
+status = "proved"
+
+[[verdict]]
+kappa = "a3fa5b4d497085b6f60e7541d77383e74464e396fe17bbdd67d829a419c5ba25"
+function = "uorust::mir::lower::Fun<'_, '_>::operand_type"
+digest = "uorust/native-proof-digest/2:cf7b2fd09282c905dcf85e11189651567ad0c51f71745e06454b023f2ad3c27b"
+model_context_sha256 = "eb0fabf15f89cd8b9f317bc2b0e4f8c9a0d36da4341f0424cac4335df15762cd"
+status = "refused"
+cause = "LLV7002: Lean rejected `Uorust.Behavior` (error): Application type mismatch: The argument"
+
+[[verdict]]
+kappa = "ad24357351116fb3863c7b2ec89952fb0d00ea540ca45f5518a5c8e7a4c372a5"
+function = "uorust::embed::Cx<'_>::named_scalar"
+digest = "uorust/native-proof-digest/2:cec375ddc11f992f587f9235dd519db84f3c03ff90b1ddb7b82204e5fb8ea508"
+model_context_sha256 = "fffee4572cd05e5ed094c0fd462cff5c335a3a711f43a33464eb1daad8aa0917"
+status = "refused"
+cause = "LLV7002: Lean rejected `Uorust.Behavior` (error): omega could not prove the goal:"
 
 [[superseded]]
 kappa = "555d440d164f287a06826e1909b3cb8497463dc459dd3cc131455a98580f3928"
@@ -90,3 +158,50 @@ function = "uorust::mir::int::helper"
 digest = "37767cad88cb273b544451ab73ac75fb652ef2d791e5ee9a308a17a4374488a1"
 status = "proved"
 axioms = { stdSliceIterIterFindClosureCratesUorustSrcMirIntRs3142531428MirIntHelper = ["Quot.sound", "propext"], uorustHelper = ["Quot.sound", "propext"] }
+
+[[superseded]]
+kappa = "6a56559292cff5e1dad5c61139490c5aa5b1bc4a7ac13b15132aa9baa079599c"
+function = "uorust::ownership::render_chain"
+digest = "uorust/native-proof-digest/2:08512bb8daf8f5dbed54a2ddc8d1d47d55ea1428f6b92f18beaa357da4b6ea88"
+model_context_sha256 = "e4c1e9a748e3ee346a56a3f677b2287bd0909deb93e09ae30a262320cebadb8f"
+status = "refused"
+cause = "LLV7002: Lean rejected `Uorust.Behavior` (error): omega could not prove the goal:"
+
+[[superseded]]
+kappa = "555d440d164f287a06826e1909b3cb8497463dc459dd3cc131455a98580f3928"
+function = "xtask::scaffold::id_is_well_formed"
+digest = "uorust/native-proof-digest/2:116a00bf72cff6da49f964b212a3d63705429773d8d73f18f38d8bf1b06800bc"
+model_context_sha256 = "d3bc890319faddebc90843d8816d2696e02c4588751e8d25f39932121d2cacc2"
+status = "proved"
+axioms = { idIsWellFormed = ["Classical.choice", "Quot.sound", "propext"] }
+
+[[superseded]]
+kappa = "4feab33361b371e47eb831675c36c6c5dbdaa8a3229aad69b870157fb2525228"
+function = "uorust::lift::some"
+digest = "uorust/native-proof-digest/2:1f982736e4ceacd2ae302c341a42b2fbfe8368ee8471be79e18c155a45e0fe7c"
+model_context_sha256 = "e81cf27dc9966b2bb5e77e0f2e79e03cbd400f8697b97b3fb482d936c2b77cd6"
+status = "proved"
+
+[[superseded]]
+kappa = "5aac8762f5147ad5909a640b69df20e968a078b6ade8e59fc89990209af98b28"
+function = "uorust::project::compiler_semantics"
+digest = "uorust/native-proof-digest/2:de2cc505d9815f165c266e83b7d3299c09348515e597f6a05b1786ed0f7e05ea"
+model_context_sha256 = "959d569adf9ddf76459a354b8e188e912bd43001bc7d0dda6d6dddbb9bcf89c4"
+status = "proved"
+axioms = { uorustCompilerSemantics = ["Classical.choice", "Quot.sound", "propext"] }
+
+[[superseded]]
+kappa = "1139af8f4a7b37589a0151e0714c0bb3ed03ed42f2525fe74bdb7a8030dbf095"
+function = "uorust::mir::int::helper"
+digest = "uorust/native-proof-digest/2:5c301e07d62a96c7bf0a8514167d09f22efdad698b2691de6db271bf539d30b6"
+model_context_sha256 = "15da1d382b3e90b7b2da4a125654e4fbae3e968e0b3888d6dff9a30e03e9a465"
+status = "proved"
+axioms = { decreases_stdSliceIterIterFindClosureCratesUorustSrcMirIntRs3902539028MirIntHelperLoop1_0 = ["Quot.sound", "propext"], stdSliceIterIterFindClosureCratesUorustSrcMirIntRs3902539028MirIntHelper = ["Quot.sound", "propext"], stdSliceIterIterFindClosureCratesUorustSrcMirIntRs3902539028MirIntHelperLoop1 = ["Quot.sound", "propext"], uorustHelper = ["Quot.sound", "propext"] }
+
+[[superseded]]
+kappa = "7fe4d07941986d356712f796a339ae680b5f5d93a45b2afb5b712c1c3fbcb9b3"
+function = "uorust::mir::lower::Fun<'_, '_>::grow"
+digest = "uorust/native-proof-digest/2:a168cfd0853cd31c59d307d0b6ab1669815168db6528662e47cb57862d584c68"
+model_context_sha256 = "8a937750612eca1297fe2a841e9e917109e8f56208653337d15445c9d724cb1a"
+status = "refused"
+cause = "LLV7002: Lean rejected `Uorust.Behavior` (error): omega could not prove the goal:"
