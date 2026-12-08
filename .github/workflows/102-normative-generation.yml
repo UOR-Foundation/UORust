@@ -1,5 +1,5 @@
-# Temporary delivery custody only. Never merge this workflow.
-name: 102 generated checkpoint custody
+# Temporary PR102 targeted remediation only; never merge.
+name: 102 tuple regression qualification
 on:
   push:
     branches: [qualify/102-sdk-repin]
@@ -9,79 +9,102 @@ concurrency:
   group: uorust-102-sdk-candidate-generation
   cancel-in-progress: false
 jobs:
-  custody:
+  qualify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 100
     permissions:
-      contents: write
-      actions: read
+      contents: read
+      packages: read
     env:
-      SUBJECT: acea4f191d4dcb7f588734f2a4c5d14fcb72dffa
+      SUBJECT: 8619b0442356c252b09e170419acd512a3ac17a3
+      CHECKPOINT: 9a6f1e244bce24f6382a9ca69fec29ef076d1b4a
       BASE: f4332bf073b45ec8c9fda44ca98deff353cdb37f
-      STAGE: refs/heads/stage/102-fixture-custody
+      IMAGE: ghcr.io/uor-foundation/prismpm-sdk-patched@sha256:19e03e93b7d67247b16c274b297980c598ee9c0f1b519d60fcee71addc07e45f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: acea4f191d4dcb7f588734f2a4c5d14fcb72dffa
+          ref: 8619b0442356c252b09e170419acd512a3ac17a3
           fetch-depth: 0
           persist-credentials: false
-      - name: Authenticate completed generation and reconstruct exact tree
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Bind exact correction and preserved proof evidence
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SUBJECT"
-          test "$(git rev-parse HEAD^{tree})" = d92a15f9c9c7e0d813ce9beb93ccdd9d5e76305d
+          test "$(git rev-parse HEAD^{tree})" = 66f6f6815c3d1dcb88041f24ba555b9e91b985c5
+          test "$(git rev-parse HEAD^)" = "$CHECKPOINT"
           test "$(git rev-parse origin/main)" = "$BASE"
+          test "$(git diff --name-only "$CHECKPOINT" "$SUBJECT")" = crates/uorust/src/lift.rs
+          test "$(git hash-object crates/uorust/src/lift.rs)" = 3a849403a6f55461d77a2898b13fdc0eab0693db
+          test "$(git hash-object lift-verdicts.toml)" = 344b24d5506c669670df243f8667a0bb309ed58e
+          test "$(git hash-object frontier.toml)" = dcaf3a8576306e855d44d8e367a86b4a431fb8a6
           test -z "$(git status --porcelain)"
-          mkdir -p target
-          gh api repos/UOR-Foundation/UORust/actions/artifacts/16199182829/zip >target/generated.zip
-          echo 'd12e019a069690daeb83b0b95904bc6b4c86e74eb656d4ff842f77cab4aee9a6  target/generated.zip' | sha256sum -c -
-          python3 - <<'PY'
-          import hashlib,json,os,pathlib,zipfile
-          from pathlib import Path
-          sha=lambda b:hashlib.sha256(b).hexdigest()
-          blob=lambda b:hashlib.sha1(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest()
-          with zipfile.ZipFile("target/generated.zip") as z:
-              assert z.testzip() is None
-              names=z.namelist()
-              assert len(names)==len(set(names))
-              assert all(not pathlib.PurePosixPath(n).is_absolute() and ".." not in pathlib.PurePosixPath(n).parts for n in names)
-              lines=z.read("SHA256SUMS").decode().splitlines()
-              manifest={n.removeprefix("./"):h for h,n in (l.split("  ",1) for l in lines)}
-              assert len(lines)==len(manifest)==46 and set(manifest)==set(names)-{"SHA256SUMS"}
-              assert all(sha(z.read(n))==h for n,h in manifest.items())
-              inner=[l.split("  ",1) for l in z.read("custody/SHA256SUMS").decode().splitlines()]
-              assert len(inner)==4 and all(sha(z.read("custody/"+n.removeprefix("./")))==h for h,n in inner)
-              producer=dict(l.split("=",1) for l in z.read("producer.txt").decode().splitlines())
-              assert producer=={"source":os.environ["SUBJECT"],"base":os.environ["BASE"],"image":"ghcr.io/uor-foundation/prismpm-sdk-patched@sha256:19e03e93b7d67247b16c274b297980c598ee9c0f1b519d60fcee71addc07e45f","workflow":"c01346b274c434a017268440dbdd894124c589d9","run":"48126563770","acceptance":"false"}
-              phases=["fmt-check","self-model-write","fixtures","prove-fixture","prove","register","model-write","template-check"]
-              a=json.loads(z.read("normative-assessment.json"))
-              assert a["phases"]==dict.fromkeys(phases,"0") and all(z.read(p+".exit").strip()==b"0" for p in phases)
-              assert a["canonical_generation_completed"] and a["custody_complete"] and a["root_shape_valid"] and a["required_frontier_lifts"] and not a["acceptance"]
-              provenance=json.loads(z.read("phase-provenance.json"))
-              assert provenance["artifact"]==16196978736 and provenance["archive_sha256"]=="c1b3eee5e038725595ca4aea3ed2f6ce239519bf12543ad1c9ba5b3b0983d548"
-              assert provenance["inherited"]==dict.fromkeys(phases[:5],48093979550) and provenance["fresh"]==dict.fromkeys(phases[5:],"48126563770")
-              assert a["phase_provenance"]==provenance
-              c=json.loads(z.read("custody/census.json"))
-              assert c["subject"]==os.environ["SUBJECT"] and c["tree"]=="c4534ccc01ef1ba11eb9bdcf5695c2d2c36635ec" and not c["errors"] and not c["acceptance"]
-              assert sha(z.read("custody/generated.patch"))==c["patchSha256"]
-              expected={"frontier.toml":("a8b7f373f844699ce2eab73ff4882c00c5729722","dcaf3a8576306e855d44d8e367a86b4a431fb8a6","f7d50ab900e3ba7daf8c0cf84d6d166117d7a92e6b7e5ba1f1af6ead71cb3b08","current-frontier.toml"),"lift-verdicts.toml":("d898a2ee5da38abcfc4747db87aa7f025b264ecf","344b24d5506c669670df243f8667a0bb309ed58e","22eaf71b27d009a54da3de641573fbe48e63d710b2ea4a6579e5ad1d26d4fd25","current-verdicts.toml")}
-              assert len(c["rows"])==2 and {r["path"] for r in c["rows"]}==set(expected)
-              for row in c["rows"]:
-                  p=row["path"]; old,new,h,current=expected[p]
-                  before=Path(p).read_bytes(); after=z.read("custody/files/"+p)
-                  assert row["status"]=="M" and row["oldMode"]==row["newMode"]=="100644"
-                  assert row["oldBlob"]==blob(before)==old and row["oldSha256"]==sha(before)
-                  assert row["newBlob"]==blob(after)==new and row["newSha256"]==sha(after)==h
-                  assert after==z.read(current)
-                  Path(p).write_bytes(after)
-          PY
-          git add -- frontier.toml lift-verdicts.toml
-          test "$(git write-tree)" = c4534ccc01ef1ba11eb9bdcf5695c2d2c36635ec
-          test "$(git diff --cached --name-only)" = "$(printf 'frontier.toml\nlift-verdicts.toml')"
-          git diff --cached --stat
-      - name: Evaluate existing ratchet without compiler replay
+          echo '226402d72c46bb81784c58603a47a44c03fb972c2a071dd21ea9e48fd8b4f66c  prismpm.lock' | sha256sum -c -
+          cmp prismpm.lock crates/uorust/assets/prismpm.lock
+          echo '46f106529c23c989021520b6a8a7865b2d34e4612d1e683d723135dbea8d7fa3  template.lock' | sha256sum -c -
+          mkdir -p target/qualification-evidence
+          printf 'source=%s\ncheckpoint=%s\nbase=%s\nimage=%s\nworkflow=%s\nrun=%s\nacceptance=false\n' "$SUBJECT" "$CHECKPOINT" "$BASE" "$IMAGE" "$GITHUB_SHA" "$GITHUB_RUN_ID" >target/qualification-evidence/producer.txt
+          git show 4bdfccd97e5a1407d93a3deb3c2b536c56049826:scripts/ci/candidate_custody.py >target/candidate_custody.py
+          test "$(git hash-object target/candidate_custody.py)" = fb5e2cf3898167256f74c9d0a61e519c7663f1d3
+      - name: Pull immutable SDK
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ $RUNNER_ENVIRONMENT == github-hosted ]]; then
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          fi
+          config=$(mktemp -d)
+          trap 'rm -rf "$config"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker --config "$config" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker --config "$config" pull "$IMAGE"
+      - name: Focused semantic tests and one fresh register projection
+        timeout-minutes: 85
+        run: |
+          set -euo pipefail
+          e=target/qualification-evidence
+          set +e
+          scripts/ci/sdk.sh 'set -euo pipefail
+            e=target/qualification-evidence
+            echo "49cb72f60ac3f9640057a0fa7944057a86afa1bb1a1656fc8639aceb357720d3  /usr/local/bin/lexlean" | sha256sum -c -
+            prismpm lock check
+            capture() {
+              local phase="$1" budget="$2"; shift 2
+              local started=$SECONDS code
+              set +e
+              timeout --signal=TERM --kill-after=20s "$budget" "$@" 2>&1 | tee "$e/$phase.log"
+              code=${PIPESTATUS[0]}
+              set -e
+              printf "%s\n" "$code" >"$e/$phase.exit"
+              printf "%s\n" "$((SECONDS-started))" >"$e/$phase.seconds"
+              echo "$phase exit=$code seconds=$((SECONDS-started))"
+              return "$code"
+            }
+            capture fmt-check 2m just fmt-check
+            capture tuple-tests 20m cargo test -p uorust --lib --locked tuple_rendering_preserves_generalized_products
+            capture self-model-write 3m just self-model-write
+            # The previous proof campaign is preserved, not replayed.
+            # This single projection is necessary to decide the changed source.
+            capture register 50m just register
+            capture model-write 3m just model-write
+            capture template-check 5m just template-check
+          ' 2>&1 | tee "$e/qualification.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          printf '%s\n' "$code" >"$e/qualification.exit"
+          test "$code" -eq 0
+      - name: Retain generated delta even on failure
+        if: always()
+        run: |
+          set -euo pipefail
+          e=target/qualification-evidence
+          mkdir -p "$e"
+          cp lift-verdicts.toml "$e/current-verdicts.toml"
+          cp frontier.toml "$e/current-frontier.toml"
+          git status --porcelain --untracked-files=all >"$e/status.txt"
+          python3 -I target/candidate_custody.py . "$SUBJECT" "$e/custody"
+          git diff --cached --exit-code
+      - name: Require restored existing lifts and preserved proof identity
+        if: always()
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -89,40 +112,48 @@ jobs:
           from pathlib import Path
           sys.path.insert(0,"scripts/ci")
           import pr_ratchet as pr
+          e=Path("target/qualification-evidence")
+          phases=["fmt-check","tuple-tests","self-model-write","register","model-write","template-check"]
+          results={p:(e/(p+".exit")).read_text().strip() if (e/(p+".exit")).exists() else "not-executed" for p in phases}
           repo=os.getcwd()
-          base=os.environ["BASE"]; head=os.environ["SUBJECT"]
-          bc,br=pr.totals(pr.show(repo,base,"frontier.toml"),"committed baseline")
-          hc,hr=pr.totals(Path("frontier.toml").read_bytes(),"fresh candidate")
-          result={"acceptance":False,"raw_base":bc,"raw_head":hc,"lost":pr.lost(br,hr),"raw_deficits":pr.compare(bc,hc)}
+          bc,br=pr.totals(pr.show(repo,os.environ["BASE"],"frontier.toml"),"authenticated base")
+          cc,cr=pr.totals(pr.show(repo,os.environ["CHECKPOINT"],"frontier.toml"),"preserved checkpoint")
+          hc,hr=pr.totals(Path("frontier.toml").read_bytes(),"candidate")
+          wanted=["uorust::lift::tuple_item","uorust::lift::tuple_value"]
+          restored={p:hr.get(p,["absent"])[0] for p in wanted}
+          roots=["uorust::mir::int::helper","uorust::lift::some","xtask::scaffold::id_is_well_formed","uorust::project::compiler_semantics"]
+          root_lifts={p:hr.get(p,["absent"])[0] for p in roots}
+          unchanged=Path("lift-verdicts.toml").read_bytes()==pr.show(repo,os.environ["CHECKPOINT"],"lift-verdicts.toml")
+          report={"acceptance":False,"phases":results,"restored":restored,"root_lifts":root_lifts,"verdicts_unchanged":unchanged,"base_lost":pr.lost(br,hr),"checkpoint_lost":pr.lost(cr,hr),"base_counts":bc,"head_counts":hc,"raw_deficits":pr.compare(bc,hc)}
           try:
-              listed=pr.excepted(repo,{"merge":head,"base":base},br,hr)
-              b=pr.counted(bc,br,listed); h=pr.counted(hc,hr,listed)
-              result.update({"exceptions":listed,"adjusted_base":b,"adjusted_head":h,"adjusted_deficits":pr.compare(b,h)})
-          except pr.Refused as e:
-              result["inventory_refusal"]=e.reason
-          print(json.dumps(result,sort_keys=True))
-          Path("target/checkpoint-ratchet.json").write_text(json.dumps(result,sort_keys=True,indent=2)+"\n")
+              listed=pr.excepted(repo,{"merge":os.environ["SUBJECT"],"base":os.environ["BASE"]},br,hr)
+              report["adjusted_deficits"]=pr.compare(pr.counted(bc,br,listed),pr.counted(hc,hr,listed))
+          except pr.Refused as error:
+              report["inventory_refusal"]=error.reason
+          (e/"targeted-assessment.json").write_text(json.dumps(report,sort_keys=True,indent=2)+"\n")
+          print(json.dumps(report,sort_keys=True))
+          assert all(v=="0" for v in results.values())
+          assert (e/"qualification.exit").read_text().strip()=="0"
+          assert all(v=="lifted" for v in restored.values()) and all(v=="lifted" for v in root_lifts.values())
+          assert unchanged and not report["base_lost"] and not report["checkpoint_lost"]
+          assert not json.loads((e/"custody/census.json").read_text())["errors"]
           PY
-      - name: Preserve generated checkpoint on staging ref only
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Preserve completed projection for possible exact-input reuse
+        if: always()
         run: |
           set -euo pipefail
-          test "$STAGE" = refs/heads/stage/102-fixture-custody
-          test "$(git write-tree)" = c4534ccc01ef1ba11eb9bdcf5695c2d2c36635ec
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          commit=$(printf 'custody(#102): preserve authenticated canonical generation\n\nRun 48126563770; artifact 16199182829. Not merge admission.\n' | git commit-tree "$(git write-tree)" -p "$SUBJECT")
-          test "$(git rev-parse "$commit^")" = "$SUBJECT"
-          gh auth setup-git
-          test "$(git ls-remote origin "$STAGE" | cut -f1)" = "$SUBJECT"
-          git push --force-with-lease="$STAGE:$SUBJECT" origin "$commit:$STAGE"
-          test "$(git ls-remote origin "$STAGE" | cut -f1)" = "$commit"
-          printf 'checkpoint=%s\n' "$commit" | tee -a "$GITHUB_STEP_SUMMARY"
+          e=target/qualification-evidence
+          if [[ -f "$e/register.exit" && $(cat "$e/register.exit") == 0 ]]; then
+            test -d target/uorust-self
+            test -z "$(find target/uorust-self -type l -print -quit)"
+            tar -C target -czf "$e/projected-workspace.tar.gz" uorust-self
+          fi
+          (cd "$e" && find . -type f ! -path ./SHA256SUMS -print0 | sort -z | xargs -0 sha256sum) >"$e/SHA256SUMS"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: 102-checkpoint-ratchet
-          path: target/checkpoint-ratchet.json
-          if-no-files-found: warn
+          name: 102-targeted-tuple-qualification
+          path: target/qualification-evidence/
+          include-hidden-files: true
+          if-no-files-found: error
           retention-days: 14
