@@ -9177,7 +9177,121 @@ fn take_try(e: &rs::RustExpr, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)>
         E::Struct(st) => try_in_struct(st, var),
         E::If(i) => try_in_if(i, var),
         E::Match(m) => try_in_match(m, var),
+        // `{ s; e? }` is `{ s; e }?`: the `?` a block ends in leaves the
+        // function from wherever the block stands, so the block without it
+        // is the operand.
+        E::Block(b) if !b.label => {
+            let (last, before) = b.block.stmts.split_last()?;
+            let rs::Stmt::Expr(E::Try(t), false) = last else {
+                return None;
+            };
+            let mut stmts = before.to_vec();
+            stmts.push(rs::Stmt::Expr((**t).clone(), false));
+            Some((
+                E::Block(rs::ExprBlock {
+                    label: false,
+                    block: rs::Block { stmts },
+                }),
+                E::Path(rs::Path::ident(var)),
+            ))
+        }
         _ => None,
+    }
+}
+
+/// `let x = { s; e };` whose block holds a `?`, or `let x = { s; e }?;` (UE-47), as
+/// the block's statements and then `let x = e;` or `let x = e?;`: the same
+/// program where nothing after the `let` names what the block binds, since
+/// a block's own bindings end with it. Where a later statement names one,
+/// the block stays as written.
+fn flattened(first: &rs::Stmt, rest: &[rs::Stmt]) -> Option<Vec<rs::Stmt>> {
+    let rs::Stmt::Local(l) = first else {
+        return None;
+    };
+    let init = l.init.as_ref().filter(|i| i.diverge.is_none())?;
+    let (b, tried) = match &*init.expr {
+        rs::RustExpr::Block(b) if !b.label && block_holds_try(&b.block) => (b, false),
+        rs::RustExpr::Try(t) => match &**t {
+            rs::RustExpr::Block(b) if !b.label => (b, true),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let (last, before) = b.block.stmts.split_last()?;
+    let rs::Stmt::Expr(tail, false) = last else {
+        return None;
+    };
+    let mut bound = Vec::new();
+    for s in before {
+        match s {
+            rs::Stmt::Local(inner) if inner.init.is_some() => {
+                bound.extend(pat_binders(&inner.pat)?)
+            }
+            rs::Stmt::Expr(..) => {}
+            rs::Stmt::Local(_) | rs::Stmt::Macro(_) | rs::Stmt::Other => return None,
+        }
+    }
+    // The statements after, as text: a name anywhere in it, in a macro's
+    // tokens too, counts as a use.
+    let after = format!("{rest:?}");
+    if bound.iter().any(|name| mentions_word(&after, name)) {
+        return None;
+    }
+    let tail = if tried {
+        rs::RustExpr::Try(Box::new(tail.clone()))
+    } else {
+        tail.clone()
+    };
+    let mut out = before.to_vec();
+    out.push(rs::Stmt::Local(rs::Local {
+        pat: l.pat.clone(),
+        init: Some(rs::LocalInit {
+            expr: Box::new(tail),
+            diverge: None,
+        }),
+    }));
+    Some(out)
+}
+
+/// The names a `let` pattern binds, where it is a name, `_`, a typed
+/// pattern or a tuple of these.
+fn pat_binders(pat: &rs::Pat) -> Option<Vec<String>> {
+    match pat {
+        rs::Pat::Ident(p) if p.subpat.is_none() => Some(vec![p.ident.clone()]),
+        rs::Pat::Wild => Some(Vec::new()),
+        rs::Pat::Type(t) => pat_binders(&t.pat),
+        rs::Pat::Tuple(items) => {
+            let mut names = Vec::new();
+            for item in items {
+                names.extend(pat_binders(item)?);
+            }
+            Some(names)
+        }
+        _ => None,
+    }
+}
+
+/// Whether a block holds a `?` outside every closure.
+fn block_holds_try(b: &rs::Block) -> bool {
+    b.stmts.iter().any(|s| match s {
+        rs::Stmt::Local(l) => l
+            .init
+            .as_ref()
+            .is_some_and(|i| holds_try(&i.expr) || i.diverge.as_deref().is_some_and(holds_try)),
+        rs::Stmt::Expr(e, _) => holds_try(e),
+        rs::Stmt::Macro(_) | rs::Stmt::Other => false,
+    })
+}
+
+/// Whether an expression holds a `?` outside every closure.
+fn holds_try(e: &rs::RustExpr) -> bool {
+    match e {
+        rs::RustExpr::Try(_) => true,
+        rs::RustExpr::Closure(_) => false,
+        other => {
+            let (exprs, blocks) = other.parts();
+            exprs.iter().any(|x| holds_try(x)) || blocks.iter().any(|b| block_holds_try(b))
+        }
     }
 }
 
@@ -9449,6 +9563,10 @@ fn block(
         _ => {}
     }
     if let Some((first, rest)) = stmts.split_first() {
+        if let Some(mut flat) = flattened(first, rest).filter(|_| ctx.top) {
+            flat.extend(rest.iter().cloned());
+            return block(&flat, env, ctx, acc, want);
+        }
         if let Some(rewritten) = rewritten(first, ctx, &acc) {
             return block_rewritten(rewritten, rest, env, ctx, acc, want);
         }
