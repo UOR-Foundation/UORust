@@ -404,7 +404,12 @@ pub(crate) fn struct_value(name: &str, fields: &[(&String, String)], types: &Typ
 pub(crate) fn tuple_item(ty: &Ty, whole: &str, i: usize) -> String {
     match ty {
         Ty::Pair(ts) => {
-            let rest = (0..i).fold(whole.to_string(), |v, _| format!("(second {v})"));
+            let mut rest = whole.to_string();
+            let mut at = 0usize;
+            while at < i {
+                rest = format!("(second {rest})");
+                at += 1;
+            }
             if i + 1 == ts.len() {
                 rest
             } else {
@@ -418,12 +423,19 @@ pub(crate) fn tuple_item(ty: &Ty, whole: &str, i: usize) -> String {
 /// A tuple value of type `ty` from its items.
 pub(crate) fn tuple_value(ty: &Ty, items: &[String]) -> String {
     match ty {
-        Ty::Pair(_) => items
-            .iter()
-            .rev()
-            .cloned()
-            .reduce(|rest, first| format!("({first}, {rest})"))
-            .unwrap_or_else(|| "()".into()),
+        Ty::Pair(_) => {
+            let mut rest = "()".to_string();
+            let mut first = true;
+            for item in items.iter().rev() {
+                if first {
+                    rest = item.clone();
+                    first = false;
+                } else {
+                    rest = format!("({item}, {rest})");
+                }
+            }
+            rest
+        }
         _ => {
             let parts: Vec<String> = items
                 .iter()
@@ -15100,6 +15112,38 @@ mod tests {
         assert!(
             out.contains("(match m | Mode.Idle => (ctor Mode.On) | Mode.On => (ctor Mode.Idle))"),
             "{out}"
+        );
+    }
+
+    #[test]
+    fn tuple_rendering_preserves_generalized_products() {
+        let empty = Ty::Pair(vec![]);
+        let singleton = Ty::Pair(vec![Ty::Bool]);
+        let pair = Ty::Pair(vec![Ty::Bool; 2]);
+        let triple = Ty::Pair(vec![Ty::Bool; 3]);
+        let quad = Ty::Pair(vec![Ty::Bool; 4]);
+        let items = ["a", "b", "c", "d"].map(String::from);
+
+        assert_eq!(tuple_value(&empty, &[]), "()");
+        assert_eq!(tuple_value(&singleton, &items[..1]), "a");
+        assert_eq!(tuple_value(&pair, &items[..2]), "(a, b)");
+        assert_eq!(tuple_value(&triple, &items[..3]), "(a, (b, c))");
+        assert_eq!(tuple_value(&quad, &items), "(a, (b, (c, d)))");
+        assert_eq!(tuple_value(&pair, &["a".into(), "".into()]), "(a, )");
+
+        assert_eq!(tuple_item(&singleton, "x", 0), "x");
+        assert_eq!(tuple_item(&pair, "x", 0), "(first x)");
+        assert_eq!(tuple_item(&pair, "x", 1), "(second x)");
+        assert_eq!(tuple_item(&triple, "x", 1), "(first (second x))");
+        assert_eq!(tuple_item(&triple, "x", 2), "(second (second x))");
+        assert_eq!(tuple_item(&quad, "x", 2), "(first (second (second x)))");
+        assert_eq!(tuple_item(&quad, "x", 3), "(second (second (second x)))");
+
+        let record = Ty::Tuple(vec![Ty::Bool; 2]);
+        assert_eq!(tuple_item(&record, "x", 1), "(project x item1)");
+        assert_eq!(
+            tuple_value(&record, &items[..2]),
+            "(record TupleBoolBool {item0 := a, item1 := b})"
         );
     }
 
