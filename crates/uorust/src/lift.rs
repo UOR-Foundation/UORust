@@ -417,12 +417,13 @@ pub(crate) fn tuple_item(ty: &Ty, whole: &str, i: usize) -> String {
 
 /// A tuple value of type `ty` from its items.
 pub(crate) fn tuple_value(ty: &Ty, items: &[String]) -> String {
+    let initial: Option<String> = None;
     match ty {
         Ty::Pair(_) => items
             .iter()
             .rev()
             .cloned()
-            .fold(None::<String>, |rest, first| {
+            .fold(initial, |rest, first| {
                 Some(match rest {
                     Some(rest) => format!("({first}, {rest})"),
                     None => first,
