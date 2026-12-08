@@ -64,7 +64,7 @@ jobs:
               assert provenance["inherited"]==dict.fromkeys(phases[:5],48093979550) and provenance["fresh"]==dict.fromkeys(phases[5:],"48126563770")
               assert a["phase_provenance"]==provenance
               c=json.loads(z.read("custody/census.json"))
-              assert c["subject"]==os.environ["SUBJECT"] and c["tree"]=="c4534ccc01ef1ba11eb9bdcf5695c2c36635ec" and not c["errors"] and not c["acceptance"]
+              assert c["subject"]==os.environ["SUBJECT"] and c["tree"]=="c4534ccc01ef1ba11eb9bdcf5695c2d2c36635ec" and not c["errors"] and not c["acceptance"]
               assert sha(z.read("custody/generated.patch"))==c["patchSha256"]
               expected={"frontier.toml":("a8b7f373f844699ce2eab73ff4882c00c5729722","dcaf3a8576306e855d44d8e367a86b4a431fb8a6","f7d50ab900e3ba7daf8c0cf84d6d166117d7a92e6b7e5ba1f1af6ead71cb3b08","current-frontier.toml"),"lift-verdicts.toml":("d898a2ee5da38abcfc4747db87aa7f025b264ecf","344b24d5506c669670df243f8667a0bb309ed58e","22eaf71b27d009a54da3de641573fbe48e63d710b2ea4a6579e5ad1d26d4fd25","current-verdicts.toml")}
               assert len(c["rows"])==2 and {r["path"] for r in c["rows"]}==set(expected)
@@ -78,7 +78,7 @@ jobs:
                   Path(p).write_bytes(after)
           PY
           git add -- frontier.toml lift-verdicts.toml
-          test "$(git write-tree)" = c4534ccc01ef1ba11eb9bdcf5695c2c36635ec
+          test "$(git write-tree)" = c4534ccc01ef1ba11eb9bdcf5695c2d2c36635ec
           test "$(git diff --cached --name-only)" = "$(printf 'frontier.toml\nlift-verdicts.toml')"
           git diff --cached --stat
       - name: Evaluate existing ratchet without compiler replay
@@ -109,7 +109,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$STAGE" = refs/heads/stage/102-fixture-custody
-          test "$(git write-tree)" = c4534ccc01ef1ba11eb9bdcf5695c2c36635ec
+          test "$(git write-tree)" = c4534ccc01ef1ba11eb9bdcf5695c2d2c36635ec
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           commit=$(printf 'custody(#102): preserve authenticated canonical generation\n\nRun 48126563770; artifact 16199182829. Not merge admission.\n' | git commit-tree "$(git write-tree)" -p "$SUBJECT")
