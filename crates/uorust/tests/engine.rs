@@ -4358,8 +4358,8 @@ pub fn overflow(mut n:u8,x:Option<u8>)->Option<u8> {while n>0 {n-=1;} x.map(|v|v
 
 /// SB-42: one model bridge, exercised across unrelated standard receiver types.
 /// Ported-from: 87f18c4b (`native_calls_import_source_semantic_models_ue_64`);
-/// the source's `prove_bounded` campaign and `lexlean verify` of the Rust
-/// vectors need the pinned SDK and are not run here.
+/// the source's SDK decision is checked through `uorust::mir::prove`; its
+/// `lexlean verify` of the Rust vectors is not run here.
 #[test]
 fn native_calls_import_source_semantic_models_sb_42() {
     let dir=scratch("source-model-import",&[("Cargo.toml","[package]\nname=\"source_models\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),("src/lib.rs",r#"
@@ -4392,10 +4392,39 @@ pub fn unicode(mut n:u8,x:&str)->String {while n>0 {n-=1;} x.to_lowercase()}
             residue_detail(&proposed, &path)
         );
     }
+    // `unwrap` and `to_lowercase` are imported through the compiler library
+    // (SB-84) and so put on trial; the pinned SDK refuses each, since its
+    // panic is reachable, and proves the four total bridges.
+    let cache = dir.join("verdicts.toml");
+    uorust::mir::prove(
+        &dir,
+        &options("source_models"),
+        &dumps,
+        &cache,
+        &dir.join("trial"),
+        8,
+    )
+    .unwrap();
+    let decided = verdicts(&cache);
+    let status = |f: &str| {
+        decided
+            .rows
+            .values()
+            .find(|v| v.function == format!("source_models::{f}"))
+            .map(|v| v.status.clone())
+    };
+    for f in ["fallback", "error", "conditional", "ascii"] {
+        assert_eq!(
+            status(f),
+            Some(uorust::mir::verdict::Decision::Proved),
+            "{f}"
+        );
+    }
     for f in ["panic_default", "unicode"] {
         assert!(
-            residue_detail(&proposed, &format!("source_models::{f}")).is_some(),
-            "{f}"
+            matches!(status(f), Some(uorust::mir::verdict::Decision::Refused(_))),
+            "{f} was admitted: {:?}",
+            status(f)
         );
     }
     std::fs::remove_dir_all(dir).unwrap();
@@ -6728,10 +6757,14 @@ fn main(){for x in [None,Some(0u8),Some(7),Some(255)] {
 }
 
 /// SB-50: native constants import admitted source definitions, never guessed values.
+/// The crate declares two targets whose `usize` widths differ, so
+/// `size_of::<usize>()` has no one meaning; a workspace that declares none
+/// is laid out by its captured target alone (SB-72), where it has one.
 #[test]
 fn compiler_constants_reuse_source_dependencies_sb_50() {
     let dir = scratch("source-constant-dependencies", &[
         ("Cargo.toml", "[package]\nname=\"constant_models\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),
+        ("rust-toolchain.toml", "[toolchain]\nchannel = \"1.97.1\"\ntargets = [\"x86_64-unknown-linux-gnu\", \"wasm32-unknown-unknown\"]\n"),
         ("src/lib.rs", r#"
 pub mod left { pub const VALUE:u32=7; }
 pub mod right { pub const VALUE:u32=19; }
