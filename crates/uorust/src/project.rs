@@ -6488,8 +6488,23 @@ fn mir_lift(
         })
         .collect();
     // The data layouts memory is laid out by: only where one is recorded
-    // for every declared target, so that a layout used holds on each.
-    let layouts: Vec<crate::mir::layout::DataLayout> = if !ctx.ws.targets.is_empty()
+    // for every declared target, so that a layout used holds on each. A
+    // workspace that declares none is laid out by the one target its dumps
+    // were compiled for, where exactly one layout is recorded for it (SB-72).
+    let captured = ctx
+        .ws
+        .targets
+        .is_empty()
+        .then(|| dumps.source_width().zip(dumps.target.clone()))
+        .flatten();
+    let layouts: Vec<crate::mir::layout::DataLayout> = if let Some((_, target)) = &captured {
+        dumps
+            .layouts
+            .iter()
+            .filter(|l| &l.target == target)
+            .cloned()
+            .collect()
+    } else if !ctx.ws.targets.is_empty()
         && ctx
             .ws
             .targets
@@ -6589,7 +6604,10 @@ fn mir_lift(
             .get(&r)
             .unwrap_or(&scopes[&(r.pkg, ctx.file(r).target)])
     };
-    let widths = lift::pointer_widths(&ctx.ws.targets);
+    let widths = match &captured {
+        Some((width, target)) => vec![(*width, vec![target.clone()])],
+        None => lift::pointer_widths(&ctx.ws.targets),
+    };
     // Enums whose variants set their discriminants, by LexLean name.
     let mut explicit: BTreeSet<String> = BTreeSet::new();
     for (pkg, package) in ctx.ws.packages.iter().enumerate() {

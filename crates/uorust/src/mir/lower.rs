@@ -7718,47 +7718,6 @@ impl Fun<'_, '_> {
                 backward: None,
             });
         }
-        // A bound permits Rust to dispatch here; it does not supply a value
-        // model for the method. In particular, a same-named standard adapter
-        // must never stand in for an arbitrary trait implementation.
-        if let Some((owner, _)) = callee
-            .strip_prefix('<')
-            .and_then(|q| q.rsplit_once(">::").map(|(q, _)| q))
-            .and_then(|q| q.split_once(" as "))
-        {
-            if super::views::touches(owner, self.cx.types)
-                || ty(owner, self.cx.types).is_ok_and(|t| !t.parameters().is_empty())
-            {
-                if let Some(frame) = self.cx.dictionary_frames.get(self.cx.compiler_scope) {
-                    if let Some(entry) = frame.calls.get(callee).and_then(|i| frame.entries.get(*i))
-                    {
-                        let (dictionary, actual_ty) = st.dictionaries.get(&entry.name)
-                            .ok_or_else(|| kind(k, "the admitted dictionary is unavailable in this callable interface"))?;
-                        let Ty::Fn(inputs, output) = &entry.ty else {
-                            return Err(kind(k, "an admitted dictionary entry is not callable"));
-                        };
-                        if actual_ty != &entry.ty || inputs.len() != args.len() || **output != *dt {
-                            return Err(kind(k, "native dictionary arity or result carrier differs from its admitted interface"));
-                        }
-                        let mut values = Vec::new();
-                        for ((value, actual), expected) in args.iter().zip(inputs) {
-                            if actual != expected {
-                                return Err(kind(k, "native dictionary argument carrier differs from its admitted interface"));
-                            }
-                            values.push(value.clone());
-                        }
-                        return Ok(Called::value(format!(
-                            "(apply {dictionary} {})",
-                            values.join(" ")
-                        )));
-                    }
-                }
-                return Err(kind(
-                    k,
-                    "parametric trait dispatch needs an admitted dictionary",
-                ));
-            }
-        }
         // Only a captured library body may ask the consumer frame for a method.
         // The callback returns a source definition, not a new proof admission.
         if self.cx.library.is_some() {
@@ -7798,6 +7757,47 @@ impl Fun<'_, '_> {
                     format!("({} {})", c.name, values.join(" "))
                 };
                 return Ok(Called::value(term));
+            }
+        }
+        // A bound permits Rust to dispatch here; it does not supply a value
+        // model for the method. In particular, a same-named standard adapter
+        // must never stand in for an arbitrary trait implementation.
+        if let Some((owner, _)) = callee
+            .strip_prefix('<')
+            .and_then(|q| q.rsplit_once(">::").map(|(q, _)| q))
+            .and_then(|q| q.split_once(" as "))
+        {
+            if super::views::touches(owner, self.cx.types)
+                || ty(owner, self.cx.types).is_ok_and(|t| !t.parameters().is_empty())
+            {
+                if let Some(frame) = self.cx.dictionary_frames.get(self.cx.compiler_scope) {
+                    if let Some(entry) = frame.calls.get(callee).and_then(|i| frame.entries.get(*i))
+                    {
+                        let (dictionary, actual_ty) = st.dictionaries.get(&entry.name)
+                            .ok_or_else(|| kind(k, "the admitted dictionary is unavailable in this callable interface"))?;
+                        let Ty::Fn(inputs, output) = &entry.ty else {
+                            return Err(kind(k, "an admitted dictionary entry is not callable"));
+                        };
+                        if actual_ty != &entry.ty || inputs.len() != args.len() || **output != *dt {
+                            return Err(kind(k, "native dictionary arity or result carrier differs from its admitted interface"));
+                        }
+                        let mut values = Vec::new();
+                        for ((value, actual), expected) in args.iter().zip(inputs) {
+                            if actual != expected {
+                                return Err(kind(k, "native dictionary argument carrier differs from its admitted interface"));
+                            }
+                            values.push(value.clone());
+                        }
+                        return Ok(Called::value(format!(
+                            "(apply {dictionary} {})",
+                            values.join(" ")
+                        )));
+                    }
+                }
+                return Err(kind(
+                    k,
+                    "parametric trait dispatch needs an admitted dictionary",
+                ));
             }
         }
         // A trait method of one of the crate's types is the impl method its
@@ -9507,7 +9507,12 @@ impl Fun<'_, '_> {
             let closed = fields.iter().all(|(_, field)| {
                 matches!(
                     field,
-                    Ty::Bool | Ty::Nat(Some(_)) | Ty::Signed(Some(_)) | Ty::Unit | Ty::Str
+                    Ty::Bool
+                        | Ty::Nat(Some(_))
+                        | Ty::Signed(Some(_))
+                        | Ty::Int(_)
+                        | Ty::Unit
+                        | Ty::Str
                 )
             });
             if !observed

@@ -334,7 +334,7 @@ pub fn dump(
     if pinned {
         definitions::write(root, out, compiler_definitions)?;
     }
-    record_layouts(root, out)
+    record_layouts(root, out, &triple)
 }
 
 /// The file beside the dumps that records each declared target's data
@@ -344,11 +344,12 @@ pub(crate) const LAYOUTS: &str = "layouts.toml";
 /// Record, in [`LAYOUTS`] under `out`, the data layout of each target the
 /// workspace's `rust-toolchain.toml` declares (`rustc --print
 /// target-spec-json`, its `data-layout`). A workspace that declares none
-/// records none, and its memory is then refused.
-fn record_layouts(root: &Path, out: &Path) -> Result<(), UorustError> {
+/// records the target `active` its dumps were compiled for, which owns
+/// their ABI (SB-72).
+fn record_layouts(root: &Path, out: &Path, active: &str) -> Result<(), UorustError> {
     let tool = |what: &str, reason: String| UorustError::Tool(format!("{what}: {reason}"));
     let toolchain = root.join("rust-toolchain.toml");
-    let targets: Vec<String> = match std::fs::read_to_string(&toolchain) {
+    let mut targets: Vec<String> = match std::fs::read_to_string(&toolchain) {
         Ok(text) => toml::from_str::<toml::Table>(&text)
             .ok()
             .and_then(|t| t.get("toolchain")?.get("targets")?.as_array().cloned())
@@ -358,6 +359,9 @@ fn record_layouts(root: &Path, out: &Path) -> Result<(), UorustError> {
             .collect(),
         Err(_) => Vec::new(),
     };
+    if targets.is_empty() {
+        targets.push(active.to_string());
+    }
     let mut text =
         String::from("# Each declared target's data layout, from rustc's target specification.\n");
     for target in targets {

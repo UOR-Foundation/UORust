@@ -49,6 +49,7 @@ const BUILTIN_ATTRIBUTES: &[&str] = &[
     "ignore",
     "should_panic",
     "path",
+    "feature",
     "macro_export",
     "macro_use",
     "automatically_derived",
@@ -112,10 +113,12 @@ const KEYWORDS: &[&str] = &[
     "if", "while", "match", "return", "in", "else", "let", "break", "as", "mut", "move", "for",
 ];
 
-/// The words before a name that bind it: `mod core`, `as std`, ... (UE-27).
+/// The words before a name that bind it: `mod core`, `crate std`, ...
+/// (UE-27). `as` is not one before a path: `<T as core::X>` and `x as
+/// std::Y` name the standard crates; `use a as std;` binds no path, which
+/// the scan refuses on its own.
 const BINDERS: &[&str] = &[
-    "mod", "fn", "struct", "enum", "union", "trait", "type", "const", "static", "crate", "as",
-    "let",
+    "mod", "fn", "struct", "enum", "union", "trait", "type", "const", "static", "crate", "let",
 ];
 
 /// Whether `rel` is a dependency's model file rather than its crate's own.
