@@ -5,7 +5,7 @@
 # stops the functions it counts (the detail their rows state, under its
 # cause), the one that stops the most first: the work queue.
 
-# Honesty report: 569 of 2219 functions of product code are lifted; 1155
+# Honesty report: 569 of 2218 functions of product code are lifted; 1154
 # are residue, 232 foreign and 263 effect rows.
 # Residue by cause:
 #   arithmetic: 1
@@ -130,7 +130,7 @@
 #     1 wf::mentions::{closure#1}: mir::TerminatorKind::Call: std::char::methods::<impl char>::is_alphanumeric
 #   mir::Memory: 2
 #     2 a value of IrBody, which the memory holds no cells of
-#   mir::Operand::Constant: 39
+#   mir::Operand::Constant: 38
 #     1 a string LexLean source cannot write
 #     1 certify::<impl certify::profile::Profile>::ratchet_from::promoted[0]
 #     1 embed::Sampled::of::promoted[0]
@@ -141,7 +141,6 @@
 #     1 mir::layout::DataLayout::of::promoted[0]
 #     1 mir::link::CoreLink::imported_instance_uncached::promoted[0]
 #     1 mir::link::CoreLink::std_owner_matches::promoted[0]
-#     1 mir::lower::sign_extended_key::promoted[0]: mir::TerminatorKind::Call: std::ops::RangeInclusive::new
 #     1 mir::verdict::Verdicts::to_text::promoted[0]
 #     1 register::Closure::text::promoted[2]
 #     1 register::Register::queue_text_with::promoted[0]
@@ -623,9 +622,9 @@
 spec = "uorust/register/1"
 
 [lift]
-functions = 2219
+functions = 2218
 lifted = 569
-residue = 1155
+residue = 1154
 foreign = 232
 effect = 263
 
@@ -2861,11 +2860,6 @@ functions = 1
 
 [[construct]]
 construct = "mir::Operand::Constant: mir::link::CoreLink::std_owner_matches::promoted[0]"
-cause = "mir::Operand::Constant"
-functions = 1
-
-[[construct]]
-construct = "mir::Operand::Constant: mir::lower::sign_extended_key::promoted[0]: mir::TerminatorKind::Call: std::ops::RangeInclusive::new"
 cause = "mir::Operand::Constant"
 functions = 1
 
@@ -9020,7 +9014,7 @@ detail = "signature outside the lift: takes &mut self of Fun: the lift reads sel
 stops = [["type", "type outside the lift: &mut State"]]
 
 [[residue]]
-kappa = "e556b89329adee6d0ccca8663dc54758bc6b44293c5e1547b38480fe103d51b9"
+kappa = "152e46980c757c3d7b95fe4c66a65f25ca25d0a46aff9968f56b9ce5c4044960"
 function = "uorust::mir::lower::Fun<'_, '_>::binary_on"
 reason = "signature"
 detail = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
@@ -9801,13 +9795,6 @@ kappa = "2a4367e933c9002f7822a6dd0cc8a146d2118878884a4953156e9f547289f6ac"
 function = "uorust::mir::lower::shared_borrow_item"
 reason = "mir"
 detail = "mir::TerminatorKind::Call: core::str::<impl str>::split_once"
-stops = []
-
-[[residue]]
-kappa = "ee014531eb60761b7a3fbb09c83dbdc493d4b4571302ed082a3d5f7275f5f47e"
-function = "uorust::mir::lower::sign_extended_key"
-reason = "mir"
-detail = "mir::Operand::Constant: mir::lower::sign_extended_key::promoted[0]: mir::TerminatorKind::Call: std::ops::RangeInclusive::new"
 stops = []
 
 [[residue]]
