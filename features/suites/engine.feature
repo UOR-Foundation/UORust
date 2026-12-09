@@ -425,7 +425,8 @@ Feature: engine
   Scenario: Native aggregates retain their field representations
     Given source structures and native tuples, arrays, options and variants holding a signed integer whose source and native representations differ, and an unsigned tuple function
     When the suite exercises SB-19
-    Then the incompatible reads and constructions are typed field representation residue and the compatible tuple is a translation candidate
+    Then each signed read and construction crosses through its admitted exact conversion kernel and, like the compatible tuple, is a translation candidate
+    But a representation change no admitted kernel converts stays typed field representation residue
 
   @SB-33 @build
   Scenario: Native enum matches keep their evidence across reference copies

@@ -536,7 +536,7 @@ statement = "A locked registered number alias retains its admitted type reading 
 id = "SB-19"
 level = "build"
 suite = "engine"
-statement = "Native field reads and aggregate construction check each operand against its destination field representation before emitting a tuple, array, variant or structure; a representation change between a source integer field and a native word (such as `i32` held as `Int64` and as a two's-complement `Nat`) is typed `field representation` residue, and a compatible native tuple remains a translation candidate"
+statement = "Native field reads and aggregate construction check each operand against its destination field representation before emitting a tuple, array, variant or structure; a representation change between a source integer field and a native word (such as `i32` held as `Int64` and as a two's-complement `Nat`) crosses only through an admitted exact conversion kernel (matching-width mathematical integers, SB-34; signed words, SB-53; composed through products, lists, options and results, SB-54), so the read or construction remains a translation candidate; a change no admitted kernel converts (another width, signedness or container kind) is typed `field representation` residue, and a compatible native tuple remains a translation candidate"
 
 [[id]]
 id = "SB-33"
