@@ -280,6 +280,21 @@ fn prove_with_stand_in_args(
         .expect("uorust runs")
 }
 
+/// Make the decision recorded under `kappa` the record of a translation
+/// whose bytes changed since: a digest of the current scheme that no
+/// translation has, a rooted model binding no emitted closure has (a rooted
+/// decision is reused at its own binding, SB-46), and no history row that
+/// could be reused at the current digest (SB-52).
+fn make_stale(register: &mut uorust::mir::verdict::Verdicts, kappa: &str) {
+    let row = register.rows.get_mut(kappa).expect("row");
+    let (scheme, _) = row.digest.split_once(':').expect("a schemed digest");
+    row.digest = format!("{scheme}:{}", "0".repeat(64));
+    if let Some(binding) = row.model_context_sha256.as_mut() {
+        *binding = "0".repeat(64);
+    }
+    register.history.retain(|(k, _)| k != kappa);
+}
+
 /// The text of the declaration `name` in a module's text, through its
 /// closing brace.
 fn declaration<'a>(module: &'a str, name: &str) -> &'a str {
@@ -312,7 +327,7 @@ fn a_stale_translation_is_tried_with_its_prior_policy_hints_sb_16() {
         uorust::mir::verdict::Decision::Proved
     ));
     assert!(!prior.axioms.is_empty());
-    register.rows.get_mut(&kappa).expect("row").digest = "0".repeat(64);
+    make_stale(&mut register, &kappa);
     let stale = register.to_text();
     std::fs::write(tmp.join("verdicts.toml"), &stale).expect("verdicts");
     let run = prove_with_stand_in(&tmp, "echo 'not a verifier result'\nexit 1");
@@ -542,7 +557,7 @@ fn proof_campaign_reports_the_actual_frontier_sb_28() {
 /// SB-09 (ported from #11 UE-29): `--proof-batch-size` bounds every
 /// verifier trial, and a zero budget is refused before any verifier run.
 /// The stand-in's answer is a planted failure no diagnostic attributes:
-/// a refusal, never proof.
+/// never proof, and no function's refusal either (SB-31).
 #[test]
 fn proof_trials_are_bounded_and_a_zero_budget_is_refused_sb_09() {
     let tmp = mir_scratch("bounded-trials-sb-09");
@@ -567,8 +582,11 @@ fn proof_trials_are_bounded_and_a_zero_budget_is_refused_sb_09() {
         std::fs::read_to_string(tmp.join("verdicts.toml")).expect("verdicts"),
         empty
     );
-    // Budget 1: each trial holds one translation, so each verifier run
-    // decides exactly one and no trial is ever split.
+    // Budget 1: the first trial holds one translation. The planted failure
+    // names no declaration and a one-translation trial cannot be reduced, so
+    // once its fresh reprojection fails the same way the campaign ends
+    // inconclusive and records no function verdict (SB-31): a refusal is
+    // never fabricated for a function the verifier did not name.
     let one = prove_with_stand_in_args(
         &tmp,
         "tests/fixtures/mir-path",
@@ -576,32 +594,23 @@ fn proof_trials_are_bounded_and_a_zero_budget_is_refused_sb_09() {
         unattributed,
         &["--proof-batch-size", "1"],
     );
-    let stdout = String::from_utf8_lossy(&one.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&one.stderr).to_string();
+    assert!(!one.status.success(), "{stderr}");
     assert!(
-        one.status.success(),
-        "{stdout}{}",
-        String::from_utf8_lossy(&one.stderr)
+        stderr.contains("inconclusive native proof")
+            && stderr.contains("no function verdict recorded"),
+        "{stderr}"
     );
-    let register =
-        uorust::mir::verdict::Verdicts::read(&tmp.join("verdicts.toml")).expect("written verdicts");
-    let refused = register.rows.len();
-    assert!(refused >= 2, "{stdout}");
-    assert!(register
-        .rows
-        .values()
-        .all(|v| matches!(v.status, uorust::mir::verdict::Decision::Refused(_))));
+    assert_eq!(
+        std::fs::read_to_string(tmp.join("verdicts.toml")).expect("verdicts"),
+        empty
+    );
     let runs = std::fs::read_to_string(tmp.join("lexlean.log"))
         .expect("invocations")
         .lines()
         .filter(|l| l.starts_with("check "))
         .count();
-    assert_eq!(runs, refused, "{stdout}");
-    assert!(
-        stdout.starts_with(&format!(
-            "proved 0, refused {refused} in {refused} verifier runs"
-        )),
-        "{stdout}"
-    );
+    assert_eq!(runs, 2, "one trial, on its cached and then its fresh projection");
     let _ = std::fs::remove_dir_all(tmp);
 }
 
@@ -622,7 +631,7 @@ fn trials_check_then_verify_behavior_and_keep_the_result_sb_21() {
         .find(|(_, v)| v.function == "walk::capped_sum")
         .map(|(k, _)| k.clone())
         .expect("a row");
-    register.rows.get_mut(&kappa).expect("row").digest = "0".repeat(64);
+    make_stale(&mut register, &kappa);
     let stale = register.to_text();
     let scoped = "src/Behavior.lex.tex --diagnostic-format json";
     // A failed check is the verifier's last word on the trial.
