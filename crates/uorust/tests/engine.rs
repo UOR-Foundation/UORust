@@ -5374,8 +5374,8 @@ pub fn shared(mut n:u8,x:&SharedFlag)->bool {while n>0 {n-=1;} observe(x)}
     for f in ["dictionary", "shared"] {
         let path = format!("generic_shared::{f}");
         assert!(
-            !listing.contains(&format!("{path}\"")),
-            "{path} is a candidate"
+            residue_detail(&files, &path).is_some(),
+            "{path} is admitted:\n{listing}"
         );
     }
     std::fs::remove_dir_all(dir).unwrap();
