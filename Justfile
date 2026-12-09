@@ -270,10 +270,14 @@ ratchet base="HEAD~1" strict="":
     cargo run -q --locked -p uorust -- mir . --out target/mir
     cp frontier.toml target/ratchet/head.toml
     cargo run -q --locked -p uorust -- project . --out target/ratchet/head --name uorust --last-modified 2026-11-11T00:00:00Z --register target/ratchet/head.toml {{mir}}
+    # The base builds in a target directory of its own: its worktree shares
+    # the head's relative paths, so in one directory cargo would take either
+    # side's crates for the other's whenever their sources are older than the
+    # artifacts (a `crates/certified` the head extends read as the base's).
     if [[ -f target/ratchet-base/frontier.toml ]]; then
-      (cd target/ratchet-base && CARGO_TARGET_DIR=../../target cargo run -q --locked -p uorust -- mir . --out ../ratchet/base-mir)
+      (cd target/ratchet-base && CARGO_TARGET_DIR=../ratchet-base-target cargo run -q --locked -p uorust -- mir . --out ../ratchet/base-mir)
       cp target/ratchet-base/frontier.toml target/ratchet/base.toml
-      (cd target/ratchet-base && CARGO_TARGET_DIR=../../target cargo run -q --locked -p uorust -- project . --out ../ratchet/base --name uorust --last-modified 2026-11-11T00:00:00Z --register ../ratchet/base.toml --mir ../ratchet/base-mir --verdicts lift-verdicts.toml)
+      (cd target/ratchet-base && CARGO_TARGET_DIR=../ratchet-base-target cargo run -q --locked -p uorust -- project . --out ../ratchet/base --name uorust --last-modified 2026-11-11T00:00:00Z --register ../ratchet/base.toml --mir ../ratchet/base-mir --verdicts lift-verdicts.toml)
     elif [[ -n $strict ]]; then
       printf '%s\n' "ratchet: the base {{base}} has no frontier.toml; a strict ratchet never compares the head with itself" >&2
       exit 1
