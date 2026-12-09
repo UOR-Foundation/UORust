@@ -610,7 +610,10 @@ fn proof_trials_are_bounded_and_a_zero_budget_is_refused_sb_09() {
         .lines()
         .filter(|l| l.starts_with("check "))
         .count();
-    assert_eq!(runs, 2, "one trial, on its cached and then its fresh projection");
+    assert_eq!(
+        runs, 2,
+        "one trial, on its cached and then its fresh projection"
+    );
     let _ = std::fs::remove_dir_all(tmp);
 }
 

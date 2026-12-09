@@ -161,7 +161,11 @@ fn lock_offline(dir: &Path) {
         .current_dir(dir)
         .output()
         .expect("cargo generate-lockfile");
-    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }
 
 /// Lock a scratch workspace whose registry dependencies are pinned to exact
@@ -175,7 +179,11 @@ fn lock_fetched(dir: &Path) {
             .current_dir(dir)
             .output()
             .expect("cargo");
-        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
     }
 }
 
@@ -1829,6 +1837,9 @@ fn the_mir_path_translates_and_admits_on_verdicts_ue_17() {
         "walk::first_named",
         // Signed integers compared as their bit patterns.
         "walk::first_negative",
+        // A loop helper whose fixed parameter only a closure's capture uses,
+        // proved by the pinned SDK in the committed register.
+        "walk::any_above",
     ] {
         assert!(
             lifted_functions(&decided).contains(&f.to_string()),
@@ -1841,10 +1852,6 @@ fn the_mir_path_translates_and_admits_on_verdicts_ue_17() {
     assert!(!decided.contains_key(uorust::mir::CANDIDATES));
     let count = residue_detail(&decided, "walk::count").expect("count is residue");
     assert!(count.starts_with("mir::Verdict: LLV"), "{count}");
-    // A loop helper whose fixed parameter only a closure's capture uses:
-    // Lean's `decreasing_by` context drops it, so the verifier refuses.
-    let any = residue_detail(&decided, "walk::any_above").expect("any_above is residue");
-    assert!(any.starts_with("mir::Verdict: LLV"), "{any}");
     // The MIR path only adds: whatever lifts without it lifts with it.
     let surface = project(&mir_fixture(), "walk");
     for f in lifted_functions(&surface) {
@@ -1992,10 +1999,23 @@ fn verdicts_survive_compiler_input_selections_sb_24() {
     let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("selection-history-sb-24");
     let _ = std::fs::remove_dir_all(&work);
     let selected = work.join("selected");
+    // Leave out one decided body that changes no other translation's scope
+    // (dump-derived closures and imported schemas, SB-46/SB-83): its refused
+    // verdict must survive a selection without it.
+    let bodies = std::fs::read_dir(all.join("lib-walk"))
+        .expect("compiler bodies")
+        .filter(|e| {
+            e.as_ref()
+                .expect("entry")
+                .path()
+                .extension()
+                .is_some_and(|x| x == "mir")
+        })
+        .count();
     let count = selected_dumps(&all, "lib-walk", &selected, |body| {
-        body.contains("fn through_raw(")
+        !body.contains("fn count(")
     });
-    assert_eq!(count, 1);
+    assert_eq!(count, bodies - 1);
     let register = work.join("verdicts.toml");
     std::fs::copy(source.join("lift-verdicts.toml"), &register)
         .expect("actual committed SDK verdicts");
@@ -2315,7 +2335,9 @@ fn owners_crate(test: &str, modules: &str) -> PathBuf {
 /// SB-08 (ported from #11 UE-28): methods of one owner name and short name
 /// in several modules are each translated under a name their source
 /// identity fixes, whichever compiler bodies are selected; a method no
-/// other candidate shares a name with keeps its name and digest.
+/// other candidate shares a name with keeps its name. Its digest binds
+/// its crate's whole source and type context (SB-30), which the homonyms
+/// beside it change.
 #[test]
 fn mir_method_homonyms_have_stable_names_sb_08() {
     let method = |module: &str, owner: &str, name: &str| {
@@ -2356,8 +2378,8 @@ fn mir_method_homonyms_have_stable_names_sb_08() {
         one["owners::c::Token::convert"],
         full["owners::c::Token::convert"]
     );
-    // A method alone of its name: the name and digest it has without any
-    // homonym beside it.
+    // A method alone of its name: the name it has without any homonym
+    // beside it.
     let alone_dir = owners_crate("homonyms-sb-08-alone", &solo);
     let alone = candidate_names(
         &alone_dir,
@@ -2365,8 +2387,8 @@ fn mir_method_homonyms_have_stable_names_sb_08() {
         &dumped(&alone_dir, "homonyms-sb-08-alone"),
     );
     assert_eq!(
-        full["owners::d::Solo::reduce"],
-        alone["owners::d::Solo::reduce"]
+        full["owners::d::Solo::reduce"].0,
+        alone["owners::d::Solo::reduce"].0
     );
     let _ = std::fs::remove_dir_all(selected);
     let _ = std::fs::remove_dir_all(dir);
@@ -2535,15 +2557,14 @@ fn library_shards_read_their_sources_and_merge_only_whole() {
             .expect("refusal");
         assert!(merge[refuse..].contains("needs.shard.result != 'success'"));
         assert!(refuse < merge.find("uorust merge").expect("merge step"));
-        // The register lands through land-register.sh, which pushes it
-        // with push.sh: both after the refusal.
-        let land = merge
-            .find("scripts/ci/land-register.sh")
-            .expect("landing step");
-        assert!(refuse < land);
-        let script = std::fs::read_to_string(root.join("scripts/ci/land-register.sh"))
-            .expect("land-register.sh");
-        assert!(script.contains("scripts/ci/push.sh"));
+        // The merged register leaves only as a proposal packaged after the
+        // refusal and the merge; nothing is pushed.
+        let package = merge
+            .find("scripts/ci/proposal_producer.py")
+            .expect("proposal step");
+        assert!(merge.find("uorust merge").expect("merge step") < package);
+        assert!(!merge.contains("scripts/ci/land-register.sh"));
+        assert!(!merge.contains("contents: write"));
     }
 }
 
@@ -4132,7 +4153,7 @@ pub fn cell(mut n:u8,value:&Arc<Mutex<u32>>)->u32 {while n>0 {n-=1;} *value.lock
 fn native_hash_collections_reuse_unordered_carriers_sb_23() {
     let dir = scratch("native-hash-carriers", &[
         ("Cargo.toml", "[package]\nname = \"hash_carriers\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n"),
-        ("src/lib.rs", "use std::collections::{HashMap, HashSet};\npub struct Seed { pub state: u64 }\npub fn map(mut n: u8, x: HashMap<u8, u16>) -> HashMap<u8, u16> { while n > 0 { n -= 1; } x }\npub fn set(mut n: u8, x: HashSet<u8>) -> HashSet<u8> { while n > 0 { n -= 1; } x }\npub fn custom_map(mut n: u8, x: HashMap<u8, u16, Seed>) -> HashMap<u8, u16, Seed> { while n > 0 { n -= 1; } x }\npub fn custom_set(mut n: u8, x: HashSet<u8, Seed>) -> HashSet<u8, Seed> { while n > 0 { n -= 1; } x }\npub fn inspect(mut n: u8, x: HashMap<u8, u16, Seed>) -> u64 { while n > 0 { n -= 1; } x.hasher().state }\npub fn ordered(mut n: u8, x: HashSet<u8>) -> Vec<u8> { while n > 0 { n -= 1; } x.into_iter().collect() }\npub fn unread(mut n: u8, x: HashMap<u8, std::cell::UnsafeCell<u8>, Seed>) -> HashMap<u8, std::cell::UnsafeCell<u8>, Seed> { while n > 0 { n -= 1; } x }\npub mod shadow { pub struct HashSet { pub flag: bool } pub fn transport(mut n: u8, x: HashSet) -> HashSet { while n > 0 { n -= 1; } x } }\n"),
+        ("src/lib.rs", "use std::collections::{HashMap, HashSet};\npub struct Seed { pub state: u64 }\npub fn map(mut n: u8, x: HashMap<u8, u16>) -> HashMap<u8, u16> { while n > 0 { n -= 1; } x }\npub fn set(mut n: u8, x: HashSet<u8>) -> HashSet<u8> { while n > 0 { n -= 1; } x }\npub fn custom_map(mut n: u8, x: HashMap<u8, u16, Seed>) -> HashMap<u8, u16, Seed> { while n > 0 { n -= 1; } x }\npub fn custom_set(mut n: u8, x: HashSet<u8, Seed>) -> HashSet<u8, Seed> { while n > 0 { n -= 1; } x }\npub fn inspect(mut n: u8, x: HashMap<u8, u16, Seed>) -> u64 { while n > 0 { n -= 1; } x.hasher().state }\npub fn ordered(mut n: u8, x: HashSet<u8>) -> Vec<u8> { while n > 0 { n -= 1; } x.into_iter().collect() }\npub fn unread(mut n: u8, x: HashMap<u8, std::sync::Mutex<u8>, Seed>) -> HashMap<u8, std::sync::Mutex<u8>, Seed> { while n > 0 { n -= 1; } x }\npub mod shadow { pub struct HashSet { pub flag: bool } pub fn transport(mut n: u8, x: HashSet) -> HashSet { while n > 0 { n -= 1; } x } }\n"),
     ]);
     let lock = std::process::Command::new("cargo")
         .args(["generate-lockfile", "--offline"])
@@ -4451,7 +4472,19 @@ pub fn unsupported(mut n:u8,x:&BigInt)->u64 { while n>0 {n-=1;} x.bits() }
     assert!(original.contains(checksum));
     std::fs::write(&lock_path, original.replace(checksum, &"0".repeat(64)))
         .expect("wrong checksum");
+    // The dump's catalogue binds the sources, the lock included (SB-63), so
+    // a changed lock refuses the whole projection. This crate has no
+    // compiler-generated impl bodies (its catalogue is empty): set it aside
+    // so the checksum reading, not the stale catalogue, decides.
+    let catalogue = dumps.join("compiler-definitions.toml");
+    let held = dumps.join("held.toml");
+    assert!(uorust::project_workspace(&dir, &opts).is_err());
+    assert!(std::fs::read_to_string(&catalogue)
+        .expect("catalogue")
+        .contains("definition = []"));
+    std::fs::rename(&catalogue, &held).expect("set the empty catalogue aside");
     let wrong = uorust::project_workspace(&dir, &opts).expect("refused observations");
+    std::fs::rename(&held, &catalogue).expect("restore the catalogue");
     assert!(
         !text(&wrong, uorust::mir::CANDIDATES).contains("numeric_observations::iz\""),
         "wrong checksum admitted a native BigInt observation"
@@ -4494,7 +4527,19 @@ fn native_registry_carriers_require_locked_readings_sb_20() {
     assert!(original.contains(checksum));
     std::fs::write(&lock_path, original.replace(checksum, &"0".repeat(64)))
         .expect("wrong checksum");
+    // The dump's catalogue binds the sources, the lock included (SB-63), so
+    // a changed lock refuses the whole projection. This crate has no
+    // compiler-generated impl bodies (its catalogue is empty): set it aside
+    // so the checksum reading, not the stale catalogue, decides.
+    let catalogue = dumps.join("compiler-definitions.toml");
+    let held = dumps.join("held.toml");
+    assert!(uorust::project_workspace(&dir, &opts).is_err());
+    assert!(std::fs::read_to_string(&catalogue)
+        .expect("catalogue")
+        .contains("definition = []"));
+    std::fs::rename(&catalogue, &held).expect("set the empty catalogue aside");
     let wrong = uorust::project_workspace(&dir, &opts).expect("refused carrier projection");
+    std::fs::rename(&held, &catalogue).expect("restore the catalogue");
     assert!(
         !text(&wrong, uorust::mir::CANDIDATES).contains("native_carriers::big\""),
         "wrong checksum admitted native BigInt"
@@ -4503,7 +4548,8 @@ fn native_registry_carriers_require_locked_readings_sb_20() {
 }
 
 /// SB-19 (source UE-41): source integer fields cannot silently become native
-/// bit patterns; a compatible tuple is still translated.
+/// bit patterns: they are read through the admitted codec (SB-53); a
+/// compatible tuple is still translated.
 #[test]
 fn native_aggregates_check_field_representations_sb_19() {
     let dir = scratch("aggregate-representations", &[
@@ -4528,17 +4574,16 @@ fn native_aggregates_check_field_representations_sb_19() {
         uorust::mir::Trial::All,
     ));
     let files = uorust::project_workspace(&dir, &opts).expect("native aggregate projection");
-    for name in ["unpack", "pack", "variant", "array", "optional"] {
-        let detail = residue_detail(&files, &format!("aggregate_representations::{name}"))
-            .unwrap_or_else(|| {
-                panic!(
-                    "incompatible aggregate was admitted: {name}: {}",
-                    text(&files, "frontier.toml")
-                )
-            });
-        assert!(detail.contains("field representation"), "{name}: {detail}");
-    }
     let listing = text(&files, uorust::mir::CANDIDATES);
+    // A source signed field is read through its admitted codec (SB-34,
+    // SB-53, SB-54), never as a raw native bit pattern.
+    for name in ["unpack", "array", "optional", "pack", "variant"] {
+        assert!(
+            listing.contains(&format!("aggregate_representations::{name}\"")),
+            "source signed read did not use its admitted codec: {name}: {:?}",
+            residue_detail(&files, &format!("aggregate_representations::{name}"))
+        );
+    }
     assert!(
         listing.contains("aggregate_representations::good"),
         "{listing}"
@@ -4676,10 +4721,27 @@ pub fn borrowed(mut n:u8,m:u8,value:&mut bool)->bool {while n>0 {n-=1;let refere
             residue_detail(&proposed, &path)
         );
     }
+    // With the dump's runtime pairs, `borrowed` is retried from its paired
+    // body, which holds no reborrow (SC-05); its primary body stays refused.
+    let primary = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("compiler-regions-primary");
+    selected_dumps(
+        &dumped(&dir, "compiler-regions"),
+        "lib-compiler_regions",
+        &primary,
+        |_| true,
+    );
+    let mut unpaired_opts = options("compiler_regions");
+    unpaired_opts.mir = Some(mir_options(
+        primary.clone(),
+        Default::default(),
+        uorust::mir::Trial::All,
+    ));
+    let unpaired = uorust::project_workspace(&dir, &unpaired_opts).expect("primary-only regions");
     assert!(
-        !listing.contains("compiler_regions::borrowed\""),
+        !text(&unpaired, uorust::mir::CANDIDATES).contains("compiler_regions::borrowed\""),
         "borrow state must not be snapshotted"
     );
+    let _ = std::fs::remove_dir_all(primary);
     let behavior = text(&proposed, "src/Behavior.lex.tex");
     assert!(
         behavior.contains(".Exit") && behavior.contains(".Return"),
@@ -5264,11 +5326,15 @@ pub fn mutable(mut n:u8,x:&mut u8)->&mut u8 {while n>0 {n-=1;} transport(x)}
             residue_detail(&files, &path)
         );
     }
+    // Each stays residue. The full trial lists every function whose own
+    // body lowers, `partial_native` included (`trial = false`: the provider
+    // it calls, `partial`, is residue, SC-06/SC-15), so a refusal is read
+    // from the frontier, not from the listing's text.
     for f in ["unavailable", "incompatible", "partial_native", "mutable"] {
         let path = format!("generic_dependencies::{f}");
         assert!(
-            !listing.contains(&format!("{path}\"")),
-            "{path} is a candidate"
+            residue_detail(&files, &path).is_some(),
+            "{path} is admitted:\n{listing}"
         );
     }
     std::fs::remove_dir_all(dir).unwrap();
@@ -5538,13 +5604,22 @@ pub fn cloned<T:Clone>(mut n:u8,x:&T)->T {while n>0 {n-=1;}x.clone()}
         uorust::mir::Trial::All,
     ));
     let files = uorust::project_workspace(&dir, &opts).unwrap();
-    for f in ["mimic", "cloned"] {
+    // std `Clone` has no admitted dictionary; a workspace trait's does
+    // (SB-82), so `mimic` and `dispatch` are translated.
+    for f in ["cloned"] {
         assert!(
             residue_detail(&files, &format!("generic_bodies::{f}")).is_some(),
             "{f}: generic dispatch has no admitted dictionary"
         );
     }
-    for f in ["transport", "product", "nested", "bounded"] {
+    for f in [
+        "transport",
+        "product",
+        "nested",
+        "bounded",
+        "dispatch",
+        "mimic",
+    ] {
         let path = format!("generic_bodies::{f}");
         assert!(
             text(&files, uorust::mir::CANDIDATES).contains(&format!("{path}\"")),
@@ -5558,7 +5633,7 @@ pub fn cloned<T:Clone>(mut n:u8,x:&T)->T {while n>0 {n-=1;}x.clone()}
             .any(|r| r["function"].as_str() == Some("generic_bodies::tuple")),
         "generic source product"
     );
-    for f in ["discard", "dispatch"] {
+    for f in ["discard"] {
         assert!(
             residue_detail(&files, &format!("generic_bodies::{f}")).is_some(),
             "{f}"
