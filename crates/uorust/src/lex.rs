@@ -1250,6 +1250,7 @@ pub(crate) fn render_decl(decl: &Decl) -> String {
             let mut flat = head.to_vec();
             flat.push(format!("fields: [{}]", items.join(", ")));
             let mut broken: Vec<String> = head.iter().map(|m| format!("  {m}")).collect();
+            broken[1] = list("type_parameters", type_parameters, 2, true);
             broken.push(list("fields", &lines, 2, false));
             members("structure", &flat, &broken, true)
         }
@@ -1270,6 +1271,7 @@ pub(crate) fn render_decl(decl: &Decl) -> String {
             let mut flat = head.to_vec();
             flat.push(format!("constructors: [{}]", items.join(", ")));
             let mut broken: Vec<String> = head.iter().map(|m| format!("  {m}")).collect();
+            broken[1] = list("type_parameters", type_parameters, 2, true);
             broken.push(list("constructors", &items, 2, false));
             members("inductive", &flat, &broken, true)
         }
@@ -1309,6 +1311,7 @@ pub(crate) fn render_decl(decl: &Decl) -> String {
             let mut flat = head.to_vec();
             flat.push(format!("constructors: [{}]", items.join(", ")));
             let mut broken: Vec<String> = head.iter().map(|m| format!("  {m}")).collect();
+            broken[1] = list("type_parameters", type_parameters, 2, true);
             broken.push(list("constructors", &lines, 2, mutual.is_some()));
             if let Some(label) = mutual {
                 flat.push(format!("mutual: {label}"));
@@ -1352,7 +1355,9 @@ pub(crate) fn render_decl(decl: &Decl) -> String {
             let more = recursive.is_some() || termination.is_some() || mutual.is_some();
             let trail = usize::from(more || !axioms.is_empty());
             let mut broken = vec![format!("  name: {name}")];
-            broken.extend(generic.map(|g| format!("  {g}")));
+            // A long type parameter list breaks one parameter a line, as
+            // `lexlean fmt` writes it.
+            broken.extend(generic.map(|_| list("type_parameters", type_parameters, 2, true)));
             broken.extend([
                 list("parameters", &ps, 2, true),
                 format!("  result: {result}"),
@@ -1444,10 +1449,7 @@ pub(crate) fn render_decl(decl: &Decl) -> String {
                     1,
                     format!("type_parameters: [{}]", type_parameters.join(", ")),
                 );
-                broken.insert(
-                    1,
-                    format!("  type_parameters: [{}]", type_parameters.join(", ")),
-                );
+                broken.insert(1, list("type_parameters", type_parameters, 2, true));
             }
             if !axioms.is_empty() {
                 flat.push(format!("axioms: [{}]", axioms.join(", ")));
