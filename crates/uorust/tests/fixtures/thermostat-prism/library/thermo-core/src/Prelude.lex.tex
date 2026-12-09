@@ -1610,34 +1610,5 @@ definition{
   body: (match flag | Bool.true => 1 | Bool.false => 0),
   axioms: []
 }
-
-theorem{
-  name: eightBytesRoundTrip,
-  parameters: [value : Nat],
-  statement: ((fromLeBytes (leBytes 8 value)) = (prim remainder value 18446744073709551616 0 : Nat)),
-  proof: linear_arithmetic{definitions: [fromLeBytes, leBytes]},
-  axioms: [Quot.sound, propext]
-}
-
-theorem{
-  name: eightBytesAreEight,
-  parameters: [value : Nat],
-  statement: ((byteCount (leBytes 8 value)) = 8),
-  proof: simplify{definitions: [byteCount, leBytes]},
-  axioms: [propext]
-}
-
-theorem{
-  name: aBitIsZeroOrOne,
-  parameters: [flag : Bool],
-  statement: ((bitOf flag) < 2),
-  proof: cases{
-    branches: [
-      {proof: decide{}, binders: [], constructor: "false"},
-      {proof: decide{}, binders: [], constructor: "true"}
-    ],
-    scrutinee: flag
-  }
-}
 \end{semanticmodule}
 \end{lexlean}

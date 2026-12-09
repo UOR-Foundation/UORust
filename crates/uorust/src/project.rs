@@ -781,12 +781,30 @@ fn project_attempt(
     // value, each module within the same limit.
     for lib in &libraries {
         let dir = format!("{}/{}/", library::LIBRARIES, lib.package);
+        // A library project carries the prelude's types and definitions but
+        // not the prelude's own theorems: PrismPM holds every theorem of a
+        // library to an empty axiom audit (PP5003), and those theorems stay
+        // obligations of the workspace project, proved and audited there.
         let mut own: BTreeMap<String, Vec<u8>> = crate::assets::FIXED
             .iter()
             .filter(|(path, _)| {
                 !path.starts_with("src/") || *path == library_model || *path == prelude
             })
-            .map(|(path, bytes)| ((*path).to_string(), bytes.as_bytes().to_vec()))
+            .map(|(path, text)| {
+                let text = match text.rfind("\\end{semanticmodule}") {
+                    Some(end) if *path == prelude => {
+                        let (decls, tail) = text.split_at(end);
+                        let kept: Vec<&str> = decls
+                            .trim_end_matches('\n')
+                            .split("\n\n")
+                            .filter(|decl| !decl.starts_with("theorem{"))
+                            .collect();
+                        format!("{}\n{tail}", kept.join("\n\n"))
+                    }
+                    _ => (*text).to_string(),
+                };
+                ((*path).to_string(), text.into_bytes())
+            })
             .collect();
         let mut entrypoints: Vec<String> = own
             .keys()
