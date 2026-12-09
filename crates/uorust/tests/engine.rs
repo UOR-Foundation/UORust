@@ -153,6 +153,32 @@ fn scratch(name: &str, files: &[(&str, &str)]) -> PathBuf {
     dir
 }
 
+/// Lock a scratch workspace that has no registry dependency, offline:
+/// `uorust mir` dumps only a locked workspace.
+fn lock_offline(dir: &Path) {
+    let run = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(dir)
+        .output()
+        .expect("cargo generate-lockfile");
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+}
+
+/// Lock a scratch workspace whose registry dependencies are pinned to exact
+/// versions, and fetch them: a test's own pins are not this workspace's
+/// locked crates, so no cache holds them unless fetched. Cargo checks each
+/// archive against the index checksum the lock records.
+fn lock_fetched(dir: &Path) {
+    for args in [&["generate-lockfile"][..], &["fetch", "--locked"][..]] {
+        let run = std::process::Command::new("cargo")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("cargo");
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    }
+}
+
 #[test]
 fn the_fixture_projects_to_the_committed_project_ue_01() {
     let files = project(&fixture(), "thermostat");
@@ -4001,16 +4027,7 @@ fn locked_bit_vectors_retain_logical_bits_without_raw_storage_sb_15() {
         ("Cargo.toml", "[package]\nname = \"logical_bits\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nbitvec = \"=1.0.1\"\n"),
         ("src/lib.rs", "use bitvec::prelude::BitVec;\npub fn keep(x: BitVec) -> BitVec { x }\npub fn len(x: &BitVec) -> usize { x.len() }\npub fn full(x: bitvec::vec::BitVec) -> bitvec::vec::BitVec { x }\npub fn capacity(x: &BitVec) -> usize { x.capacity() }\npub fn raw(x: &BitVec) -> &[usize] { x.as_raw_slice() }\npub fn bytes(x: BitVec<u8>) -> BitVec<u8> { x }\n"),
     ]);
-    let locked = std::process::Command::new("cargo")
-        .args(["generate-lockfile", "--offline"])
-        .current_dir(&dir)
-        .output()
-        .expect("lock bitvec");
-    assert!(
-        locked.status.success(),
-        "{}",
-        String::from_utf8_lossy(&locked.stderr)
-    );
+    lock_fetched(&dir);
     let files = project(&dir, "logical_bits");
     let functions = |files: &BTreeMap<String, Vec<u8>>| -> Vec<String> {
         frontier_rows(files, "lifted")
@@ -4450,16 +4467,7 @@ fn native_registry_carriers_require_locked_readings_sb_20() {
         ("Cargo.toml", "[package]\nname = \"native_carriers\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n[dependencies]\nnum-bigint = \"=0.4.8\"\nnum-rational = \"=0.4.2\"\nserde_json = \"=1.0.114\"\nbitvec = \"=1.0.1\"\n"),
         ("src/lib.rs", "use num_bigint::BigInt;\nuse num_rational::BigRational;\nuse serde_json::{Value, Number};\nuse bitvec::vec::BitVec;\npub fn big(x: BigInt) -> BigInt { let mut n = 1u8; while n > 0 { n -= 1; } x }\npub fn ratio(x: BigRational) -> BigRational { let mut n = 1u8; while n > 0 { n -= 1; } x }\npub fn json(x: Value) -> Value { let mut n = 1u8; while n > 0 { n -= 1; } x }\npub fn number(x: Number) -> Number { let mut n = 1u8; while n > 0 { n -= 1; } x }\npub fn bits(x: BitVec) -> BitVec { let mut n = 1u8; while n > 0 { n -= 1; } x }\npub fn equal(a: Value, b: Value) -> bool { let mut n = 1u8; while n > 0 { n -= 1; } a == b }\n"),
     ]);
-    let lock = std::process::Command::new("cargo")
-        .args(["generate-lockfile", "--offline"])
-        .current_dir(&dir)
-        .output()
-        .expect("lock native carriers");
-    assert!(
-        lock.status.success(),
-        "{}",
-        String::from_utf8_lossy(&lock.stderr)
-    );
+    lock_fetched(&dir);
     let dumps = dumped(&dir, "native-registry-carriers");
     let mut opts = options("native_carriers");
     opts.mir = Some(mir_options(
@@ -4622,7 +4630,7 @@ pub fn equal(mut n:u8,x:&Value,y:&Value)->bool {while n>0 {n-=1;} <Value as Part
     assert!(behavior.contains("compilerBody"), "{behavior}");
     // Without the catalogue no compiler body is imported.
     let held = dumps.join("compiler-definitions.toml");
-    std::fs::rename(&held, dir.join("held.toml")).unwrap();
+    std::fs::rename(&held, dumps.join("held.toml")).unwrap();
     let bare = uorust::project_workspace(&dir, &opts).unwrap();
     assert!(!text(&bare, "src/Behavior.lex.tex").contains("compilerBody"));
     // A catalogue bound to other bytes is refused, not read.
@@ -4630,7 +4638,7 @@ pub fn equal(mut n:u8,x:&Value,y:&Value)->bool {while n>0 {n-=1;} <Value as Part
     assert_ne!(tampered, catalogue);
     std::fs::write(&held, tampered).unwrap();
     assert!(uorust::project_workspace(&dir, &opts).is_err());
-    std::fs::rename(dir.join("held.toml"), &held).unwrap();
+    std::fs::rename(dumps.join("held.toml"), &held).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -6150,6 +6158,7 @@ pub fn uncaptured<T:Read>(x:&T)->u8 {let mut n=1u8;while n>0 {n-=1;}let f=||x.re
 pub fn unavailable<T:std::hash::Hasher>(x:&T)->u64 {let mut n=1u8;while n>0 {n-=1;}x.finish()}
 "#),
     ]);
+    lock_offline(&dir);
     let dumps = dumped(&dir, "native-dictionary-boundaries");
     let mut opts = options("dictionary_boundaries");
     opts.mir = Some(mir_options(
@@ -6352,6 +6361,7 @@ pub fn choose(mut n:u8,x:&Pair,right:bool)->&'static dyn Service {while n>0 {n-=
 pub fn unknown(mut n:u8,x:&Pair)->bool {while n>0 {n-=1;} x.left.run()}
 "#),
     ]);
+    lock_offline(&dir);
     let dumps = dumped(&dir, "carrier-frames");
     let mut opts = options("carrier_frames");
     opts.mir = Some(mir_options(
@@ -6819,6 +6829,7 @@ pub fn is_right(x:&Choice)->bool {let mut n=1u8;while n>0 {n-=1;} matches!(x,Cho
 pub fn filtered(mut n:u8,x:Option<Choice>)->Option<Choice> {while n>0 {n-=1;} x.filter(|x|!is_right(x))}
 "#),
     ]);
+    lock_offline(&dir);
     let dumps = dumped(&dir, "callback-declaration-order");
     let mut opts = options("callback_order");
     opts.mir = Some(mir_options(
@@ -8569,6 +8580,7 @@ fn primitive_trait_provider_uses_compiler_ownership_sc_08() {
         ("Cargo.toml", "[package]\nname=\"scalar_provider\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n"),
         ("src/lib.rs", "pub fn get_seed(flag:bool,input:u64)->u64 {let mut value=<u64 as std::default::Default>::default(); if flag {value=input;} value}\n")
     ]);
+    lock_offline(&dir);
     let dump = dumped(&dir, "scalar-compiler-provider");
     // The primary compiler body itself contains the qualified trait call.
     let index = dump.join("lib-scalar_provider/residue-mir/pairs.json");
@@ -8738,6 +8750,7 @@ fn exact_proof_residue_selects_compiler_representation_sc_07() {
         ("src/lib.rs", "pub fn choose(mut x:u32)->u32 { let a=3u32; if a==0 {x=!x;} x }\n"),
         (".cargo/config.toml","[build]\nrustflags=[\"-Zmir-opt-level=4\"]\n")
     ]);
+    lock_offline(&dir);
     let dump = dumped(&dir, "proof-pair");
     let candidate = |register: Verdicts| {
         let mut opts = options("proof_pair");
@@ -8840,6 +8853,7 @@ impl Holder {
 }
 "#),
     ]);
+    lock_fetched(&dir);
     let dumps = dumped(&dir, "foreign-view");
     let mut opts = options("foreign_view");
     let source = uorust::project_workspace(&dir, &opts).unwrap();

@@ -194,9 +194,13 @@ pub fn dump(
             .unwrap_or_default();
         // The package's own artifacts are cleaned, so that each of its
         // targets compiles again and dumps; its dependencies stay built.
+        // Cargo asks rustc for the target's information with the
+        // workspace's own flags, so the clean runs under the same
+        // `RUSTC_BOOTSTRAP` as the dumping builds.
         let clean = Command::new("cargo")
             .args(["clean", "--locked", "--offline", "-p", name])
             .current_dir(root)
+            .env("RUSTC_BOOTSTRAP", "1")
             .env("CARGO_TARGET_DIR", &target_dir)
             .output()
             .map_err(|e| tool("cargo clean", e.to_string()))?;
