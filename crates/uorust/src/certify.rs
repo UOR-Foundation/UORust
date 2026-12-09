@@ -3512,13 +3512,18 @@ impl Profile {
                  #![forbid(unsafe_code)]\n"
             }
         });
+        // Each module is the exported package's `src/lib.rs` byte for byte, so
+        // what rustc would lint in it is the SDK's output, not ours to edit:
+        // a parameter the lifted definition never reads (as `lexlean
+        // production` emits for `uorust::mir::coverage::report`) is allowed
+        // here like the dead code, as the SDK's own generated crates allow it.
         for r in roots {
             let named = match self.kind {
                 Kind::Functions => format!("`{}`, certified as", r.function),
                 Kind::Cases => format!("A case of `{}`:", r.function),
             };
             out.push_str(&format!(
-                "\n/// {named} `Behavior::{}`.\n#[rustfmt::skip]\n#[allow(missing_docs, dead_code, clippy::all)]\n#[path = \"../roots/{}.rs\"]\npub mod {};\n",
+                "\n/// {named} `Behavior::{}`.\n#[rustfmt::skip]\n#[allow(missing_docs, dead_code, unused_variables, clippy::all)]\n#[path = \"../roots/{}.rs\"]\npub mod {};\n",
                 r.definition,
                 r.package,
                 self.module(&r.package)
