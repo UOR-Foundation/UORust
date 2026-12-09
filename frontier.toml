@@ -5,7 +5,7 @@
 # stops the functions it counts (the detail their rows state, under its
 # cause), the one that stops the most first: the work queue.
 
-# Honesty report: 569 of 2218 functions of product code are lifted; 1154
+# Honesty report: 569 of 2230 functions of product code are lifted; 1166
 # are residue, 232 foreign and 263 effect rows.
 # Residue by cause:
 #   arithmetic: 1
@@ -331,7 +331,7 @@
 #     1 a loop header where a live value holds a mutable borrow
 #   mir::TerminatorKind::SwitchInt: 11
 #     11 a loop whose header does not exit on an order of naturals, so no measure is derived
-#   mir::Ty: 211
+#   mir::Ty: 223
 #     1 bridge::BridgeOutcome<(std::string::String, std::string::String, std::vec::Vec<(std::string::String, std::string::String)>, usize)>
 #     2 bridge::BridgeOutcome<std::vec::Vec<std::string::String>>
 #     1 dyn for<'a> std::ops::Fn(&'a figures::Site) -> figures::Placement
@@ -471,28 +471,40 @@
 #     9 toml::Value
 #     1 uorust::certify::Options
 #     1 uorust_certified::address::Str
+#     1 uorust_certified::current_digest::Str
 #     1 uorust_certified::decoded::Str
+#     1 uorust_certified::digest_version::Str
 #     1 uorust_certified::equality_name::Str
 #     1 uorust_certified::evidence_axioms::Str
 #     1 uorust_certified::evidence_proof::Str
 #     1 uorust_certified::field_name::Str
 #     1 uorust_certified::first_free::Str
+#     1 uorust_certified::ident::Str
 #     1 uorust_certified::implication::Str
 #     1 uorust_certified::is_const_argument::Str
 #     1 uorust_certified::is_lifetime::Str
+#     1 uorust_certified::lift_unsigned_bits::Str
 #     1 uorust_certified::local_name::Str
 #     1 uorust_certified::members::Str
 #     1 uorust_certified::mentions_word::Str
+#     1 uorust_certified::mir_codec_range::Str
+#     1 uorust_certified::mir_identity_qualified::Str
 #     1 uorust_certified::mir_memory_axioms::Str
+#     1 uorust_certified::mir_trips_unsigned_bits::Str
 #     1 uorust_certified::name_taken::Str
+#     1 uorust_certified::nonnegative::Str
 #     1 uorust_certified::of::Str
 #     1 uorust_certified::pointer_value::Str
 #     1 uorust_certified::pointer_width::Str
+#     1 uorust_certified::product_types::Str
 #     1 uorust_certified::referent::Str
+#     1 uorust_certified::report::Str
 #     1 uorust_certified::scalar_value::Str
 #     1 uorust_certified::types_accessor::Str
+#     1 uorust_certified::under::Str
 #     1 uorust_certified::unicode_property::Str
 #     1 uorust_certified::uninhabited::Str
+#     1 uorust_certified::valid_sha256::Str
 #   mir::Verdict: 1
 #     1 LLV7002: Lean rejected `Uorust.Behavior` (error): omega could not prove the goal:
 #   signature: 81
@@ -622,9 +634,9 @@
 spec = "uorust/register/1"
 
 [lift]
-functions = 2218
+functions = 2230
 lifted = 569
-residue = 1154
+residue = 1166
 foreign = 232
 effect = 263
 
@@ -4054,7 +4066,17 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
+construct = "mir::Ty: uorust_certified::current_digest::Str"
+cause = "mir::Ty"
+functions = 1
+
+[[construct]]
 construct = "mir::Ty: uorust_certified::decoded::Str"
+cause = "mir::Ty"
+functions = 1
+
+[[construct]]
+construct = "mir::Ty: uorust_certified::digest_version::Str"
 cause = "mir::Ty"
 functions = 1
 
@@ -4084,6 +4106,11 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
+construct = "mir::Ty: uorust_certified::ident::Str"
+cause = "mir::Ty"
+functions = 1
+
+[[construct]]
 construct = "mir::Ty: uorust_certified::implication::Str"
 cause = "mir::Ty"
 functions = 1
@@ -4095,6 +4122,11 @@ functions = 1
 
 [[construct]]
 construct = "mir::Ty: uorust_certified::is_lifetime::Str"
+cause = "mir::Ty"
+functions = 1
+
+[[construct]]
+construct = "mir::Ty: uorust_certified::lift_unsigned_bits::Str"
 cause = "mir::Ty"
 functions = 1
 
@@ -4114,12 +4146,32 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
+construct = "mir::Ty: uorust_certified::mir_codec_range::Str"
+cause = "mir::Ty"
+functions = 1
+
+[[construct]]
+construct = "mir::Ty: uorust_certified::mir_identity_qualified::Str"
+cause = "mir::Ty"
+functions = 1
+
+[[construct]]
 construct = "mir::Ty: uorust_certified::mir_memory_axioms::Str"
 cause = "mir::Ty"
 functions = 1
 
 [[construct]]
+construct = "mir::Ty: uorust_certified::mir_trips_unsigned_bits::Str"
+cause = "mir::Ty"
+functions = 1
+
+[[construct]]
 construct = "mir::Ty: uorust_certified::name_taken::Str"
+cause = "mir::Ty"
+functions = 1
+
+[[construct]]
+construct = "mir::Ty: uorust_certified::nonnegative::Str"
 cause = "mir::Ty"
 functions = 1
 
@@ -4139,7 +4191,17 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
+construct = "mir::Ty: uorust_certified::product_types::Str"
+cause = "mir::Ty"
+functions = 1
+
+[[construct]]
 construct = "mir::Ty: uorust_certified::referent::Str"
+cause = "mir::Ty"
+functions = 1
+
+[[construct]]
+construct = "mir::Ty: uorust_certified::report::Str"
 cause = "mir::Ty"
 functions = 1
 
@@ -4154,12 +4216,22 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
+construct = "mir::Ty: uorust_certified::under::Str"
+cause = "mir::Ty"
+functions = 1
+
+[[construct]]
 construct = "mir::Ty: uorust_certified::unicode_property::Str"
 cause = "mir::Ty"
 functions = 1
 
 [[construct]]
 construct = "mir::Ty: uorust_certified::uninhabited::Str"
+cause = "mir::Ty"
+functions = 1
+
+[[construct]]
+construct = "mir::Ty: uorust_certified::valid_sha256::Str"
 cause = "mir::Ty"
 functions = 1
 
@@ -4527,6 +4599,13 @@ detail = "mir::Operand::Constant: {alloc264: &std::sync::atomic::Atomic<bool>}"
 stops = []
 
 [[residue]]
+kappa = "8bcf0b0e137bcebf33bbc30881b27f7b6624a644ae18f663d2e7b24279679405"
+function = "uorust::certified::lex_hygiene_ident"
+reason = "mir"
+detail = "mir::Ty: uorust_certified::ident::Str"
+stops = []
+
+[[residue]]
 kappa = "b88fb1388ef3ad325db413dd0452f3e043a4e94cfb8f9baa172833f455d0fb44"
 function = "uorust::certified::lex_members"
 reason = "mir"
@@ -4611,10 +4690,59 @@ detail = "mir::Ty: uorust_certified::pointer_width::Str"
 stops = []
 
 [[residue]]
+kappa = "c142a2e354018af3196a740267f53da360987733601ab281f484a6571550bcfc"
+function = "uorust::certified::lift_product_types"
+reason = "mir"
+detail = "mir::Ty: uorust_certified::product_types::Str"
+stops = []
+
+[[residue]]
 kappa = "88176aba025bcf16bc03d6060d7d2d074270d3e030ee9c44fa39adef8c000682"
 function = "uorust::certified::lift_unicode_property"
 reason = "mir"
 detail = "mir::Ty: uorust_certified::unicode_property::Str"
+stops = []
+
+[[residue]]
+kappa = "97b5c694f06276174099cee950eebfcc90f1825f1ad99a8ed9ca5140c4971a1f"
+function = "uorust::certified::lift_unsigned_bits"
+reason = "mir"
+detail = "mir::Ty: uorust_certified::lift_unsigned_bits::Str"
+stops = []
+
+[[residue]]
+kappa = "20f80861890315667008e35111faa89a1ff453f09c19fef34b11a6cc63b4a6d1"
+function = "uorust::certified::mir_codec_nonnegative"
+reason = "mir"
+detail = "mir::Ty: uorust_certified::nonnegative::Str"
+stops = []
+
+[[residue]]
+kappa = "fdca17fe674bf501b77950ce506fade493554542bb3ab53d051ea17709a53df4"
+function = "uorust::certified::mir_codec_range"
+reason = "mir"
+detail = "mir::Ty: uorust_certified::mir_codec_range::Str"
+stops = []
+
+[[residue]]
+kappa = "e419cdebbd969f3b76a8831019123660c0b76ce922f727393c828158aab01b91"
+function = "uorust::certified::mir_codec_under"
+reason = "mir"
+detail = "mir::Ty: uorust_certified::under::Str"
+stops = []
+
+[[residue]]
+kappa = "34efb84130741e3fb506ff04c9270e0dc4fd98f6a4a82323e0f40bcb85fd7d89"
+function = "uorust::certified::mir_coverage_report"
+reason = "mir"
+detail = "mir::Ty: uorust_certified::report::Str"
+stops = []
+
+[[residue]]
+kappa = "c7c05a1ee0931eb30bc55dd004c9ed4f1987f5cde8da6a599017c55308330da7"
+function = "uorust::certified::mir_identity_qualified"
+reason = "mir"
+detail = "mir::Ty: uorust_certified::mir_identity_qualified::Str"
 stops = []
 
 [[residue]]
@@ -4688,6 +4816,34 @@ detail = "mir::Ty: uorust_certified::of::Str"
 stops = []
 
 [[residue]]
+kappa = "c1004fae4a344b61e5ef5af90f1ee73b59480e8b9f33094683fa9cbbbe19e555"
+function = "uorust::certified::mir_trips_unsigned_bits"
+reason = "mir"
+detail = "mir::Ty: uorust_certified::mir_trips_unsigned_bits::Str"
+stops = []
+
+[[residue]]
+kappa = "54572c98b64fa12e1dfee055cd5a2e54776ab21ee92e22c6a9c8b0fd1443f0f9"
+function = "uorust::certified::mir_verdict_current_digest"
+reason = "mir"
+detail = "mir::Ty: uorust_certified::current_digest::Str"
+stops = []
+
+[[residue]]
+kappa = "58860d52d88561b5c688d2ec69847b3e1e06fb92ac4f2a9c692f784a589a474e"
+function = "uorust::certified::mir_verdict_digest_version"
+reason = "mir"
+detail = "mir::Ty: uorust_certified::digest_version::Str"
+stops = []
+
+[[residue]]
+kappa = "44c01b70391d54f8a84aae20d772179e1d50166884736ee3ff3078e4fbd5aec4"
+function = "uorust::certified::mir_verdict_valid_sha256"
+reason = "mir"
+detail = "mir::Ty: uorust_certified::valid_sha256::Str"
+stops = []
+
+[[residue]]
 kappa = "9118434e7cc0fed6e9795577a672c8276dde5fbc53ed1f01f4d97ea4d5798c36"
 function = "uorust::certified::use_hand"
 reason = "mir"
@@ -4758,7 +4914,7 @@ detail = "mir::AggregateKind::Closure: certify::<impl at crates/uorust/src/certi
 stops = []
 
 [[residue]]
-kappa = "4524f44ab3599fff8c711259814066946be6a7ec0eff85d1aad10ce449999e4c"
+kappa = "1a6dbc879a8a32d1666eeb040dbdb809ee3b174265c548495b0c8962d81c8e35"
 function = "uorust::certify::Profile::crate_source"
 reason = "mir"
 detail = "mir::TerminatorKind::Call: <certify::profile::Profile as std::cmp::PartialEq>::eq"
