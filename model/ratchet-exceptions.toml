@@ -172,17 +172,6 @@ expiry = "remove when certified"
 
 [[exception]]
 ratchet = "UE-18"
-function = "uorust::mir::identity::qualified"
-source = "crates/uorust/src/mir/identity.rs:63"
-row = "SB-57"
-decision = "UE-18-A"
-purpose = "Whether a path is a compiler-qualified trait path <T as Trait>::item"
-blocker = "lifted, not yet certified: its certificate is owed to the certified export (`just certified`, SDK) at the final qualification"
-necessity = "SB-57 requires a compiler-qualified trait call (<T as Trait>::item) to bind the one registered definition its owner and trait identities name, never an inherent method or same-named trait; without it the SB-57 controls fail (compiler_trait_calls_bind_by_owner_and_trait_identity_sb_57, qualified_trait_calls_bind_only_registered_trait_methods_sb_56). No existing certified or lifted translator function parses a qualified path into owner, trait and item or indexes registered trait methods by identity: lower's existing lookup is by the erased printed path, the defect SB-57 removes"
-expiry = "remove when certified"
-
-[[exception]]
-ratchet = "UE-18"
 function = "uorust::mir::identity::parts"
 source = "crates/uorust/src/mir/identity.rs:69"
 row = "SB-57"
@@ -234,17 +223,6 @@ decision = "UE-18-A"
 purpose = "The definition a call binds: a qualified trait path only through its question's identity bindings, any other path as printed"
 blocker = "residue (form): ? outside a let"
 necessity = "SB-57 requires a compiler-qualified trait call (<T as Trait>::item) to bind the one registered definition its owner and trait identities name, never an inherent method or same-named trait; without it the SB-57 controls fail (compiler_trait_calls_bind_by_owner_and_trait_identity_sb_57, qualified_trait_calls_bind_only_registered_trait_methods_sb_56). No existing certified or lifted translator function parses a qualified path into owner, trait and item or indexes registered trait methods by identity: lower's existing lookup is by the erased printed path, the defect SB-57 removes"
-expiry = "remove when certified"
-
-[[exception]]
-ratchet = "UE-18"
-function = "uorust::mir::definitions::bad"
-source = "crates/uorust/src/mir/definitions.rs:48"
-row = "SB-63"
-decision = "UE-18-A"
-purpose = "The catalogue's refusal error with its message"
-blocker = "lifted, not yet certified: its certificate is owed to the certified export (`just certified`, SDK) at the final qualification"
-necessity = "SB-63 requires compiler-generated dependencies (derived impls without a source definition) to be imported through their compiler-qualified identity bound to the exact dump bytes, sources, configuration and compiler; without it generated_compiler_definitions_survive_source_header_lookup_sb_63 and the definitions.rs SB-63 controls fail. No existing translator function reads the graph dumps' qualified labels or keeps a content-bound catalogue: the MIR path knew compiler bodies only by span"
 expiry = "remove when certified"
 
 [[exception]]
