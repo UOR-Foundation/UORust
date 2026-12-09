@@ -20,6 +20,8 @@ The `suite` field of a row in `model/ids.toml` names the file its scenario
 lives in, and `just bdd` fails if an ID has no scenario, a scenario has no ID,
 or an ID has no test whose name ends in it lowercased with underscores.
 
-Empty. The first capability this repository builds starts with a row in
-`model/ids.toml`, then a scenario here, then a failing test --- in that order,
-because the order is the discipline (`AGENTS.md`).
+The repository has populated suites. Each new capability starts with a row in
+[`model/ids.toml`](../../model/ids.toml), then its scenario, then a failing test,
+in that order. See [`AGENTS.md`](../../AGENTS.md) and the generated
+[`CONFORMANCE.md`](../../CONFORMANCE.md) for the authoritative requirements.
+A registered scenario does not establish that its test has passed.

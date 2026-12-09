@@ -23,7 +23,11 @@ if [[ "${3:-}" == mir-key ]]; then
   if [[ ${KEY_MOVED:-0} == 1 && $counter -gt 1 ]]; then echo NEW; else echo OLD; fi
   exit 0
 fi
-if [[ "${3:-}" == record ]]; then echo "${4:-}" >> .recorded; exit 0; fi
+# RECORD_EXIT: the refreshed ledger record fails (#22), recording nothing.
+if [[ "${3:-}" == record ]]; then
+  if [[ ${RECORD_EXIT:-0} != 0 ]]; then echo 'ledger: record refused' >&2; exit "$RECORD_EXIT"; fi
+  echo "${4:-}" >> .recorded; exit 0
+fi
 echo "unexpected python3 $*" >&2; exit 62
 SH
 cat >"$WORK/scripts/ci/push.sh" <<'SH'
@@ -42,7 +46,7 @@ printf 'channel = "1.97.1"\n' >"$WORK/rust-toolchain.toml"
 printf 'sample = 1\n' >"$WORK/crates/uorust/demo/a.toml"
 pass=0
 case_test(){
-  local name=$1 script=$2 sdk_exit=$3 key_moved=$4 expected=$5 deadline=$6 push_exit=${7:-0} said=${8:-none}
+  local name=$1 script=$2 sdk_exit=$3 key_moved=$4 expected=$5 deadline=$6 push_exit=${7:-0} said=${8:-none} record_exit=${9:-0}
   rm -rf "$WORK/target"; rm -f "$WORK/.key-counter" "$WORK/.push-counter" "$WORK/.recorded" "$WORK/.sdk-log"
   cp "$SOURCE" "$WORK/scripts/ci/land-register.sh"
   if [[ $script == original ]]; then
@@ -59,10 +63,22 @@ assert n == 1, "plant site not found"
 open(p, "w").write(s)
 PY
   fi
+  if [[ $script == original-ledger ]]; then
+    # The pre-correction bare record call: set -e propagates its status but
+    # states no outcome.
+    python3 -I - "$WORK/scripts/ci/land-register.sh" <<'PY'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+s, n = re.subn(r'  ledger_status=0\n.*?\n  fi\n(  took=)',
+               r'  python3 -I scripts/mir/ledger.py record "$register" target/shards\n\1', s, flags=re.S)
+assert n == 1, "plant site not found"
+open(p, "w").write(s)
+PY
+  fi
   chmod +x "$WORK/scripts/ci/land-register.sh"
   local status=0 output=""
   : >"$WORK/summary"
-  output=$(cd "$WORK" && PATH="$WORK/bin:$PATH" SDK_EXIT="$sdk_exit" KEY_MOVED="$key_moved" PUSH_EXIT="$push_exit" \
+  output=$(cd "$WORK" && PATH="$WORK/bin:$PATH" SDK_EXIT="$sdk_exit" KEY_MOVED="$key_moved" PUSH_EXIT="$push_exit" RECORD_EXIT="$record_exit" \
     GITHUB_STEP_SUMMARY="$WORK/summary" GITHUB_RUN_ID=77 GITHUB_RUN_ATTEMPT=2 \
     bash scripts/ci/land-register.sh demo "$deadline" 2>&1) || status=$?
   if [[ $status != "$expected" ]]; then
@@ -78,6 +94,11 @@ PY
     [[ $output == *'failed with exit 42'* ]] || { echo 'FAIL missing intended error'; exit 1; }
   elif [[ $key_moved != 0 || $deadline == 0 ]]; then
     [[ ! -e "$WORK/.sdk-log" ]] || { echo 'FAIL ran census after deferral'; exit 1; }
+  elif [[ $record_exit != 0 ]]; then
+    [[ ! -e "$WORK/.recorded" ]] || { echo 'FAIL recorded after a refused record'; exit 1; }
+    [[ $(cat "$WORK/.push-counter") == 1 ]] || { echo 'FAIL pushed after a failed ledger record'; exit 1; }
+    [[ $script != repaired || $output == *'refreshed ledger record on aaaaaaaa failed with exit 43'* ]] ||
+      { echo 'FAIL missing ledger record diagnostic'; exit 1; }
   elif [[ $sdk_exit == 0 ]]; then
     [[ -e "$WORK/.recorded" ]] || { echo 'FAIL did not retain a valid census'; exit 1; }
   fi
@@ -109,4 +130,8 @@ case_test 'negative control: key failure as deferral' original-key 0 2 0 9999999
 case_test 'failed key lookup fails, exact status' repaired 0 2 42 9999999999 0 FAILED
 # #66: a push refused after the census (push.sh's 4) fails the job.
 case_test 'refused push after census fails' repaired 0 0 4 9999999999 4
+# #22: a failed refreshed ledger record after a good census fails, stated as
+# modeled FAILED, its exact status kept, and nothing pushed again.
+case_test 'negative control: ledger failure unstated' original-ledger 0 0 43 9999999999 0 none 43
+case_test 'failed ledger record fails, exact status' repaired 0 0 43 9999999999 0 FAILED 43
 printf '%s isolated shell scenarios passed\n' "$pass"

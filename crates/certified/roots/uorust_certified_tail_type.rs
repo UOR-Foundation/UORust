@@ -1194,21 +1194,24 @@ pub enum Adt48 {
     C3(u64),
     C4(Adt49),
     C5(Option<u64>),
-    C6(Option<u64>),
+    C6,
     C7,
-    C8,
+    C8(Option<u64>),
     C9,
     C10,
     C11,
-    C12(Str),
-    C13(std::rc::Rc<Adt48>),
-    C14(std::rc::Rc<Adt48>, std::rc::Rc<Adt48>),
+    C12,
+    C13,
+    C14(Str),
     C15(std::rc::Rc<Adt48>),
-    C16(List<Adt48>),
-    C17(List<Adt48>),
-    C18(std::rc::Rc<Adt48>, std::rc::Rc<Adt48>, bool),
-    C19(std::rc::Rc<Adt48>, bool),
-    C20(List<Adt48>, std::rc::Rc<Adt48>),
+    C16(std::rc::Rc<Adt48>, std::rc::Rc<Adt48>),
+    C17(std::rc::Rc<Adt48>),
+    C18(List<Adt48>),
+    C19(List<Adt48>),
+    C20(std::rc::Rc<Adt48>, std::rc::Rc<Adt48>, bool),
+    C21(std::rc::Rc<Adt48>, bool),
+    C22(List<Adt48>, std::rc::Rc<Adt48>),
+    C23(Str),
 }
 
 #[derive(Clone)]
@@ -1465,13 +1468,13 @@ pub fn f0(v0: Adt0, v1: Str, v2: Adt48) -> Option<Adt48> {
                 Adt48::C5(_) => {
                     None::<Adt48>
                 }
-                Adt48::C6(_) => {
+                Adt48::C6 => {
                     None::<Adt48>
                 }
                 Adt48::C7 => {
                     None::<Adt48>
                 }
-                Adt48::C8 => {
+                Adt48::C8(_) => {
                     None::<Adt48>
                 }
                 Adt48::C9 => {
@@ -1483,19 +1486,25 @@ pub fn f0(v0: Adt0, v1: Str, v2: Adt48) -> Option<Adt48> {
                 Adt48::C11 => {
                     None::<Adt48>
                 }
-                Adt48::C12(_) => {
+                Adt48::C12 => {
                     None::<Adt48>
                 }
-                Adt48::C13(_) => {
+                Adt48::C13 => {
                     None::<Adt48>
                 }
-                Adt48::C14(_, _) => {
+                Adt48::C14(_) => {
                     None::<Adt48>
                 }
                 Adt48::C15(_) => {
                     None::<Adt48>
                 }
-                Adt48::C16(v77) => {
+                Adt48::C16(_, _) => {
+                    None::<Adt48>
+                }
+                Adt48::C17(_) => {
+                    None::<Adt48>
+                }
+                Adt48::C18(v77) => {
                     let a12 = {
                         let a10 = v66.clone();
                         length_list(a10)
@@ -1526,16 +1535,19 @@ pub fn f0(v0: Adt0, v1: Str, v2: Adt48) -> Option<Adt48> {
                         None::<Adt48>
                     }
                 }
-                Adt48::C17(_) => {
+                Adt48::C19(_) => {
                     None::<Adt48>
                 }
-                Adt48::C18(_, _, _) => {
+                Adt48::C20(_, _, _) => {
                     None::<Adt48>
                 }
-                Adt48::C19(_, _) => {
+                Adt48::C21(_, _) => {
                     None::<Adt48>
                 }
-                Adt48::C20(_, _) => {
+                Adt48::C22(_, _) => {
+                    None::<Adt48>
+                }
+                Adt48::C23(_) => {
                     None::<Adt48>
                 }
             }
@@ -1573,13 +1585,13 @@ pub fn f1(v0: Adt48) -> Option<Adt48> {
         Adt48::C5(_) => {
             None::<Adt48>
         }
-        Adt48::C6(_) => {
+        Adt48::C6 => {
             None::<Adt48>
         }
         Adt48::C7 => {
             None::<Adt48>
         }
-        Adt48::C8 => {
+        Adt48::C8(_) => {
             None::<Adt48>
         }
         Adt48::C9 => {
@@ -1591,33 +1603,42 @@ pub fn f1(v0: Adt48) -> Option<Adt48> {
         Adt48::C11 => {
             None::<Adt48>
         }
-        Adt48::C12(_) => {
+        Adt48::C12 => {
             None::<Adt48>
         }
-        Adt48::C13(r20) => {
+        Adt48::C13 => {
+            None::<Adt48>
+        }
+        Adt48::C14(_) => {
+            None::<Adt48>
+        }
+        Adt48::C15(r20) => {
             let v7 = (*r20).clone();
             Some(v7)
         }
-        Adt48::C14(r21, _) => {
+        Adt48::C16(r21, _) => {
             let v8 = (*r21).clone();
             Some(v8)
-        }
-        Adt48::C15(_) => {
-            None::<Adt48>
-        }
-        Adt48::C16(_) => {
-            None::<Adt48>
         }
         Adt48::C17(_) => {
             None::<Adt48>
         }
-        Adt48::C18(_, _, _) => {
+        Adt48::C18(_) => {
             None::<Adt48>
         }
-        Adt48::C19(_, _) => {
+        Adt48::C19(_) => {
             None::<Adt48>
         }
-        Adt48::C20(_, _) => {
+        Adt48::C20(_, _, _) => {
+            None::<Adt48>
+        }
+        Adt48::C21(_, _) => {
+            None::<Adt48>
+        }
+        Adt48::C22(_, _) => {
+            None::<Adt48>
+        }
+        Adt48::C23(_) => {
             None::<Adt48>
         }
     }

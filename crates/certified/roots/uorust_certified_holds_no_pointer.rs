@@ -863,21 +863,24 @@ pub enum Adt0 {
     C3(u64),
     C4(Adt1),
     C5(Option<u64>),
-    C6(Option<u64>),
+    C6,
     C7,
-    C8,
+    C8(Option<u64>),
     C9,
     C10,
     C11,
-    C12(Str),
-    C13(std::rc::Rc<Adt0>),
-    C14(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>),
+    C12,
+    C13,
+    C14(Str),
     C15(std::rc::Rc<Adt0>),
-    C16(List<Adt0>),
-    C17(List<Adt0>),
-    C18(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>, bool),
-    C19(std::rc::Rc<Adt0>, bool),
-    C20(List<Adt0>, std::rc::Rc<Adt0>),
+    C16(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>),
+    C17(std::rc::Rc<Adt0>),
+    C18(List<Adt0>),
+    C19(List<Adt0>),
+    C20(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>, bool),
+    C21(std::rc::Rc<Adt0>, bool),
+    C22(List<Adt0>, std::rc::Rc<Adt0>),
+    C23(Str),
 }
 
 #[derive(Clone)]
@@ -906,14 +909,14 @@ pub fn f0(v0: Adt0) -> bool {
         Adt0::C5(_) => {
             false
         }
-        Adt0::C6(_) => {
-            true
+        Adt0::C6 => {
+            false
         }
         Adt0::C7 => {
-            true
-        }
-        Adt0::C8 => {
             false
+        }
+        Adt0::C8(_) => {
+            true
         }
         Adt0::C9 => {
             true
@@ -922,16 +925,22 @@ pub fn f0(v0: Adt0) -> bool {
             false
         }
         Adt0::C11 => {
+            true
+        }
+        Adt0::C12 => {
             false
         }
-        Adt0::C12(_) => {
+        Adt0::C13 => {
             false
         }
-        Adt0::C13(r2) => {
+        Adt0::C14(_) => {
+            false
+        }
+        Adt0::C15(r2) => {
             let v7 = (*r2).clone();
             f0(v7)
         }
-        Adt0::C14(r3, r4) => {
+        Adt0::C16(r3, r4) => {
             let v8 = (*r3).clone();
             let v9 = (*r4).clone();
             if f0(v8) {
@@ -940,23 +949,26 @@ pub fn f0(v0: Adt0) -> bool {
                 false
             }
         }
-        Adt0::C15(r5) => {
+        Adt0::C17(r5) => {
             let v10 = (*r5).clone();
             f0(v10)
         }
-        Adt0::C16(v11) => {
+        Adt0::C18(v11) => {
             f1(v11)
         }
-        Adt0::C17(v12) => {
+        Adt0::C19(v12) => {
             f2(v12)
         }
-        Adt0::C18(_, _, _) => {
+        Adt0::C20(_, _, _) => {
             false
         }
-        Adt0::C19(_, _) => {
+        Adt0::C21(_, _) => {
             false
         }
-        Adt0::C20(_, _) => {
+        Adt0::C22(_, _) => {
+            false
+        }
+        Adt0::C23(_) => {
             false
         }
     }

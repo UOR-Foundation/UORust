@@ -1,22 +1,9 @@
 #!/usr/bin/env python3
-"""Land the re-pin pull request template-update.yml opens, with no hand step.
+"""Monitor the protected template re-pin proposal without modifying or merging it.
 
-    python3 -I scripts/ci/repin.py
-
-Run by upstream.yml each hour, after upstream.py. Each run moves the open
-re-pin pull request (branch automation/template-contract-update) one step:
-
-1. The upstream.toml rows it resolves are dropped on its branch: a row is
-   resolved when upstream.py opened its "Re-pin <id> to <image>" issue for the
-   very SDK image the branch's prismpm.lock pins.
-2. The branch's head has no bootstrap run yet: one is dispatched (a push or a
-   pull request made with the workflow token starts no workflow).
-3. Its bootstrap run passed: the pull request is squash-merged, its re-pin
-   issues are closed, and generate, bootstrap and gated are dispatched on the
-   merge commit, as push.sh does for a commit the workflow token pushed.
-   Its run failed: nothing merges, and the failure is printed.
-
-A step whose precondition does not hold yet waits for the next hour.
+A green exact-head Bootstrap run is evidence for normal PR review, not
+admission authority. Patch row removal must be reviewed in the proposal
+with actual upstream release identity; an issue title is not authority.
 """
 import json
 import pathlib
@@ -77,16 +64,7 @@ def main():
     table = run("git", "show", f"origin/{BRANCH}:upstream.toml")
     ids = resolved_rows(table + "\n", image, titles)
     if ids:
-        run("git", "checkout", "-q", "-B", BRANCH, f"origin/{BRANCH}")
-        (ROOT / "upstream.toml").write_text(drop_rows(table + "\n", ids))
-        run("git", "add", "upstream.toml")
-        run("git", "-c", "user.name=github-actions[bot]",
-            "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
-            "commit", "-q", "-m", "Drop the upstream rows this re-pin resolves",
-            "-m", "Resolved: " + ", ".join(ids) + f". The SDK is now {image}.")
-        run("git", "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
-        print(f"repin: dropped {', '.join(ids)} on {pr['url']}")
-        return
+        print(f"repin: candidate rows {', '.join(ids)} require reviewed upstream custody in {pr['url']}")
     head = run("git", "rev-parse", f"origin/{BRANCH}")
     runs = gh_json("run", "list", "--workflow", "bootstrap.yml", "--branch", BRANCH,
                    "--commit", head, "--json", "status,conclusion,url", "--limit", "1")
@@ -101,18 +79,7 @@ def main():
     if verdict["conclusion"] != "success":
         print(f"repin: bootstrap on {head[:12]} {verdict['conclusion']}; not merged: {verdict['url']}")
         return
-    run("gh", "pr", "merge", str(pr["number"]), "--squash", "--delete-branch",
-        "--match-head-commit", head)
-    merged = gh_json("pr", "view", str(pr["number"]), "--json", "mergeCommit")["mergeCommit"]["oid"]
-    for issue in gh_json("issue", "list", "--state", "open", "--limit", "1000",
-                         "--json", "number,title"):
-        if issue["title"].endswith(f" to {image}") and issue["title"].startswith("Re-pin "):
-            run("gh", "issue", "close", str(issue["number"]), "--reason", "completed",
-                "--comment", f"Re-pinned by {pr['url']} ({merged[:12]}).")
-    run("gh", "workflow", "run", "generate.yml", "--ref", "main")
-    run("gh", "workflow", "run", "bootstrap.yml", "--ref", "main")
-    run("gh", "workflow", "run", "gated.yml", "--ref", "main", "-f", f"sha={merged}")
-    print(f"repin: merged {pr['url']} as {merged[:12]}; dispatched generate, bootstrap, gated")
+    print(f"repin: bootstrap green at {head}; normal protected review required: {pr['url']}")
 
 
 if __name__ == "__main__":

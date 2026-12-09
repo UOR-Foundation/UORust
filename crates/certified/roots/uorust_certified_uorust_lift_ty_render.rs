@@ -863,21 +863,24 @@ pub enum Adt0 {
     C3(u64),
     C4(Adt1),
     C5(Option<u64>),
-    C6(Option<u64>),
+    C6,
     C7,
-    C8,
+    C8(Option<u64>),
     C9,
     C10,
     C11,
-    C12(Str),
-    C13(std::rc::Rc<Adt0>),
-    C14(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>),
+    C12,
+    C13,
+    C14(Str),
     C15(std::rc::Rc<Adt0>),
-    C16(List<Adt0>),
-    C17(List<Adt0>),
-    C18(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>, bool),
-    C19(std::rc::Rc<Adt0>, bool),
-    C20(List<Adt0>, std::rc::Rc<Adt0>),
+    C16(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>),
+    C17(std::rc::Rc<Adt0>),
+    C18(List<Adt0>),
+    C19(List<Adt0>),
+    C20(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>, bool),
+    C21(std::rc::Rc<Adt0>, bool),
+    C22(List<Adt0>, std::rc::Rc<Adt0>),
+    C23(Str),
 }
 
 #[derive(Clone)]
@@ -885,139 +888,170 @@ pub enum Adt1 {
     C0(u64, u64),
 }
 
-pub fn f0(v0: Adt0) -> Str {
+pub fn f0(v0: Adt0) -> R<Str> {
     let m1 = v0;
     match m1 {
         Adt0::C0 => {
-            Str::lit("Unit")
+            Ok(Str::lit("Unit"))
         }
         Adt0::C1 => {
-            Str::lit("Bool")
+            Ok(Str::lit("Bool"))
         }
         Adt0::C2(_) => {
-            Str::lit("Nat")
+            Ok(Str::lit("Nat"))
         }
         Adt0::C3(_) => {
-            Str::lit("Int64")
+            Ok(Str::lit("Int64"))
         }
         Adt0::C4(_) => {
-            Str::lit("Nat")
+            Ok(Str::lit("Nat"))
         }
         Adt0::C5(_) => {
-            Str::lit("Int")
+            Ok(Str::lit("Int"))
         }
-        Adt0::C6(_) => {
-            Str::lit("Nat")
+        Adt0::C6 => {
+            Ok(Str::lit("Int"))
         }
         Adt0::C7 => {
-            Str::lit("String")
+            Ok(Str::lit("(Int * Int)"))
         }
-        Adt0::C8 => {
-            Str::lit("String")
+        Adt0::C8(_) => {
+            Ok(Str::lit("Nat"))
         }
         Adt0::C9 => {
-            Str::lit("Nat")
+            Ok(Str::lit("String"))
         }
         Adt0::C10 => {
-            let a2 = List::cons(f1(), List::cons(Str::lit("::ParseIntError"), List::<Str>::nil()));
-            let a3 = Str::lit("");
-            join(a2, a3)
+            Ok(Str::lit("String"))
         }
         Adt0::C11 => {
+            Ok(Str::lit("Nat"))
+        }
+        Adt0::C12 => {
+            let a2 = List::cons(f1(), List::cons(Str::lit("::ParseIntError"), List::<Str>::nil()));
+            let a3 = Str::lit("");
+            Ok(join(a2, a3))
+        }
+        Adt0::C13 => {
             let a4 = List::cons(f1(), List::cons(Str::lit("::FilePath"), List::<Str>::nil()));
             let a5 = Str::lit("");
-            join(a4, a5)
+            Ok(join(a4, a5))
         }
-        Adt0::C12(v6) => {
-            v6
+        Adt0::C14(v6) => {
+            Ok(v6)
         }
-        Adt0::C13(r42) => {
-            let v7 = (*r42).clone();
+        Adt0::C15(r50) => {
+            let v7 = (*r50).clone();
             let a8 = {
                 let a6 = List::cons(Str::lit("(Option "), List::<Str>::nil());
-                let a7 = List::cons(f0(v7), List::cons(Str::lit(")"), List::<Str>::nil()));
+                let a7 = List::cons(f0(v7)?, List::cons(Str::lit(")"), List::<Str>::nil()));
                 append_list(a6, a7)
             };
             let a9 = Str::lit("");
-            join(a8, a9)
+            Ok(join(a8, a9))
         }
-        Adt0::C14(r43, r44) => {
-            let v8 = (*r43).clone();
-            let v9 = (*r44).clone();
+        Adt0::C16(r51, r52) => {
+            let v8 = (*r51).clone();
+            let v9 = (*r52).clone();
             let a12 = {
-                let a10 = List::cons(Str::lit("(Result "), List::cons(f0(v8), List::<Str>::nil()));
-                let a11 = List::cons(Str::lit(" "), List::cons(f0(v9), List::cons(Str::lit(")"), List::<Str>::nil())));
+                let a10 = List::cons(Str::lit("(Result "), List::cons(f0(v8)?, List::<Str>::nil()));
+                let a11 = List::cons(Str::lit(" "), List::cons(f0(v9)?, List::cons(Str::lit(")"), List::<Str>::nil())));
                 append_list(a10, a11)
             };
             let a13 = Str::lit("");
-            join(a12, a13)
+            Ok(join(a12, a13))
         }
-        Adt0::C15(r45) => {
-            let v10 = (*r45).clone();
+        Adt0::C17(r53) => {
+            let v10 = (*r53).clone();
             let a16 = {
                 let a14 = List::cons(Str::lit("(List "), List::<Str>::nil());
-                let a15 = List::cons(f0(v10), List::cons(Str::lit(")"), List::<Str>::nil()));
+                let a15 = List::cons(f0(v10)?, List::cons(Str::lit(")"), List::<Str>::nil()));
                 append_list(a14, a15)
             };
             let a17 = Str::lit("");
-            join(a16, a17)
+            Ok(join(a16, a17))
         }
-        Adt0::C16(v11) => {
+        Adt0::C18(v11) => {
             let a20 = List::cons(Str::lit("Tuple"), List::cons({
-                let a18 = f2(v11);
+                let a18 = f2(v11)?;
                 let a19 = Str::lit("");
                 join(a18, a19)
             }, List::<Str>::nil()));
             let a21 = Str::lit("");
-            join(a20, a21)
+            Ok(join(a20, a21))
         }
-        Adt0::C17(v12) => {
-            let a26 = {
-                let a24 = List::cons(Str::lit("("), List::<Str>::nil());
-                let a25 = List::cons({
-                    let a22 = f3(v12);
-                    let a23 = Str::lit(" * ");
-                    join(a22, a23)
-                }, List::cons(Str::lit(")"), List::<Str>::nil()));
-                append_list(a24, a25)
+        Adt0::C19(v12) => {
+            Ok(f3(f4(v12)?))
+        }
+        Adt0::C20(r54, r55, _) => {
+            let v13 = (*r54).clone();
+            let v14 = (*r55).clone();
+            let a25 = {
+                let a23 = {
+                    let a22 = f5(v13.clone());
+                    length_list(a22)
+                };
+                let a24 = 0u64;
+                nat_eq(a23, a24)
             };
-            let a27 = Str::lit("");
-            join(a26, a27)
+            if if bool_not(a25) {
+                true
+            } else {
+                let a29 = {
+                    let a27 = {
+                        let a26 = f5(v14.clone());
+                        length_list(a26)
+                    };
+                    let a28 = 0u64;
+                    nat_eq(a27, a28)
+                };
+                bool_not(a29)
+            } {
+                let a32 = {
+                    let a30 = List::cons(Str::lit("(List ("), List::cons(f0(v13)?, List::<Str>::nil()));
+                    let a31 = List::cons(Str::lit(" * "), List::cons(f0(v14)?, List::cons(Str::lit("))"), List::<Str>::nil())));
+                    append_list(a30, a31)
+                };
+                let a33 = Str::lit("");
+                Ok(join(a32, a33))
+            } else {
+                let a36 = {
+                    let a34 = List::cons(Str::lit("(List Tuple"), List::cons(f6(v13)?, List::<Str>::nil()));
+                    let a35 = List::cons(f6(v14)?, List::cons(Str::lit(")"), List::<Str>::nil()));
+                    append_list(a34, a35)
+                };
+                let a37 = Str::lit("");
+                Ok(join(a36, a37))
+            }
         }
-        Adt0::C18(r46, r47, _) => {
-            let v13 = (*r46).clone();
-            let v14 = (*r47).clone();
-            let a30 = {
-                let a28 = List::cons(Str::lit("(List Tuple"), List::cons(f4(v13), List::<Str>::nil()));
-                let a29 = List::cons(f4(v14), List::cons(Str::lit(")"), List::<Str>::nil()));
-                append_list(a28, a29)
-            };
-            let a31 = Str::lit("");
-            join(a30, a31)
-        }
-        Adt0::C19(r48, _) => {
-            let v16 = (*r48).clone();
-            let a34 = {
-                let a32 = List::cons(Str::lit("(List "), List::<Str>::nil());
-                let a33 = List::cons(f0(v16), List::cons(Str::lit(")"), List::<Str>::nil()));
-                append_list(a32, a33)
-            };
-            let a35 = Str::lit("");
-            join(a34, a35)
-        }
-        Adt0::C20(v18, r49) => {
-            let v19 = (*r49).clone();
+        Adt0::C21(r56, _) => {
+            let v16 = (*r56).clone();
             let a40 = {
-                let a38 = List::cons(Str::lit("(Fn ("), List::cons({
-                    let a36 = f5(v18);
-                    let a37 = Str::lit(" ");
-                    join(a36, a37)
-                }, List::<Str>::nil()));
-                let a39 = List::cons(Str::lit(") "), List::cons(f0(v19), List::cons(Str::lit(")"), List::<Str>::nil())));
+                let a38 = List::cons(Str::lit("(List "), List::<Str>::nil());
+                let a39 = List::cons(f0(v16)?, List::cons(Str::lit(")"), List::<Str>::nil()));
                 append_list(a38, a39)
             };
             let a41 = Str::lit("");
-            join(a40, a41)
+            Ok(join(a40, a41))
+        }
+        Adt0::C22(v18, r57) => {
+            let v19 = (*r57).clone();
+            let a46 = {
+                let a44 = List::cons(Str::lit("(Fn ("), List::cons({
+                    let a42 = f7(v18)?;
+                    let a43 = Str::lit(" ");
+                    join(a42, a43)
+                }, List::<Str>::nil()));
+                let a45 = List::cons(Str::lit(") "), List::cons(f0(v19)?, List::cons(Str::lit(")"), List::<Str>::nil())));
+                append_list(a44, a45)
+            };
+            let a47 = Str::lit("");
+            Ok(join(a46, a47))
+        }
+        Adt0::C23(v20) => {
+            let a48 = List::cons(Str::lit("'"), List::cons(v20, List::<Str>::nil()));
+            let a49 = Str::lit("");
+            Ok(join(a48, a49))
         }
     }
 }
@@ -1026,199 +1060,1143 @@ pub fn f1() -> Str {
     Str::lit("Prelude")
 }
 
-pub fn f2(v0: List<Adt0>) -> List<Str> {
-    let m50 = v0;
-    match m50.uncons() {
+pub fn f2(v0: List<Adt0>) -> R<List<Str>> {
+    let m58 = v0;
+    match m58.uncons() {
         None => {
-            List::<Str>::nil()
+            Ok(List::<Str>::nil())
         }
         Some((v1, v2)) => {
-            List::cons(f4(v1), f2(v2))
+            Ok(List::cons(f6(v1)?, f2(v2)?))
         }
     }
 }
 
-pub fn f3(v0: List<Adt0>) -> List<Str> {
-    let m51 = v0;
-    match m51.uncons() {
+pub fn f3(v0: List<Str>) -> Str {
+    let m59 = v0;
+    match m59.uncons() {
         None => {
-            List::<Str>::nil()
-        }
-        Some((v1, v2)) => {
-            List::cons(f0(v1), f3(v2))
-        }
-    }
-}
-
-pub fn f4(v0: Adt0) -> Str {
-    let m52 = v0;
-    match m52 {
-        Adt0::C0 => {
             Str::lit("Unit")
         }
-        Adt0::C1 => {
-            Str::lit("Bool")
-        }
-        Adt0::C2(_) => {
-            Str::lit("Nat")
-        }
-        Adt0::C3(_) => {
-            Str::lit("Int")
-        }
-        Adt0::C4(_) => {
-            Str::lit("Nat")
-        }
-        Adt0::C5(_) => {
-            f6()
-        }
-        Adt0::C6(_) => {
-            Str::lit("Nat")
-        }
-        Adt0::C7 => {
-            Str::lit("String")
-        }
-        Adt0::C8 => {
-            Str::lit("String")
-        }
-        Adt0::C9 => {
-            Str::lit("Nat")
-        }
-        Adt0::C10 => {
-            Str::lit("ParseIntError")
-        }
-        Adt0::C11 => {
-            Str::lit("FilePath")
-        }
-        Adt0::C12(v6) => {
-            v6
-        }
-        Adt0::C13(r81) => {
-            let v7 = (*r81).clone();
-            let a53 = List::cons(Str::lit("Option"), List::cons(f4(v7), List::<Str>::nil()));
-            let a54 = Str::lit("");
-            join(a53, a54)
-        }
-        Adt0::C14(r82, r83) => {
-            let v8 = (*r82).clone();
-            let v9 = (*r83).clone();
-            let a57 = {
-                let a55 = List::cons(Str::lit("Result"), List::<Str>::nil());
-                let a56 = List::cons(f4(v8), List::cons(f4(v9), List::<Str>::nil()));
-                append_list(a55, a56)
-            };
-            let a58 = Str::lit("");
-            join(a57, a58)
-        }
-        Adt0::C15(r84) => {
-            let v10 = (*r84).clone();
-            let a59 = List::cons(Str::lit("List"), List::cons(f4(v10), List::<Str>::nil()));
-            let a60 = Str::lit("");
-            join(a59, a60)
-        }
-        Adt0::C16(v11) => {
-            let a63 = List::cons(Str::lit("Tuple"), List::cons({
-                let a61 = f7(v11);
-                let a62 = Str::lit("");
-                join(a61, a62)
-            }, List::<Str>::nil()));
-            let a64 = Str::lit("");
-            join(a63, a64)
-        }
-        Adt0::C17(v12) => {
-            let a67 = List::cons(Str::lit("Pair"), List::cons({
-                let a65 = f8(v12);
-                let a66 = Str::lit("");
-                join(a65, a66)
-            }, List::<Str>::nil()));
-            let a68 = Str::lit("");
-            join(a67, a68)
-        }
-        Adt0::C18(r85, r86, _) => {
-            let v13 = (*r85).clone();
-            let v14 = (*r86).clone();
-            let a71 = {
-                let a69 = List::cons(Str::lit("ListTuple"), List::<Str>::nil());
-                let a70 = List::cons(f4(v13), List::cons(f4(v14), List::<Str>::nil()));
-                append_list(a69, a70)
-            };
-            let a72 = Str::lit("");
-            join(a71, a72)
-        }
-        Adt0::C19(r87, _) => {
-            let v16 = (*r87).clone();
-            let a73 = List::cons(Str::lit("List"), List::cons(f4(v16), List::<Str>::nil()));
-            let a74 = Str::lit("");
-            join(a73, a74)
-        }
-        Adt0::C20(v18, r88) => {
-            let v19 = (*r88).clone();
-            let a79 = {
-                let a77 = List::cons(Str::lit("Fn"), List::cons({
-                    let a75 = f9(v18);
-                    let a76 = Str::lit("");
-                    join(a75, a76)
-                }, List::<Str>::nil()));
-                let a78 = List::cons(Str::lit("To"), List::cons(f4(v19), List::<Str>::nil()));
-                append_list(a77, a78)
-            };
-            let a80 = Str::lit("");
-            join(a79, a80)
+        Some((v1, v2)) => {
+            let m60 = v2.clone();
+            match m60.uncons() {
+                None => {
+                    v1
+                }
+                Some((_, _)) => {
+                    let a63 = {
+                        let a61 = List::cons(Str::lit("("), List::cons(v1, List::<Str>::nil()));
+                        let a62 = List::cons(Str::lit(" * "), List::cons(f3(v2), List::cons(Str::lit(")"), List::<Str>::nil())));
+                        append_list(a61, a62)
+                    };
+                    let a64 = Str::lit("");
+                    join(a63, a64)
+                }
+            }
         }
     }
 }
 
-pub fn f5(v0: List<Adt0>) -> List<Str> {
-    let m89 = v0;
-    match m89.uncons() {
+pub fn f4(v0: List<Adt0>) -> R<List<Str>> {
+    let m65 = v0;
+    match m65.uncons() {
         None => {
-            List::<Str>::nil()
+            Ok(List::<Str>::nil())
         }
         Some((v1, v2)) => {
-            List::cons(f0(v1), f5(v2))
+            Ok(List::cons(f0(v1)?, f4(v2)?))
         }
     }
 }
 
-pub fn f6() -> Str {
+pub fn f5(v0: Adt0) -> List<Str> {
+    let m66 = v0;
+    match m66 {
+        Adt0::C0 => {
+            List::<Str>::nil()
+        }
+        Adt0::C1 => {
+            List::<Str>::nil()
+        }
+        Adt0::C2(_) => {
+            List::<Str>::nil()
+        }
+        Adt0::C3(_) => {
+            List::<Str>::nil()
+        }
+        Adt0::C4(_) => {
+            List::<Str>::nil()
+        }
+        Adt0::C5(_) => {
+            List::<Str>::nil()
+        }
+        Adt0::C6 => {
+            List::<Str>::nil()
+        }
+        Adt0::C7 => {
+            List::<Str>::nil()
+        }
+        Adt0::C8(_) => {
+            List::<Str>::nil()
+        }
+        Adt0::C9 => {
+            List::<Str>::nil()
+        }
+        Adt0::C10 => {
+            List::<Str>::nil()
+        }
+        Adt0::C11 => {
+            List::<Str>::nil()
+        }
+        Adt0::C12 => {
+            List::<Str>::nil()
+        }
+        Adt0::C13 => {
+            List::<Str>::nil()
+        }
+        Adt0::C14(_) => {
+            List::<Str>::nil()
+        }
+        Adt0::C15(r67) => {
+            let v7 = (*r67).clone();
+            f5(v7)
+        }
+        Adt0::C16(r68, r69) => {
+            let v8 = (*r68).clone();
+            let v9 = (*r69).clone();
+            let v10: List<Str> = f5(v8);
+            let v11: List<Str> = f8(f5(v9), v10);
+            v11
+        }
+        Adt0::C17(r70) => {
+            let v12 = (*r70).clone();
+            f5(v12)
+        }
+        Adt0::C18(v13) => {
+            let v14: List<Str> = List::<Str>::nil();
+            let v15: List<Str> = f9(v13, v14);
+            v15
+        }
+        Adt0::C19(v16) => {
+            let v17: List<Str> = List::<Str>::nil();
+            let v18: List<Str> = f10(v16, v17);
+            v18
+        }
+        Adt0::C20(r71, r72, _) => {
+            let v19 = (*r71).clone();
+            let v20 = (*r72).clone();
+            let v22: List<Str> = f5(v19);
+            let v23: List<Str> = f11(f5(v20), v22);
+            v23
+        }
+        Adt0::C21(r73, _) => {
+            let v24 = (*r73).clone();
+            f5(v24)
+        }
+        Adt0::C22(v26, r74) => {
+            let v27 = (*r74).clone();
+            let v28: List<Str> = f5(v27);
+            let v29: List<Str> = f12(v26, v28);
+            v29
+        }
+        Adt0::C23(v30) => {
+            f13(List::cons(v30, List::<Str>::nil()), List::<Str>::nil())
+        }
+    }
+}
+
+pub fn f6(v0: Adt0) -> R<Str> {
+    let m75 = v0;
+    match m75 {
+        Adt0::C0 => {
+            Ok(Str::lit("Unit"))
+        }
+        Adt0::C1 => {
+            Ok(Str::lit("Bool"))
+        }
+        Adt0::C2(_) => {
+            Ok(Str::lit("Nat"))
+        }
+        Adt0::C3(_) => {
+            Ok(Str::lit("Int"))
+        }
+        Adt0::C4(_) => {
+            Ok(Str::lit("Nat"))
+        }
+        Adt0::C5(_) => {
+            Ok(f14())
+        }
+        Adt0::C6 => {
+            Ok(f14())
+        }
+        Adt0::C7 => {
+            let a78 = {
+                let a76 = List::cons(Str::lit("Pair"), List::<Str>::nil());
+                let a77 = List::cons(f14(), List::cons(f14(), List::<Str>::nil()));
+                append_list(a76, a77)
+            };
+            let a79 = Str::lit("");
+            Ok(join(a78, a79))
+        }
+        Adt0::C8(_) => {
+            Ok(Str::lit("Nat"))
+        }
+        Adt0::C9 => {
+            Ok(Str::lit("String"))
+        }
+        Adt0::C10 => {
+            Ok(Str::lit("String"))
+        }
+        Adt0::C11 => {
+            Ok(Str::lit("Nat"))
+        }
+        Adt0::C12 => {
+            Ok(Str::lit("ParseIntError"))
+        }
+        Adt0::C13 => {
+            Ok(Str::lit("FilePath"))
+        }
+        Adt0::C14(v6) => {
+            if f15(v6.clone(), Str::lit("::"))? {
+                let a80 = List::cons(Str::lit("__Qualified"), List::cons(f16(f17(v6)?), List::<Str>::nil()));
+                let a81 = Str::lit("");
+                Ok(join(a80, a81))
+            } else {
+                Ok(v6)
+            }
+        }
+        Adt0::C15(r122) => {
+            let v7 = (*r122).clone();
+            let a82 = List::cons(Str::lit("Option"), List::cons(f6(v7)?, List::<Str>::nil()));
+            let a83 = Str::lit("");
+            Ok(join(a82, a83))
+        }
+        Adt0::C16(r123, r124) => {
+            let v8 = (*r123).clone();
+            let v9 = (*r124).clone();
+            let a86 = {
+                let a84 = List::cons(Str::lit("Result"), List::<Str>::nil());
+                let a85 = List::cons(f6(v8)?, List::cons(f6(v9)?, List::<Str>::nil()));
+                append_list(a84, a85)
+            };
+            let a87 = Str::lit("");
+            Ok(join(a86, a87))
+        }
+        Adt0::C17(r125) => {
+            let v10 = (*r125).clone();
+            let a88 = List::cons(Str::lit("List"), List::cons(f6(v10)?, List::<Str>::nil()));
+            let a89 = Str::lit("");
+            Ok(join(a88, a89))
+        }
+        Adt0::C18(v11) => {
+            let a92 = List::cons(Str::lit("Tuple"), List::cons({
+                let a90 = f18(v11)?;
+                let a91 = Str::lit("");
+                join(a90, a91)
+            }, List::<Str>::nil()));
+            let a93 = Str::lit("");
+            Ok(join(a92, a93))
+        }
+        Adt0::C19(v12) => {
+            let a96 = List::cons(Str::lit("Pair"), List::cons({
+                let a94 = f19(v12)?;
+                let a95 = Str::lit("");
+                join(a94, a95)
+            }, List::<Str>::nil()));
+            let a97 = Str::lit("");
+            Ok(join(a96, a97))
+        }
+        Adt0::C20(r126, r127, _) => {
+            let v13 = (*r126).clone();
+            let v14 = (*r127).clone();
+            let a101 = {
+                let a99 = {
+                    let a98 = f5(v13.clone());
+                    length_list(a98)
+                };
+                let a100 = 0u64;
+                nat_eq(a99, a100)
+            };
+            if if bool_not(a101) {
+                true
+            } else {
+                let a105 = {
+                    let a103 = {
+                        let a102 = f5(v14.clone());
+                        length_list(a102)
+                    };
+                    let a104 = 0u64;
+                    nat_eq(a103, a104)
+                };
+                bool_not(a105)
+            } {
+                let a108 = {
+                    let a106 = List::cons(Str::lit("ListPair"), List::<Str>::nil());
+                    let a107 = List::cons(f6(v13)?, List::cons(f6(v14)?, List::<Str>::nil()));
+                    append_list(a106, a107)
+                };
+                let a109 = Str::lit("");
+                Ok(join(a108, a109))
+            } else {
+                let a112 = {
+                    let a110 = List::cons(Str::lit("ListTuple"), List::<Str>::nil());
+                    let a111 = List::cons(f6(v13)?, List::cons(f6(v14)?, List::<Str>::nil()));
+                    append_list(a110, a111)
+                };
+                let a113 = Str::lit("");
+                Ok(join(a112, a113))
+            }
+        }
+        Adt0::C21(r128, _) => {
+            let v16 = (*r128).clone();
+            let a114 = List::cons(Str::lit("List"), List::cons(f6(v16)?, List::<Str>::nil()));
+            let a115 = Str::lit("");
+            Ok(join(a114, a115))
+        }
+        Adt0::C22(v18, r129) => {
+            let v19 = (*r129).clone();
+            let a120 = {
+                let a118 = List::cons(Str::lit("Fn"), List::cons({
+                    let a116 = f20(v18)?;
+                    let a117 = Str::lit("");
+                    join(a116, a117)
+                }, List::<Str>::nil()));
+                let a119 = List::cons(Str::lit("To"), List::cons(f6(v19)?, List::<Str>::nil()));
+                append_list(a118, a119)
+            };
+            let a121 = Str::lit("");
+            Ok(join(a120, a121))
+        }
+        Adt0::C23(v20) => {
+            Ok(v20)
+        }
+    }
+}
+
+pub fn f7(v0: List<Adt0>) -> R<List<Str>> {
+    let m130 = v0;
+    match m130.uncons() {
+        None => {
+            Ok(List::<Str>::nil())
+        }
+        Some((v1, v2)) => {
+            Ok(List::cons(f0(v1)?, f7(v2)?))
+        }
+    }
+}
+
+pub fn f8(p133: List<Str>, p134: List<Str>) -> List<Str> {
+    let m132 = (p133, p134);
+    {
+        let mut m132 = m132;
+        loop {
+            let step = {
+                let (v0, v1) = m132;
+                let m131 = v0;
+                match m131.uncons() {
+                    None => {
+                        Err::<(List<Str>, List<Str>), List<Str>>(v1)
+                    }
+                    Some((v2, v3)) => {
+                        Ok::<(List<Str>, List<Str>), List<Str>>((v3, f21(v1, v2)))
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m132 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f9(p137: List<Adt0>, p138: List<Str>) -> List<Str> {
+    let m136 = (p137, p138);
+    {
+        let mut m136 = m136;
+        loop {
+            let step = {
+                let (v0, v1) = m136;
+                let m135 = v0;
+                match m135.uncons() {
+                    None => {
+                        Err::<(List<Adt0>, List<Str>), List<Str>>(v1)
+                    }
+                    Some((v2, v3)) => {
+                        let v4: List<Str> = f22(f5(v2), v1);
+                        Ok::<(List<Adt0>, List<Str>), List<Str>>((v3, v4))
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m136 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f10(p141: List<Adt0>, p142: List<Str>) -> List<Str> {
+    let m140 = (p141, p142);
+    {
+        let mut m140 = m140;
+        loop {
+            let step = {
+                let (v0, v1) = m140;
+                let m139 = v0;
+                match m139.uncons() {
+                    None => {
+                        Err::<(List<Adt0>, List<Str>), List<Str>>(v1)
+                    }
+                    Some((v2, v3)) => {
+                        let v4: List<Str> = f23(f5(v2), v1);
+                        Ok::<(List<Adt0>, List<Str>), List<Str>>((v3, v4))
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m140 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f11(p145: List<Str>, p146: List<Str>) -> List<Str> {
+    let m144 = (p145, p146);
+    {
+        let mut m144 = m144;
+        loop {
+            let step = {
+                let (v0, v1) = m144;
+                let m143 = v0;
+                match m143.uncons() {
+                    None => {
+                        Err::<(List<Str>, List<Str>), List<Str>>(v1)
+                    }
+                    Some((v2, v3)) => {
+                        Ok::<(List<Str>, List<Str>), List<Str>>((v3, f24(v1, v2)))
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m144 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f12(p149: List<Adt0>, p150: List<Str>) -> List<Str> {
+    let m148 = (p149, p150);
+    {
+        let mut m148 = m148;
+        loop {
+            let step = {
+                let (v0, v1) = m148;
+                let m147 = v0;
+                match m147.uncons() {
+                    None => {
+                        Err::<(List<Adt0>, List<Str>), List<Str>>(v1)
+                    }
+                    Some((v2, v3)) => {
+                        let v4: List<Str> = f25(f5(v2), v1);
+                        Ok::<(List<Adt0>, List<Str>), List<Str>>((v3, v4))
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m148 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f13(p153: List<Str>, p154: List<Str>) -> List<Str> {
+    let m152 = (p153, p154);
+    {
+        let mut m152 = m152;
+        loop {
+            let step = {
+                let (v0, v1) = m152;
+                let m151 = v0;
+                match m151.uncons() {
+                    None => {
+                        Err::<(List<Str>, List<Str>), List<Str>>(v1)
+                    }
+                    Some((v2, v3)) => {
+                        Ok::<(List<Str>, List<Str>), List<Str>>((v3, f26(v1, v2)))
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m152 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f14() -> Str {
     Str::lit("LexLeanInt")
 }
 
-pub fn f7(v0: List<Adt0>) -> List<Str> {
-    let m90 = v0;
-    match m90.uncons() {
+pub fn f15(v0: Str, v1: Str) -> R<bool> {
+    let m155 = f27(v0, v1)?;
+    match m155 {
         None => {
-            List::<Str>::nil()
+            Ok(false)
         }
-        Some((v1, v2)) => {
-            List::cons(f4(v1), f7(v2))
+        Some(_) => {
+            Ok(true)
         }
     }
 }
 
-pub fn f8(v0: List<Adt0>) -> List<Str> {
-    let m91 = v0;
-    match m91.uncons() {
+pub fn f16(v0: List<u64>) -> Str {
+    let m157 = {
+        let a156 = f28(v0);
+        utf8_decode(a156)
+    };
+    match m157 {
         None => {
-            List::<Str>::nil()
+            Str::lit("")
         }
-        Some((v1, v2)) => {
-            List::cons(f4(v1), f8(v2))
+        Some(v1) => {
+            v1
         }
     }
 }
 
-pub fn f9(v0: List<Adt0>) -> List<Str> {
-    let m92 = v0;
-    match m92.uncons() {
+pub fn f17(v0: Str) -> R<List<u64>> {
+    let v1: Bytes = {
+        let a158 = v0;
+        utf8_encode(a158)
+    };
+    f29({
+        let a159 = v1.clone();
+        length_bytes(a159)
+    }, v1, 0u64)
+}
+
+pub fn f18(v0: List<Adt0>) -> R<List<Str>> {
+    let m160 = v0;
+    match m160.uncons() {
         None => {
-            List::<Str>::nil()
+            Ok(List::<Str>::nil())
         }
         Some((v1, v2)) => {
-            List::cons(f4(v1), f9(v2))
+            Ok(List::cons(f6(v1)?, f18(v2)?))
         }
     }
 }
 
-pub fn run(p0: Adt0) -> Str {
+pub fn f19(v0: List<Adt0>) -> R<List<Str>> {
+    let m161 = v0;
+    match m161.uncons() {
+        None => {
+            Ok(List::<Str>::nil())
+        }
+        Some((v1, v2)) => {
+            Ok(List::cons(f6(v1)?, f19(v2)?))
+        }
+    }
+}
+
+pub fn f20(v0: List<Adt0>) -> R<List<Str>> {
+    let m162 = v0;
+    match m162.uncons() {
+        None => {
+            Ok(List::<Str>::nil())
+        }
+        Some((v1, v2)) => {
+            Ok(List::cons(f6(v1)?, f20(v2)?))
+        }
+    }
+}
+
+pub fn f21(v0: List<Str>, v1: Str) -> List<Str> {
+    let m163 = v0;
+    match m163.uncons() {
+        None => {
+            List::cons(v1, List::<Str>::nil())
+        }
+        Some((v2, v3)) => {
+            let a164 = v1.clone();
+            let a165 = v2.clone();
+            if equal(a164, a165) {
+                List::cons(v2, v3)
+            } else {
+                let m168 = {
+                    let a166 = v1.clone();
+                    let a167 = v2.clone();
+                    compare(a166, a167)
+                };
+                if match m168 {
+                    Ordering::Less => {
+                        true
+                    }
+                    Ordering::Equal => {
+                        false
+                    }
+                    Ordering::Greater => {
+                        false
+                    }
+                } {
+                    List::cons(v1, List::cons(v2, v3))
+                } else {
+                    List::cons(v2, f21(v3, v1))
+                }
+            }
+        }
+    }
+}
+
+pub fn f22(p171: List<Str>, p172: List<Str>) -> List<Str> {
+    let m170 = (p171, p172);
+    {
+        let mut m170 = m170;
+        loop {
+            let step = {
+                let (v0, v1) = m170;
+                let m169 = v0;
+                match m169.uncons() {
+                    None => {
+                        Err::<(List<Str>, List<Str>), List<Str>>(v1)
+                    }
+                    Some((v2, v3)) => {
+                        Ok::<(List<Str>, List<Str>), List<Str>>((v3, f30(v1, v2)))
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m170 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f23(p175: List<Str>, p176: List<Str>) -> List<Str> {
+    let m174 = (p175, p176);
+    {
+        let mut m174 = m174;
+        loop {
+            let step = {
+                let (v0, v1) = m174;
+                let m173 = v0;
+                match m173.uncons() {
+                    None => {
+                        Err::<(List<Str>, List<Str>), List<Str>>(v1)
+                    }
+                    Some((v2, v3)) => {
+                        Ok::<(List<Str>, List<Str>), List<Str>>((v3, f31(v1, v2)))
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m174 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f24(v0: List<Str>, v1: Str) -> List<Str> {
+    let m177 = v0;
+    match m177.uncons() {
+        None => {
+            List::cons(v1, List::<Str>::nil())
+        }
+        Some((v2, v3)) => {
+            let a178 = v1.clone();
+            let a179 = v2.clone();
+            if equal(a178, a179) {
+                List::cons(v2, v3)
+            } else {
+                let m182 = {
+                    let a180 = v1.clone();
+                    let a181 = v2.clone();
+                    compare(a180, a181)
+                };
+                if match m182 {
+                    Ordering::Less => {
+                        true
+                    }
+                    Ordering::Equal => {
+                        false
+                    }
+                    Ordering::Greater => {
+                        false
+                    }
+                } {
+                    List::cons(v1, List::cons(v2, v3))
+                } else {
+                    List::cons(v2, f24(v3, v1))
+                }
+            }
+        }
+    }
+}
+
+pub fn f25(p185: List<Str>, p186: List<Str>) -> List<Str> {
+    let m184 = (p185, p186);
+    {
+        let mut m184 = m184;
+        loop {
+            let step = {
+                let (v0, v1) = m184;
+                let m183 = v0;
+                match m183.uncons() {
+                    None => {
+                        Err::<(List<Str>, List<Str>), List<Str>>(v1)
+                    }
+                    Some((v2, v3)) => {
+                        Ok::<(List<Str>, List<Str>), List<Str>>((v3, f32(v1, v2)))
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m184 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f26(v0: List<Str>, v1: Str) -> List<Str> {
+    let m187 = v0;
+    match m187.uncons() {
+        None => {
+            List::cons(v1, List::<Str>::nil())
+        }
+        Some((v2, v3)) => {
+            let a188 = v1.clone();
+            let a189 = v2.clone();
+            if equal(a188, a189) {
+                List::cons(v2, v3)
+            } else {
+                let m192 = {
+                    let a190 = v1.clone();
+                    let a191 = v2.clone();
+                    compare(a190, a191)
+                };
+                if match m192 {
+                    Ordering::Less => {
+                        true
+                    }
+                    Ordering::Equal => {
+                        false
+                    }
+                    Ordering::Greater => {
+                        false
+                    }
+                } {
+                    List::cons(v1, List::cons(v2, v3))
+                } else {
+                    List::cons(v2, f26(v3, v1))
+                }
+            }
+        }
+    }
+}
+
+pub fn f27(v0: Str, v1: Str) -> R<Option<u64>> {
+    let v2: Bytes = {
+        let a193 = v0;
+        utf8_encode(a193)
+    };
+    f33({
+        let a195 = {
+            let a194 = v2.clone();
+            length_bytes(a194)
+        };
+        let a196 = 1u64;
+        nat_add(a195, a196)?
+    }, v2, {
+        let a197 = v1;
+        utf8_encode(a197)
+    }, 0u64)
+}
+
+pub fn f28(v0: List<u64>) -> Bytes {
+    let m198 = v0;
+    match m198.uncons() {
+        None => {
+            Bytes::lit(&[])
+        }
+        Some((v1, v2)) => {
+            let a207 = {
+                let a205 = f34({
+                    let a199 = v1;
+                    let a200 = 16u64;
+                    let a201 = 0u64;
+                    nat_quot(a199, a200, a201)
+                });
+                let a206 = f34({
+                    let a202 = v1;
+                    let a203 = 16u64;
+                    let a204 = 0u64;
+                    nat_rem(a202, a203, a204)
+                });
+                append_bytes(a205, a206)
+            };
+            let a208 = f28(v2);
+            append_bytes(a207, a208)
+        }
+    }
+}
+
+pub fn f29(v0: u64, v1: Bytes, v2: u64) -> R<List<u64>> {
+    let m209 = v0;
+    if m209 == 0 {
+        Ok(List::<u64>::nil())
+    } else {
+        let v3 = m209 - 1;
+        let m212 = {
+            let a210 = v1.clone();
+            let a211 = v2;
+            index_bytes(a210, a211)
+        };
+        match m212 {
+            None => {
+                Ok(List::<u64>::nil())
+            }
+            Some(v4) => {
+                Ok(List::cons({
+                    let v5: u8 = v4;
+                    let a257 = {
+                        let a233 = {
+                            let a221 = {
+                                let a215 = {
+                                    let a213 = v5;
+                                    let a214 = 128u8;
+                                    fixed_u8::bit_and(a213, a214)
+                                };
+                                let a216 = 128u8;
+                                if equal(a215, a216) {
+                                    128u64
+                                } else {
+                                    0u64
+                                }
+                            };
+                            let a222 = {
+                                let a219 = {
+                                    let a217 = v5;
+                                    let a218 = 64u8;
+                                    fixed_u8::bit_and(a217, a218)
+                                };
+                                let a220 = 64u8;
+                                if equal(a219, a220) {
+                                    64u64
+                                } else {
+                                    0u64
+                                }
+                            };
+                            nat_add(a221, a222)?
+                        };
+                        let a234 = {
+                            let a231 = {
+                                let a225 = {
+                                    let a223 = v5;
+                                    let a224 = 32u8;
+                                    fixed_u8::bit_and(a223, a224)
+                                };
+                                let a226 = 32u8;
+                                if equal(a225, a226) {
+                                    32u64
+                                } else {
+                                    0u64
+                                }
+                            };
+                            let a232 = {
+                                let a229 = {
+                                    let a227 = v5;
+                                    let a228 = 16u8;
+                                    fixed_u8::bit_and(a227, a228)
+                                };
+                                let a230 = 16u8;
+                                if equal(a229, a230) {
+                                    16u64
+                                } else {
+                                    0u64
+                                }
+                            };
+                            nat_add(a231, a232)?
+                        };
+                        nat_add(a233, a234)?
+                    };
+                    let a258 = {
+                        let a255 = {
+                            let a243 = {
+                                let a237 = {
+                                    let a235 = v5;
+                                    let a236 = 8u8;
+                                    fixed_u8::bit_and(a235, a236)
+                                };
+                                let a238 = 8u8;
+                                if equal(a237, a238) {
+                                    8u64
+                                } else {
+                                    0u64
+                                }
+                            };
+                            let a244 = {
+                                let a241 = {
+                                    let a239 = v5;
+                                    let a240 = 4u8;
+                                    fixed_u8::bit_and(a239, a240)
+                                };
+                                let a242 = 4u8;
+                                if equal(a241, a242) {
+                                    4u64
+                                } else {
+                                    0u64
+                                }
+                            };
+                            nat_add(a243, a244)?
+                        };
+                        let a256 = {
+                            let a253 = {
+                                let a247 = {
+                                    let a245 = v5;
+                                    let a246 = 2u8;
+                                    fixed_u8::bit_and(a245, a246)
+                                };
+                                let a248 = 2u8;
+                                if equal(a247, a248) {
+                                    2u64
+                                } else {
+                                    0u64
+                                }
+                            };
+                            let a254 = {
+                                let a251 = {
+                                    let a249 = v5;
+                                    let a250 = 1u8;
+                                    fixed_u8::bit_and(a249, a250)
+                                };
+                                let a252 = 1u8;
+                                if equal(a251, a252) {
+                                    1u64
+                                } else {
+                                    0u64
+                                }
+                            };
+                            nat_add(a253, a254)?
+                        };
+                        nat_add(a255, a256)?
+                    };
+                    nat_add(a257, a258)?
+                }, f29(v3, v1, {
+                    let a259 = v2;
+                    let a260 = 1u64;
+                    nat_add(a259, a260)?
+                })?))
+            }
+        }
+    }
+}
+
+pub fn f30(v0: List<Str>, v1: Str) -> List<Str> {
+    let m261 = v0;
+    match m261.uncons() {
+        None => {
+            List::cons(v1, List::<Str>::nil())
+        }
+        Some((v2, v3)) => {
+            let a262 = v1.clone();
+            let a263 = v2.clone();
+            if equal(a262, a263) {
+                List::cons(v2, v3)
+            } else {
+                let m266 = {
+                    let a264 = v1.clone();
+                    let a265 = v2.clone();
+                    compare(a264, a265)
+                };
+                if match m266 {
+                    Ordering::Less => {
+                        true
+                    }
+                    Ordering::Equal => {
+                        false
+                    }
+                    Ordering::Greater => {
+                        false
+                    }
+                } {
+                    List::cons(v1, List::cons(v2, v3))
+                } else {
+                    List::cons(v2, f30(v3, v1))
+                }
+            }
+        }
+    }
+}
+
+pub fn f31(v0: List<Str>, v1: Str) -> List<Str> {
+    let m267 = v0;
+    match m267.uncons() {
+        None => {
+            List::cons(v1, List::<Str>::nil())
+        }
+        Some((v2, v3)) => {
+            let a268 = v1.clone();
+            let a269 = v2.clone();
+            if equal(a268, a269) {
+                List::cons(v2, v3)
+            } else {
+                let m272 = {
+                    let a270 = v1.clone();
+                    let a271 = v2.clone();
+                    compare(a270, a271)
+                };
+                if match m272 {
+                    Ordering::Less => {
+                        true
+                    }
+                    Ordering::Equal => {
+                        false
+                    }
+                    Ordering::Greater => {
+                        false
+                    }
+                } {
+                    List::cons(v1, List::cons(v2, v3))
+                } else {
+                    List::cons(v2, f31(v3, v1))
+                }
+            }
+        }
+    }
+}
+
+pub fn f32(v0: List<Str>, v1: Str) -> List<Str> {
+    let m273 = v0;
+    match m273.uncons() {
+        None => {
+            List::cons(v1, List::<Str>::nil())
+        }
+        Some((v2, v3)) => {
+            let a274 = v1.clone();
+            let a275 = v2.clone();
+            if equal(a274, a275) {
+                List::cons(v2, v3)
+            } else {
+                let m278 = {
+                    let a276 = v1.clone();
+                    let a277 = v2.clone();
+                    compare(a276, a277)
+                };
+                if match m278 {
+                    Ordering::Less => {
+                        true
+                    }
+                    Ordering::Equal => {
+                        false
+                    }
+                    Ordering::Greater => {
+                        false
+                    }
+                } {
+                    List::cons(v1, List::cons(v2, v3))
+                } else {
+                    List::cons(v2, f32(v3, v1))
+                }
+            }
+        }
+    }
+}
+
+pub fn f33(p289: u64, v1: Bytes, v2: Bytes, p290: u64) -> R<Option<u64>> {
+    let m288 = (p289, p290);
+    {
+        let mut m288 = m288;
+        loop {
+            let step = {
+                let (v0, v3) = m288;
+                let m279 = v0;
+                if m279 == 0 {
+                    Err::<(u64, u64), R<Option<u64>>>(Ok(None::<u64>))
+                } else {
+                    let v4 = m279 - 1;
+                    let a284 = {
+                        let a280 = v1.clone();
+                        length_bytes(a280)
+                    };
+                    let a285 = {
+                        let a282 = v3;
+                        let a283 = {
+                            let a281 = v2.clone();
+                            length_bytes(a281)
+                        };
+                        nat_add(a282, a283)?
+                    };
+                    if nat_lt(a284, a285) {
+                        Err::<(u64, u64), R<Option<u64>>>(Ok(None::<u64>))
+                    } else {
+                        if f35(v1.clone(), v3, v2.clone()) {
+                            Err::<(u64, u64), R<Option<u64>>>(Ok(Some(v3)))
+                        } else {
+                            Ok::<(u64, u64), R<Option<u64>>>((v4, {
+                                let a286 = v3;
+                                let a287 = 1u64;
+                                nat_add(a286, a287)?
+                            }))
+                        }
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m288 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f34(v0: u64) -> Bytes {
+    let m294 = {
+        let a291 = Bytes::lit(&[0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66]);
+        let a292 = v0;
+        let a293 = 1u64;
+        slice_bytes(a291, a292, a293)
+    };
+    match m294 {
+        None => {
+            Bytes::lit(&[])
+        }
+        Some(v1) => {
+            v1
+        }
+    }
+}
+
+pub fn f35(v0: Bytes, v1: u64, v2: Bytes) -> bool {
+    let m299 = {
+        let a296 = v0;
+        let a297 = v1;
+        let a298 = {
+            let a295 = v2.clone();
+            length_bytes(a295)
+        };
+        slice_bytes(a296, a297, a298)
+    };
+    match m299 {
+        None => {
+            false
+        }
+        Some(v3) => {
+            let a300 = v3;
+            let a301 = v2;
+            equal(a300, a301)
+        }
+    }
+}
+
+pub fn run(p0: Adt0) -> R<Str> {
     f0(p0)
 }

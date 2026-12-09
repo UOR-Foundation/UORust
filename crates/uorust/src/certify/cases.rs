@@ -313,16 +313,18 @@ pub fn tests(workspace: &Path, manifest: &Manifest) -> Result<BTreeMap<String, R
 /// the definition has before the assertion's index and `Root`, the longest
 /// when several fit.
 fn test_of<'a>(definition: &str, tests: &'a BTreeMap<String, Ran>) -> Option<&'a Ran> {
-    tests
-        .iter()
-        .filter(|(key, _)| {
-            definition
-                .strip_prefix(key.as_str())
-                .and_then(|rest| rest.strip_suffix(ROOT))
-                .is_some_and(|index| !index.is_empty() && index.chars().all(|c| c.is_ascii_digit()))
-        })
-        .max_by_key(|(key, _)| key.len())
-        .map(|(_, ran)| ran)
+    // The longest such key, the last of equals as `max_by_key` takes it.
+    let mut best: Option<(&String, &Ran)> = None;
+    for (key, ran) in tests {
+        let indexed = definition
+            .strip_prefix(key.as_str())
+            .and_then(|rest| rest.strip_suffix(ROOT))
+            .is_some_and(|index| !index.is_empty() && index.chars().all(|c| c.is_ascii_digit()));
+        if indexed && best.is_none_or(|(b, _)| key.len() >= b.len()) {
+            best = Some((key, ran));
+        }
+    }
+    best.map(|(_, ran)| ran)
 }
 
 /// The verdict of every case of a manifest: one line per case that agrees,
@@ -410,6 +412,7 @@ mod tests {
                     function: (*function).to_string(),
                     status: Status::Lifted(format!("Behavior::{definition}")),
                     divergence: None,
+                    stops: None,
                 },
             );
         }

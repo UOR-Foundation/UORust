@@ -63,6 +63,7 @@ app:
 uorust:
     cargo run -q --locked -p uorust -- check crates/uorust/tests/fixtures/thermostat --out crates/uorust/tests/fixtures/thermostat-prism --name thermostat --last-modified 2026-11-11T00:00:00Z
     cd crates/uorust/tests/fixtures/thermostat-prism && lexlean fmt --check && lexlean lock --check && lexlean verify && prismpm check
+    for lib in crates/uorust/tests/fixtures/thermostat-prism/library/*/; do (cd "$lib" && lexlean fmt --check && lexlean lock --check && prismpm check && prismpm verify) || exit 1; done
     rm -rf target/uorust-self
     cargo run -q --locked -p uorust -- mir . --out target/mir
     cargo run -q --locked -p uorust -- project . --out target/uorust-self --name uorust --last-modified 2026-11-11T00:00:00Z {{mir}}
@@ -244,7 +245,9 @@ certified-sync:
 # (the base's in a worktree of `base`), so a stale committed register can
 # neither hide a growth nor fake one; each root is certified by the manifest of
 # its own commit. Refused, naming each new uncertified function and its cause,
-# when more translator functions are uncertified than at the base. No bypass.
+# when more translator functions are uncertified than at the base, except the
+# functions model/ratchet-exceptions.toml lists by exact path under an owner
+# decision (scripts/ci/ratchet_exceptions.py). No other bypass.
 #
 # `strict` (certified.yml's pull-request job, `just ratchet <base sha>
 # strict`) names the base by its full commit id and refuses, before anything
@@ -278,7 +281,18 @@ ratchet base="HEAD~1" strict="":
       cp target/ratchet/head.toml target/ratchet/base.toml
     fi
     base_manifest=target/ratchet-base/crates/certified/manifest.toml
-    cargo run -q --locked -p uorust -- certify ratchet --register target/ratchet/head.toml --manifest crates/certified/manifest.toml --base-register target/ratchet/base.toml --base-manifest "$base_manifest"
+    # UE-18's owner-authorized exceptions (model/ratchet-exceptions.toml):
+    # the inventory is held to the generated registers (an entry whose
+    # function is absent, certified, or certified by the base is refused, and
+    # one the base lists is dropped only once its function certifies), and
+    # the functions it lists, by exact path, are left out of both registers
+    # compared; with none listed they are compared as generated.
+    base_exceptions=()
+    if [[ -f target/ratchet-base/model/ratchet-exceptions.toml ]]; then
+      base_exceptions=(--base-exceptions target/ratchet-base/model/ratchet-exceptions.toml)
+    fi
+    python3 -I scripts/ci/ratchet_exceptions.py ue-18 --register target/ratchet/head.toml --manifest crates/certified/manifest.toml --base-register target/ratchet/base.toml --base-manifest "$base_manifest" --exceptions model/ratchet-exceptions.toml "${base_exceptions[@]}" --out target/ratchet/ue-18
+    cargo run -q --locked -p uorust -- certify ratchet --register target/ratchet/ue-18/head.toml --manifest crates/certified/manifest.toml --base-register target/ratchet/ue-18/base.toml --base-manifest "$base_manifest"
 
 # The ratchet before a commit, on what is staged: the index's register and
 # manifest against HEAD's (scripts/hooks/ratchet-staged.sh, which the

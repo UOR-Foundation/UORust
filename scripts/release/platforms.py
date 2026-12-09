@@ -18,7 +18,7 @@ ARCHIVES = (
     ("aarch64-unknown-linux-gnu", ".tar.gz", True),
     ("x86_64-apple-darwin", ".tar.gz", True),
     ("aarch64-apple-darwin", ".tar.gz", True),
-    ("x86_64-pc-windows-msvc", ".zip", False),
+    ("x86_64-pc-windows-msvc", ".zip", True),
 )
 DIGEST_ROW = re.compile(r"([0-9a-fA-F]{64}) [ *]([A-Za-z0-9_.-]+)")
 TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9_.+-]+)?")
@@ -41,7 +41,7 @@ def describe_release(dist: Path, tag: str):
     if set(entries) - (expected | {"platforms.json"}):
         raise ValueError("unknown archive identity in SHA256SUMS")
     # No unlisted binary may ride along in release.yml's `gh release ... dist/*`.
-    # In particular, an optional Windows .zip without its .sha256 sidecar
+    # In particular, a Windows .zip without its .sha256 sidecar
     # must be refused, not published as a misleading unverified asset.
     staged_archives = {p.name for p in dist.iterdir() if p.is_file()
                        and (p.name.endswith(".tar.gz") or p.name.endswith(".zip"))}
@@ -82,7 +82,8 @@ def windows_note(manifest):
     windows = next(p for p in manifest["platforms"] if "windows" in p["target"])
     if windows["status"] == "included":
         return ("Windows: this release includes the x64 Windows ZIP, which install.ps1 "
-                "checks against SHA256SUMS (ARM64 runs x64 under emulation).")
+                "checks against SHA256SUMS (ARM64 runs x64 under emulation). "
+                "The Windows executable is not Authenticode-signed; archive provenance is separate.")
     return ("Windows: no Windows archive was published for this release. "
             "install.ps1 refuses a missing archive; build from source if needed.")
 

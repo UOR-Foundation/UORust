@@ -814,10 +814,9 @@ fn shape(program: &Program, kappa: &str) -> String {
 /// A shallow type's head: `Nat`, `Option`, a structure's name.
 fn head(ty: &str) -> String {
     ty.trim_start_matches('(')
-        .split([' ', ')'])
-        .next()
-        .unwrap_or(ty)
-        .to_string()
+        .chars()
+        .take_while(|c| *c != ' ' && *c != ')')
+        .collect::<String>()
 }
 
 /// The proof `leaf` under a case split of each of `vars` into its
@@ -1788,25 +1787,32 @@ struct BridgeMeasured {
 /// A register's module file split into its rows, each its lines.
 fn register_rows(text: &str) -> Vec<Vec<&str>> {
     let mut rows: Vec<Vec<&str>> = Vec::new();
-    for line in text.lines() {
-        if line == "[[fn]]" || rows.is_empty() {
-            rows.push(Vec::new());
+    let mut row: Vec<&str> = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        // Each `[[fn]]` but a first line closes the row before it.
+        if line == "[[fn]]" && i > 0 {
+            rows.push(row);
+            row = Vec::new();
         }
-        if let Some(row) = rows.last_mut() {
-            row.push(line);
-        }
+        row.push(line);
+    }
+    if !row.is_empty() {
+        rows.push(row);
     }
     rows
 }
 
 /// A row's field `key`, as written `key = "value"`.
 fn row_field(row: &[&str], key: &str) -> Option<String> {
-    row.iter().find_map(|l| {
-        l.strip_prefix(key)?
-            .strip_prefix(" = \"")?
-            .strip_suffix('"')
-            .map(str::to_string)
-    })
+    row.iter().find_map(|l| row_value(l, key))
+}
+
+/// The string value of `line` where it is the row's `key = "value"` line.
+fn row_value(line: &str, key: &str) -> Option<String> {
+    let after = line.strip_prefix(key)?;
+    let quoted = after.strip_prefix(" = \"")?;
+    let value = quoted.strip_suffix('"')?;
+    Some(value.to_string())
 }
 
 /// Whether a line is one of the verified columns the bridge stamps.
@@ -1910,6 +1916,30 @@ pub fn carry(from: &Path, to: &Path, measured: &str) -> Result<(usize, usize), U
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A type's head and a register row's field read as they did before
+    /// they were written in forms the lift reads (UE-18).
+    #[test]
+    fn heads_and_row_fields_keep_their_answers() {
+        assert_eq!(head("((u8, u16)"), "u8,");
+        assert_eq!(head("Vec<u8> x"), "Vec<u8>");
+        let row = ["kappa = \"k1\"", "name = \"n\"", "name = 'm'"];
+        assert_eq!(row_field(&row, "name"), Some("n".to_string()));
+        assert_eq!(row_field(&["name = 'm'"], "name"), None);
+    }
+
+    /// A register's rows: each `[[fn]]` opens one, and lines before the
+    /// first are a row of their own.
+    #[test]
+    fn register_rows_open_at_each_fn() {
+        let rows = register_rows("spec = 1\n[[fn]]\na\n[[fn]]\nb");
+        assert_eq!(
+            rows,
+            [vec!["spec = 1"], vec!["[[fn]]", "a"], vec!["[[fn]]", "b"]]
+        );
+        assert_eq!(register_rows("[[fn]]\na"), [vec!["[[fn]]", "a"]]);
+        assert!(register_rows("").is_empty());
+    }
 
     /// MIR's printed types read as the shapes the shallow types name: a
     /// reference is its referent, `Option<&u8>` an enum over it (UE-19).
@@ -2104,6 +2134,10 @@ mod tests {
             "40813fd08e1f6d0e30680a050f481c3a3746528389f0a4f468c5a793a51954b3",
         ),
         (
+            "language/uorust.titles/entries/figures.toml",
+            "90fc55c888561718c352cfa9994cb1a583cfd5171dd10cb1c7a1d501a5d1dd53",
+        ),
+        (
             "language/uorust.titles/entries/supply-chain.toml",
             "da71d931a70afde8f4702287d7f72263963bab01058d1051cc575d72a0015aa2",
         ),
@@ -2125,11 +2159,11 @@ mod tests {
         ),
         (
             "src/Mir.lex.tex",
-            "a20b728a18a622e2431be933f56bbd1a3a669dc9308fedd083759ab332bda723",
+            "ef816bb5c28587b86b2678c90345b6c52edaa865e4470e789dee24effc67c620",
         ),
         (
             "src/Prelude.lex.tex",
-            "41c1dd7caf1703c0fa5379f6093ae7e3b972026ca90e2eefc274046d4d89ee65",
+            "089f5e199630434deedb4b6a317aa7ec7bc9de19ddf568b0692643da2b43c180",
         ),
     ];
 

@@ -857,7 +857,7 @@ pub fn format_int(p0: i64) -> Str {
 
 #[derive(Clone)]
 pub enum Adt0 {
-    C0(List<Adt1>, List<Adt2>, List<Adt5>, List<Adt6>, List<List<Str>>, List<Adt1>, List<Adt1>, bool, List<Adt7>, List<Adt8>, List<Adt9>, List<Adt11>, List<Adt5>),
+    C0(List<Adt1>, List<Adt2>, List<Adt5>, List<Adt5>, List<Adt6>, List<List<Str>>, List<Adt1>, List<Adt1>, bool, List<Adt7>, List<Adt8>, List<Adt9>, List<Adt11>, List<Str>, List<Adt5>, bool, List<Adt5>, bool, List<Adt12>, List<Adt12>, List<Adt12>, List<Adt13>),
 }
 
 #[derive(Clone)]
@@ -878,21 +878,24 @@ pub enum Adt3 {
     C3(u64),
     C4(Adt4),
     C5(Option<u64>),
-    C6(Option<u64>),
+    C6,
     C7,
-    C8,
+    C8(Option<u64>),
     C9,
     C10,
     C11,
-    C12(Str),
-    C13(std::rc::Rc<Adt3>),
-    C14(std::rc::Rc<Adt3>, std::rc::Rc<Adt3>),
+    C12,
+    C13,
+    C14(Str),
     C15(std::rc::Rc<Adt3>),
-    C16(List<Adt3>),
-    C17(List<Adt3>),
-    C18(std::rc::Rc<Adt3>, std::rc::Rc<Adt3>, bool),
-    C19(std::rc::Rc<Adt3>, bool),
-    C20(List<Adt3>, std::rc::Rc<Adt3>),
+    C16(std::rc::Rc<Adt3>, std::rc::Rc<Adt3>),
+    C17(std::rc::Rc<Adt3>),
+    C18(List<Adt3>),
+    C19(List<Adt3>),
+    C20(std::rc::Rc<Adt3>, std::rc::Rc<Adt3>, bool),
+    C21(std::rc::Rc<Adt3>, bool),
+    C22(List<Adt3>, std::rc::Rc<Adt3>),
+    C23(Str),
 }
 
 #[derive(Clone)]
@@ -935,6 +938,21 @@ pub enum Adt11 {
     C0(Str, List<i64>),
 }
 
+#[derive(Clone)]
+pub enum Adt12 {
+    C0(Str, Adt3),
+}
+
+#[derive(Clone)]
+pub enum Adt13 {
+    C0(Adt14, Str),
+}
+
+#[derive(Clone)]
+pub enum Adt14 {
+    C0(Str, Str, Str),
+}
+
 pub fn f0(_: Adt0, v1: Adt3, v2: List<Str>) -> Option<Str> {
     let m1 = f1(v1, v2);
     match m1 {
@@ -972,13 +990,13 @@ pub fn f1(v0: Adt3, v1: List<Str>) -> Option<Str> {
         Adt3::C5(_) => {
             None::<Str>
         }
-        Adt3::C6(_) => {
+        Adt3::C6 => {
             None::<Str>
         }
         Adt3::C7 => {
             None::<Str>
         }
-        Adt3::C8 => {
+        Adt3::C8(_) => {
             None::<Str>
         }
         Adt3::C9 => {
@@ -990,14 +1008,20 @@ pub fn f1(v0: Adt3, v1: List<Str>) -> Option<Str> {
         Adt3::C11 => {
             None::<Str>
         }
-        Adt3::C12(v7) => {
+        Adt3::C12 => {
+            None::<Str>
+        }
+        Adt3::C13 => {
+            None::<Str>
+        }
+        Adt3::C14(v7) => {
             if f2(v1, v7.clone()) {
                 Some(v7)
             } else {
                 None::<Str>
             }
         }
-        Adt3::C13(r11) => {
+        Adt3::C15(r11) => {
             let v8 = (*r11).clone();
             let m5 = v8;
             match m5 {
@@ -1019,13 +1043,13 @@ pub fn f1(v0: Adt3, v1: List<Str>) -> Option<Str> {
                 Adt3::C5(_) => {
                     None::<Str>
                 }
-                Adt3::C6(_) => {
+                Adt3::C6 => {
                     None::<Str>
                 }
                 Adt3::C7 => {
                     None::<Str>
                 }
-                Adt3::C8 => {
+                Adt3::C8(_) => {
                     None::<Str>
                 }
                 Adt3::C9 => {
@@ -1037,7 +1061,13 @@ pub fn f1(v0: Adt3, v1: List<Str>) -> Option<Str> {
                 Adt3::C11 => {
                     None::<Str>
                 }
-                Adt3::C12(v14) => {
+                Adt3::C12 => {
+                    None::<Str>
+                }
+                Adt3::C13 => {
+                    None::<Str>
+                }
+                Adt3::C14(v14) => {
                     if f3(v1, v14.clone()) {
                         Some({
                             let a6 = List::cons(Str::lit("option_"), List::cons(v14, List::<Str>::nil()));
@@ -1048,38 +1078,41 @@ pub fn f1(v0: Adt3, v1: List<Str>) -> Option<Str> {
                         None::<Str>
                     }
                 }
-                Adt3::C13(_) => {
-                    None::<Str>
-                }
-                Adt3::C14(_, _) => {
-                    None::<Str>
-                }
                 Adt3::C15(_) => {
                     None::<Str>
                 }
-                Adt3::C16(_) => {
+                Adt3::C16(_, _) => {
                     None::<Str>
                 }
                 Adt3::C17(_) => {
                     None::<Str>
                 }
-                Adt3::C18(_, _, _) => {
+                Adt3::C18(_) => {
                     None::<Str>
                 }
-                Adt3::C19(_, _) => {
+                Adt3::C19(_) => {
                     None::<Str>
                 }
-                Adt3::C20(_, _) => {
+                Adt3::C20(_, _, _) => {
+                    None::<Str>
+                }
+                Adt3::C21(_, _) => {
+                    None::<Str>
+                }
+                Adt3::C22(_, _) => {
+                    None::<Str>
+                }
+                Adt3::C23(_) => {
                     None::<Str>
                 }
             }
         }
-        Adt3::C14(_, _) => {
+        Adt3::C16(_, _) => {
             None::<Str>
         }
-        Adt3::C15(r12) => {
-            let v30 = (*r12).clone();
-            let m8 = v30;
+        Adt3::C17(r12) => {
+            let v31 = (*r12).clone();
+            let m8 = v31;
             match m8 {
                 Adt3::C0 => {
                     None::<Str>
@@ -1099,13 +1132,13 @@ pub fn f1(v0: Adt3, v1: List<Str>) -> Option<Str> {
                 Adt3::C5(_) => {
                     None::<Str>
                 }
-                Adt3::C6(_) => {
+                Adt3::C6 => {
                     None::<Str>
                 }
                 Adt3::C7 => {
                     None::<Str>
                 }
-                Adt3::C8 => {
+                Adt3::C8(_) => {
                     None::<Str>
                 }
                 Adt3::C9 => {
@@ -1117,10 +1150,16 @@ pub fn f1(v0: Adt3, v1: List<Str>) -> Option<Str> {
                 Adt3::C11 => {
                     None::<Str>
                 }
-                Adt3::C12(v36) => {
-                    if f4(v1, v36.clone()) {
+                Adt3::C12 => {
+                    None::<Str>
+                }
+                Adt3::C13 => {
+                    None::<Str>
+                }
+                Adt3::C14(v37) => {
+                    if f4(v1, v37.clone()) {
                         Some({
-                            let a9 = List::cons(Str::lit("list_"), List::cons(v36, List::<Str>::nil()));
+                            let a9 = List::cons(Str::lit("list_"), List::cons(v37, List::<Str>::nil()));
                             let a10 = Str::lit("");
                             join(a9, a10)
                         })
@@ -1128,45 +1167,51 @@ pub fn f1(v0: Adt3, v1: List<Str>) -> Option<Str> {
                         None::<Str>
                     }
                 }
-                Adt3::C13(_) => {
-                    None::<Str>
-                }
-                Adt3::C14(_, _) => {
-                    None::<Str>
-                }
                 Adt3::C15(_) => {
                     None::<Str>
                 }
-                Adt3::C16(_) => {
+                Adt3::C16(_, _) => {
                     None::<Str>
                 }
                 Adt3::C17(_) => {
                     None::<Str>
                 }
-                Adt3::C18(_, _, _) => {
+                Adt3::C18(_) => {
                     None::<Str>
                 }
-                Adt3::C19(_, _) => {
+                Adt3::C19(_) => {
                     None::<Str>
                 }
-                Adt3::C20(_, _) => {
+                Adt3::C20(_, _, _) => {
+                    None::<Str>
+                }
+                Adt3::C21(_, _) => {
+                    None::<Str>
+                }
+                Adt3::C22(_, _) => {
+                    None::<Str>
+                }
+                Adt3::C23(_) => {
                     None::<Str>
                 }
             }
         }
-        Adt3::C16(_) => {
+        Adt3::C18(_) => {
             None::<Str>
         }
-        Adt3::C17(_) => {
+        Adt3::C19(_) => {
             None::<Str>
         }
-        Adt3::C18(_, _, _) => {
+        Adt3::C20(_, _, _) => {
             None::<Str>
         }
-        Adt3::C19(_, _) => {
+        Adt3::C21(_, _) => {
             None::<Str>
         }
-        Adt3::C20(_, _) => {
+        Adt3::C22(_, _) => {
+            None::<Str>
+        }
+        Adt3::C23(_) => {
             None::<Str>
         }
     }

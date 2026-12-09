@@ -863,21 +863,24 @@ pub enum Adt0 {
     C3(u64),
     C4(Adt1),
     C5(Option<u64>),
-    C6(Option<u64>),
+    C6,
     C7,
-    C8,
+    C8(Option<u64>),
     C9,
     C10,
     C11,
-    C12(Str),
-    C13(std::rc::Rc<Adt0>),
-    C14(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>),
+    C12,
+    C13,
+    C14(Str),
     C15(std::rc::Rc<Adt0>),
-    C16(List<Adt0>),
-    C17(List<Adt0>),
-    C18(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>, bool),
-    C19(std::rc::Rc<Adt0>, bool),
-    C20(List<Adt0>, std::rc::Rc<Adt0>),
+    C16(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>),
+    C17(std::rc::Rc<Adt0>),
+    C18(List<Adt0>),
+    C19(List<Adt0>),
+    C20(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>, bool),
+    C21(std::rc::Rc<Adt0>, bool),
+    C22(List<Adt0>, std::rc::Rc<Adt0>),
+    C23(Str),
 }
 
 #[derive(Clone)]
@@ -942,7 +945,7 @@ pub fn f0(v0: Adt0, v1: Str, v2: u64) -> R<Str> {
             let a25 = Str::lit("");
             Ok(join(a24, a25))
         }
-        Adt0::C6(_) => {
+        Adt0::C6 => {
             let a28 = {
                 let a26 = List::cons(Str::lit("(project "), List::cons(v1, List::<Str>::nil()));
                 let a27 = List::cons(Str::lit(" item"), List::cons(f1(v2)?, List::cons(Str::lit(")"), List::<Str>::nil())));
@@ -960,7 +963,7 @@ pub fn f0(v0: Adt0, v1: Str, v2: u64) -> R<Str> {
             let a33 = Str::lit("");
             Ok(join(a32, a33))
         }
-        Adt0::C8 => {
+        Adt0::C8(_) => {
             let a36 = {
                 let a34 = List::cons(Str::lit("(project "), List::cons(v1, List::<Str>::nil()));
                 let a35 = List::cons(Str::lit(" item"), List::cons(f1(v2)?, List::cons(Str::lit(")"), List::<Str>::nil())));
@@ -996,7 +999,7 @@ pub fn f0(v0: Adt0, v1: Str, v2: u64) -> R<Str> {
             let a49 = Str::lit("");
             Ok(join(a48, a49))
         }
-        Adt0::C12(_) => {
+        Adt0::C12 => {
             let a52 = {
                 let a50 = List::cons(Str::lit("(project "), List::cons(v1, List::<Str>::nil()));
                 let a51 = List::cons(Str::lit(" item"), List::cons(f1(v2)?, List::cons(Str::lit(")"), List::<Str>::nil())));
@@ -1005,7 +1008,7 @@ pub fn f0(v0: Adt0, v1: Str, v2: u64) -> R<Str> {
             let a53 = Str::lit("");
             Ok(join(a52, a53))
         }
-        Adt0::C13(_) => {
+        Adt0::C13 => {
             let a56 = {
                 let a54 = List::cons(Str::lit("(project "), List::cons(v1, List::<Str>::nil()));
                 let a55 = List::cons(Str::lit(" item"), List::cons(f1(v2)?, List::cons(Str::lit(")"), List::<Str>::nil())));
@@ -1014,7 +1017,7 @@ pub fn f0(v0: Adt0, v1: Str, v2: u64) -> R<Str> {
             let a57 = Str::lit("");
             Ok(join(a56, a57))
         }
-        Adt0::C14(_, _) => {
+        Adt0::C14(_) => {
             let a60 = {
                 let a58 = List::cons(Str::lit("(project "), List::cons(v1, List::<Str>::nil()));
                 let a59 = List::cons(Str::lit(" item"), List::cons(f1(v2)?, List::cons(Str::lit(")"), List::<Str>::nil())));
@@ -1032,7 +1035,7 @@ pub fn f0(v0: Adt0, v1: Str, v2: u64) -> R<Str> {
             let a65 = Str::lit("");
             Ok(join(a64, a65))
         }
-        Adt0::C16(_) => {
+        Adt0::C16(_, _) => {
             let a68 = {
                 let a66 = List::cons(Str::lit("(project "), List::cons(v1, List::<Str>::nil()));
                 let a67 = List::cons(Str::lit(" item"), List::cons(f1(v2)?, List::cons(Str::lit(")"), List::<Str>::nil())));
@@ -1042,136 +1045,185 @@ pub fn f0(v0: Adt0, v1: Str, v2: u64) -> R<Str> {
             Ok(join(a68, a69))
         }
         Adt0::C17(_) => {
-            let a70 = v2;
-            let a71 = 0u64;
-            if nat_eq(a70, a71) {
-                let a74 = {
-                    let a72 = List::cons(Str::lit("(first "), List::<Str>::nil());
-                    let a73 = List::cons(v1, List::cons(Str::lit(")"), List::<Str>::nil()));
-                    append_list(a72, a73)
+            let a72 = {
+                let a70 = List::cons(Str::lit("(project "), List::cons(v1, List::<Str>::nil()));
+                let a71 = List::cons(Str::lit(" item"), List::cons(f1(v2)?, List::cons(Str::lit(")"), List::<Str>::nil())));
+                append_list(a70, a71)
+            };
+            let a73 = Str::lit("");
+            Ok(join(a72, a73))
+        }
+        Adt0::C18(_) => {
+            let a76 = {
+                let a74 = List::cons(Str::lit("(project "), List::cons(v1, List::<Str>::nil()));
+                let a75 = List::cons(Str::lit(" item"), List::cons(f1(v2)?, List::cons(Str::lit(")"), List::<Str>::nil())));
+                append_list(a74, a75)
+            };
+            let a77 = Str::lit("");
+            Ok(join(a76, a77))
+        }
+        Adt0::C19(v14) => {
+            let v15: Str = {
+                let a80 = {
+                    let a78 = List::cons(f2(v2, Str::lit("(second ")), List::<Str>::nil());
+                    let a79 = List::cons(v1, List::cons(f2(v2, Str::lit(")")), List::<Str>::nil()));
+                    append_list(a78, a79)
                 };
-                let a75 = Str::lit("");
-                Ok(join(a74, a75))
+                let a81 = Str::lit("");
+                join(a80, a81)
+            };
+            let a85 = {
+                let a83 = {
+                    let a82 = v14;
+                    length_list(a82)
+                };
+                let a84 = v2;
+                nat_sub(a83, a84)
+            };
+            let a86 = 1u64;
+            if nat_eq(a85, a86) {
+                Ok(v15)
             } else {
-                let a78 = {
-                    let a76 = List::cons(Str::lit("(second "), List::<Str>::nil());
-                    let a77 = List::cons(v1, List::cons(Str::lit(")"), List::<Str>::nil()));
-                    append_list(a76, a77)
+                let a89 = {
+                    let a87 = List::cons(Str::lit("(first "), List::<Str>::nil());
+                    let a88 = List::cons(v15, List::cons(Str::lit(")"), List::<Str>::nil()));
+                    append_list(a87, a88)
                 };
-                let a79 = Str::lit("");
-                Ok(join(a78, a79))
+                let a90 = Str::lit("");
+                Ok(join(a89, a90))
             }
         }
-        Adt0::C18(_, _, _) => {
-            let a82 = {
-                let a80 = List::cons(Str::lit("(project "), List::cons(v1, List::<Str>::nil()));
-                let a81 = List::cons(Str::lit(" item"), List::cons(f1(v2)?, List::cons(Str::lit(")"), List::<Str>::nil())));
-                append_list(a80, a81)
+        Adt0::C20(_, _, _) => {
+            let a93 = {
+                let a91 = List::cons(Str::lit("(project "), List::cons(v1, List::<Str>::nil()));
+                let a92 = List::cons(Str::lit(" item"), List::cons(f1(v2)?, List::cons(Str::lit(")"), List::<Str>::nil())));
+                append_list(a91, a92)
             };
-            let a83 = Str::lit("");
-            Ok(join(a82, a83))
+            let a94 = Str::lit("");
+            Ok(join(a93, a94))
         }
-        Adt0::C19(_, _) => {
-            let a86 = {
-                let a84 = List::cons(Str::lit("(project "), List::cons(v1, List::<Str>::nil()));
-                let a85 = List::cons(Str::lit(" item"), List::cons(f1(v2)?, List::cons(Str::lit(")"), List::<Str>::nil())));
-                append_list(a84, a85)
+        Adt0::C21(_, _) => {
+            let a97 = {
+                let a95 = List::cons(Str::lit("(project "), List::cons(v1, List::<Str>::nil()));
+                let a96 = List::cons(Str::lit(" item"), List::cons(f1(v2)?, List::cons(Str::lit(")"), List::<Str>::nil())));
+                append_list(a95, a96)
             };
-            let a87 = Str::lit("");
-            Ok(join(a86, a87))
+            let a98 = Str::lit("");
+            Ok(join(a97, a98))
         }
-        Adt0::C20(_, _) => {
-            let a90 = {
-                let a88 = List::cons(Str::lit("(project "), List::cons(v1, List::<Str>::nil()));
-                let a89 = List::cons(Str::lit(" item"), List::cons(f1(v2)?, List::cons(Str::lit(")"), List::<Str>::nil())));
-                append_list(a88, a89)
+        Adt0::C22(_, _) => {
+            let a101 = {
+                let a99 = List::cons(Str::lit("(project "), List::cons(v1, List::<Str>::nil()));
+                let a100 = List::cons(Str::lit(" item"), List::cons(f1(v2)?, List::cons(Str::lit(")"), List::<Str>::nil())));
+                append_list(a99, a100)
             };
-            let a91 = Str::lit("");
-            Ok(join(a90, a91))
+            let a102 = Str::lit("");
+            Ok(join(a101, a102))
+        }
+        Adt0::C23(_) => {
+            let a105 = {
+                let a103 = List::cons(Str::lit("(project "), List::cons(v1, List::<Str>::nil()));
+                let a104 = List::cons(Str::lit(" item"), List::cons(f1(v2)?, List::cons(Str::lit(")"), List::<Str>::nil())));
+                append_list(a103, a104)
+            };
+            let a106 = Str::lit("");
+            Ok(join(a105, a106))
         }
     }
 }
 
 pub fn f1(v0: u64) -> R<Str> {
-    Ok(f2({
-        let a92 = v0;
-        let a93 = 1u64;
-        nat_add(a92, a93)?
+    Ok(f3({
+        let a107 = v0;
+        let a108 = 1u64;
+        nat_add(a107, a108)?
     }, v0))
 }
 
-pub fn f2(v0: u64, v1: u64) -> Str {
-    let m94 = v0;
-    if m94 == 0 {
+pub fn f2(v0: u64, v1: Str) -> Str {
+    let m109 = v0;
+    if m109 == 0 {
         Str::lit("")
     } else {
-        let v2 = m94 - 1;
-        let a95 = v1;
-        let a96 = 10u64;
-        if nat_lt(a95, a96) {
-            f3(v1)
+        let v2 = m109 - 1;
+        let a110 = List::cons(v1.clone(), List::cons(f2(v2, v1), List::<Str>::nil()));
+        let a111 = Str::lit("");
+        join(a110, a111)
+    }
+}
+
+pub fn f3(v0: u64, v1: u64) -> Str {
+    let m112 = v0;
+    if m112 == 0 {
+        Str::lit("")
+    } else {
+        let v2 = m112 - 1;
+        let a113 = v1;
+        let a114 = 10u64;
+        if nat_lt(a113, a114) {
+            f4(v1)
         } else {
-            let a103 = List::cons(f2(v2, {
-                let a97 = v1;
-                let a98 = 10u64;
-                let a99 = 0u64;
-                nat_quot(a97, a98, a99)
-            }), List::cons(f3({
-                let a100 = v1;
-                let a101 = 10u64;
-                let a102 = 0u64;
-                nat_rem(a100, a101, a102)
+            let a121 = List::cons(f3(v2, {
+                let a115 = v1;
+                let a116 = 10u64;
+                let a117 = 0u64;
+                nat_quot(a115, a116, a117)
+            }), List::cons(f4({
+                let a118 = v1;
+                let a119 = 10u64;
+                let a120 = 0u64;
+                nat_rem(a118, a119, a120)
             }), List::<Str>::nil()));
-            let a104 = Str::lit("");
-            join(a103, a104)
+            let a122 = Str::lit("");
+            join(a121, a122)
         }
     }
 }
 
-pub fn f3(v0: u64) -> Str {
-    let a105 = v0;
-    let a106 = 0u64;
-    if nat_eq(a105, a106) {
+pub fn f4(v0: u64) -> Str {
+    let a123 = v0;
+    let a124 = 0u64;
+    if nat_eq(a123, a124) {
         Str::lit("0")
     } else {
-        let a107 = v0;
-        let a108 = 1u64;
-        if nat_eq(a107, a108) {
+        let a125 = v0;
+        let a126 = 1u64;
+        if nat_eq(a125, a126) {
             Str::lit("1")
         } else {
-            let a109 = v0;
-            let a110 = 2u64;
-            if nat_eq(a109, a110) {
+            let a127 = v0;
+            let a128 = 2u64;
+            if nat_eq(a127, a128) {
                 Str::lit("2")
             } else {
-                let a111 = v0;
-                let a112 = 3u64;
-                if nat_eq(a111, a112) {
+                let a129 = v0;
+                let a130 = 3u64;
+                if nat_eq(a129, a130) {
                     Str::lit("3")
                 } else {
-                    let a113 = v0;
-                    let a114 = 4u64;
-                    if nat_eq(a113, a114) {
+                    let a131 = v0;
+                    let a132 = 4u64;
+                    if nat_eq(a131, a132) {
                         Str::lit("4")
                     } else {
-                        let a115 = v0;
-                        let a116 = 5u64;
-                        if nat_eq(a115, a116) {
+                        let a133 = v0;
+                        let a134 = 5u64;
+                        if nat_eq(a133, a134) {
                             Str::lit("5")
                         } else {
-                            let a117 = v0;
-                            let a118 = 6u64;
-                            if nat_eq(a117, a118) {
+                            let a135 = v0;
+                            let a136 = 6u64;
+                            if nat_eq(a135, a136) {
                                 Str::lit("6")
                             } else {
-                                let a119 = v0;
-                                let a120 = 7u64;
-                                if nat_eq(a119, a120) {
+                                let a137 = v0;
+                                let a138 = 7u64;
+                                if nat_eq(a137, a138) {
                                     Str::lit("7")
                                 } else {
-                                    let a121 = v0;
-                                    let a122 = 8u64;
-                                    if nat_eq(a121, a122) {
+                                    let a139 = v0;
+                                    let a140 = 8u64;
+                                    if nat_eq(a139, a140) {
                                         Str::lit("8")
                                     } else {
                                         Str::lit("9")

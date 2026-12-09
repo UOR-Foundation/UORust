@@ -80,6 +80,15 @@ for attempt in $(seq 1 1000000); do
     outcome FAILED
     exit "$census_status"
   fi
-  python3 -I scripts/mir/ledger.py record "$register" target/shards
+  # A failed record of the refreshed census is a failure, stated as one;
+  # set -e alone would keep its status but state no outcome (#22). Nothing
+  # it wrote is rolled back.
+  ledger_status=0
+  python3 -I scripts/mir/ledger.py record "$register" target/shards || ledger_status=$?
+  if (( ledger_status != 0 )); then
+    echo "land: refreshed ledger record on $(git rev-parse HEAD) failed with exit $ledger_status; no acceptance can be claimed" >&2
+    outcome FAILED
+    exit "$ledger_status"
+  fi
   took=$(( $(date +%s) - started ))
 done

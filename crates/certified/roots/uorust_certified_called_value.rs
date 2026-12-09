@@ -857,7 +857,7 @@ pub fn format_int(p0: i64) -> Str {
 
 #[derive(Clone)]
 pub enum Adt0 {
-    C0(Str, List<Adt1>, Option<Str>, Option<(Adt2, List<u64>)>, bool, Option<Adt4>),
+    C0(Str, bool, List<Adt1>, Option<Str>, Option<(Adt2, List<u64>)>, bool, Option<Adt4>),
 }
 
 #[derive(Clone)]
@@ -873,21 +873,24 @@ pub enum Adt2 {
     C3(u64),
     C4(Adt3),
     C5(Option<u64>),
-    C6(Option<u64>),
+    C6,
     C7,
-    C8,
+    C8(Option<u64>),
     C9,
     C10,
     C11,
-    C12(Str),
-    C13(std::rc::Rc<Adt2>),
-    C14(std::rc::Rc<Adt2>, std::rc::Rc<Adt2>),
+    C12,
+    C13,
+    C14(Str),
     C15(std::rc::Rc<Adt2>),
-    C16(List<Adt2>),
-    C17(List<Adt2>),
-    C18(std::rc::Rc<Adt2>, std::rc::Rc<Adt2>, bool),
-    C19(std::rc::Rc<Adt2>, bool),
-    C20(List<Adt2>, std::rc::Rc<Adt2>),
+    C16(std::rc::Rc<Adt2>, std::rc::Rc<Adt2>),
+    C17(std::rc::Rc<Adt2>),
+    C18(List<Adt2>),
+    C19(List<Adt2>),
+    C20(std::rc::Rc<Adt2>, std::rc::Rc<Adt2>, bool),
+    C21(std::rc::Rc<Adt2>, bool),
+    C22(List<Adt2>, std::rc::Rc<Adt2>),
+    C23(Str),
 }
 
 #[derive(Clone)]
@@ -901,7 +904,7 @@ pub enum Adt4 {
 }
 
 pub fn f0(v0: Str) -> Adt0 {
-    Adt0::C0(v0, List::<Adt1>::nil(), None::<Str>, None::<(Adt2, List<u64>)>, false, None::<Adt4>)
+    Adt0::C0(v0, false, List::<Adt1>::nil(), None::<Str>, None::<(Adt2, List<u64>)>, false, None::<Adt4>)
 }
 
 pub fn run(p0: Str) -> Adt0 {

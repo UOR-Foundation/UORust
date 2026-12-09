@@ -1,0 +1,23 @@
+// MIR for `ops::arith::<impl at library/core/src/ops/arith.rs:786:9: 786:36>::add_assign` before ElaborateBoxDerefs
+
+fn arith::<impl at library/core/src/ops/arith.rs:786:9: 786:36>::add_assign(_1: &mut u8, _2: u8) -> () {
+    debug self => _1;                    // in scope 0 at library/core/src/ops/arith.rs:790:27: 790:36
+    debug other => _2;                   // in scope 0 at library/core/src/ops/arith.rs:790:38: 790:43
+    let mut _0: ();                      // return place in scope 0 at library/core/src/ops/arith.rs:790:48: 790:48
+    let mut _3: u8;                      // in scope 0 at library/core/src/ops/arith.rs:790:60: 790:65
+    let mut _4: (u8, bool);              // in scope 0 at library/core/src/ops/arith.rs:790:51: 790:65
+
+    bb0: {
+        StorageLive(_3);                 // scope 0 at library/core/src/ops/arith.rs:790:60: 790:65
+        _3 = copy _2;                    // scope 0 at library/core/src/ops/arith.rs:790:60: 790:65
+        _4 = AddWithOverflow(copy (*_1), copy _3); // scope 0 at library/core/src/ops/arith.rs:790:51: 790:65
+        assert(!move (_4.1: bool), "attempt to compute `{} + {}`, which would overflow", copy (*_1), move _3) -> [success: bb1, unwind continue]; // scope 0 at library/core/src/ops/arith.rs:790:51: 790:65
+    }
+
+    bb1: {
+        (*_1) = move (_4.0: u8);         // scope 0 at library/core/src/ops/arith.rs:790:51: 790:65
+        _0 = const ();                   // scope 0 at library/core/src/ops/arith.rs:790:51: 790:65
+        StorageDead(_3);                 // scope 0 at library/core/src/ops/arith.rs:790:64: 790:65
+        return;                          // scope 0 at library/core/src/ops/arith.rs:790:67: 790:67
+    }
+}

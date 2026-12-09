@@ -121,6 +121,17 @@ pub(crate) enum Ty {
     /// `Nat`: the width says what an operation may return, and is no part
     /// of how a value is held.
     Integer(Option<u32>),
+    /// An integer of a registered crate whose values are exactly the
+    /// mathematical integers (`num_bigint::BigInt`, see
+    /// [`crate::registered::readings`]): LexLean's `Int`, with no width
+    /// an operation could overflow (SB-78).
+    Unbounded,
+    /// A ratio of two integers of no width as a registered crate stores it
+    /// (`num_rational::BigRational`, see [`crate::registered::readings`]):
+    /// the pair of its numerator and denominator, Lean's `(Int * Int)`. The
+    /// pair is the stored one, not a reduced one, so the lift reads no
+    /// equality or order of it: the crate's own compares values (SB-78).
+    Ratio,
     /// The MIR path's signed integer of this many bits (`None` for
     /// `isize`), held as its two's-complement bit pattern in `Nat`: LexLean
     /// converts no `Nat` to a signed family, so a cast between the two
@@ -157,6 +168,10 @@ pub(crate) enum Ty {
     Set(Box<Ty>, bool),
     /// A pure function of its inputs: `&dyn Fn(A) -> R`, `impl Fn(A) -> R`.
     Fn(Vec<Ty>, Box<Ty>),
+    /// A type parameter of the definition being lifted, by its LexLean
+    /// name: LexLean's `'T`, which the definition binds and each call
+    /// instantiates explicitly.
+    Param(String),
 }
 
 impl Ty {
@@ -167,7 +182,8 @@ impl Ty {
             Self::Bool => "Bool".into(),
             Self::Nat(_) | Self::Float(_) | Self::Signed(_) | Self::Scalar => "Nat".into(),
             Self::Int(_) => "Int64".into(),
-            Self::Integer(_) => "Int".into(),
+            Self::Integer(_) | Self::Unbounded => "Int".into(),
+            Self::Ratio => "(Int * Int)".into(),
             Self::Str | Self::Char => "String".into(),
             Self::ParseError => format!("{PRELUDE}::ParseIntError"),
             Self::Path => format!("{PRELUDE}::FilePath"),
@@ -176,15 +192,15 @@ impl Ty {
             Self::Outcome(t, e) => format!("(Result {} {})", t.render(), e.render()),
             Self::List(t) | Self::Set(t, _) => format!("(List {})", t.render()),
             Self::Tuple(ts) => format!("Tuple{}", ts.iter().map(|t| t.tag()).collect::<String>()),
-            Self::Pair(ts) => format!(
-                "({})",
-                ts.iter()
-                    .map(|t| t.render())
-                    .collect::<Vec<String>>()
-                    .join(" * ")
-            ),
-            // The list of its entries, each the tuple of a key and a value.
-            Self::Map(k, v, _) => format!("(List Tuple{}{})", k.tag(), v.tag()),
+            Self::Pair(ts) => product_types(&ts.iter().map(Ty::render).collect::<Vec<String>>()),
+            // Recurse on the original key and value, not a rebuilt entry.
+            Self::Map(k, v, _) => {
+                if !k.parameters().is_empty() || !v.parameters().is_empty() {
+                    format!("(List ({} * {}))", k.render(), v.render())
+                } else {
+                    format!("(List Tuple{}{})", k.tag(), v.tag())
+                }
+            }
             Self::Fn(ins, out) => format!(
                 "(Fn ({}) {})",
                 ins.iter()
@@ -193,13 +209,21 @@ impl Ty {
                     .join(" "),
                 out.render()
             ),
+            Self::Param(n) => format!("'{n}"),
         }
     }
 
     /// A map's entry: the tuple of its key and value.
-    fn entry(&self) -> Ty {
+    pub(crate) fn entry(&self) -> Ty {
         match self {
-            Self::Map(k, v, _) => Ty::Tuple(vec![(**k).clone(), (**v).clone()]),
+            Self::Map(k, v, _) => {
+                let fields = vec![(**k).clone(), (**v).clone()];
+                if !k.parameters().is_empty() || !v.parameters().is_empty() {
+                    Ty::Pair(fields)
+                } else {
+                    Ty::Tuple(fields)
+                }
+            }
             other => other.clone(),
         }
     }
@@ -212,27 +236,45 @@ impl Ty {
             Self::Int(_) => "Int".into(),
             // `Int` is the tag of `Int64`; a name of the prefix no
             // workspace type lifts under tells the two apart.
-            Self::Integer(_) => INTEGER_TAG.into(),
+            Self::Integer(_) | Self::Unbounded => INTEGER_TAG.into(),
+            Self::Ratio => format!("Pair{INTEGER_TAG}{INTEGER_TAG}"),
             Self::Str | Self::Char => "String".into(),
             Self::ParseError => "ParseIntError".into(),
             Self::Path => "FilePath".into(),
+            // A qualified name (a prelude carrier, `Prelude::JsonValue`) is
+            // no identifier: its bytes in hex, under a prefix no workspace
+            // type lifts under (SB-11).
+            Self::Named(n) if n.contains("::") => format!(
+                "__Qualified{}",
+                n.as_bytes()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>()
+            ),
             Self::Named(n) => n.clone(),
             Self::Option(t) => format!("Option{}", t.tag()),
             Self::Outcome(t, e) => format!("Result{}{}", t.tag(), e.tag()),
             Self::List(t) | Self::Set(t, _) => format!("List{}", t.tag()),
             Self::Tuple(ts) => format!("Tuple{}", ts.iter().map(|t| t.tag()).collect::<String>()),
             Self::Pair(ts) => format!("Pair{}", ts.iter().map(|t| t.tag()).collect::<String>()),
-            Self::Map(k, v, _) => format!("ListTuple{}{}", k.tag(), v.tag()),
+            Self::Map(k, v, _) => {
+                if !k.parameters().is_empty() || !v.parameters().is_empty() {
+                    format!("ListPair{}{}", k.tag(), v.tag())
+                } else {
+                    format!("ListTuple{}{}", k.tag(), v.tag())
+                }
+            }
             Self::Fn(ins, out) => format!(
                 "Fn{}To{}",
                 ins.iter().map(Ty::tag).collect::<String>(),
                 out.tag()
             ),
+            Self::Param(n) => n.clone(),
         }
     }
 
     /// The same LexLean type.
-    fn same(&self, other: &Self) -> bool {
+    pub(crate) fn same(&self, other: &Self) -> bool {
         self.render() == other.render()
     }
 
@@ -255,11 +297,13 @@ impl Ty {
                 out
             }
             Self::Option(t) | Self::List(t) | Self::Set(t, _) => t.mentions(),
-            // Its entry: the tuple of a key and a value.
+            // A closed entry needs a generated tuple; an open product does not.
             Self::Map(k, v, _) => {
-                let mut out = BTreeSet::from([Ty::Tuple(vec![(**k).clone(), (**v).clone()])]);
-                out.extend(k.mentions());
+                let mut out = k.mentions();
                 out.extend(v.mentions());
+                if k.parameters().is_empty() && v.parameters().is_empty() {
+                    out.insert(Ty::Tuple(vec![(**k).clone(), (**v).clone()]));
+                }
                 out
             }
             Self::Outcome(t, e) => {
@@ -277,6 +321,42 @@ impl Ty {
             _ => BTreeSet::new(),
         }
     }
+
+    /// Free type parameters, including those inside containers and callbacks.
+    pub(crate) fn parameters(&self) -> BTreeSet<String> {
+        match self {
+            Self::Param(n) => BTreeSet::from([n.clone()]),
+            Self::Option(t) | Self::List(t) | Self::Set(t, _) => t.parameters(),
+            Self::Outcome(a, b) | Self::Map(a, b, _) => {
+                let mut out = a.parameters();
+                out.extend(b.parameters());
+                out
+            }
+            Self::Tuple(ts) | Self::Pair(ts) => {
+                let mut out = BTreeSet::new();
+                for t in ts {
+                    out.extend(t.parameters());
+                }
+                out
+            }
+            Self::Fn(ins, result) => {
+                let mut out = result.parameters();
+                for t in ins {
+                    out.extend(t.parameters());
+                }
+                out
+            }
+            _ => BTreeSet::new(),
+        }
+    }
+}
+
+fn product_types(ts: &[String]) -> String {
+    match ts {
+        [] => "Unit".into(),
+        [t] => t.clone(),
+        [first, rest @ ..] => format!("({first} * {})", product_types(rest)),
+    }
 }
 
 /// The names of the enums and structs among the types a type mentions.
@@ -290,9 +370,24 @@ fn named_in(types: &BTreeSet<Ty>) -> BTreeSet<String> {
         .collect()
 }
 
+/// `Threading::placeWrite` of the model (`app/src/Threading.lex.tex`), as
+/// `lexlean production` exported it.
+#[rustfmt::skip]
+#[allow(missing_docs, dead_code, clippy::all)]
+#[path = "../spec/place_write.rs"]
+mod place_write_model;
+
 /// A struct value from its fields in declaration order: a record, or the
 /// constructor `mk` of a struct of a recursive family.
 pub(crate) fn struct_value(name: &str, fields: &[(&String, String)], types: &Types) -> String {
+    if fields.is_empty()
+        && types
+            .enums
+            .get(name)
+            .is_some_and(|v| v.as_slice() == ["mk"])
+    {
+        return format!("(ctor {name}.mk)");
+    }
     if types.boxed(name) {
         let args = fields
             .iter()
@@ -308,16 +403,35 @@ pub(crate) fn struct_value(name: &str, fields: &[(&String, String)], types: &Typ
 /// The `i`-th item of a tuple value `whole` of type `ty`.
 pub(crate) fn tuple_item(ty: &Ty, whole: &str, i: usize) -> String {
     match ty {
-        Ty::Pair(_) if i == 0 => format!("(first {whole})"),
-        Ty::Pair(_) => format!("(second {whole})"),
+        Ty::Pair(ts) => {
+            let rest = format!("{}{}{}", "(second ".repeat(i), whole, ")".repeat(i));
+            // `i + 1` would carry an overflow obligation the lift refuses;
+            // the saturating difference is the same test and total.
+            if ts.len().saturating_sub(i) == 1 {
+                rest
+            } else {
+                format!("(first {rest})")
+            }
+        }
         _ => format!("(project {whole} item{i})"),
     }
 }
 
 /// A tuple value of type `ty` from its items.
 pub(crate) fn tuple_value(ty: &Ty, items: &[String]) -> String {
+    let initial: Option<String> = None;
     match ty {
-        Ty::Pair(_) => format!("({}, {})", items[0], items[1]),
+        Ty::Pair(_) => items
+            .iter()
+            .rev()
+            .cloned()
+            .fold(initial, |rest, first| {
+                Some(match rest {
+                    Some(rest) => format!("({first}, {rest})"),
+                    None => first,
+                })
+            })
+            .unwrap_or_else(|| "()".into()),
         _ => {
             let parts: Vec<String> = items
                 .iter()
@@ -338,6 +452,10 @@ pub(crate) struct Types {
     /// A Rust type name -> the LexLean name it lifts to, where the crate's
     /// name qualifies it apart from another crate's type of the same name.
     pub(crate) aliases: BTreeMap<String, String>,
+    /// A literal path module's unit enum by its exact rustc-qualified path
+    /// -> its content-bound LexLean name; a bare suffix selects none
+    /// (SC-16).
+    pub(crate) path_enum_types: BTreeMap<String, String>,
     /// Enums whose variants carry data -> each variant and its fields:
     /// the Rust field name of a struct variant, and the type.
     pub(crate) datas: BTreeMap<String, Vec<(String, Vec<DataField>)>>,
@@ -367,11 +485,39 @@ pub(crate) struct Types {
     /// by LexLean name, where they are not the variants' indices alone.
     /// Held as `i64`, the width the lift lifts, and widened where read.
     pub(crate) discriminants: BTreeMap<String, Vec<i64>>,
+    /// The enums whose source sets a discriminant (`A = 5`), by LexLean
+    /// name: a cast of one is not its variant's index.
+    pub(crate) explicit: BTreeSet<String>,
+    /// The integer type of each enum's `#[repr(uN)]`, by LexLean name,
+    /// empty for any other repr (UE-27).
+    pub(crate) reprs: BTreeMap<String, String>,
+    /// Whether `core` and `std` can name only the standard crates in the
+    /// crate's sources, so `core::mem::transmute` is the intrinsic (UE-27).
+    pub(crate) std_paths: bool,
     /// The workspace's structs and enums outside the lift, by LexLean name:
     /// the chain from each down to the leaf that keeps it out
     /// (`Mid.leaf: Leaf.x: f64`), so that a residue row states its cause
     /// and not only the nearest type the cause is inside.
     pub(crate) outside: BTreeMap<String, String>,
+    /// Whether a registered crate's type by its path (`num_bigint::BigInt`)
+    /// is not read in this scope: a macro the package invokes in item
+    /// position may declare a module of the crate's name that a relative
+    /// path here names first (SB-78).
+    pub(crate) paths_open: bool,
+    /// The type parameters of the signature in hand, by Rust name: each
+    /// the type it is read as (a LexLean type parameter, or the function
+    /// type its one `Fn` bound names). A type parameter's name shadows a
+    /// type of the same name, as Rust's own scoping has it.
+    pub(crate) generic: BTreeMap<String, Ty>,
+    /// Closed, exact ABI readings transported into one compiler query only.
+    /// These are not generic parameters and never authorize a call.
+    pub(crate) compiler_query_types: BTreeMap<String, Ty>,
+    /// Native-only complete field views; opaque slots grant no operations.
+    pub(crate) native_views: BTreeMap<String, Ty>,
+    /// The method each type's impl of a trait of the crate gives: (the
+    /// trait, as a dictionary entry names it; the type, by LexLean name;
+    /// the method) -> the key the impl's method lifts under.
+    pub(crate) impls: BTreeMap<(String, String, String), String>,
 }
 
 /// The tag of the mathematical `Int` in a generated name.
@@ -406,6 +552,16 @@ const NOT_NESTED: &str =
 
 /// A struct with a type or const parameter: one declaration, a type per
 /// instance.
+/// The language's primitive types a path of one segment may name
+/// (row-less helper of #11 32a6df64, used by SB-42's standard owners).
+pub(crate) const PRIMITIVE_TYPES: [&str; 17] = [
+    "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64",
+    "i128", "isize", "f32", "f64",
+];
+
+/// Internal declaration tags cannot be Rust identifiers.
+pub(crate) const FROZEN_TYPE_PREFIX: &str = "@type_";
+
 pub(crate) const PARAMETRIC_STRUCT: &str = "a struct with type or const parameters";
 
 /// A name two declarations of one module share: one type per build
@@ -451,6 +607,27 @@ const LIBRARY: [(&str, &[&str]); 10] = [
 
 /// Whether a path is the standard library's own full path of a type the
 /// lift reads: `std::collections::BTreeMap`, `std::rc::Rc`.
+/// A path as written, its segments joined by `::`, where no segment but the
+/// last carries arguments; empty otherwise.
+fn written_path(path: &rs::Path) -> String {
+    // Every segment but the last plain: each one's plainness is folded in
+    // once the segment after it is seen.
+    let mut prefix_plain = true;
+    let mut previous_plain = true;
+    for s in &path.segments {
+        prefix_plain = prefix_plain && previous_plain;
+        previous_plain = matches!(s.arguments, rs::PathArguments::None);
+    }
+    if path.segments.len() < 2 || !prefix_plain {
+        return String::new();
+    }
+    path.segments
+        .iter()
+        .map(|s| s.ident.clone())
+        .collect::<Vec<String>>()
+        .join("::")
+}
+
 fn std_path(path: &rs::Path) -> bool {
     let [root, module, last] = path.segments.as_slice() else {
         return false;
@@ -495,7 +672,9 @@ enum Stop {
 const PENDING: char = '\u{1}';
 
 /// The strongly connected components of a graph, each one set.
-fn strong_components(graph: &BTreeMap<String, BTreeSet<String>>) -> Vec<BTreeSet<String>> {
+pub(crate) fn strong_components(
+    graph: &BTreeMap<String, BTreeSet<String>>,
+) -> Vec<BTreeSet<String>> {
     let reach = |start: &String| {
         let mut seen = BTreeSet::new();
         let mut stack: Vec<&String> = graph.get(start).into_iter().flatten().collect();
@@ -1033,7 +1212,7 @@ impl Types {
             inner.extend(t.mentions());
         }
         let data = named_in(&inner).iter().any(|n| self.datas.contains_key(n));
-        if ts.len() == 2 && data {
+        if (ts.len() == 2 && data) || ts.iter().any(|t| !t.parameters().is_empty()) {
             Ty::Pair(ts)
         } else {
             Ty::Tuple(ts)
@@ -1130,10 +1309,42 @@ impl Types {
             },
             None => rust,
         };
-        self.aliases
-            .get(bare)
-            .cloned()
-            .unwrap_or_else(|| bare.to_string())
+        let resolved = self.aliases.get(bare).map(String::as_str).unwrap_or(bare);
+        if !bare.starts_with(FROZEN_TYPE_PREFIX) && resolved.starts_with(FROZEN_TYPE_PREFIX) {
+            self.aliases
+                .get(resolved)
+                .cloned()
+                .unwrap_or_else(|| resolved.to_string())
+        } else {
+            resolved.to_string()
+        }
+    }
+
+    /// Fixed Prelude bytes are bound by the projection's semantic context.
+    /// Local algebraic declarations and exact qualified Prelude types alone
+    /// establish model dependency authority.
+    pub(crate) fn model_declared(&self, ty: &Ty) -> bool {
+        static PRELUDE_TYPES: std::sync::OnceLock<Option<BTreeSet<String>>> =
+            std::sync::OnceLock::new();
+        let prelude = PRELUDE_TYPES.get_or_init(|| {
+            crate::lex::type_names(PRELUDE_SOURCE).ok().map(|names| {
+                names
+                    .into_iter()
+                    .map(|name| format!("{PRELUDE}::{name}"))
+                    .collect()
+            })
+        });
+        ty.mentions().iter().all(|mentioned| match mentioned {
+            Ty::Named(name) if name.contains("::") => {
+                prelude.as_ref().is_some_and(|names| names.contains(name))
+            }
+            Ty::Named(name) => {
+                self.structs.contains_key(name)
+                    || self.enums.contains_key(name)
+                    || self.datas.contains_key(name)
+            }
+            _ => true,
+        })
     }
 
     /// Whether the workspace declares a type of this Rust name, inside the
@@ -1177,6 +1388,11 @@ impl Types {
             // An array is the list of its items: its length is the
             // literal's, which the value fixes.
             rs::TypeKind::Array(t, _) => Ok(Ty::List(Box::new(self.ty(t)?))),
+            // Slice storage is its ordered sequence, including under an
+            // owning pointer (`Box<[T]>`, `Rc<[T]>`, `Arc<[T]>`). Mutable
+            // cell elements still fail their own type reading instead of
+            // becoming frozen snapshots (SB-14).
+            rs::TypeKind::Slice(t) => Ok(Ty::List(Box::new(self.ty(t)?))),
             rs::TypeKind::Tuple(elems) if elems.is_empty() => Ok(Ty::Unit),
             rs::TypeKind::Tuple(elems) if elems.len() >= 2 => {
                 let mut ts = Vec::new();
@@ -1197,8 +1413,80 @@ impl Types {
             rs::TypeKind::Path { qself: false, path } if path.segments.len() == 1 => {
                 self.named(t, &path.segments[0], false)
             }
+            // A registered crate's type by its path (`num_bigint::BigInt`),
+            // where the package's lock admits its reading (SB-78).
+            rs::TypeKind::Path { qself: false, path }
+                if path.segments.len() >= 2
+                    && path
+                        .segments
+                        .iter()
+                        .all(|s| s.arguments == rs::PathArguments::None)
+                    && crate::registered::reading(&written_path(path)).is_some() =>
+            {
+                let rooted = path.text.trim_start().starts_with("::");
+                if self.paths_open && !rooted {
+                    return bad();
+                }
+                self.registered(&written_path(path)).map_or_else(bad, Ok)
+            }
+            // A type of a workspace crate written by its full path
+            // (`iface::error::TokenError`), which the scope names (UE-24).
+            rs::TypeKind::Path { qself: false, path }
+                if self.aliases.contains_key(&written_path(path)) =>
+            {
+                match path.segments.last() {
+                    Some(last) => {
+                        let seg = rs::PathSegment {
+                            ident: written_path(path),
+                            ..last.clone()
+                        };
+                        self.named(t, &seg, false)
+                    }
+                    None => bad(),
+                }
+            }
             _ => bad(),
         }
+    }
+
+    /// The type a registered crate's path reads as, where the scope admits
+    /// the reading: the package's lock pins a version it was read from
+    /// (see [`crate::registered::of_package`]), which puts the path among
+    /// the scope's names, naming itself (SB-78).
+    pub(crate) fn registered(&self, path: &str) -> Option<Ty> {
+        self.aliases
+            .get(path)
+            .filter(|named| *named == path)
+            .and_then(|_| crate::registered::reading(path))
+    }
+
+    /// Whether a written type is a `RefCell` or `Cell` of the standard
+    /// library (by its full path, or by its name where the workspace
+    /// declares none) holding one type (SB-12).
+    fn shared_cell(&self, t: &rs::RustType) -> bool {
+        let rs::TypeKind::Path { qself: false, path } = &t.kind else {
+            return false;
+        };
+        let Some(last) = path.segments.last() else {
+            return false;
+        };
+        if !matches!(last.ident.as_str(), "RefCell" | "Cell") {
+            return false;
+        }
+        let full = match path.segments.as_slice() {
+            [root, m, _] => {
+                matches!(root.ident.as_str(), "std" | "core" | "alloc")
+                    && m.ident == "cell"
+                    && root.arguments == rs::PathArguments::None
+                    && m.arguments == rs::PathArguments::None
+            }
+            _ => false,
+        };
+        let library = full || (path.segments.len() == 1 && !self.declares(&last.ident));
+        let rs::PathArguments::AngleBracketed(args) = &last.arguments else {
+            return false;
+        };
+        library && matches!(args.as_slice(), [rs::GenericArgument::Type(_)])
     }
 
     /// The type one path segment names, with its arguments: a type of the
@@ -1231,6 +1519,9 @@ impl Types {
         // every `T`), and only a head it reads passes the question on to
         // what it holds.
         let arg = |i: usize| self.ty(written[i]).map(Box::new);
+        if let (Some(t), 0, false) = (self.generic.get(&name), written.len(), library) {
+            return Ok(t.clone());
+        }
         let ty = match (name.as_str(), written.len()) {
             ("bool", 0) => Ty::Bool,
             ("u8", 0) => Ty::Nat(Some(8)),
@@ -1261,6 +1552,13 @@ impl Types {
             // atomic) is not read: it stays outside, the leaf of every
             // chain through it.
             ("Box", 1) => *arg(0)?,
+            // A shared mutable cell is an allocation reference, never its
+            // current contents (SB-12): transport and owner clones keep the
+            // identity, and no heap read, write, allocation or equality is
+            // read. Locks (`Mutex`, `RwLock`) stay outside.
+            ("Rc" | "Arc", 1) if imported && self.shared_cell(written[0]) => {
+                Ty::Named(format!("Prelude::{name}CellRef"))
+            }
             ("Rc" | "Arc", 1) if imported => *arg(0)?,
             ("BTreeMap", 2) => Ty::Map(arg(0)?, arg(1)?, true),
             ("HashMap", 2) => Ty::Map(arg(0)?, arg(1)?, false),
@@ -1274,6 +1572,11 @@ impl Types {
             ("Range", 1) if imported => {
                 let bound = *arg(0)?;
                 self.tuple(vec![bound.clone(), bound])
+            }
+            // A registered crate's type, where the package's lock admits
+            // the reading: the scope names its path (SB-78).
+            (n, 0) if !library && self.registered(&self.resolve(n)).is_some() => {
+                self.registered(&self.resolve(n)).unwrap_or(Ty::Unit)
             }
             (n, 0)
                 if !library
@@ -1298,6 +1601,48 @@ impl Types {
         Ok(ty)
     }
 
+    /// Admit a fallible state-returning free function separately from the
+    /// ordinary source ABI. Each mutable input is read as its borrowed
+    /// value and is appended to the result in original parameter order.
+    pub(crate) fn fallible_signature(&self, sig: &rs::Signature) -> Option<Lift<(Vec<Param>, Ty)>> {
+        let states = fallible_params(sig);
+        if states.is_empty() {
+            return None;
+        }
+        let mut read = sig.clone();
+        for input in &mut read.inputs {
+            if let rs::FnArg::Typed(p) = input {
+                if let rs::TypeKind::Reference {
+                    mutable: true,
+                    elem,
+                } = &p.ty.kind
+                {
+                    p.ty = rs::RustType {
+                        text: format!("&{}", elem.text),
+                        kind: rs::TypeKind::Reference {
+                            mutable: false,
+                            elem: elem.clone(),
+                        },
+                    };
+                }
+            }
+        }
+        Some(self.signature(&read, None).and_then(|(params, result)| {
+            if !matches!(result, Ty::Option(_) | Ty::Outcome(_, _)) {
+                return Err(Residue::Form("non-fallible mutable result".into()));
+            }
+            let mut items = vec![result];
+            for state in &states {
+                let (_, _, ty) = params
+                    .iter()
+                    .find(|(rust, _, _)| rust == state)
+                    .ok_or_else(|| Residue::Form("missing mutable parameter".into()))?;
+                items.push(ty.clone());
+            }
+            Ok((params, self.tuple(items)))
+        }))
+    }
+
     /// The LexLean signature of a candidate, or why it is not one. `owner`
     /// says what its `self` and `Self` name, where it is a method.
     pub(crate) fn signature(
@@ -1307,11 +1652,11 @@ impl Types {
     ) -> Lift<(Vec<Param>, Ty)> {
         // A lifetime parameter says how long a borrow lives, which a value
         // of LexLean does not have: it is erased. A type or const parameter
-        // is not.
-        let generic = sig
-            .generics
-            .iter()
-            .any(|p| !matches!(p, rs::GenericParam::Lifetime(_)));
+        // is erased only where nothing but its bounds names it (UE-41).
+        let generic = sig.generics.iter().any(|p| match p {
+            rs::GenericParam::Lifetime(_) => false,
+            rs::GenericParam::Type(n) | rs::GenericParam::Const(n) => !sig.erased.contains(n),
+        });
         if generic || sig.asyncness || sig.unsafety || sig.variadic {
             return Err(Residue::Signature(
                 "generic, async, unsafe or variadic".to_string(),
@@ -1324,6 +1669,12 @@ impl Types {
             Some(Owner::Implementor) | None => None,
         };
         let mut params = Vec::new();
+        let mut threaded = false;
+        // The one `&mut` parameter of a function that returns nothing
+        // threads its value (UE-40): it lifts as the function to its new
+        // value, its type the borrowed one.
+        let lent = threaded_param(sig);
+        let mut lent_ty = None;
         for input in &sig.inputs {
             match input {
                 rs::FnArg::Receiver { plain } => match owner {
@@ -1336,7 +1687,12 @@ impl Types {
                             || self.structs.contains_key(*name)
                             || self.datas.contains_key(*name) =>
                     {
-                        if !*plain {
+                        // `&mut self` of a method that returns nothing
+                        // threads the value (`Threading` of the model): it
+                        // lifts as the function to the value's new state.
+                        let threads = *receiver == Some("&mut self") && sig.output.is_none();
+                        threaded |= threads;
+                        if !*plain && !threads {
                             return Err(Residue::Signature(format!(
                                 "takes {} of {name}: the lift reads self and &self as the \
                                  value, and threads no other receiver",
@@ -1363,13 +1719,33 @@ impl Types {
                         return Err(Residue::Signature("pattern parameter".to_string()));
                     };
                     let rust = name.ident.clone();
-                    params.push((rust.clone(), local_name(&rust), self.ty_in(&pat.ty, named)?));
+                    let ty = match &pat.ty.kind {
+                        rs::TypeKind::Reference {
+                            mutable: true,
+                            elem,
+                        } if lent.as_deref() == Some(rust.as_str()) => {
+                            // Read as the shared borrow of the same value.
+                            let shared = rs::RustType {
+                                text: format!("&{}", elem.text),
+                                kind: rs::TypeKind::Reference {
+                                    mutable: false,
+                                    elem: elem.clone(),
+                                },
+                            };
+                            let ty = self.ty_in(&shared, named)?;
+                            lent_ty = Some(ty.clone());
+                            ty
+                        }
+                        _ => self.ty_in(&pat.ty, named)?,
+                    };
+                    params.push((rust.clone(), local_name(&rust), ty));
                 }
             }
         }
-        let result = match &sig.output {
-            None => Ty::Unit,
-            Some(t) => self.ty_in(t, named)?,
+        let result = match (&sig.output, named) {
+            (None, Some(name)) if threaded => Ty::Named(name.to_string()),
+            (None, _) => lent_ty.unwrap_or(Ty::Unit),
+            (Some(t), _) => self.ty_in(t, named)?,
         };
         Ok((params, result))
     }
@@ -1387,8 +1763,393 @@ impl Types {
             (rs::TypeKind::Path { qself: false, path }, Some(o)) if path.is_ident("Self") => {
                 Ok(Ty::Named(o.to_string()))
             }
+            // `Self` inside another type (`Result<Self, E>`) names the
+            // owner there too.
+            (_, Some(o)) => {
+                let path = rs::Path {
+                    segments: vec![rs::PathSegment {
+                        ident: o.to_string(),
+                        arguments: rs::PathArguments::None,
+                    }],
+                    text: o.to_string(),
+                };
+                let owner = rs::RustType {
+                    text: o.to_string(),
+                    kind: rs::TypeKind::Path { qself: false, path },
+                };
+                self.ty(&t.substituted(&BTreeMap::from([("Self".to_string(), owner)])))
+            }
             _ => self.ty(t),
         }
+    }
+}
+
+/// The `&mut` parameter a function threads (UE-40): the one parameter of a
+/// function that returns nothing whose type is a `&mut` borrow, bound to a
+/// plain name, where the function takes no `&mut self` or `mut self`. The
+/// function lifts as the function to that parameter's new value.
+pub(crate) fn threaded_param(sig: &rs::Signature) -> Option<String> {
+    if sig.output.is_some() {
+        return None;
+    }
+    let mut lent: Vec<Option<String>> = Vec::new();
+    for input in &sig.inputs {
+        match input {
+            rs::FnArg::Receiver { plain: false } => return None,
+            rs::FnArg::Receiver { plain: true } => {}
+            rs::FnArg::Typed(p) => {
+                if matches!(p.ty.kind, rs::TypeKind::Reference { mutable: true, .. }) {
+                    lent.push(match &*p.pat {
+                        rs::Pat::Ident(i) if !i.by_ref && i.subpat.is_none() => {
+                            Some(i.ident.clone())
+                        }
+                        _ => None,
+                    });
+                }
+            }
+        }
+    }
+    match lent.as_slice() {
+        [Some(name)] => Some(name.clone()),
+        _ => None,
+    }
+}
+
+/// The direct fallible ABI has only named mutable free-function parameters.
+pub(crate) fn fallible_params(sig: &rs::Signature) -> Vec<String> {
+    let Some(output) = &sig.output else {
+        return Vec::new();
+    };
+    let rs::TypeKind::Path { qself: false, path } = &output.kind else {
+        return Vec::new();
+    };
+    if !path
+        .segments
+        .last()
+        .is_some_and(|p| matches!(p.ident.as_str(), "Option" | "Result"))
+    {
+        return Vec::new();
+    }
+    let mut states = Vec::new();
+    for input in &sig.inputs {
+        match input {
+            rs::FnArg::Receiver { .. } => return Vec::new(),
+            rs::FnArg::Typed(p)
+                if matches!(p.ty.kind, rs::TypeKind::Reference { mutable: true, .. }) =>
+            {
+                match &*p.pat {
+                    rs::Pat::Ident(i) if !i.by_ref && i.subpat.is_none() => {
+                        states.push(i.ident.clone())
+                    }
+                    _ => return Vec::new(),
+                }
+            }
+            _ => {}
+        }
+    }
+    states
+}
+
+/// A separately scoped source-only ABI, never an ordinary value signature.
+type FallibleCalls = BTreeMap<String, (Sig, Vec<usize>)>;
+
+fn forwarded_call<'a>(
+    e: &'a rs::RustExpr,
+    calls: &'a FallibleCalls,
+) -> Option<(&'a rs::ExprCall, &'a Sig, &'a [usize], String)> {
+    let rs::RustExpr::Call(call) = e else {
+        return None;
+    };
+    let rs::RustExpr::Path(p) = &*call.func else {
+        return None;
+    };
+    let key = p.get_ident()?;
+    if &p.text != key {
+        return None;
+    }
+    let (sig, positions) = calls.get(key)?;
+    Some((call, sig, positions.as_slice(), key.to_string()))
+}
+
+/// Only distinct whole caller states may occupy mutable parameter slots.
+/// Other arguments must not read or borrow any of those states.
+fn forwarded_states(
+    call: &rs::ExprCall,
+    sig: &Sig,
+    positions: &[usize],
+    states: &[String],
+) -> Lift<Vec<String>> {
+    let refused = || Residue::Form("unsupported fallible state forwarding".into());
+    if call.args.len() != sig.params.len() {
+        return Err(refused());
+    }
+    let mut actual = Vec::new();
+    for (index, arg) in call.args.iter().enumerate() {
+        if positions.contains(&index) {
+            let rs::RustExpr::Path(p) = arg else {
+                return Err(refused());
+            };
+            let Some(name) = p.get_ident() else {
+                return Err(refused());
+            };
+            if &p.text != name || !states.contains(name) || actual.contains(name) {
+                return Err(refused());
+            }
+            actual.push(name.clone());
+        } else if states.iter().any(|name| mentions_lent(arg, name)) {
+            return Err(refused());
+        }
+    }
+    if actual.len() != positions.len() {
+        return Err(refused());
+    }
+    Ok(actual)
+}
+
+/// Direct top-level propagation, state writes and checked forwarding only.
+fn fallible_body(stmts: &[rs::Stmt], ctx: &Ctx) -> Lift<Vec<rs::Stmt>> {
+    let states = &ctx.return_states;
+    for stmt in stmts {
+        if let rs::Stmt::Local(l) = stmt {
+            if let Some(init) = &l.init {
+                if let rs::RustExpr::Try(inner) = &*init.expr {
+                    if let Some((call, sig, positions, _)) =
+                        forwarded_call(inner, &ctx.fallible_calls)
+                    {
+                        forwarded_states(call, sig, positions, states)?;
+                        if states.iter().any(|name| pat_binds(&l.pat, name)) {
+                            return Err(Residue::Form("forwarded state shadow".into()));
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
+        for name in states {
+            lent_alone(std::slice::from_ref(stmt), name)?;
+        }
+    }
+    let Some((tail, prefix)) = stmts.split_last() else {
+        return Err(Residue::Statements);
+    };
+    for stmt in prefix {
+        let admitted = match stmt {
+            rs::Stmt::Local(l) => {
+                matches!(&l.pat, rs::Pat::Ident(i) if !i.by_ref && i.subpat.is_none())
+                    && l.init.as_ref().is_some_and(|init| {
+                        init.diverge.is_none()
+                            && match &*init.expr {
+                                rs::RustExpr::Try(inner) => !leaves_in(inner),
+                                value => !leaves_in(value),
+                            }
+                    })
+            }
+            rs::Stmt::Expr(e, true) => written(e).is_some() && !leaves_in(e),
+            _ => false,
+        };
+        if !admitted {
+            return Err(Residue::Form(
+                "fallible state body outside direct exit scope".into(),
+            ));
+        }
+    }
+    let rs::Stmt::Expr(value, false) = tail else {
+        return Err(Residue::Statements);
+    };
+    if leaves_in(value) {
+        return Err(Residue::Form("nested fallible state exit".into()));
+    }
+    let mut items = vec![value.clone()];
+    items.extend(
+        states
+            .iter()
+            .map(|name| rs::RustExpr::Path(rs::Path::ident(name))),
+    );
+    let mut body = prefix.to_vec();
+    body.push(rs::Stmt::Expr(rs::RustExpr::Tuple(items), false));
+    Ok(body)
+}
+
+/// The methods that read a threaded `&mut` parameter or a place of it.
+const LENT_READS: &[&str] = &[
+    "len",
+    "is_empty",
+    "iter",
+    "get",
+    "first",
+    "last",
+    "contains",
+    "starts_with",
+    "ends_with",
+    "to_vec",
+];
+
+/// The vector updates the lift rebinds a local by, which a threaded `&mut`
+/// parameter itself may be the receiver of.
+const LENT_UPDATES: &[&str] = &["push", "extend", "extend_from_slice"];
+
+/// Why a body does not thread its `&mut` parameter `name` as a local
+/// (UE-40), if it does not: the lift holds the borrowed value as a local
+/// and returns it last, which is the value the caller sees only where the
+/// body reads the borrow or writes one of its places, by field, item or
+/// index, or updates it by a method the lift reads. A borrow moved,
+/// reborrowed mutably, dereferenced, captured by a closure, passed on,
+/// shadowed or named in a macro the lift does not read is not threaded.
+fn lent_alone(stmts: &[rs::Stmt], name: &str) -> Lift<()> {
+    let refused = || {
+        Residue::Form(format!(
+            "&mut {name} is used other than by reading it or writing one of its places"
+        ))
+    };
+    let lent = |s: &rs::Stmt| match s {
+        rs::Stmt::Local(l) => {
+            !pat_binds(&l.pat, name)
+                && l.init.as_ref().is_none_or(|i| {
+                    lent_expr(&i.expr, name)
+                        && i.diverge.as_deref().is_none_or(|d| lent_expr(d, name))
+                })
+        }
+        rs::Stmt::Expr(e, _) => lent_expr(e, name),
+        // A macro statement is read as the macro expression it holds.
+        rs::Stmt::Macro(m) => lent_expr(&rs::RustExpr::Macro(m.clone()), name),
+        rs::Stmt::Other => true,
+    };
+    if stmts.iter().all(lent) {
+        Ok(())
+    } else {
+        Err(refused())
+    }
+}
+
+/// Whether an expression uses the lent `name` only as [`lent_alone`]
+/// admits.
+fn lent_expr<'e>(e: &'e rs::RustExpr, name: &str) -> bool {
+    let is_name = |x: &rs::RustExpr| matches!(x, rs::RustExpr::Path(p) if p.is_ident(name));
+    // The root of a place written by fields, items and indexes (`x` of
+    // `x.f.0[k]`), and whether each of its indexes uses `name` only as
+    // admitted.
+    let place_root = |mut p: &'e rs::RustExpr| {
+        let mut ok = true;
+        loop {
+            match p {
+                rs::RustExpr::Field(f) => p = &f.base,
+                rs::RustExpr::Index(i) => {
+                    ok &= lent_expr(&i.index, name);
+                    p = &i.expr;
+                }
+                rs::RustExpr::Paren(q) => p = q,
+                root => return (ok, root),
+            }
+        }
+    };
+    match e {
+        // The bare borrow: only where it is read whole, never moved.
+        rs::RustExpr::Path(p) => !p.is_ident(name),
+        // A place of it, read or written: each index is checked.
+        rs::RustExpr::Field(_) | rs::RustExpr::Index(_) => {
+            let (ok, root) = place_root(e);
+            ok && (is_name(root) || lent_expr(root, name))
+        }
+        rs::RustExpr::MethodCall(m) => {
+            let (ok, root) = place_root(&m.receiver);
+            ok && m.args.iter().all(|a| lent_expr(a, name))
+                && if is_name(root) {
+                    // A method of the borrow itself, or of one of its places.
+                    LENT_READS.contains(&m.method.as_str())
+                        || is_name(&m.receiver) && LENT_UPDATES.contains(&m.method.as_str())
+                } else {
+                    lent_expr(root, name)
+                }
+        }
+        // A shared borrow of the borrow or of a place of it reads it.
+        rs::RustExpr::Reference(r) if !r.mutable => is_name(&r.expr) || lent_expr(&r.expr, name),
+        // A mutable reborrow of the borrow or of a place of it is not
+        // threaded; one of another place only reads the borrow's indexes.
+        rs::RustExpr::Reference(r) => {
+            let (ok, root) = place_root(&r.expr);
+            ok && !is_name(root) && lent_expr(&r.expr, name)
+        }
+        rs::RustExpr::Unary(u) if matches!(u.op, rs::UnOp::Deref) && is_name(&u.expr) => false,
+        rs::RustExpr::Closure(c) => !mentions_lent(&c.body, name),
+        // A macro's arguments are read as expressions, or it is not
+        // admitted.
+        rs::RustExpr::Macro(m) => match (&m.args, &m.matches) {
+            (Some(args), _) => args.items.iter().all(|e| lent_expr(e, name)),
+            (None, Some(mm)) => !pat_binds(&mm.pat, name) && lent_expr(&mm.expr, name),
+            (None, None) => false,
+        },
+        rs::RustExpr::ForLoop(f) => {
+            !pat_binds(&f.pat, name)
+                && lent_expr(&f.expr, name)
+                && lent_alone(&f.body.stmts, name).is_ok()
+        }
+        rs::RustExpr::Let(l) => !pat_binds(&l.pat, name) && lent_expr(&l.expr, name),
+        rs::RustExpr::Match(m) => {
+            lent_expr(&m.expr, name)
+                && m.arms
+                    .iter()
+                    .all(|a| !pat_binds(&a.pat, name) && lent_expr(&a.body, name))
+                && m.arms.iter().all(|a| match &a.pat {
+                    rs::Pat::Guard(g) => lent_expr(&g.guard, name),
+                    _ => true,
+                })
+        }
+        other => {
+            let (exprs, blocks) = other.parts();
+            exprs.iter().all(|x| lent_expr(x, name))
+                && blocks.iter().all(|b| lent_alone(&b.stmts, name).is_ok())
+        }
+    }
+}
+
+/// Whether an expression names `name` anywhere, a macro the lift does not
+/// read counting as naming it.
+fn mentions_lent(e: &rs::RustExpr, name: &str) -> bool {
+    match e {
+        rs::RustExpr::Path(p) => p.is_ident(name),
+        rs::RustExpr::Macro(m) => {
+            !lent_expr(e, name)
+                || m.args
+                    .as_ref()
+                    .is_some_and(|a| a.items.iter().any(|x| mentions_lent(x, name)))
+        }
+        other => {
+            let (exprs, blocks) = other.parts();
+            exprs.iter().any(|x| mentions_lent(x, name))
+                || blocks.iter().any(|b| {
+                    b.stmts.iter().any(|s| match s {
+                        rs::Stmt::Local(l) => {
+                            pat_binds(&l.pat, name)
+                                || l.init
+                                    .as_ref()
+                                    .is_some_and(|i| mentions_lent(&i.expr, name))
+                        }
+                        rs::Stmt::Expr(x, _) => mentions_lent(x, name),
+                        rs::Stmt::Macro(m) => !lent_expr(&rs::RustExpr::Macro(m.clone()), name),
+                        rs::Stmt::Other => false,
+                    })
+                })
+        }
+    }
+}
+
+/// Whether a pattern binds `name`.
+fn pat_binds(p: &rs::Pat, name: &str) -> bool {
+    match p {
+        rs::Pat::Ident(i) => {
+            i.ident == name || i.subpat.as_deref().is_some_and(|s| pat_binds(s, name))
+        }
+        rs::Pat::Reference(q) => pat_binds(q, name),
+        rs::Pat::Type(t) => pat_binds(&t.pat, name),
+        rs::Pat::Tuple(ps) | rs::Pat::Slice(ps) | rs::Pat::Or(ps) => {
+            ps.iter().any(|q| pat_binds(q, name))
+        }
+        rs::Pat::TupleStruct(t) => t.elems.iter().any(|q| pat_binds(q, name)),
+        rs::Pat::Struct(s) => s.fields.iter().any(|f| pat_binds(&f.pat, name)),
+        rs::Pat::Guard(g) => pat_binds(&g.pat, name),
+        rs::Pat::Path(q) => q.is_ident(name),
+        rs::Pat::Wild | rs::Pat::Rest | rs::Pat::Lit(_) | rs::Pat::Range(_) => false,
+        rs::Pat::Other => true,
     }
 }
 
@@ -1566,11 +2327,58 @@ pub(crate) struct Sig {
     pub(crate) name: String,
     pub(crate) params: Vec<Ty>,
     pub(crate) result: Ty,
+    /// Its type parameters and its dictionary, where it is generic.
+    pub(crate) generic: Option<Generic>,
+}
+
+/// What a function generic over type parameters takes besides its own
+/// parameters: each type parameter, and for each method of a trait that
+/// bounds one and that its body calls, the function the implementing
+/// type supplies (its dictionary).
+///
+/// Rust compiles a generic function once per instantiation, and in each
+/// a call `x.m(..)` on a value of a type parameter `T: Tr` is the method
+/// `m` of the one impl of `Tr` for the type that takes `T`'s place
+/// (coherence admits no second impl of a trait without parameters for a
+/// type). The function of the method's receiver and arguments that impl
+/// gives is therefore an argument the instantiation fixes: the lifted
+/// definition takes it as a parameter and applies it where the body calls
+/// `m`, and each call passes the impl's method of the type its arguments
+/// fix. A body that reaches a value of `T` other than through the
+/// dictionary can only move it, since `T` has no other bound (other
+/// bounds keep their row): a definition over `'T` does the same for every
+/// type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Generic {
+    /// The type parameters, by LexLean name, in order.
+    pub(crate) types: Vec<String>,
+    /// Each type parameter by its Rust name -> what the body reads it as:
+    /// its LexLean type parameter, or the function type of its `Fn` bound.
+    pub(crate) reads: BTreeMap<String, Ty>,
+    /// The dictionary, in the order the definition takes it.
+    pub(crate) dictionary: Vec<Entry>,
+}
+
+/// One method in a dictionary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Entry {
+    /// The type parameter it is the method of, by LexLean name.
+    pub(crate) param: String,
+    /// The trait that declares it, by its name in its crate.
+    pub(crate) declarer: String,
+    pub(crate) method: String,
+    /// The LexLean parameter that holds it.
+    pub(crate) name: String,
+    /// Its function type: the receiver first, `Self` read as the type
+    /// parameter.
+    pub(crate) ty: Ty,
 }
 
 /// What the lift reads and does not change while it lifts a crate: the
 /// types it names and the candidate functions' signatures.
 pub(crate) struct Env {
+    /// Imported compiler models may not replace a Rust panic with a default value.
+    total: bool,
     pub(crate) types: Types,
     /// Candidate functions: Rust name -> signature.
     pub(crate) fns: BTreeMap<String, Sig>,
@@ -1591,6 +2399,12 @@ struct Ctx {
     params: Vec<String>,
     /// Its result type.
     result: Ty,
+    /// Mutable states returned after a direct fallible result.
+    return_states: Vec<String>,
+    /// Direct fallible source calls under the current lexical resolution.
+    fallible_calls: FallibleCalls,
+    /// The admitted source annotation aliases of this exact candidate.
+    annotation_aliases: std::sync::Arc<BTreeMap<String, rs::Alias>>,
     /// The LexLean name of the function being lifted, which its helpers extend.
     own: String,
     /// Rust local -> (LexLean name, type).
@@ -1607,9 +2421,14 @@ struct Ctx {
     hidden: Vec<String>,
     /// The `use` imports of the function's file: name -> the path it names.
     imports: BTreeMap<String, String>,
-    /// The closures `let` binds, by Rust name: a call of one is its body
-    /// with its parameters bound to the arguments.
-    closures: BTreeMap<String, Closure>,
+    /// The closures `let` binds that are in scope, by Rust name -> their
+    /// place in `defined`: a call of one is its body with its parameters
+    /// bound to the arguments.
+    closures: BTreeMap<String, usize>,
+    /// Every closure a `let` bound on the way here, in order. A closure
+    /// names the earlier ones in its own scope by place, so the type holds
+    /// no closure inside a closure.
+    defined: Vec<Closure>,
     /// The parameter a list in hand is a sub-term of, where a closure
     /// walking it binds each element: a recursive call on one descends.
     elements: Option<String>,
@@ -1631,15 +2450,20 @@ struct Ctx {
     /// The formatter parameter of a `Display` impl's `fmt`, which `write!`
     /// writes the function's text into.
     formatter: Option<String>,
+    /// The dictionary of the generic function being lifted.
+    dictionary: Vec<Entry>,
 }
 
-/// A closure a `let` binds: its parameters, its body, and the locals in
-/// scope where it is written, which its body reads.
+/// A closure a `let` binds: its parameters, its body, and the locals and
+/// closures (by place in `Ctx::defined`) in scope where it is written,
+/// which its body reads. The closure is not in its own scope: a name in
+/// its body is one bound before.
 #[derive(Clone)]
 struct Closure {
     inputs: Vec<rs::Pat>,
     body: rs::RustExpr,
     locals: BTreeMap<String, (String, Ty)>,
+    closures: BTreeMap<String, usize>,
 }
 
 /// What lifting a body gathers as it goes. Each step takes it and gives
@@ -1864,6 +2688,8 @@ impl Ctx {
             (name, acc)
         };
         let mut next = self.clone();
+        // A local over a closure's name shadows the closure.
+        next.closures.remove(ident);
         if let Some((old, _)) = next.locals.insert(ident.to_string(), (name.clone(), ty)) {
             next.hidden.push(old);
         }
@@ -2150,6 +2976,35 @@ fn int_literal(e: &rs::RustExpr) -> Option<u128> {
     }
 }
 
+/// A number literal without a suffix, negated, in parentheses or in
+/// arithmetic with others of its kind: its type is whatever inference
+/// gives it.
+fn untyped_number(e: &rs::RustExpr) -> bool {
+    match e {
+        rs::RustExpr::Lit(rs::Lit::Int { suffix, .. }) => suffix.is_empty(),
+        rs::RustExpr::Lit(rs::Lit::Other) => true,
+        rs::RustExpr::Unary(u) => {
+            matches!(u.op, rs::UnOp::Neg | rs::UnOp::Not) && untyped_number(&u.expr)
+        }
+        rs::RustExpr::Paren(p) => untyped_number(p),
+        // Arithmetic of such literals has their one inferred type; a shift
+        // has its left operand's.
+        rs::RustExpr::Binary(b) => match b.op {
+            rs::BinOp::Add
+            | rs::BinOp::Sub
+            | rs::BinOp::Mul
+            | rs::BinOp::Div
+            | rs::BinOp::Rem
+            | rs::BinOp::BitXor
+            | rs::BinOp::BitAnd
+            | rs::BinOp::BitOr => untyped_number(&b.left) && untyped_number(&b.right),
+            rs::BinOp::Shl | rs::BinOp::Shr => untyped_number(&b.left),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 fn is_literal(e: &rs::RustExpr) -> bool {
     match e {
         rs::RustExpr::Lit(_) => true,
@@ -2396,7 +3251,11 @@ fn expr_inner(
             if matches!(want, Some(Ty::Fn(..)))
                 && p.get_ident().is_some_and(|i| ctx.closures.contains_key(i)) =>
         {
-            let Some(closure) = p.get_ident().and_then(|i| ctx.closures.get(i)) else {
+            let Some(closure) = p
+                .get_ident()
+                .and_then(|i| ctx.closures.get(i))
+                .and_then(|&k| ctx.defined.get(k))
+            else {
                 return Err(Residue::Form("a closure out of scope".to_string()));
             };
             let written = rs::RustExpr::Closure(rs::ExprClosure {
@@ -2406,6 +3265,7 @@ fn expr_inner(
             });
             let scope = Ctx {
                 locals: closure.locals.clone(),
+                closures: closure.closures.clone(),
                 ..ctx.clone()
             };
             function_value(&written, env, &scope, acc, want)
@@ -2569,6 +3429,25 @@ fn path_value(
             return flat_lift(format!("({})", sig.name), sig.result.clone(), acc);
         }
     }
+    // A constant written by its path (`crate::ingest::MODEL_OF`): the
+    // constant the candidate's scope resolves the whole path to, which its
+    // `homonyms` name by the path as written; no other path reads as one.
+    if p.segments.len() > 1
+        && p.segments
+            .iter()
+            .all(|s| matches!(s.arguments, rs::PathArguments::None))
+    {
+        let key = p
+            .segments
+            .iter()
+            .map(|s| s.ident.as_str())
+            .collect::<Vec<_>>()
+            .join("::");
+        if let Some(sig) = env.fns.get(&key).filter(|s| s.params.is_empty()) {
+            let acc = acc.called(key);
+            return flat_lift(format!("({})", sig.name), sig.result.clone(), acc);
+        }
+    }
     if wrapper(p) == Some("None") {
         return match want {
             Some(t @ Ty::Option(inner)) => flat_lift(
@@ -2655,6 +3534,8 @@ fn match_value(
     acc: Acc,
     want: Option<&Ty>,
 ) -> Lift<((Expr, Ty), Acc)> {
+    let read = transmuted(m, env);
+    let m = read.as_ref().unwrap_or(m);
     let arms: Vec<(&rs::Pat, Body<'_>)> = m
         .arms
         .iter()
@@ -2664,6 +3545,211 @@ fn match_value(
         })
         .collect();
     matching(&m.expr, &arms, env, ctx, acc, want)
+}
+
+/// `match x { 0..=2 | 7 => Ok(unsafe { transmute::<u8, E>(x) }), .. }`: an
+/// arm that reads the integer it matched as a fieldless enum, one arm per
+/// value its pattern admits, each the variant whose discriminant is that
+/// value. Where a value names no variant the arm is not read this way.
+fn transmuted(m: &rs::ExprMatch, env: &Env) -> Option<rs::ExprMatch> {
+    let rs::RustExpr::Path(scrutinee) = &*m.expr else {
+        return None;
+    };
+    let [x] = scrutinee.segments.as_slice() else {
+        return None;
+    };
+    let x = &x.ident;
+    let mut arms = Vec::new();
+    let mut changed = false;
+    for arm in &m.arms {
+        // The `unsafe { transmute::<uN, E>(x) }` the arm's value holds,
+        // alone or as the one argument of a call (`Ok(..)`): the calls it
+        // is the argument of, outermost first, `E`'s path, and its variants
+        // with their discriminants.
+        let found = 'find: {
+            let mut calls: Vec<&rs::ExprCall> = Vec::new();
+            let mut e: &rs::RustExpr = &arm.body;
+            let o = loop {
+                match e {
+                    rs::RustExpr::Call(c) if c.args.len() == 1 => {
+                        calls.push(c);
+                        e = &c.args[0];
+                    }
+                    rs::RustExpr::Paren(p) => e = p,
+                    rs::RustExpr::Block(b) => match b.block.stmts.as_slice() {
+                        [rs::Stmt::Expr(inner, false)] if !b.label => e = inner,
+                        _ => break 'find None,
+                    },
+                    rs::RustExpr::Other(o) if o.kind == "expr::unsafe" => break o,
+                    _ => break 'find None,
+                }
+            };
+            let [b] = o.blocks.as_slice() else {
+                break 'find None;
+            };
+            let [rs::Stmt::Expr(rs::RustExpr::Call(c), false)] = b.stmts.as_slice() else {
+                break 'find None;
+            };
+            let rs::RustExpr::Path(f) = &*c.func else {
+                break 'find None;
+            };
+            // The intrinsic only, by the full path the source writes: a
+            // function of the workspace, a module's or a `use`'s that is
+            // also named `transmute` can return any value, so its spelling
+            // is no evidence of the intrinsic's semantics.
+            let intrinsic = match f.segments.as_slice() {
+                [krate, module, name] => {
+                    (krate.ident == "core" || krate.ident == "std")
+                        && module.ident == "mem"
+                        && matches!(module.arguments, rs::PathArguments::None)
+                        && matches!(krate.arguments, rs::PathArguments::None)
+                        && name.ident == "transmute"
+                }
+                _ => false,
+            };
+            let Some(last) = f.segments.last() else {
+                break 'find None;
+            };
+            let ([rs::RustExpr::Path(arg)], true) = (c.args.as_slice(), intrinsic) else {
+                break 'find None;
+            };
+            if !arg.is_ident(x) {
+                break 'find None;
+            }
+            let rs::PathArguments::AngleBracketed(ga) = &last.arguments else {
+                break 'find None;
+            };
+            let [rs::GenericArgument::Type(from), rs::GenericArgument::Type(to)] = ga.as_slice()
+            else {
+                break 'find None;
+            };
+            if unsigned_bits(&from.text).is_none() {
+                break 'find None;
+            }
+            // The path is the intrinsic only where nothing in the crate can
+            // make `core` or `std` name another item.
+            if !env.types.std_paths {
+                break 'find None;
+            }
+            let rs::TypeKind::Path { qself: false, path } = &to.kind else {
+                break 'find None;
+            };
+            let lex = env.types.resolve(&to.text);
+            // The target's layout is the source's width: `#[repr(uN)]` of
+            // the transmuted integer exactly.
+            if env.types.reprs.get(&lex).map(String::as_str) != Some(from.text.as_str()) {
+                break 'find None;
+            }
+            let Some(names) = env.types.enums.get(&lex) else {
+                break 'find None;
+            };
+            let values: Vec<u128> = match env.types.discriminants.get(&lex) {
+                Some(ds) => match ds
+                    .iter()
+                    .map(|d| u128::try_from(*d).ok())
+                    .collect::<Option<_>>()
+                {
+                    Some(values) => values,
+                    None => break 'find None,
+                },
+                None if !env.types.explicit.contains(&lex) => (0..names.len() as u128).collect(),
+                None => break 'find None,
+            };
+            let variants: Vec<(u128, String)> =
+                values.into_iter().zip(names.iter().cloned()).collect();
+            Some((calls, path, variants))
+        };
+        let Some((calls, target, variants)) = found else {
+            arms.push(arm.clone());
+            continue;
+        };
+        let values = pattern_values(&arm.pat)?;
+        for v in values {
+            let variant = variants.iter().find(|(d, _)| *d == v).map(|(_, n)| n)?;
+            let mut path = target.clone();
+            path.segments.push(rs::PathSegment {
+                ident: variant.clone(),
+                arguments: rs::PathArguments::None,
+            });
+            path.text = format!("{}::{variant}", target.text);
+            // The arm's value with its `unsafe { transmute(..) }` replaced
+            // by the variant, inside the same calls.
+            let mut body = rs::RustExpr::Path(path);
+            for c in calls.iter().rev() {
+                let mut c = (*c).clone();
+                c.args[0] = body;
+                body = rs::RustExpr::Call(c);
+            }
+            arms.push(rs::MatchArm {
+                pat: rs::Pat::Lit(rs::Lit::Int {
+                    value: Some(v),
+                    suffix: String::new(),
+                }),
+                body: Box::new(body),
+            });
+        }
+        changed = true;
+    }
+    changed.then(|| rs::ExprMatch {
+        expr: m.expr.clone(),
+        arms,
+    })
+}
+
+/// The integers a pattern of literals, closed or half-open ranges and `|`
+/// admits, at most 4096 of them.
+fn pattern_values(p: &rs::Pat) -> Option<Vec<u128>> {
+    match p {
+        rs::Pat::Lit(rs::Lit::Int {
+            value: Some(value), ..
+        }) => Some(vec![*value]),
+        // At most 4096 values: `last - start` below 4096, none where the
+        // range is empty.
+        rs::Pat::Range(r) => match (r.start.as_deref(), r.end.as_deref()) {
+            (
+                Some(rs::RustExpr::Lit(rs::Lit::Int {
+                    value: Some(start), ..
+                })),
+                Some(rs::RustExpr::Lit(rs::Lit::Int {
+                    value: Some(end), ..
+                })),
+            ) => {
+                let last = if r.closed {
+                    Some(*end)
+                } else {
+                    end.checked_sub(1)
+                };
+                match last {
+                    Some(last) => match last.checked_sub(*start) {
+                        Some(span) if span < 4096 => Some((*start..=last).collect()),
+                        _ => None,
+                    },
+                    None => None,
+                }
+            }
+            _ => None,
+        },
+        // Every alternative's values, none where one admits none or they
+        // are more than 4096.
+        rs::Pat::Or(ps) => {
+            let mut all: Option<Vec<u128>> = Some(Vec::new());
+            for q in ps {
+                let more = pattern_values(q);
+                all = match (all, more) {
+                    (Some(mut values), Some(more)) => {
+                        values.extend(more);
+                        Some(values)
+                    }
+                    _ => None,
+                };
+            }
+            match all {
+                Some(values) if values.len() <= 4096 => Some(values),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 /// `e.f` and `e.0`: a field of a structure or an item of a tuple.
@@ -2899,7 +3985,66 @@ fn cast_value(c: &rs::ExprCast, env: &Env, ctx: &Ctx, acc: Acc) -> Lift<((Expr, 
              conversion from Nat to Int64"
                 .to_string(),
         )),
+        // `b as uN`: the flag's bit, `Prelude::bitOf`.
+        (Ty::Bool, Ty::Nat(_)) => {
+            let (bit, acc) = acc.prelude("bitOf", &[&v]);
+            flat_lift(bit, target, acc)
+        }
+        // `e as uN` of a fieldless enum: the variant's discriminant, its
+        // index where the source sets none, modulo 2^N. A negative one, or
+        // one the source does not write as a literal, is not read.
+        (Ty::Named(name), Ty::Nat(width)) if env.types.enums.contains_key(name) => {
+            let set: Option<Vec<u128>> = match env.types.discriminants.get(name) {
+                Some(ds) => ds.iter().map(|d| u128::try_from(*d).ok()).collect(),
+                None if env.types.explicit.contains(name) => None,
+                None => Some((0..env.types.enums[name].len() as u128).collect()),
+            };
+            let Some(set) = set else {
+                return Err(Residue::Form(format!(
+                    "a cast of {name}, whose source sets its discriminants"
+                )));
+            };
+            let arms: String = env.types.enums[name]
+                .iter()
+                .zip(set)
+                .map(|(variant, index)| {
+                    let value = match width {
+                        Some(b) if *b < 128 => index % (1u128 << b),
+                        _ => index,
+                    };
+                    format!(" | {name}.{variant} => {value}")
+                })
+                .collect();
+            flat_lift(format!("(match {v}{arms})"), target, acc)
+        }
         _ => Err(Residue::Form("narrowing or sign-changing cast".to_string())),
+    }
+}
+
+/// The lifted conversion of `impl From<T> for U` from `from` to `to`: the
+/// key of the `from` whose one parameter is `from` and whose result is `to`,
+/// and its LexLean name.
+fn conversion(env: &Env, from: &Ty, to: &Ty) -> Option<(String, String)> {
+    env.fns
+        .iter()
+        .find(|(key, sig)| {
+            key.rsplit("::").next() == Some("from")
+                && sig.params.len() == 1
+                && sig.params[0].same(from)
+                && sig.result.same(to)
+        })
+        .map(|(key, sig)| (key.clone(), sig.name.clone()))
+}
+
+/// The width of an unsigned integer type of a fixed width, by its name.
+fn unsigned_bits(name: &str) -> Option<u32> {
+    match name {
+        "u8" => Some(8),
+        "u16" => Some(16),
+        "u32" => Some(32),
+        "u64" => Some(64),
+        "u128" => Some(128),
+        _ => None,
     }
 }
 
@@ -3460,6 +4605,7 @@ fn applied_closure(
     }
     let mut scope = ctx.clone();
     scope.locals = closure.locals.clone();
+    scope.closures = closure.closures.clone();
     // The binders of the call's scope stay taken, so a parameter's binder
     // does not shadow one an argument names.
     scope
@@ -3510,7 +4656,11 @@ fn call(
     let rs::RustExpr::Path(p) = &*c.func else {
         return Err(Residue::Form("call of an expression".to_string()));
     };
-    if let Some(closure) = p.get_ident().and_then(|i| ctx.closures.get(i)) {
+    if let Some(closure) = p
+        .get_ident()
+        .and_then(|i| ctx.closures.get(i))
+        .and_then(|&k| ctx.defined.get(k))
+    {
         return applied_closure(closure, &c.args, env, ctx, acc, want);
     }
     // `f(x)` of a function parameter: its application.
@@ -3716,6 +4866,55 @@ fn path_call(
             return flat_lift(s, byte_list, acc);
         }
     }
+    // Source From is admitted only for a lock-bound numeric owner in
+    // this scope. No last-segment fallback for a foreign qualified path.
+    if let ([.., method], [arg]) = (segments.as_slice(), call_args.as_slice()) {
+        let owner = match segments.as_slice() {
+            [owner, _] if !env.types.generic.contains_key(owner) => Some(env.types.resolve(owner)),
+            [krate, owner, _] if !env.types.paths_open || p.text.trim_start().starts_with("::") => {
+                Some(format!("{krate}::{owner}"))
+            }
+            _ => None,
+        };
+        if method == "from"
+            && owner.as_deref() == Some("num_bigint::BigInt")
+            && p.segments
+                .iter()
+                .all(|seg| seg.arguments == rs::PathArguments::None)
+            && env.types.registered("num_bigint::BigInt") == Some(Ty::Unbounded)
+        {
+            // Restrict surface admission to named locals and explicitly
+            // typed literals; arbitrary inference belongs to compiler MIR.
+            let explicit = match arg {
+                rs::RustExpr::Path(p) => p.get_ident().is_some_and(|n| ctx.locals.contains_key(n)),
+                rs::RustExpr::Lit(rs::Lit::Int { suffix, .. }) => !suffix.is_empty(),
+                _ => false,
+            };
+            if !explicit {
+                return Err(Residue::Form(
+                    "numeric constructor requires explicit input type".into(),
+                ));
+            }
+            let ((value, ty), acc) = flat_of(arg, env, ctx, acc, None)?;
+            if let Ty::Nat(bits) = ty {
+                if bits.is_none() && env.widths.is_empty() {
+                    return Err(Residue::Form(
+                        "numeric constructor without captured word width".into(),
+                    ));
+                }
+                let word = crate::mir::int::Int::of(&Ty::Nat(bits), &env.widths)
+                    .and_then(|w| w.width)
+                    .and_then(|bits| crate::registered::word_integer(&value, bits, false))
+                    .ok_or_else(|| {
+                        Residue::Form("numeric constructor without one word width".into())
+                    })?;
+                return flat_lift(word, Ty::Unbounded, acc);
+            }
+            return Err(Residue::Form(
+                "unsupported source numeric constructor input".into(),
+            ));
+        }
+    }
     let (known, acc) = std_call(&segments, &call_args, env, ctx, acc, want)?;
     if let Some(lifted) = known {
         return Ok((lifted, acc));
@@ -3756,6 +4955,19 @@ fn std_call(
             let list = Ty::List(Box::new(vt.clone()));
             flat_some(format!("(cons {v} (nil {}))", vt.render()), list, acc)
         }
+        // `u64::from_le_bytes(bytes)`: the value of little-endian bytes,
+        // `Prelude::fromLeBytes`.
+        ([s, n], [a], _) if n == "from_le_bytes" && unsigned_bits(s).is_some() => {
+            let bytes = Ty::List(Box::new(Ty::Nat(Some(8))));
+            let ((v, vt), acc) = flat_of(a, env, ctx, acc, Some(&bytes))?;
+            if vt != bytes {
+                return Err(Residue::Form(
+                    "from_le_bytes of something other than bytes".into(),
+                ));
+            }
+            let (value, acc) = acc.prelude("fromLeBytes", &[&v]);
+            flat_some(value, Ty::Nat(unsigned_bits(s)), acc)
+        }
         // A capacity is a hint to the allocator: the value is the empty list.
         ([s, n], [_], Some(t @ Ty::List(inner))) if s == "Vec" && n == "with_capacity" => {
             flat_some(format!("(nil {})", inner.render()), t.clone(), acc)
@@ -3793,10 +5005,10 @@ fn std_call(
             let ((v, vt), acc) = flat_of(a, env, ctx, acc, want)?;
             flat_some(v, vt, acc)
         }
-        ([s, n], [rs::RustExpr::Reference(a)], _)
-            if matches!(s.as_str(), "Rc" | "Arc") && n == "clone" && !a.mutable =>
+        ([s, n], [a], _)
+            if matches!(s.as_str(), "Rc" | "Arc") && n == "clone" && !env.types.declares(s) =>
         {
-            let ((v, vt), acc) = flat_of(&a.expr, env, ctx, acc, want)?;
+            let ((v, vt), acc) = flat_of(a, env, ctx, acc, want)?;
             flat_some(v, vt, acc)
         }
         ([s, n], [a], _) if s == "String" && n == "from" => {
@@ -3819,6 +5031,20 @@ fn fn_call(
     ctx: &Ctx,
     acc: Acc,
 ) -> Lift<((Expr, Ty), Acc)> {
+    // `T::m(x, ..)` of a type parameter `T`: the dictionary's method.
+    if let [owner, method] = segments {
+        let held = match env.types.generic.get(owner) {
+            Some(Ty::Param(p)) => ctx
+                .dictionary
+                .iter()
+                .find(|e| &e.param == p && e.method == *method),
+            _ => None,
+        };
+        if let Some(entry) = held {
+            let args: Vec<&rs::RustExpr> = c.args.iter().collect();
+            return dictionary_call(entry, None, &args, env, ctx, acc);
+        }
+    }
     let mut name = segments.last().cloned().unwrap_or_default();
     if let [.., owner, method] = segments {
         let owner = if owner == "Self" {
@@ -3828,9 +5054,35 @@ fn fn_call(
         } else {
             owner.as_str()
         };
-        let key = format!("{}::{method}", env.types.resolve(owner));
+        let lex = env.types.resolve(owner);
+        let key = format!("{lex}::{method}");
         if env.fns.contains_key(&key) {
             name = key;
+        } else if let [arg] = c.args.as_slice() {
+            // `T::try_from(x)` of a generic trait's method, which lifts
+            // under its trait (`T::<TryFrom<u8>>::try_from`): Rust picks the
+            // impl by the argument's type, and so does the lift. Core's
+            // blanket impls stand only where no impl of the workspace for
+            // that type does, so a match is the method the call means.
+            let head = format!("{lex}::<");
+            let tail = format!(">::{method}");
+            let typed = flat_of(arg, env, ctx, acc.clone(), None)
+                .ok()
+                .map(|((_, t), _)| t);
+            let found: Vec<&String> = env
+                .fns
+                .iter()
+                .filter(|(k, s)| {
+                    k.starts_with(&head)
+                        && k.ends_with(&tail)
+                        && s.params.len() == 1
+                        && typed.as_ref().is_some_and(|t| s.params[0].same(t))
+                })
+                .map(|(k, _)| k)
+                .collect();
+            if let [one] = found.as_slice() {
+                name = (*one).clone();
+            }
         }
     }
     let Some(sig) = env.fns.get(&name) else {
@@ -3838,6 +5090,9 @@ fn fn_call(
     };
     if sig.params.len() != c.args.len() {
         return Err(Residue::Call(name));
+    }
+    if let Some(generic) = &sig.generic {
+        return generic_call(c, &name, sig, generic, env, ctx, acc);
     }
     let mut parts = vec![sig.name.clone()];
     let mut descends = None;
@@ -3848,7 +5103,16 @@ fn fn_call(
         if !vt.same(ty) {
             return Err(Residue::Form(format!("argument of another type to {name}")));
         }
-        if name == ctx.current && ctx.tails.get(&v) == ctx.params.get(i) && descends.is_none() {
+        // A descent names one of the caller's own parameters (SB-04; source
+        // UE-24 of PR #11, Alexander Flom, 10c8ef5d): two absent lookups
+        // past the parameters are no evidence of one.
+        if name == ctx.current
+            && ctx
+                .params
+                .get(i)
+                .is_some_and(|parameter| ctx.tails.get(&v) == Some(parameter))
+            && descends.is_none()
+        {
             descends = Some(i);
         }
         parts.push(v);
@@ -3864,6 +5128,552 @@ fn fn_call(
         acc.called(name)
     };
     flat_lift(format!("({})", parts.join(" ")), sig.result.clone(), acc)
+}
+
+/// A dictionary's method applied: to the receiver and the arguments of a
+/// method call, or to the arguments of a path call `T::m(x, ..)`, which
+/// pass the receiver first.
+fn dictionary_call(
+    entry: &Entry,
+    receiver: Option<String>,
+    args: &[&rs::RustExpr],
+    env: &Env,
+    ctx: &Ctx,
+    acc: Acc,
+) -> Lift<((Expr, Ty), Acc)> {
+    let Ty::Fn(inputs, output) = &entry.ty else {
+        return Err(Residue::Form(
+            "a dictionary method of no function type".to_string(),
+        ));
+    };
+    let mut parts = vec!["apply".to_string(), entry.name.clone()];
+    let rest = match &receiver {
+        Some(r) => {
+            parts.push(r.clone());
+            &inputs[1..]
+        }
+        None => &inputs[..],
+    };
+    if rest.len() != args.len() {
+        return Err(Residue::Form(
+            "a dictionary method applied to another arity".to_string(),
+        ));
+    }
+    let mut acc = acc;
+    for (arg, ty) in args.iter().zip(rest) {
+        let ((v, vt), next) = flat_of(arg, env, &ctx.below(), acc, Some(ty))?;
+        if !vt.same(ty) {
+            return Err(Residue::Form(
+                "a dictionary method applied to another type".to_string(),
+            ));
+        }
+        acc = next;
+        parts.push(v);
+    }
+    flat_lift(format!("({})", parts.join(" ")), (**output).clone(), acc)
+}
+
+/// The instantiation `bind` extends so that `pattern` (a type that may
+/// name type parameters) is `actual`, or `false` where none does.
+fn instantiate(pattern: &Ty, actual: &Ty, bind: &mut BTreeMap<String, Ty>) -> bool {
+    match (pattern, actual) {
+        // One type argument is one Rust type: widths and orders count,
+        // though `Nat` renders every unsigned width alike.
+        (Ty::Param(p), _) => match bind.get(p) {
+            Some(held) => held == actual,
+            None => {
+                bind.insert(p.clone(), actual.clone());
+                true
+            }
+        },
+        (Ty::Option(a), Ty::Option(b))
+        | (Ty::List(a), Ty::List(b))
+        | (Ty::Set(a, _), Ty::Set(b, _)) => instantiate(a, b, bind),
+        (Ty::Outcome(a, e), Ty::Outcome(b, f)) | (Ty::Map(a, e, _), Ty::Map(b, f, _)) => {
+            instantiate(a, b, bind) && instantiate(e, f, bind)
+        }
+        (Ty::Fn(xs, r), Ty::Fn(ys, s)) => {
+            xs.len() == ys.len()
+                && xs.iter().zip(ys).all(|(x, y)| instantiate(x, y, bind))
+                && instantiate(r, s, bind)
+        }
+        (Ty::Tuple(xs), Ty::Tuple(ys)) | (Ty::Pair(xs), Ty::Pair(ys)) => {
+            xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| instantiate(a, b, bind))
+        }
+        _ => pattern.same(actual) && !pattern.render().contains('\''),
+    }
+}
+
+/// `pattern` with each type parameter `bind` fixes put in its place.
+pub(crate) fn instantiated(pattern: &Ty, bind: &BTreeMap<String, Ty>) -> Ty {
+    let go = |t: &Ty| Box::new(instantiated(t, bind));
+    match pattern {
+        Ty::Param(p) => bind.get(p).cloned().unwrap_or_else(|| pattern.clone()),
+        Ty::Option(t) => Ty::Option(go(t)),
+        Ty::List(t) => Ty::List(go(t)),
+        Ty::Set(t, o) => Ty::Set(go(t), *o),
+        Ty::Outcome(t, e) => Ty::Outcome(go(t), go(e)),
+        Ty::Map(k, v, o) => Ty::Map(go(k), go(v), *o),
+        Ty::Fn(ins, out) => Ty::Fn(ins.iter().map(|t| instantiated(t, bind)).collect(), go(out)),
+        Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| instantiated(t, bind)).collect()),
+        Ty::Pair(ts) => Ty::Pair(ts.iter().map(|t| instantiated(t, bind)).collect()),
+        other => other.clone(),
+    }
+}
+
+/// The declared generic carrier after substitution, retaining its product
+/// choices. A bound opaque parameter keeps its own admitted representation.
+fn model_carrier(ty: &Ty, bind: &BTreeMap<String, Ty>) -> Ty {
+    match ty {
+        Ty::Map(..) => Ty::List(Box::new(model_carrier(&ty.entry(), bind))),
+        Ty::List(t) => Ty::List(Box::new(model_carrier(t, bind))),
+        Ty::Option(t) => Ty::Option(Box::new(model_carrier(t, bind))),
+        Ty::Outcome(t, e) => Ty::Outcome(
+            Box::new(model_carrier(t, bind)),
+            Box::new(model_carrier(e, bind)),
+        ),
+        Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| model_carrier(t, bind)).collect()),
+        Ty::Pair(ts) => Ty::Pair(ts.iter().map(|t| model_carrier(t, bind)).collect()),
+        Ty::Fn(ts, r) => Ty::Fn(
+            ts.iter().map(|t| model_carrier(t, bind)).collect(),
+            Box::new(model_carrier(r, bind)),
+        ),
+        _ => instantiated(ty, bind),
+    }
+}
+
+/// A structural transport between admitted carriers. It changes no key, value
+/// or ordering; unsupported callable/state conversions remain residue.
+fn carrier_transport(
+    value: &str,
+    from: &Ty,
+    to: &Ty,
+    env: &Env,
+    ctx: &Ctx,
+    acc: Acc,
+) -> Lift<(String, Acc)> {
+    if from.same(to) {
+        return Ok((value.into(), acc));
+    }
+    let from = match from {
+        Ty::Map(..) => Ty::List(Box::new(from.entry())),
+        _ => from.clone(),
+    };
+    let to = match to {
+        Ty::Map(..) => Ty::List(Box::new(to.entry())),
+        _ => to.clone(),
+    };
+    let mut acc = acc.saw(&from).saw(&to);
+    let (input, next) = ctx.fresh(env, acc, "carrierValue");
+    acc = next;
+    let before = acc.helpers.len();
+    let mut recursive = false;
+    let mut list_tail = None;
+    let body = match (&from, &to) {
+        (Ty::Tuple(fs) | Ty::Pair(fs), Ty::Tuple(ts) | Ty::Pair(ts)) if fs.len() == ts.len() => {
+            let mut values = Vec::new();
+            for (i, (f, t)) in fs.iter().zip(ts).enumerate() {
+                let (v, next) =
+                    carrier_transport(&tuple_item(&from, &input, i), f, t, env, ctx, acc)?;
+                acc = next;
+                values.push(v);
+            }
+            Expr::Flat(tuple_value(&to, &values))
+        }
+        (Ty::List(f), Ty::List(t)) => {
+            let (head, next) = ctx.fresh(env, acc, "carrierHead");
+            acc = next;
+            let (tail, next) = ctx.fresh(env, acc, "carrierTail");
+            acc = next;
+            let (converted, next) = carrier_transport(&head, f, t, env, ctx, acc)?;
+            acc = next;
+            recursive = true;
+            list_tail = Some(tail.clone());
+            Expr::Match {
+                scrutinee: input.clone(),
+                arms: vec![
+                    Arm {
+                        pattern: "List.nil".into(),
+                        body: Expr::Flat(format!("(nil {})", t.render())),
+                    },
+                    Arm {
+                        pattern: format!("List.cons {head} {tail}"),
+                        body: Expr::Flat(converted),
+                    },
+                ],
+            }
+        }
+        (Ty::Option(f), Ty::Option(t)) => {
+            let (head, next) = ctx.fresh(env, acc, "carrierSome");
+            acc = next;
+            let (converted, next) = carrier_transport(&head, f, t, env, ctx, acc)?;
+            acc = next;
+            Expr::Match {
+                scrutinee: input.clone(),
+                arms: vec![
+                    Arm {
+                        pattern: "Option.none".into(),
+                        body: Expr::Flat(format!("(ctor Option.none [{}])", t.render())),
+                    },
+                    Arm {
+                        pattern: format!("Option.some {head}"),
+                        body: Expr::Flat(format!(
+                            "(ctor Option.some [{}] {converted})",
+                            t.render()
+                        )),
+                    },
+                ],
+            }
+        }
+        (Ty::Outcome(f, fe), Ty::Outcome(t, te)) => {
+            let (head, next) = ctx.fresh(env, acc, "carrierResult");
+            acc = next;
+            let (ok, next) = carrier_transport(&head, f, t, env, ctx, acc)?;
+            acc = next;
+            let (err, next) = carrier_transport(&head, fe, te, env, ctx, acc)?;
+            acc = next;
+            let params = format!("[{}, {}]", t.render(), te.render());
+            Expr::Match {
+                scrutinee: input.clone(),
+                arms: vec![
+                    Arm {
+                        pattern: format!("Result.ok {head}"),
+                        body: Expr::Flat(format!("(ctor Result.ok {params} {ok})")),
+                    },
+                    Arm {
+                        pattern: format!("Result.error {head}"),
+                        body: Expr::Flat(format!("(ctor Result.error {params} {err})")),
+                    },
+                ],
+            }
+        }
+        _ => {
+            return Err(Residue::Form(format!(
+                "no structural carrier transport from {} to {}",
+                from.render(),
+                to.render()
+            )))
+        }
+    };
+    let identity = crate::project::sha(format!("{from:?}\0{to:?}").as_bytes());
+    let name = ctx.helper_name(env, &acc, &format!("Carrier{identity}"));
+    let body = match (body, list_tail) {
+        (
+            Expr::Match {
+                scrutinee,
+                mut arms,
+            },
+            Some(tail),
+        ) => {
+            let Expr::Flat(head) = &arms[1].body else {
+                return Err(Residue::Form("a non-value carrier element".into()));
+            };
+            arms[1].body = Expr::Flat(format!("(cons {head} ({name} {tail}))"));
+            Expr::Match { scrutinee, arms }
+        }
+        (body, _) => body,
+    };
+    let calls = acc.helpers[before..]
+        .iter()
+        .map(|h| format!("#{}", h.name))
+        .collect();
+    let acc = acc
+        .helper(Helper {
+            name: name.clone(),
+            params: vec![(input, from.render())],
+            result: to.render(),
+            body,
+            calls,
+            axioms: BTreeSet::new(),
+            recursive,
+            entwined: false,
+            termination: None,
+        })
+        .called(format!("#{name}"));
+    Ok((format!("({name} {value})"), acc))
+}
+
+/// A call of a generic function: the type arguments its arguments fix, in
+/// the order of its type parameters, then for each method of its
+/// dictionary the one the instantiating type supplies, then its own
+/// arguments. A type parameter of the caller passes on the caller's own
+/// dictionary method; a type of the crate passes the method its impl of
+/// the trait gives, the one impl coherence admits. Any other type, a
+/// method an impl leaves to the trait's default body, and a type
+/// parameter no argument fixes stop the call.
+///
+/// An unsuffixed number literal has no type of its own: Rust gives it the
+/// type the call's other arguments fix (`first(200, x)` with `x: u8` makes
+/// `200` a `u8`). Such arguments are therefore lifted after the others,
+/// against the type those fixed; a type parameter only such literals fix
+/// takes its type from the call's context, which the lift does not read,
+/// and stops the call.
+fn generic_call(
+    c: &rs::ExprCall,
+    name: &str,
+    sig: &Sig,
+    generic: &Generic,
+    env: &Env,
+    ctx: &Ctx,
+    acc: Acc,
+) -> Lift<((Expr, Ty), Acc)> {
+    if c.args.len() != sig.params.len() {
+        return Err(Residue::Form("a generic call of another interface".into()));
+    }
+    let mut bind: BTreeMap<String, Ty> = BTreeMap::new();
+    let mut lifted: Vec<Option<(String, Ty)>> = vec![None; c.args.len().min(sig.params.len())];
+    let mut descends = None;
+    let mut acc = acc;
+    let pairs: Vec<(usize, (&rs::RustExpr, &Ty))> =
+        c.args.iter().zip(&sig.params).enumerate().collect();
+    let (inferred, fixed): (Vec<_>, Vec<_>) = pairs
+        .into_iter()
+        .partition(|(_, (arg, ty))| untyped_number(arg) && ty.render().contains('\''));
+    for (i, (arg, ty)) in fixed.into_iter().chain(inferred) {
+        let wanted = instantiated(ty, &bind);
+        let typed = !wanted.render().contains('\'');
+        if !typed && untyped_number(arg) {
+            return Err(Residue::Form(format!(
+                "a call of {name} whose type parameter only an unsuffixed number literal fixes"
+            )));
+        }
+        let want = typed.then_some(&wanted);
+        let ((v, vt), next) = flat_of(arg, env, ctx, acc, want)?;
+        acc = next;
+        if !instantiate(ty, &vt, &mut bind) {
+            return Err(Residue::Form(format!("argument of another type to {name}")));
+        }
+        if name == ctx.current && ctx.tails.get(&v) == ctx.params.get(i) && descends.is_none() {
+            descends = Some(i);
+        }
+        lifted[i] = Some((v, vt));
+    }
+    let mut args = Vec::new();
+    for ((value, actual), formal) in lifted.into_iter().flatten().zip(&sig.params) {
+        let target = model_carrier(formal, &bind);
+        let (value, next) = carrier_transport(&value, &actual, &target, env, ctx, acc)?;
+        acc = next;
+        args.push(value);
+    }
+    let mut types = Vec::new();
+    for p in &generic.types {
+        let Some(t) = bind.get(p) else {
+            return Err(Residue::Form(format!(
+                "a call of {name} whose arguments do not fix its type parameter {p}"
+            )));
+        };
+        types.push(t.render());
+    }
+    if name == ctx.current {
+        // No polymorphic recursion: a recursive call passes the
+        // definition's own type parameters and dictionary.
+        let own = generic
+            .types
+            .iter()
+            .all(|p| bind.get(p) == Some(&Ty::Param(p.clone())));
+        let Some(i) = descends.filter(|_| own) else {
+            return Err(Residue::Form(
+                "recursion that does not descend on a slice".to_string(),
+            ));
+        };
+        acc = acc.descended(i);
+    } else {
+        acc = acc.called(name.to_string());
+    }
+    let mut dictionary = Vec::new();
+    for e in &generic.dictionary {
+        let wanted = instantiated(&e.ty, &bind);
+        match &bind[&e.param] {
+            Ty::Param(q) => {
+                let Some(own) = ctx
+                    .dictionary
+                    .iter()
+                    .find(|d| &d.param == q && d.declarer == e.declarer && d.method == e.method)
+                else {
+                    return Err(Residue::Call(format!(
+                        "{}::{} of a type parameter whose dictionary does not give it",
+                        e.declarer, e.method
+                    )));
+                };
+                dictionary.push(own.name.clone());
+            }
+            Ty::Named(o) => {
+                let key = (e.declarer.clone(), o.clone(), e.method.clone());
+                let Some((rust, method)) = env
+                    .types
+                    .impls
+                    .get(&key)
+                    .and_then(|k| env.fns.get(k).map(|s| (k, s)))
+                else {
+                    return Err(Residue::Call(format!(
+                        "{}::{} of {o}, which no impl method of {o} that lifts gives",
+                        e.declarer, e.method
+                    )));
+                };
+                let given = Ty::Fn(method.params.clone(), Box::new(method.result.clone()));
+                if method.generic.is_some() || !given.same(&wanted) {
+                    return Err(Residue::Form(format!(
+                        "{}::{} of {o} of another type",
+                        e.declarer, e.method
+                    )));
+                }
+                acc = acc.called(rust.clone());
+                dictionary.push(format!("(ref {})", method.name));
+            }
+            other => {
+                return Err(Residue::Call(format!(
+                    "{}::{} of {}, a type no impl of the crate is read for",
+                    e.declarer,
+                    e.method,
+                    other.render()
+                )))
+            }
+        }
+    }
+    let mut parts = vec![sig.name.clone()];
+    if !types.is_empty() {
+        parts.push(format!("[{}]", types.join(", ")));
+    }
+    parts.extend(dictionary);
+    parts.extend(args);
+    let result = instantiated(&sig.result, &bind);
+    let modeled = model_carrier(&sig.result, &bind);
+    let (term, acc) = carrier_transport(
+        &format!("({})", parts.join(" ")),
+        &modeled,
+        &result,
+        env,
+        ctx,
+        acc,
+    )?;
+    flat_lift(term, result, acc)
+}
+
+/// A generic model term, result, external dependencies and structural declarations.
+pub(crate) type ModelBinding = (String, Ty, BTreeSet<String>, Vec<Decl>);
+
+/// Bind compiler values with the same generic argument and coherent
+/// dictionary mechanism source calls use (SB-44). This imports an existing
+/// definition; it neither supplies a missing body nor assumes a trait
+/// method's behavior.
+pub(crate) fn bind_model_call(
+    sig: &Sig,
+    args: &[(String, Ty)],
+    types: &Types,
+    fns: &BTreeMap<String, Sig>,
+    widths: &[(u32, Vec<String>)],
+    names: &BTreeSet<String>,
+) -> Lift<ModelBinding> {
+    let generic = sig
+        .generic
+        .as_ref()
+        .ok_or_else(|| Residue::Form("a compiler generic call with no generic signature".into()))?;
+    if sig.params.len() != args.len() {
+        return Err(Residue::Form(
+            "a compiler generic call of another interface".into(),
+        ));
+    }
+    let locals: BTreeMap<String, (String, Ty)> = args
+        .iter()
+        .enumerate()
+        .map(|(i, arg)| (format!("modelArg{i}"), arg.clone()))
+        .collect();
+    let call: syn::ExprCall = syn::parse_str(&format!(
+        "compilerDependency({})",
+        (0..args.len())
+            .map(|i| format!("modelArg{i}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    ))
+    .map_err(|_| Residue::Form("a compiler generic call whose arguments cannot be bound".into()))?;
+    let converted = crate::convert::expr(&syn::Expr::Call(call));
+    let rs::RustExpr::Call(call) = &converted else {
+        return Err(Residue::Form(
+            "a compiler generic call of no call expression".into(),
+        ));
+    };
+    let env = Env {
+        total: true,
+        types: types.clone(),
+        fns: fns.clone(),
+        widths: widths.to_vec(),
+        names: names.clone(),
+    };
+    let ctx = Ctx {
+        current: String::new(),
+        params: Vec::new(),
+        result: sig.result.clone(),
+        return_states: Vec::new(),
+        fallible_calls: BTreeMap::new(),
+        annotation_aliases: Default::default(),
+        own: "compilerDependency".into(),
+        locals,
+        tails: BTreeMap::new(),
+        top: false,
+        looping: None,
+        hidden: Vec::new(),
+        imports: BTreeMap::new(),
+        closures: BTreeMap::new(),
+        defined: Vec::new(),
+        elements: None,
+        rebuilt: BTreeMap::new(),
+        bounds: BTreeMap::new(),
+        capped: BTreeMap::new(),
+        exits: None,
+        formatter: None,
+        dictionary: Vec::new(),
+    };
+    let ((term, result), acc) = generic_call(
+        call,
+        "compilerDependency",
+        sig,
+        generic,
+        &env,
+        &ctx,
+        Acc::default(),
+    )?;
+    if !acc.axioms.is_empty()
+        || acc.helpers.iter().any(|h| {
+            !h.axioms.is_empty()
+                || h.entwined
+                || h.termination.is_some()
+                || h.calls.iter().any(|c| !c.starts_with('#'))
+        })
+    {
+        return Err(Residue::Form(
+            "a compiler generic binding needing additional declarations".into(),
+        ));
+    }
+    let calls = acc
+        .calls
+        .iter()
+        .filter(|key| !key.starts_with('#'))
+        .map(|key| {
+            if key == "compilerDependency" {
+                Ok(sig.name.clone())
+            } else {
+                fns.get(key)
+                    .map(|s| s.name.clone())
+                    .ok_or_else(|| Residue::Call(key.clone()))
+            }
+        })
+        .collect::<Lift<BTreeSet<_>>>()?;
+    let declarations = acc
+        .helpers
+        .into_iter()
+        .map(|h| Decl::Definition {
+            type_parameters: Vec::new(),
+            recursive: h.recursive.then(|| h.params[0].0.clone()),
+            name: h.name,
+            parameters: h.params,
+            result: h.result,
+            body: h.body,
+            axioms: Vec::new(),
+            termination: None,
+            mutual: None,
+        })
+        .collect();
+    Ok((flat_text(term)?, result, calls, declarations))
 }
 
 /// The module of the byte-level text prelude every projection carries.
@@ -4326,6 +6136,22 @@ fn method_on(
 ) -> Lift<((Expr, Ty), Acc)> {
     let mut acc = acc;
     let args: Vec<&rs::RustExpr> = m.args.iter().collect();
+    // A value of a type parameter has the methods of its dictionary and
+    // no other: Rust finds a method of a bound before any trait's that
+    // needs more than the bound gives.
+    if let Ty::Param(p) = &rt {
+        let Some(entry) = ctx
+            .dictionary
+            .iter()
+            .find(|e| &e.param == p && e.method == name)
+        else {
+            return Err(Residue::Form(format!(
+                "a method {name} of a value of a type parameter, which its dictionary does not \
+                 give"
+            )));
+        };
+        return dictionary_call(entry, Some(r), &args, env, ctx, acc);
+    }
     // A path's text, and the path itself where Rust borrows or copies it.
     if rt == Ty::Path && args.is_empty() {
         match name {
@@ -4568,6 +6394,18 @@ fn method_typed(
     want: Option<&Ty>,
 ) -> Lift<((Expr, Ty), Acc)> {
     match (rt, name) {
+        // `v.into()` where a type is wanted: `v` itself, or the lifted `from`
+        // of `impl From<T> for U` (UE-25).
+        (_, "into") if args.is_empty() && want.is_some_and(|w| w.same(rt)) => {
+            flat_lift(r.to_string(), rt.clone(), acc)
+        }
+        (_, "into") if args.is_empty() && want.is_some_and(|w| conversion(env, rt, w).is_some()) => {
+            let Some((key, from)) = want.and_then(|w| conversion(env, rt, w)) else {
+                return Err(Residue::Form("method call .into".to_string()));
+            };
+            let result = env.fns[&key].result.clone();
+            flat_lift(format!("({from} {r})"), result, acc.called(key))
+        }
         (Ty::Nat(w), "checked_add" | "checked_mul") => {
             method_nat_checked_add(w, name, r, rt, args, env, ctx, acc)
         }
@@ -4580,6 +6418,12 @@ fn method_typed(
         }
         (Ty::Nat(w), "wrapping_add" | "wrapping_mul" | "wrapping_sub") => {
             method_nat_wrapping_add(w, name, r, rt, args, env, ctx, acc)
+        }
+        // `n.to_le_bytes()`: its little-endian bytes, `Prelude::leBytes`.
+        (Ty::Nat(Some(bits)), "to_le_bytes") if args.is_empty() && bits % 8 == 0 => {
+            let count = (bits / 8).to_string();
+            let (bytes, acc) = acc.prelude("leBytes", &[&count, r]);
+            flat_lift(bytes, Ty::List(Box::new(Ty::Nat(Some(8)))), acc)
         }
         (Ty::Nat(w), "saturating_add" | "saturating_mul") => {
             method_nat_saturating_add(w, name, r, rt, args, env, ctx, acc)
@@ -5326,7 +7170,9 @@ fn default_in(ty: &Ty, types: &Types, depth: usize) -> Option<String> {
         Ty::Bool => "false".into(),
         Ty::Nat(_) | Ty::Float(_) | Ty::Signed(_) | Ty::Scalar => "0".into(),
         Ty::Int(_) => "(0 : Int64)".into(),
-        Ty::Integer(_) => "(0 : Int)".into(),
+        Ty::Integer(_) | Ty::Unbounded => "(0 : Int)".into(),
+        // `Default` of a ratio stores `0 / 1` (num-rational's `Zero`).
+        Ty::Ratio => "((0 : Int), (1 : Int))".into(),
         Ty::Str | Ty::Char => "\"\"".into(),
         Ty::ParseError => format!("(ctor {PRELUDE}::ParseIntError.InvalidDigit)"),
         Ty::Option(t) => format!("(ctor Option.none [{}])", t.render()),
@@ -5340,7 +7186,8 @@ fn default_in(ty: &Ty, types: &Types, depth: usize) -> Option<String> {
                 default_in(err, types, depth + 1)?
             ),
         },
-        Ty::Path => return None,
+        // A type parameter has no default its definition could name.
+        Ty::Path | Ty::Param(_) => return None,
         // A function: the one that gives every input its result's default.
         Ty::Fn(ins, out) => {
             let params: Vec<String> = ins
@@ -5468,7 +7315,12 @@ fn wrapped_method(
             match &failure {
                 None => Ok((
                     (
-                        two(&v, wrap_some(&lam.ty, body), "", Expr::Flat(none(&lam.ty))),
+                        two(
+                            &v,
+                            wrap_ctor(&format!("Option.some [{}]", lam.ty.render()), body),
+                            "",
+                            Expr::Flat(none(&lam.ty)),
+                        ),
                         opt(&lam.ty),
                     ),
                     acc,
@@ -5664,6 +7516,11 @@ fn wrapped_method(
         }
         ("unwrap_or_default" | "unwrap" | "expect", _) => {
             let rust_default = name == "unwrap_or_default";
+            if env.total && !rust_default {
+                return Err(Residue::Form(
+                    "a partial source model cannot discharge a native panic obligation".into(),
+                ));
+            }
             if rust_default && matches!(value, Ty::Named(_)) {
                 return Err(Residue::Form("unwrap_or_default of a named type".into()));
             }
@@ -5681,11 +7538,6 @@ fn wrapped_method(
         }
         _ => bad(),
     }
-}
-
-/// `(ctor Option.some [T] body)` around a body that may hold lets.
-fn wrap_some(t: &Ty, body: Expr) -> Expr {
-    wrap_ctor(&format!("Option.some [{}]", t.render()), body)
 }
 
 /// A constructor applied to the tail of a body: lets stay outside.
@@ -6017,11 +7869,18 @@ fn closure_tries(body: &rs::RustExpr, n: usize) -> rs::RustExpr {
 
 /// The outer locals a helper's body names: they become its parameters.
 fn captures(ctx: &Ctx, texts: &[String], bound: &[String]) -> Vec<(String, Ty)> {
+    // A dictionary's method is a parameter of the definition, captured
+    // as a local is.
+    let dictionary = ctx
+        .dictionary
+        .iter()
+        .map(|e| (e.name.clone(), e.ty.clone()));
     let found: BTreeSet<(String, Ty)> = ctx
         .locals
         .values()
-        .filter(|(n, _)| !bound.contains(n) && texts.iter().any(|t| mentions_word(t, n)))
         .cloned()
+        .chain(dictionary)
+        .filter(|(n, _)| !bound.contains(n) && texts.iter().any(|t| mentions_word(t, n)))
         .collect();
     found.into_iter().collect()
 }
@@ -6177,7 +8036,7 @@ fn lookup(
     needle: &rs::RustExpr,
 ) -> Lift<((Expr, Ty), Acc)> {
     let key_ty = match (elem, value) {
-        (Ty::Tuple(kv), Some(_)) => kv[0].clone(),
+        (Ty::Tuple(kv) | Ty::Pair(kv), Some(_)) => kv[0].clone(),
         _ => elem.clone(),
     };
     let ((v, vt), acc) = flat_of(needle, env, ctx, acc, Some(&key_ty))?;
@@ -6187,7 +8046,7 @@ fn lookup(
     let (head, acc) = ctx.fresh(env, acc, "item");
     let (probe, acc) = ctx.fresh(env, acc, "needle");
     let subject = if value.is_some() {
-        format!("(project {head} item0)")
+        tuple_item(elem, &head, 0)
     } else {
         head.clone()
     };
@@ -6213,8 +8072,9 @@ fn lookup(
             Ty::Option(Box::new(vt.clone())),
             format!("(ctor Option.none [{}])", vt.render()),
             format!(
-                "(ctor Option.some [{}] (project {head} item1))",
-                vt.render()
+                "(ctor Option.some [{}] {})",
+                vt.render(),
+                tuple_item(elem, &head, 1)
             ),
         ),
         _ => (Ty::Bool, "false".to_string(), "true".to_string()),
@@ -6354,13 +8214,9 @@ fn collection(
             if !*sorted {
                 return unordered();
             }
-            let (field, ty) = if name == "keys" {
-                ("item0", k)
-            } else {
-                ("item1", v)
-            };
+            let (field, ty) = if name == "keys" { (0, k) } else { (1, v) };
             let (head, acc) = ctx.fresh(env, acc, "entry");
-            let core = format!("(project {head} {field})");
+            let core = tuple_item(&rt.entry(), &head, field);
             let lam = Lambda {
                 binders: vec![head.clone()],
                 lets: Vec::new(),
@@ -7002,6 +8858,23 @@ enum Body<'a> {
 
 fn body(b: Body<'_>, env: &Env, ctx: &Ctx, acc: Acc, want: Option<&Ty>) -> Lift<((Expr, Ty), Acc)> {
     match b {
+        // An arm's expression with a `?` in it, where the arm is among the
+        // function's own statements (the match in tail position): the
+        // block of that one statement, whose `?` the block hoists to a
+        // binding of its own (`rewritten`), as it does a statement's.
+        Body::Expr(e) | Body::Guarded(_, e)
+            if ctx.top
+                && !matches!(
+                    e,
+                    rs::RustExpr::Try(_)
+                        | rs::RustExpr::Block(_)
+                        | rs::RustExpr::Match(_)
+                        | rs::RustExpr::If(_)
+                )
+                && take_try(e, "tried").is_some() =>
+        {
+            block(&[rs::Stmt::Expr(e.clone(), false)], env, ctx, acc, want)
+        }
         Body::Expr(e) | Body::Guarded(_, e) => expr(e, env, ctx, acc, want),
         Body::Block(b) => block(&b.stmts, env, ctx, acc, want),
     }
@@ -7742,8 +9615,12 @@ fn compile_tests(
     let then_rows: Vec<Clause<'_>> = std::iter::once(matched)
         .chain(after.iter().cloned())
         .collect();
-    let ((then, tt), acc) = compile(cols, &then_rows, env, ctx, acc, want)?;
-    let ((other, ot), acc) = compile(cols, &after, env, ctx, acc, Some(want.unwrap_or(&tt)))?;
+    let ((then, tt), (other, ot), acc) = both_branches(
+        |acc, want| compile(cols, &then_rows, env, ctx, acc, want),
+        |acc, want| compile(cols, &after, env, ctx, acc, want),
+        acc,
+        want,
+    )?;
     if !tt.same(&ot) {
         return Err(Residue::Form("arms of different types".to_string()));
     }
@@ -7766,9 +9643,13 @@ fn compile_bool(
     let (Some(yes), Some(no)) = (split.reach("true", 0), split.reach("false", 0)) else {
         return refused();
     };
-    let ((then, tt), acc) = compile(&split.around(Vec::new()), &yes, env, ctx, acc, want)?;
-    let want = Some(want.unwrap_or(&tt));
-    let ((other, ot), acc) = compile(&split.around(Vec::new()), &no, env, ctx, acc, want)?;
+    let around = split.around(Vec::new());
+    let ((then, tt), (other, ot), acc) = both_branches(
+        |acc, want| compile(&around, &yes, env, ctx, acc, want),
+        |acc, want| compile(&around, &no, env, ctx, acc, want),
+        acc,
+        want,
+    )?;
     if !tt.same(&ot) {
         return Err(Residue::Form("arms of different types".to_string()));
     }
@@ -7925,6 +9806,31 @@ fn ctor_scope(
 
 /// A residue that says only that an expression's type was not known where
 /// it was lifted: an empty collection or a `None` no sibling had typed yet.
+/// The two branches of a test, each lifted at the type `want` names, or
+/// where it names none, at the type of the first: unless the first's type
+/// only the second says (`None`), when the second is lifted first and the
+/// first at its type, as `compile_ctors` defers such an arm.
+#[allow(clippy::type_complexity)]
+fn both_branches(
+    first: impl Fn(Acc, Option<&Ty>) -> Lift<((Expr, Ty), Acc)>,
+    second: impl Fn(Acc, Option<&Ty>) -> Lift<((Expr, Ty), Acc)>,
+    acc: Acc,
+    want: Option<&Ty>,
+) -> Lift<((Expr, Ty), (Expr, Ty), Acc)> {
+    match first(acc.clone(), want) {
+        Err(r) if want.is_none() && untyped(&r) => {
+            let ((other, ot), acc) = second(acc, None)?;
+            let ((then, tt), acc) = first(acc, Some(&ot))?;
+            Ok(((then, tt), (other, ot), acc))
+        }
+        lifted => {
+            let ((then, tt), acc) = lifted?;
+            let ((other, ot), acc) = second(acc, Some(want.unwrap_or(&tt)))?;
+            Ok(((then, tt), (other, ot), acc))
+        }
+    }
+}
+
 fn untyped(r: &Residue) -> bool {
     match r {
         Residue::Call(n) => n == "new",
@@ -7957,6 +9863,18 @@ fn returned(b: &rs::Block) -> Option<&rs::RustExpr> {
 
 /// The local a statement updates in place, and how: `x = e`, `x += e` on a
 /// string, `x.push(e)` on a list or string, `x.push_str(e)`.
+/// A step of a place a write goes through.
+enum Place {
+    /// A named field of a struct.
+    Field(String),
+    /// An item of a tuple.
+    Item(usize),
+    /// An index written as an integer literal.
+    Index(u64),
+    /// An index the lift does not read as a literal.
+    Computed,
+}
+
 fn update_target(e: &rs::RustExpr) -> Option<String> {
     let ident = |e: &rs::RustExpr| match e {
         rs::RustExpr::Path(p) => p.get_ident().cloned(),
@@ -7990,6 +9908,60 @@ fn update_target(e: &rs::RustExpr) -> Option<String> {
             ident(&m.receiver).or_else(|| ident(&named_field(&m.receiver)?.base))
         }
         _ => None,
+    }
+}
+
+/// The local a statement updates, and the place it writes: the root of
+/// the place an assignment writes and its steps, outermost first (`x.f.0[2]
+/// = v` is `x` and field `f`, item 0, index 2), `None` where the place is
+/// not one; [`update_target`]'s, or the vector `v.extend_from_slice(s)`
+/// extends (UE-39), with no steps. Kept apart from `update_target`, whose
+/// certified translation stays as it was proved.
+fn written(e: &rs::RustExpr) -> Option<(String, Vec<Place>)> {
+    match e {
+        rs::RustExpr::Assign(a) => {
+            // From the place written in to its root, each step met in turn.
+            let mut steps = Vec::new();
+            let mut at: &rs::RustExpr = &a.left;
+            loop {
+                let (base, step) = match at {
+                    rs::RustExpr::Path(p) => {
+                        steps.reverse();
+                        return Some((p.get_ident()?.clone(), steps));
+                    }
+                    rs::RustExpr::Paren(inner) => {
+                        at = inner;
+                        continue;
+                    }
+                    rs::RustExpr::Field(f) => (
+                        &f.base,
+                        match &f.member {
+                            rs::Member::Named(n) => Place::Field(n.clone()),
+                            rs::Member::Unnamed(i) => Place::Item(usize::try_from(*i).ok()?),
+                        },
+                    ),
+                    rs::RustExpr::Index(ix) => match &*ix.index {
+                        rs::RustExpr::Lit(rs::Lit::Int { value: Some(k), .. }) => {
+                            (&ix.expr, Place::Index(u64::try_from(*k).ok()?))
+                        }
+                        _ => (&ix.expr, Place::Computed),
+                    },
+                    _ => return None,
+                };
+                steps.push(step);
+                at = base;
+            }
+        }
+        rs::RustExpr::MethodCall(m) if m.method == "extend_from_slice" && m.args.len() == 1 => {
+            let ident = |x: &rs::RustExpr| match x {
+                rs::RustExpr::Path(p) => p.get_ident().cloned(),
+                _ => None,
+            };
+            ident(&m.receiver)
+                .or_else(|| ident(&named_field(&m.receiver)?.base))
+                .map(|root| (root, Vec::new()))
+        }
+        other => update_target(other).map(|root| (root, Vec::new())),
     }
 }
 
@@ -8075,8 +10047,9 @@ fn updated(
                 .collect();
             Ok((struct_value(name, &parts, &env.types), acc))
         }
+        // `x.f = v` of a boxed struct: its constructor with the field replaced.
         (rs::RustExpr::Assign(a), Ty::Named(name))
-            if matches!(&*a.left, rs::RustExpr::Field(_)) =>
+            if env.types.boxed(name) && matches!(&*a.left, rs::RustExpr::Field(_)) =>
         {
             let rs::RustExpr::Field(f) = &*a.left else {
                 return Err(Residue::Form("an update outside the lift".to_string()));
@@ -8088,24 +10061,90 @@ fn updated(
                 return Err(Residue::Form(format!("a field update of {name}")));
             };
             let target = local_name(member);
-            let mut acc = acc;
-            let mut parts = Vec::new();
-            for (field, fty) in fields {
-                let v = if *field == target {
-                    let (v, after) = value_of(&a.right, fty, acc)?;
-                    acc = after;
-                    v
-                } else if env.types.boxed(name) {
-                    format!("({} {current})", Types::accessor(name, field))
-                } else {
-                    format!("(project {current} {field})")
-                };
-                parts.push((field, v));
-            }
-            if !fields.iter().any(|(f, _)| *f == target) {
+            let Some((_, fty)) = fields.iter().find(|(f, _)| *f == target) else {
                 return Err(Residue::Form(format!("a field update of {name}")));
-            }
+            };
+            let (v, acc) = value_of(&a.right, fty, acc)?;
+            let parts: Vec<(&String, String)> = fields
+                .iter()
+                .map(|(field, _)| match *field == target {
+                    true => (field, v.clone()),
+                    false => (
+                        field,
+                        format!("({} {current})", Types::accessor(name, field)),
+                    ),
+                })
+                .collect();
             Ok((struct_value(name, &parts, &env.types), acc))
+        }
+        // `x.f.0[k] = v`: a write through fields, tuple items and a last
+        // literal index, by `Threading::placeWrite` of the model.
+        (rs::RustExpr::Assign(a), _) if written(e).is_some_and(|(_, s)| !s.is_empty()) => {
+            let Some((_, path)) = written(e) else {
+                return Err(Residue::Form("an update outside the lift".to_string()));
+            };
+            let outside = || Residue::Form("a write to a place outside the lift".to_string());
+            let mut steps: Vec<(String, Vec<String>, String)> = Vec::new();
+            let (mut at, mut index) = (ty.clone(), None);
+            for (n, step) in path.iter().enumerate() {
+                at = match (step, &at) {
+                    (Place::Field(member), Ty::Named(name)) if !env.types.boxed(name) => {
+                        let fields = env.types.structs.get(name).ok_or_else(outside)?;
+                        let target = local_name(member);
+                        // A field the struct does not have: the residue
+                        // main's arms state for it (TEST-02).
+                        let Some((_, fty)) = fields.iter().find(|(f, _)| *f == target) else {
+                            return Err(Residue::Form(format!("a field update of {name}")));
+                        };
+                        let names = fields.iter().map(|(f, _)| f.clone()).collect();
+                        steps.push((name.clone(), names, target));
+                        fty.clone()
+                    }
+                    (Place::Item(i), Ty::Tuple(items)) if *i < items.len() => {
+                        let names = (0..items.len()).map(|k| format!("item{k}")).collect();
+                        steps.push((at.render(), names, format!("item{i}")));
+                        items[*i].clone()
+                    }
+                    (Place::Index(k), Ty::List(elem)) if n + 1 == path.len() => {
+                        index = Some(*k);
+                        (**elem).clone()
+                    }
+                    _ => return Err(outside()),
+                };
+            }
+            let (v, acc) = value_of(&a.right, &at, acc)?;
+            let (binder, acc) = ctx.fresh(env, acc, "written");
+            // The value `current` with the place `steps` (each a record
+            // type, its fields in declaration order and the one written)
+            // and, last, the literal `index` written to `v`:
+            // `Threading::placeWrite` of the model, its list binders named
+            // from `binder`.
+            use place_write_model::{run, Adt0, List, Str};
+            let list = |items: &[String]| {
+                items
+                    .iter()
+                    .rev()
+                    .fold(List::nil(), |tail, s| List::cons(Str::lit(s), tail))
+            };
+            let path = steps
+                .iter()
+                .rev()
+                .fold(List::nil(), |tail, (ty, fields, field)| {
+                    List::cons(Adt0::C0(Str::lit(ty), list(fields), Str::lit(field)), tail)
+                });
+            let written = run(
+                path,
+                Str::lit(current),
+                Str::lit(&binder),
+                index.unwrap_or(0),
+                index.is_some(),
+                Str::lit(&v),
+            )
+            .map_err(|_| outside())?;
+            let written = Some(written.text().to_string())
+                .filter(|w| !w.is_empty())
+                .ok_or_else(outside)?;
+            Ok((written, acc))
         }
         (rs::RustExpr::Assign(a), _) => value_of(&a.right, ty, acc),
         // `xs.extend(o)` of an option: the one value it holds, if any.
@@ -8133,8 +10172,11 @@ fn updated(
                 acc,
             ))
         }
-        // `xs.extend(ys)`: the list followed by the items.
-        (rs::RustExpr::MethodCall(m), Ty::List(_)) if m.method == "extend" => {
+        // `xs.extend(ys)`: the list followed by the items, and so
+        // `xs.extend_from_slice(ys)` of a vector, which clones each (UE-39).
+        (rs::RustExpr::MethodCall(m), Ty::List(_))
+            if m.method == "extend" || m.method == "extend_from_slice" =>
+        {
             let (v, acc) = value_of(&m.args[0], ty, acc)?;
             Ok((
                 format!("(prim append {current} {v} : {})", ty.render()),
@@ -8197,7 +10239,7 @@ fn updated(
                 acc,
             ))
         }
-        (rs::RustExpr::MethodCall(m), Ty::Str) => {
+        (rs::RustExpr::MethodCall(m), Ty::Str) if m.method != "extend_from_slice" => {
             let (piece, acc) = match char_text(&m.args[0]) {
                 Some(text) if m.method == "push" => (text, acc),
                 _ if m.method == "push_str" => value_of(&m.args[0], &Ty::Str, acc)?,
@@ -8388,7 +10430,7 @@ fn scan_exprs(exprs: &[&rs::RustExpr]) -> (BTreeSet<String>, BTreeSet<String>) {
         if matches!(e, rs::RustExpr::Closure(_)) {
             continue;
         }
-        updated.extend(update_target(e));
+        updated.extend(written(e).map(|(root, _)| root));
         let (inner, blocks) = e.parts();
         let (u, d) = scan_exprs(&inner);
         updated.extend(u);
@@ -9010,6 +11052,7 @@ fn while_loop(
     let evidence = format!("decreases_{name}_0");
     let axioms: Vec<String> = ["Quot.sound", "propext"].map(String::from).to_vec();
     let theorem = Decl::Theorem {
+        type_parameters: Vec::new(),
         name: evidence,
         parameters: params.clone(),
         statement: format!(
@@ -9119,135 +11162,113 @@ fn take_try(e: &rs::RustExpr, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)>
             Some((found, inner)) => (found, E::Try(Box::new(inner))),
             None => ((**t).clone(), E::Path(rs::Path::ident(var))),
         }),
-        E::MethodCall(m) => try_in_method(m, var),
-        E::Call(c) => try_in_call(c, var),
-        E::Field(f) => try_in_field(f, var),
+        // A method call's receiver, else its arguments.
+        E::MethodCall(m) => {
+            if let Some((found, receiver)) = take_try(&m.receiver, var) {
+                let mut m = m.clone();
+                m.receiver = Box::new(receiver);
+                return Some((found, E::MethodCall(m)));
+            }
+            let (found, args) = take_first(&m.args, var)?;
+            let mut m = m.clone();
+            m.args = args;
+            Some((found, E::MethodCall(m)))
+        }
+        // A call's arguments.
+        E::Call(c) => {
+            let (found, args) = take_first(&c.args, var)?;
+            let mut c = c.clone();
+            c.args = args;
+            Some((found, E::Call(c)))
+        }
+        // A field's base.
+        E::Field(f) => {
+            let (found, base) = take_try(&f.base, var)?;
+            let mut f = f.clone();
+            f.base = Box::new(base);
+            Some((found, E::Field(f)))
+        }
         E::Paren(p) => {
             let (found, inner) = take_try(p, var)?;
             Some((found, E::Paren(Box::new(inner))))
         }
-        E::Reference(r) => try_in_reference(r, var),
-        E::Unary(u) => try_in_unary(u, var),
-        E::Cast(c) => try_in_cast(c, var),
-        E::Index(i) => try_in_index(i, var),
-        E::Binary(b) => try_in_binary(b, var),
+        // Under a reference.
+        E::Reference(r) => {
+            let (found, inner) = take_try(&r.expr, var)?;
+            let mut r = r.clone();
+            r.expr = Box::new(inner);
+            Some((found, E::Reference(r)))
+        }
+        // Under a unary operator.
+        E::Unary(u) => {
+            let (found, inner) = take_try(&u.expr, var)?;
+            let mut u = u.clone();
+            u.expr = Box::new(inner);
+            Some((found, E::Unary(u)))
+        }
+        // A cast's operand.
+        E::Cast(c) => {
+            let (found, inner) = take_try(&c.expr, var)?;
+            let mut c = c.clone();
+            c.expr = Box::new(inner);
+            Some((found, E::Cast(c)))
+        }
+        // An index: the indexed value's, else the index's.
+        E::Index(i) => {
+            let mut i = i.clone();
+            if let Some((found, inner)) = take_try(&i.expr, var) {
+                i.expr = Box::new(inner);
+                return Some((found, E::Index(i)));
+            }
+            let (found, index) = take_try(&i.index, var)?;
+            i.index = Box::new(index);
+            Some((found, E::Index(i)))
+        }
+        // A binary operation: the left's, else, where the right is always
+        // evaluated, the right's.
+        E::Binary(b) => {
+            let mut b = b.clone();
+            if let Some((found, left)) = take_try(&b.left, var) {
+                b.left = Box::new(left);
+                return Some((found, E::Binary(b)));
+            }
+            if matches!(b.op, rs::BinOp::And | rs::BinOp::Or) {
+                return None;
+            }
+            let (found, right) = take_try(&b.right, var)?;
+            b.right = Box::new(right);
+            Some((found, E::Binary(b)))
+        }
         E::Tuple(items) => {
             let (found, items) = take_first(items, var)?;
             Some((found, E::Tuple(items)))
         }
-        E::Struct(st) => try_in_struct(st, var),
-        E::If(i) => try_in_if(i, var),
-        E::Match(m) => try_in_match(m, var),
+        // A struct literal's field values.
+        E::Struct(st) => {
+            let values: Vec<rs::RustExpr> = st.fields.iter().map(|f| f.expr.clone()).collect();
+            let (found, values) = take_first(&values, var)?;
+            let mut st = st.clone();
+            for (field, value) in st.fields.iter_mut().zip(values) {
+                field.expr = value;
+            }
+            Some((found, E::Struct(st)))
+        }
+        // An `if`'s condition.
+        E::If(i) => {
+            let (found, cond) = take_try(&i.cond, var)?;
+            let mut i = i.clone();
+            i.cond = Box::new(cond);
+            Some((found, E::If(i)))
+        }
+        // A match's scrutinee.
+        E::Match(m) => {
+            let (found, scrutinee) = take_try(&m.expr, var)?;
+            let mut m = m.clone();
+            m.expr = Box::new(scrutinee);
+            Some((found, E::Match(m)))
+        }
         _ => None,
     }
-}
-
-/// The first `?` of a method call: in its receiver, else its arguments.
-fn try_in_method(m: &rs::ExprMethodCall, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    if let Some((found, receiver)) = take_try(&m.receiver, var) {
-        let mut m = m.clone();
-        m.receiver = Box::new(receiver);
-        return Some((found, rs::RustExpr::MethodCall(m)));
-    }
-    let (found, args) = take_first(&m.args, var)?;
-    let mut m = m.clone();
-    m.args = args;
-    Some((found, rs::RustExpr::MethodCall(m)))
-}
-
-/// The first `?` of a call's arguments.
-fn try_in_call(c: &rs::ExprCall, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, args) = take_first(&c.args, var)?;
-    let mut c = c.clone();
-    c.args = args;
-    Some((found, rs::RustExpr::Call(c)))
-}
-
-/// The first `?` of a field's base.
-fn try_in_field(f: &rs::ExprField, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, base) = take_try(&f.base, var)?;
-    let mut f = f.clone();
-    f.base = Box::new(base);
-    Some((found, rs::RustExpr::Field(f)))
-}
-
-/// The first `?` under a reference.
-fn try_in_reference(r: &rs::ExprReference, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, inner) = take_try(&r.expr, var)?;
-    let mut r = r.clone();
-    r.expr = Box::new(inner);
-    Some((found, rs::RustExpr::Reference(r)))
-}
-
-/// The first `?` under a unary operator.
-fn try_in_unary(u: &rs::ExprUnary, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, inner) = take_try(&u.expr, var)?;
-    let mut u = u.clone();
-    u.expr = Box::new(inner);
-    Some((found, rs::RustExpr::Unary(u)))
-}
-
-/// The first `?` of a cast's operand.
-fn try_in_cast(c: &rs::ExprCast, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, inner) = take_try(&c.expr, var)?;
-    let mut c = c.clone();
-    c.expr = Box::new(inner);
-    Some((found, rs::RustExpr::Cast(c)))
-}
-
-/// The first `?` of an index: the indexed value's, else the index's.
-fn try_in_index(i: &rs::ExprIndex, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let mut i = i.clone();
-    if let Some((found, inner)) = take_try(&i.expr, var) {
-        i.expr = Box::new(inner);
-        return Some((found, rs::RustExpr::Index(i)));
-    }
-    let (found, index) = take_try(&i.index, var)?;
-    i.index = Box::new(index);
-    Some((found, rs::RustExpr::Index(i)))
-}
-
-/// The first `?` of a binary operation: the left's, else, where the
-/// right is always evaluated, the right's.
-fn try_in_binary(b: &rs::ExprBinary, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let mut b = b.clone();
-    if let Some((found, left)) = take_try(&b.left, var) {
-        b.left = Box::new(left);
-        return Some((found, rs::RustExpr::Binary(b)));
-    }
-    if matches!(b.op, rs::BinOp::And | rs::BinOp::Or) {
-        return None;
-    }
-    let (found, right) = take_try(&b.right, var)?;
-    b.right = Box::new(right);
-    Some((found, rs::RustExpr::Binary(b)))
-}
-
-/// The first `?` of a struct literal's field values.
-fn try_in_struct(st: &rs::ExprStruct, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let values: Vec<rs::RustExpr> = st.fields.iter().map(|f| f.expr.clone()).collect();
-    let (found, values) = take_first(&values, var)?;
-    let mut st = st.clone();
-    for (field, value) in st.fields.iter_mut().zip(values) {
-        field.expr = value;
-    }
-    Some((found, rs::RustExpr::Struct(st)))
-}
-
-/// The first `?` of an `if`'s condition.
-fn try_in_if(i: &rs::ExprIf, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, cond) = take_try(&i.cond, var)?;
-    let mut i = i.clone();
-    i.cond = Box::new(cond);
-    Some((found, rs::RustExpr::If(i)))
-}
-
-/// The first `?` of a match's scrutinee.
-fn try_in_match(m: &rs::ExprMatch, var: &str) -> Option<(rs::RustExpr, rs::RustExpr)> {
-    let (found, scrutinee) = take_try(&m.expr, var)?;
-    let mut m = m.clone();
-    m.expr = Box::new(scrutinee);
-    Some((found, rs::RustExpr::Match(m)))
 }
 
 /// [`take_try`] on the first of these expressions that has one.
@@ -9469,7 +11490,7 @@ fn block(
             while_loop(w, rest, env, ctx, acc, want)
         }
         // `x = e;`, `x += s;`, `x.push(e);`: the local's next value.
-        [rs::Stmt::Expr(e, true), rest @ ..] if !rest.is_empty() && update_target(e).is_some() => {
+        [rs::Stmt::Expr(e, true), rest @ ..] if !rest.is_empty() && written(e).is_some() => {
             update_stmt(e, rest, env, ctx, acc, want)
         }
         // `()` as a statement does nothing, nor does a local's name: what
@@ -9767,7 +11788,7 @@ fn update_stmt(
     acc: Acc,
     want: Option<&Ty>,
 ) -> Lift<((Expr, Ty), Acc)> {
-    let Some(target) = update_target(e) else {
+    let Some((target, _)) = written(e) else {
         return Err(Residue::Statements);
     };
     let Some((current, ty)) = ctx.locals.get(&target).cloned() else {
@@ -10014,7 +12035,11 @@ fn let_stmt(
         rs::Pat::Ident(i) if i.subpat.is_none() && !i.by_ref => (i, None),
         rs::Pat::Type(pt) => match &*pt.pat {
             rs::Pat::Ident(i) if i.subpat.is_none() && !i.by_ref => {
-                (i, Some(env.types.ty(&pt.ty.localized(&ctx.imports))?))
+                let annotation = pt
+                    .ty
+                    .expanded_annotation(&ctx.annotation_aliases)
+                    .ok_or_else(|| Residue::Type(pt.ty.text.clone()))?;
+                (i, Some(env.types.ty(&annotation.localized(&ctx.imports))?))
             }
             other => return let_pattern(other, local, rest, env, ctx, acc, want),
         },
@@ -10031,14 +12056,15 @@ fn let_stmt(
             return Err(Residue::Form("expr::closure".to_string()));
         }
         let mut scope = ctx.clone();
-        scope.closures.insert(
-            ident.ident.clone(),
-            Closure {
-                inputs: c.inputs.clone(),
-                body: (*c.body).clone(),
-                locals: ctx.locals.clone(),
-            },
-        );
+        scope.defined.push(Closure {
+            inputs: c.inputs.clone(),
+            body: (*c.body).clone(),
+            locals: ctx.locals.clone(),
+            closures: ctx.closures.clone(),
+        });
+        scope
+            .closures
+            .insert(ident.ident.clone(), ctx.defined.len());
         return block(rest, env, &scope, acc, want);
     }
     if let rs::RustExpr::Try(t) = &*init.expr {
@@ -10286,7 +12312,7 @@ fn use_in(ident: &str, e: &rs::RustExpr, env: &Env, locals: &BTreeMap<String, Ty
             match (m.method.as_str(), m.args.as_slice()) {
                 ("insert" | "push", [x]) => ty(x).map(Use::Element),
                 ("insert", [k, v]) => Some(Use::Entry(ty(k)?, ty(v)?)),
-                ("extend", [x]) => match ty(x)? {
+                ("extend" | "extend_from_slice", [x]) => match ty(x)? {
                     Ty::List(t) | Ty::Set(t, _) => Some(Use::Element(*t)),
                     _ => None,
                 },
@@ -10518,8 +12544,109 @@ fn question(
     acc: Acc,
     want: Option<&Ty>,
 ) -> Lift<((Expr, Ty), Acc)> {
-    let ((s, st), mut acc) = flat_of(e, env, &ctx.below(), acc, None)?;
-    let (inner, early) = match (&st, &ctx.result) {
+    if !ctx.return_states.is_empty() {
+        if let Some((call, sig, positions, key)) = forwarded_call(e, &ctx.fallible_calls) {
+            if ctx.locals.contains_key(&key)
+                || ctx.closures.contains_key(&key)
+                || sig.name == ctx.own
+            {
+                return Err(Residue::Form("shadowed or recursive fallible call".into()));
+            }
+            let actual = forwarded_states(call, sig, positions, &ctx.return_states)?;
+            let mut acc = acc;
+            let mut args = vec![sig.name.clone()];
+            for (arg, ty) in call.args.iter().zip(&sig.params) {
+                let ((value, vt), next) = flat_of(arg, env, &ctx.below(), acc, Some(ty))?;
+                if !vt.same(ty) {
+                    return Err(Residue::Form("fallible call argument type".into()));
+                }
+                args.push(value);
+                acc = next;
+            }
+            let items = match &sig.result {
+                Ty::Tuple(items) | Ty::Pair(items) if items.len() == actual.len() + 1 => items,
+                _ => return Err(Residue::Form("fallible call result shape".into())),
+            };
+            let (whole, acc) = ctx.fresh(env, acc.called(key).saw(&sig.result), "forwarded");
+            let mut scope = ctx.clone();
+            let mut acc = acc;
+            let mut lets = Vec::new();
+            for (index, state) in actual.iter().enumerate() {
+                let ty = &items[index + 1];
+                if !scope.locals.get(state).is_some_and(|(_, t)| t.same(ty)) {
+                    return Err(Residue::Form("fallible call state type".into()));
+                }
+                let (next, name, after) = scope.bind(env, acc, state, ty.clone());
+                scope = next;
+                acc = after;
+                lets.push((
+                    name,
+                    ty.render(),
+                    tuple_item(&sig.result, &whole, index + 1),
+                ));
+            }
+            let ((body, rt), acc) = question_value(
+                tuple_item(&sig.result, &whole, 0),
+                items[0].clone(),
+                ident,
+                declared,
+                rest,
+                env,
+                &scope,
+                acc,
+                want,
+            )?;
+            let body = lets
+                .into_iter()
+                .rev()
+                .fold(body, |body, (name, ty, value)| Expr::Let {
+                    name,
+                    ty,
+                    value: Box::new(Expr::Flat(value)),
+                    body: Box::new(body),
+                });
+            return Ok((
+                (
+                    Expr::Let {
+                        name: whole,
+                        ty: sig.result.render(),
+                        value: Box::new(Expr::Flat(format!("({})", args.join(" ")))),
+                        body: Box::new(body),
+                    },
+                    rt,
+                ),
+                acc,
+            ));
+        }
+    }
+    let ((s, st), acc) = flat_of(e, env, &ctx.below(), acc, None)?;
+    question_value(s, st, ident, declared, rest, env, ctx, acc, want)
+}
+
+/// Match only after the caller's returned states have been installed.
+#[allow(clippy::too_many_arguments)]
+fn question_value(
+    s: String,
+    st: Ty,
+    ident: &str,
+    declared: Option<Ty>,
+    rest: &[rs::Stmt],
+    env: &Env,
+    ctx: &Ctx,
+    mut acc: Acc,
+    want: Option<&Ty>,
+) -> Lift<((Expr, Ty), Acc)> {
+    let result = if ctx.return_states.is_empty() {
+        &ctx.result
+    } else {
+        match &ctx.result {
+            Ty::Tuple(items) | Ty::Pair(items) if items.len() == ctx.return_states.len() + 1 => {
+                &items[0]
+            }
+            _ => return Err(Residue::Form("incomplete fallible state result".into())),
+        }
+    };
+    let (inner, early) = match (&st, result) {
         (Ty::Option(inner), Ty::Option(r)) => (
             (**inner).clone(),
             (
@@ -10542,6 +12669,28 @@ fn question(
                 ),
             )
         }
+        // `?` of another error type: Rust returns `Err(From::from(e))`, the
+        // lifted `from` of `impl From<E1> for E2` (UE-25).
+        (Ty::Outcome(inner, err), Ty::Outcome(ok, rerr))
+            if ctx.return_states.is_empty() && conversion(env, err, rerr).is_some() =>
+        {
+            let Some((key, from)) = conversion(env, err, rerr) else {
+                return Err(Residue::Form("? of another type".to_string()));
+            };
+            let (e, after) = ctx.fresh(env, acc, "error");
+            acc = after.called(key);
+            (
+                (**inner).clone(),
+                (
+                    format!("Result.error {e}"),
+                    format!(
+                        "(ctor Result.error [{}, {}] ({from} {e}))",
+                        ok.render(),
+                        rerr.render()
+                    ),
+                ),
+            )
+        }
         _ => return Err(Residue::Form("? of another type".to_string())),
     };
     if declared.as_ref().is_some_and(|d| !d.same(&inner)) {
@@ -10554,7 +12703,20 @@ fn question(
     } else {
         format!("Result.ok {name}")
     };
-    let (failed, _) = ctx.returning((Expr::Flat(early.1), ctx.result.clone()));
+    let failure = if ctx.return_states.is_empty() {
+        early.1
+    } else {
+        let mut items = vec![early.1];
+        for state in &ctx.return_states {
+            let (value, _) = ctx
+                .locals
+                .get(state)
+                .ok_or_else(|| Residue::Form(format!("missing current state {state}")))?;
+            items.push(value.clone());
+        }
+        tuple_value(&ctx.result, &items)
+    };
+    let (failed, _) = ctx.returning((Expr::Flat(failure), ctx.result.clone()));
     let arms = if matches!(st, Ty::Option(_)) {
         vec![
             Arm {
@@ -10585,9 +12747,19 @@ fn question(
 pub(crate) struct Candidate<'a> {
     pub(crate) rust: String,
     pub(crate) name: String,
+    /// Its type parameters and dictionary, where it is generic: the
+    /// dictionary's parameters come before `params`.
+    pub(crate) generic: Option<Generic>,
     pub(crate) params: Vec<Param>,
     pub(crate) result: Ty,
     pub(crate) block: &'a rs::Block,
+    /// The binder it threads, where it takes `&mut self` (`self`) or one
+    /// `&mut` parameter (UE-40) and returns nothing: its body ends in the
+    /// value it threads.
+    pub(crate) threads: Option<String>,
+    /// Direct fallible state exits, in parameter order. Source-only forwarding.
+    pub(crate) fallible_states: Vec<String>,
+    pub(crate) annotation_aliases: std::sync::Arc<BTreeMap<String, rs::Alias>>,
     /// The `use` imports of its file: name -> the path it names.
     pub(crate) imports: BTreeMap<String, String>,
     /// How its file reads the names two of its crate's types share: each
@@ -10627,6 +12799,39 @@ pub(crate) struct Lifted {
     pub(crate) divergences: BTreeMap<String, Vec<String>>,
 }
 
+/// What a generic definition's lift produced that it does not write, if
+/// anything: a helper or theorem the lift generates takes no type
+/// parameter or dictionary of its own, and a tuple over a type parameter
+/// is a generated structure that would need one.
+fn generic_unread(acc: &Acc, well_founded: bool, c: &Candidate<'_>) -> Option<Residue> {
+    let over_param = |t: &Ty| matches!(t, Ty::Param(_));
+    let tuple = acc
+        .seen
+        .iter()
+        .chain(c.params.iter().map(|(_, _, t)| t))
+        .any(|t| {
+            t.mentions().iter().any(|m| match m {
+                Ty::Tuple(ts) => ts
+                    .iter()
+                    .any(|x| over_param(x) || x.render().contains('\'')),
+                _ => false,
+            })
+        });
+    if !acc.helpers.is_empty() {
+        Some(Residue::Form(
+            "a generic function whose lift needs a helper definition".to_string(),
+        ))
+    } else if well_founded {
+        Some(Residue::Form(
+            "a generic function whose recursion needs termination evidence".to_string(),
+        ))
+    } else if tuple {
+        Some(Residue::Form("a tuple over a type parameter".to_string()))
+    } else {
+        None
+    }
+}
+
 /// The primitives whose Lean definitions the kernel does not unfold.
 const KERNEL_OPAQUE: [&str; 6] = [
     "prim split_exact",
@@ -10645,11 +12850,31 @@ pub(crate) fn lift_all(
     widths: &[(u32, Vec<String>)],
     names: &BTreeSet<String>,
 ) -> Lifted {
+    lift_candidates(candidates, types, widths, names, false)
+}
+
+/// Import existing source models with totality required by compiler lowering.
+pub(crate) fn lift_models(
+    candidates: &[Candidate<'_>],
+    types: &Types,
+    widths: &[(u32, Vec<String>)],
+    names: &BTreeSet<String>,
+) -> Lifted {
+    lift_candidates(candidates, types, widths, names, true)
+}
+
+fn lift_candidates(
+    candidates: &[Candidate<'_>],
+    types: &Types,
+    widths: &[(u32, Vec<String>)],
+    names: &BTreeSet<String>,
+    total: bool,
+) -> Lifted {
     let mut failed: BTreeMap<String, Residue> = BTreeMap::new();
     loop {
         let fns: BTreeMap<String, Sig> = candidates
             .iter()
-            .filter(|c| !failed.contains_key(&c.rust))
+            .filter(|c| !failed.contains_key(&c.rust) && c.fallible_states.is_empty())
             .map(|c| {
                 (
                     c.rust.clone(),
@@ -10657,11 +12882,44 @@ pub(crate) fn lift_all(
                         name: c.name.clone(),
                         params: c.params.iter().map(|(_, _, t)| t.clone()).collect(),
                         result: c.result.clone(),
+                        generic: c.generic.clone(),
                     },
                 )
             })
             .collect();
+        let fallible_calls: FallibleCalls = candidates
+            .iter()
+            .filter(|c| {
+                !failed.contains_key(&c.rust)
+                    && !c.fallible_states.is_empty()
+                    && c.generic.is_none()
+                    && c.threads.is_none()
+            })
+            .filter_map(|c| {
+                let positions = c
+                    .fallible_states
+                    .iter()
+                    .map(|state| c.params.iter().position(|(rust, _, _)| rust == state))
+                    .collect::<Option<Vec<_>>>()?;
+                if !positions.windows(2).all(|p| p[0] < p[1]) {
+                    return None;
+                }
+                Some((
+                    c.rust.clone(),
+                    (
+                        Sig {
+                            name: c.name.clone(),
+                            params: c.params.iter().map(|(_, _, t)| t.clone()).collect(),
+                            result: c.result.clone(),
+                            generic: None,
+                        },
+                        positions,
+                    ),
+                ))
+            })
+            .collect();
         let mut env = Env {
+            total,
             types: types.clone(),
             fns: fns.clone(),
             widths: widths.to_vec(),
@@ -10680,10 +12938,24 @@ pub(crate) fn lift_all(
                 continue;
             }
             let names: Vec<String> = c.params.iter().map(|(_, n, _)| n.clone()).collect();
+            let mut scoped_calls = fallible_calls.clone();
+            for (key, meant) in &c.homonyms {
+                match meant.as_ref().and_then(|m| fallible_calls.get(m)) {
+                    Some(call) => {
+                        scoped_calls.insert(key.clone(), call.clone());
+                    }
+                    None => {
+                        scoped_calls.remove(key);
+                    }
+                }
+            }
             let ctx = Ctx {
                 current: c.called.clone(),
                 params: names.clone(),
                 result: c.result.clone(),
+                return_states: c.fallible_states.clone(),
+                fallible_calls: scoped_calls,
+                annotation_aliases: c.annotation_aliases.clone(),
                 locals: c
                     .params
                     .iter()
@@ -10700,11 +12972,24 @@ pub(crate) fn lift_all(
                 looping: None,
                 hidden: Vec::new(),
                 closures: BTreeMap::new(),
+                defined: Vec::new(),
                 imports: c.imports.clone(),
                 formatter: c.formatter.clone(),
+                dictionary: c
+                    .generic
+                    .as_ref()
+                    .map(|g| g.dictionary.clone())
+                    .unwrap_or_default(),
             };
+            // A type parameter is the candidate's own.
+            env.types.generic = c
+                .generic
+                .as_ref()
+                .map(|g| g.reads.clone())
+                .unwrap_or_default();
             // Every candidate's file reads each shared name, so one file's
             // reading never outlives its candidates.
+            env.types.aliases.clone_from(&types.aliases);
             env.types
                 .aliases
                 .extend(c.aliases.iter().map(|(n, t)| (n.clone(), t.clone())));
@@ -10716,7 +13001,32 @@ pub(crate) fn lift_all(
                     None => env.fns.remove(key),
                 };
             }
-            let lifted = block(&c.block.stmts, &env, &ctx, Acc::default(), Some(&c.result));
+            let threaded: Vec<rs::Stmt>;
+            let stmts = if let Some(binder) = &c.threads {
+                let tail = rs::Stmt::Expr(rs::RustExpr::Path(rs::Path::ident(binder)), false);
+                threaded = c.block.stmts.iter().cloned().chain([tail]).collect();
+                &threaded[..]
+            } else {
+                &c.block.stmts[..]
+            };
+            // A `&mut` parameter threads as a local only where the body
+            // reads it or writes its places (UE-40).
+            let alone = match c.threads.as_deref() {
+                Some(binder) if binder != "self" => lent_alone(&c.block.stmts, binder),
+                _ => Ok(()),
+            };
+            let lifted = alone.and_then(|()| {
+                if c.fallible_states.is_empty() {
+                    block(stmts, &env, &ctx, Acc::default(), Some(&c.result))
+                } else if c.generic.is_some() || c.threads.is_some() {
+                    Err(Residue::Form(
+                        "unsupported generic or mixed fallible state ABI".into(),
+                    ))
+                } else {
+                    let body = fallible_body(stmts, &ctx)?;
+                    block(&body, &env, &ctx, Acc::default(), Some(&c.result))
+                }
+            });
             let outcome = match lifted {
                 Ok(((body, ty), acc)) if ty.same(&c.result) => {
                     let descends = acc.descends.clone();
@@ -10724,12 +13034,15 @@ pub(crate) fn lift_all(
                         Err(Residue::Form(
                             "recursion on more than one parameter".to_string(),
                         ))
+                    } else if let Some(i) = descends.into_iter().next() {
+                        match names.get(i) {
+                            Some(name) => Ok((body, Some(name.clone()), acc)),
+                            None => Err(Residue::Form(
+                                "recursive descent outside the caller's parameters".to_string(),
+                            )),
+                        }
                     } else {
-                        Ok((
-                            body,
-                            descends.into_iter().next().map(|i| names[i].clone()),
-                            acc,
-                        ))
+                        Ok((body, None, acc))
                     }
                 }
                 Ok(_) => Err(Residue::Form("a body of another type".to_string())),
@@ -10749,6 +13062,12 @@ pub(crate) fn lift_all(
                 Ok((body, None, acc)) => Ok((body, None, None, Vec::new(), acc)),
                 Err(r) => Err(r),
             };
+            let outcome = match (outcome, &c.generic) {
+                (Ok(lifted), Some(_)) => {
+                    generic_unread(&lifted.4, lifted.2.is_some(), c).map_or(Ok(lifted), Err)
+                }
+                (outcome, _) => outcome,
+            };
             match outcome {
                 Ok((body, recursive, termination, theorems, acc)) => {
                     // A well-founded definition elaborates with its evidence.
@@ -10759,15 +13078,20 @@ pub(crate) fn lift_all(
                         }
                         decls.push((format!("#{}", t.name()), t));
                     }
-                    let calls = acc
-                        .calls
-                        .into_iter()
-                        .map(|k| match c.homonyms.get(&k) {
-                            Some(Some(meant)) => meant.clone(),
-                            _ => k,
-                        })
-                        .collect();
-                    graph.insert(c.rust.clone(), calls);
+                    // A call of a shared name is a call of the function or
+                    // constant the candidate's file means by it, in its own
+                    // body and in its closures' helpers alike: the order,
+                    // the axioms and the call cycles follow that key.
+                    let meant = |calls: BTreeSet<String>| -> BTreeSet<String> {
+                        calls
+                            .into_iter()
+                            .map(|k| match c.homonyms.get(&k) {
+                                Some(Some(meant)) => meant.clone(),
+                                _ => k,
+                            })
+                            .collect()
+                    };
+                    graph.insert(c.rust.clone(), meant(acc.calls));
                     let mut seen = acc.seen;
                     for (_, _, t) in &c.params {
                         seen.extend(t.mentions());
@@ -10795,7 +13119,7 @@ pub(crate) fn lift_all(
                     }
                     for h in acc.helpers {
                         let key = format!("#{}", h.name);
-                        graph.insert(key.clone(), h.calls);
+                        graph.insert(key.clone(), meant(h.calls));
                         own.insert(key.clone(), h.axioms);
                         let termination = h.termination.map(|(measure, theorems)| {
                             let names: Vec<String> =
@@ -10808,6 +13132,7 @@ pub(crate) fn lift_all(
                         decls.push((
                             key,
                             Decl::Definition {
+                                type_parameters: Vec::new(),
                                 recursive: if h.recursive {
                                     h.params.first().map(|(n, _)| n.clone())
                                 } else {
@@ -10826,11 +13151,18 @@ pub(crate) fn lift_all(
                     decls.push((
                         c.rust.clone(),
                         Decl::Definition {
+                            type_parameters: c
+                                .generic
+                                .as_ref()
+                                .map(|g| g.types.clone())
+                                .unwrap_or_default(),
                             name: c.name.clone(),
                             parameters: c
-                                .params
+                                .generic
                                 .iter()
-                                .map(|(_, n, t)| (n.clone(), t.render()))
+                                .flat_map(|g| &g.dictionary)
+                                .map(|e| (e.name.clone(), e.ty.render()))
+                                .chain(c.params.iter().map(|(_, n, t)| (n.clone(), t.render())))
                                 .collect(),
                             result: c.result.render(),
                             body,
@@ -10852,7 +13184,19 @@ pub(crate) fn lift_all(
         let mut mutual_of: BTreeMap<String, String> = BTreeMap::new();
         if !changed {
             for component in call_cycles(&graph) {
-                match mutual_group(&component, candidates, &mut decls, types) {
+                // A mutual group's members share no type parameter or
+                // dictionary: a generic member stops the group.
+                let generic = candidates
+                    .iter()
+                    .any(|c| c.generic.is_some() && component.contains(&c.rust));
+                let grouped = if generic {
+                    Err(Residue::Form(
+                        "a generic function in a cycle of calls".to_string(),
+                    ))
+                } else {
+                    mutual_group(&component, candidates, &mut decls, types)
+                };
+                match grouped {
                     Ok(label) => {
                         for m in &component {
                             if let Some(axioms) = own.get_mut(m) {
@@ -11134,6 +13478,7 @@ fn well_founded(
         let name = format!("decreases_{}_{i}", c.name);
         evidence.push(name.clone());
         theorems.push(Decl::Theorem {
+            type_parameters: Vec::new(),
             name,
             parameters,
             statement,
@@ -11371,6 +13716,7 @@ fn mutual_group(
                 (
                     format!("#{name}"),
                     Decl::Theorem {
+                        type_parameters: Vec::new(),
                         name,
                         parameters,
                         statement,
@@ -11524,7 +13870,14 @@ fn applied(
     let rs::RustExpr::Path(p) = &*c.func else {
         return None;
     };
-    let name = p.segments.last()?.ident.to_string();
+    // Keyed by the path as written: an associated function's owner keeps a
+    // short name from losing its root or binding another owner's (UE-45).
+    let name = p
+        .segments
+        .iter()
+        .map(|s| s.ident.as_str())
+        .collect::<Vec<_>>()
+        .join("::");
     let sig = lifted.get(&name)?;
     if sig.params.len() != c.args.len() {
         return None;
@@ -11645,21 +13998,308 @@ pub(crate) fn acceptance(
     }
 }
 
+/// The function type of a trait's method in a dictionary over the type
+/// parameter `param`, whose reading `types.generic` holds under `Self`
+/// too: the receiver (`self` or `&self`, both the value) first, then the
+/// parameters. A method of type or const parameters of its own, of a
+/// receiver it changes or of no parameter at all is no entry.
+pub(crate) fn entry_ty(types: &Types, sig: &rs::Signature, param: &Ty) -> Lift<Ty> {
+    // As `Types::signature` reads one: a lifetime parameter is erased, a
+    // type or const parameter makes the method one per instantiation.
+    let generic = sig
+        .generics
+        .iter()
+        .any(|p| !matches!(p, rs::GenericParam::Lifetime(_)));
+    if generic || sig.asyncness || sig.unsafety || sig.variadic {
+        return Err(Residue::Signature(
+            "a trait method generic, async, unsafe or variadic".to_string(),
+        ));
+    }
+    let mut inputs = Vec::new();
+    for input in &sig.inputs {
+        match input {
+            rs::FnArg::Receiver { plain: true } => inputs.push(param.clone()),
+            rs::FnArg::Receiver { plain: false } => {
+                return Err(Residue::Signature(
+                    "a trait method that takes &mut self, mut self or a typed self: a dictionary \
+                     holds functions of the value, and threads no changed receiver"
+                        .to_string(),
+                ))
+            }
+            rs::FnArg::Typed(pat) => inputs.push(types.ty(&pat.ty)?),
+        }
+    }
+    if inputs.is_empty() {
+        return Err(Residue::Signature(
+            "a trait method of no parameter, which a dictionary holds as no function".to_string(),
+        ));
+    }
+    let result = match &sig.output {
+        None => Ty::Unit,
+        Some(t) => types.ty(t)?,
+    };
+    Ok(Ty::Fn(inputs, Box::new(result)))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn frozen_type_identity_is_not_rewritten_by_registry_aliases_sb_93() {
+        let mut types = super::Types::default();
+        let tag = format!("{}identity", super::FROZEN_TYPE_PREFIX);
+        types.aliases.insert(tag.clone(), "Policy".into());
+        types
+            .aliases
+            .insert("Policy".into(), "registry::Policy".into());
+        types.aliases.insert("Self".into(), tag.clone());
+        assert_eq!(types.resolve(&tag), "Policy");
+        assert_eq!(types.resolve("Self<'a>"), "Policy");
+        assert_eq!(types.resolve("Policy"), "registry::Policy");
+        let missing = format!("{}missing", super::FROZEN_TYPE_PREFIX);
+        assert_eq!(types.resolve(&missing), missing);
+    }
+
+    #[test]
+    fn map_carrier_queries_match_entry_representation_and_preserve_descent() {
+        let scalar = Ty::Nat(Some(8));
+        let flag = Ty::Named("Flag".into());
+        let param = Ty::Param("K".into());
+        let callback = Ty::Fn(vec![param.clone()], Box::new(flag.clone()));
+        for key in [scalar.clone(), flag.clone(), param.clone(), callback] {
+            for value in [Ty::Bool, param.clone(), Ty::List(Box::new(flag.clone()))] {
+                for ordered in [false, true] {
+                    let map = Ty::Map(Box::new(key.clone()), Box::new(value.clone()), ordered);
+                    let entry = map.entry();
+                    assert_eq!(map.render(), format!("(List {})", entry.render()));
+                    assert_eq!(map.tag(), format!("List{}", entry.tag()));
+                    assert_eq!(map.mentions(), entry.mentions());
+                    let mut params = key.parameters();
+                    params.extend(value.parameters());
+                    assert_eq!(map.parameters(), params);
+                }
+            }
+        }
+        let nested = Ty::Map(
+            Box::new(Ty::Map(
+                Box::new(param.clone()),
+                Box::new(scalar.clone()),
+                true,
+            )),
+            Box::new(flag.clone()),
+            false,
+        );
+        assert_eq!(nested.parameters(), BTreeSet::from(["K".into()]));
+        assert_eq!(
+            nested.render(),
+            format!("(List {})", nested.entry().render())
+        );
+        assert_eq!(nested.mentions(), nested.entry().mentions());
+        assert_eq!(Ty::Pair(vec![]).render(), "Unit");
+        assert_eq!(Ty::Pair(vec![scalar.clone()]).render(), "Nat");
+        assert_eq!(
+            Ty::Pair(vec![scalar, param, flag]).render(),
+            "(Nat * ('K * Flag))"
+        );
+    }
+
+    #[test]
+    fn map_carriers_keep_closed_abi_and_transport_generic_instances_sb_49() {
+        let k = Ty::Param("K".into());
+        let v = Ty::Param("V".into());
+        let generic = Ty::Map(Box::new(k), Box::new(v), false);
+        let closed = Ty::Map(Box::new(Ty::Nat(Some(8))), Box::new(Ty::Bool), false);
+        assert_eq!(closed.render(), "(List TupleNatBool)");
+        assert_eq!(closed.tag(), "ListTupleNatBool");
+        assert_eq!(generic.render(), "(List ('K * 'V))");
+        assert!(!generic.mentions().iter().any(|t| matches!(t, Ty::Tuple(_))));
+        let bindings = BTreeMap::from([("K".into(), Ty::Nat(Some(8))), ("V".into(), Ty::Bool)]);
+        assert_eq!(
+            model_carrier(&generic, &bindings).render(),
+            "(List (Nat * Bool))"
+        );
+        let sig = Sig {
+            name: "keep".into(),
+            params: vec![generic.clone()],
+            result: generic,
+            generic: Some(Generic {
+                types: vec!["K".into(), "V".into()],
+                reads: BTreeMap::new(),
+                dictionary: Vec::new(),
+            }),
+        };
+        let (_, result, calls, decls) = bind_model_call(
+            &sig,
+            &[("m".into(), closed.clone())],
+            &Types::default(),
+            &BTreeMap::new(),
+            &[],
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        assert_eq!(result, closed);
+        assert_eq!(calls, BTreeSet::from(["keep".into()]));
+        assert_eq!(
+            decls.len(),
+            4,
+            "entry and list transports in both directions"
+        );
+        assert!(decls
+            .iter()
+            .all(|d| matches!(d,Decl::Definition {axioms,..} if axioms.is_empty())));
+    }
     use super::*;
+
+    #[test]
+    fn compiler_generic_bindings_keep_type_identity_and_dictionary_evidence_sb_44() {
+        let t = Ty::Param("T".into());
+        let mut sig = Sig {
+            name: "transport".into(),
+            params: vec![t.clone(), t.clone()],
+            result: t.clone(),
+            generic: Some(Generic {
+                types: vec!["T".into()],
+                reads: BTreeMap::from([("T".into(), t.clone())]),
+                dictionary: Vec::new(),
+            }),
+        };
+        let call =
+            |sig: &Sig, args: &[(String, Ty)], types: &Types, fns: &BTreeMap<String, Sig>| {
+                bind_model_call(sig, args, types, fns, &[], &BTreeSet::new())
+            };
+        let args = [
+            ("a".into(), Ty::Nat(Some(8))),
+            ("b".into(), Ty::Nat(Some(8))),
+        ];
+        let (term, result, calls, declarations) =
+            call(&sig, &args, &Types::default(), &BTreeMap::new()).unwrap();
+        assert!(declarations.is_empty());
+        assert_eq!(term, "(transport [Nat] a b)");
+        assert_eq!(result, Ty::Nat(Some(8)));
+        assert_eq!(calls, BTreeSet::from(["transport".into()]));
+        let mixed = [args[0].clone(), ("b".into(), Ty::Nat(Some(64)))];
+        assert!(call(&sig, &mixed, &Types::default(), &BTreeMap::new()).is_err());
+        sig.generic.as_mut().unwrap().dictionary.push(Entry {
+            param: "T".into(),
+            declarer: "Observe".into(),
+            method: "observe".into(),
+            name: "observe".into(),
+            ty: Ty::Fn(vec![t], Box::new(Ty::Bool)),
+        });
+        let args = [
+            ("a".into(), Ty::Named("Flag".into())),
+            ("b".into(), Ty::Named("Flag".into())),
+        ];
+        assert!(call(&sig, &args, &Types::default(), &BTreeMap::new()).is_err());
+        let mut types = Types::default();
+        types.impls.insert(
+            ("Observe".into(), "Flag".into(), "observe".into()),
+            "FlagObserve".into(),
+        );
+        let mut method = Sig {
+            name: "flagObserve".into(),
+            params: vec![Ty::Named("Flag".into())],
+            result: Ty::Bool,
+            generic: None,
+        };
+        let fns = BTreeMap::from([("FlagObserve".into(), method.clone())]);
+        let (_, _, calls, _) = call(&sig, &args, &types, &fns).unwrap();
+        assert!(calls.contains("flagObserve"));
+        method.result = Ty::Nat(Some(8));
+        assert!(call(
+            &sig,
+            &args,
+            &types,
+            &BTreeMap::from([("FlagObserve".into(), method)])
+        )
+        .is_err());
+    }
+
+    /// SB-04 (source UE-24 of PR #11, Alexander Flom, 10c8ef5d): a
+    /// recursive call descends only on a parameter the caller has; two
+    /// absent lookups are no evidence of descent.
+    #[test]
+    fn recursive_descent_must_name_a_callers_parameter_sb_04() {
+        let mut env = Env {
+            total: false,
+            types: Types::default(),
+            fns: BTreeMap::from([(
+                "again".into(),
+                Sig {
+                    generic: None,
+                    name: "again".into(),
+                    params: vec![Ty::Bool; 3],
+                    result: Ty::Bool,
+                },
+            )]),
+            widths: pointer_widths(&[]),
+            names: BTreeSet::new(),
+        };
+        let mut ctx = Ctx {
+            dictionary: Vec::new(),
+            current: "again".into(),
+            own: "again".into(),
+            params: vec!["first".into(), "second".into()],
+            result: Ty::Bool,
+            return_states: Vec::new(),
+            fallible_calls: BTreeMap::new(),
+            annotation_aliases: Default::default(),
+            locals: BTreeMap::new(),
+            tails: BTreeMap::new(),
+            top: true,
+            looping: None,
+            hidden: Vec::new(),
+            imports: BTreeMap::new(),
+            closures: BTreeMap::new(),
+            defined: Vec::new(),
+            elements: None,
+            rebuilt: BTreeMap::new(),
+            bounds: BTreeMap::new(),
+            capped: BTreeMap::new(),
+            exits: None,
+            formatter: None,
+        };
+        let call = |source: &str, env: &Env, ctx: &Ctx| {
+            let parsed: syn::Expr = syn::parse_str(source).expect("an expression");
+            let rs::RustExpr::Call(call) = crate::convert::expr(&parsed) else {
+                panic!("a call")
+            };
+            fn_call(&call, &["again".into()], env, ctx, Acc::default())
+        };
+        // A third argument past the caller's two parameters: no descent.
+        assert!(matches!(
+            call("again(false, false, false)", &env, &ctx),
+            Err(Residue::Form(_))
+        ));
+        let list = Ty::List(Box::new(Ty::Bool));
+        env.fns.get_mut("again").expect("again").params = vec![Ty::Bool, list.clone()];
+        ctx.locals.insert("tail".into(), ("tail".into(), list));
+        ctx.tails.insert("tail".into(), "second".into());
+        let (_, acc) = call("again(false, tail)", &env, &ctx).expect("descends");
+        assert_eq!(acc.descends, BTreeSet::from([1]));
+        ctx.params.clear();
+        assert!(matches!(
+            call("again(false, tail)", &env, &ctx),
+            Err(Residue::Form(_))
+        ));
+    }
 
     fn lift(src: &str, types: &Types) -> Result<String, Residue> {
         let f: syn::ItemFn = syn::parse_str(src).expect("parses");
-        let sig = crate::convert::signature(&f.sig);
+        let sig = crate::convert::signature_of(&f.sig, Some(&f.block));
         let block = crate::convert::block(&f.block);
-        let (params, result) = types.signature(&sig, None)?;
+        let (params, result) = types
+            .fallible_signature(&sig)
+            .unwrap_or_else(|| types.signature(&sig, None))?;
         let c = Candidate {
+            generic: None,
             rust: sig.ident.clone(),
             name: camel(&[&sig.ident]),
             params,
             result,
             block: &block,
+            threads: threaded_param(&sig),
+            fallible_states: fallible_params(&sig),
+            annotation_aliases: Default::default(),
             imports: BTreeMap::from([("Sha256".to_string(), "sha2::Sha256".to_string())]),
             aliases: BTreeMap::new(),
             homonyms: BTreeMap::new(),
@@ -11736,6 +14376,173 @@ mod tests {
         }
     }
 
+    /// A constant and a function that reads it, the function's `homonyms`
+    /// as given: the function's lift.
+    fn reading_constant(
+        reader: &str,
+        homonyms: BTreeMap<String, Option<String>>,
+    ) -> Result<String, Residue> {
+        let parse = |src: &str| -> (rs::Signature, rs::Block) {
+            let f: syn::ItemFn = syn::parse_str(src).expect("parses");
+            (
+                crate::convert::signature_of(&f.sig, Some(&f.block)),
+                crate::convert::block(&f.block),
+            )
+        };
+        let (csig, cblock) = parse("fn MODEL_OF() -> &'static str { \"<model of \" }");
+        let (fsig, fblock) = parse(reader);
+        let types = plain();
+        let candidate = |sig: &rs::Signature, block, homonyms| -> Candidate<'_> {
+            let (params, result) = types.signature(sig, None).expect("signature");
+            Candidate {
+                generic: None,
+                rust: sig.ident.clone(),
+                name: camel(&[&sig.ident]),
+                params,
+                result,
+                block,
+                threads: None,
+                fallible_states: Vec::new(),
+                annotation_aliases: Default::default(),
+                imports: BTreeMap::new(),
+                aliases: BTreeMap::new(),
+                homonyms,
+                called: sig.ident.clone(),
+                formatter: None,
+            }
+        };
+        let cs = [
+            candidate(&csig, &cblock, BTreeMap::new()),
+            candidate(&fsig, &fblock, homonyms),
+        ];
+        let out = lift_all(&cs, &types, &pointer_widths(&[]), &BTreeSet::new());
+        match out.failed.get("f") {
+            Some(r) => Err(r.clone()),
+            None => Ok(out
+                .decls
+                .iter()
+                .map(crate::lex::render_decl)
+                .collect::<Vec<_>>()
+                .join("\n")),
+        }
+    }
+
+    /// A constant written by its path reads as the constant the reader's
+    /// scope resolves the whole path to (its `homonyms` entry for the path
+    /// as written), in an expression and in a `format!` argument alike;
+    /// with no such entry, the path is a free name, as before.
+    #[test]
+    fn a_constant_written_by_its_path_reads_as_the_constant_it_resolves_to() {
+        let src = "fn f(k: &str) -> String { format!(\"{}{k}>\", crate::ingest::MODEL_OF) }";
+        assert_eq!(
+            reading_constant(src, BTreeMap::new()),
+            Err(Residue::Form(
+                "free name crate::ingest::MODEL_OF".to_string()
+            ))
+        );
+        let resolved = BTreeMap::from([(
+            "crate::ingest::MODEL_OF".to_string(),
+            Some("MODEL_OF".to_string()),
+        )]);
+        let out = reading_constant(src, resolved.clone()).expect("lifts");
+        let read = format!("({})", camel(&["MODEL_OF"]));
+        assert!(
+            out.contains(&format!("(cons {read} (nil String))")),
+            "{out}"
+        );
+        let out = reading_constant(
+            "fn f() -> bool { \"x\".starts_with(crate::ingest::MODEL_OF) }",
+            resolved,
+        )
+        .expect("lifts");
+        assert!(out.contains("textStartsWith"), "{out}");
+        // A path the scope resolves to no constant stays a free name.
+        assert_eq!(
+            reading_constant(
+                "fn f() -> &'static str { other::MODEL_OF }",
+                BTreeMap::from([(
+                    "crate::ingest::MODEL_OF".to_string(),
+                    Some("MODEL_OF".to_string()),
+                )]),
+            ),
+            Err(Residue::Form("free name other::MODEL_OF".to_string()))
+        );
+    }
+
+    /// A type written through a module the file imports by a path that
+    /// stays in the crate (`spec::MirProjectionElem` beside `use
+    /// super::spec`) reads as the crate's type of its last segment, as one
+    /// through `use crate::mir::spec` does; through a module of another
+    /// crate it stays outside.
+    #[test]
+    fn a_type_through_a_module_imported_by_a_relative_path_reads_as_the_crates() {
+        let written: syn::Type = syn::parse_str("spec::MirProjectionElem").expect("parses");
+        let t = crate::convert::ty(&written);
+        let mut types = plain();
+        types.enums.insert(
+            "MirProjectionElem".to_string(),
+            vec!["Deref".to_string(), "Field".to_string()],
+        );
+        let read = |imports: &[(&str, &str)]| {
+            let imports: BTreeMap<String, String> = imports
+                .iter()
+                .map(|(n, p)| (n.to_string(), p.to_string()))
+                .collect();
+            types.ty(&t.localized(&imports))
+        };
+        let named = Ok(Ty::Named("MirProjectionElem".to_string()));
+        for path in [
+            "super::spec",
+            "self::spec",
+            "super::super::mir::spec",
+            "crate::mir::spec",
+        ] {
+            assert_eq!(read(&[("spec", path)]), named, "{path}");
+        }
+        let outside = Err(Residue::Type("spec::MirProjectionElem".to_string()));
+        assert_eq!(read(&[]), outside);
+        assert_eq!(read(&[("spec", "other::spec")]), outside);
+        assert_eq!(read(&[("spec", "superb::spec")]), outside);
+    }
+
+    /// A `?` in a match arm's expression, the match the function's value,
+    /// leaves the function as one among its own statements does: the arm
+    /// reads as the block of that one statement, its `?` hoisted. Below the
+    /// function's own statements it stays outside.
+    #[test]
+    fn a_try_in_a_tail_match_arm_leaves_the_function() {
+        let src = "fn f(t: &str) -> Option<String> { match t { \"usize\" => Some(t.to_string()), _ => Some(t.strip_prefix(\"u\")?.to_string()) } }";
+        let out = lifted(src);
+        assert!(
+            out.contains("Option.none => (ctor Option.none [String])"),
+            "{out}"
+        );
+        let below = "fn f(t: &str) -> Option<bool> { let x = match t { \"usize\" => Some(1), _ => Some(t.strip_prefix(\"u\")?.len()) }; Some(x.is_some()) }";
+        assert!(lift(below, &plain()).is_err());
+    }
+
+    /// An arm of a test whose type only a later arm says (`None`) takes
+    /// that arm's type, on a `bool` and on a literal as on a constructor.
+    #[test]
+    fn an_arm_of_none_takes_its_type_from_a_later_arm() {
+        for src in [
+            "fn f(b: bool, x: u32) -> Option<u32> { let y = match b { true => None, false => Some(x) }; y }",
+            "fn f(n: u32) -> Option<u32> { let y = match n { 0 => None, _ => Some(n) }; y }",
+            "fn f(n: u32) -> (u32, Option<u32>) { let y = match n { 0 => (n, None), _ => (n, Some(n)) }; y }",
+        ] {
+            let out = lifted(src);
+            assert!(out.contains("(ctor Option.none [Nat])"), "{src}: {out}");
+        }
+        // With no arm to say it, the type stays unknown.
+        assert_eq!(
+            lift(
+                "fn f(n: u32) -> Option<u32> { let y = match n { 0 => None, _ => None }; y }",
+                &plain()
+            ),
+            Err(Residue::Form("None of an unknown type".to_string()))
+        );
+    }
+
     #[test]
     fn a_percent_sign_is_residue() {
         let out = lift(r#"fn rem() -> String { "%=".to_string() }"#, &plain());
@@ -11767,6 +14574,311 @@ mod tests {
         assert_eq!(exact_string("\u{feff}"), None);
         // Neighbouring invisible characters LexLean accepts still lift.
         assert!(lift("fn f(c: char) -> bool { c == '\\u{2060}' }", &plain()).is_ok());
+    }
+
+    /// A type or const parameter that no parameter, the result or the body
+    /// names cannot change the function's value, so it is erased and the
+    /// function lifts as one of its value parameters (UE-41): pinocchio's
+    /// `TokenError::to_str<E>` bounds an `E` it never names. A parameter
+    /// named anywhere, a turbofish or a path through it included, keeps the
+    /// function generic.
+    #[test]
+    fn a_generic_parameter_nothing_names_is_erased_ue_41() {
+        let out = lift(
+            "fn to_str<E>(code: u8) -> &'static str where E: 'static + Clone + TryFrom<u32> \
+             { if code == 0 { \"zero\" } else { \"other\" } }",
+            &plain(),
+        )
+        .expect("an unnamed type parameter is erased");
+        assert!(out.contains("parameters: [code : Nat]"), "{out}");
+        assert!(out.contains("result: String"), "{out}");
+        assert!(lift("fn f<'a, const N: usize>(x: &'a u8) -> u8 { *x }", &plain()).is_ok());
+        let generic = Err(Residue::Signature(
+            "generic, async, unsafe or variadic".to_string(),
+        ));
+        for src in [
+            "fn f<T>(t: T) -> T { t }",
+            "fn f<T>() -> Vec<T> { Vec::new() }",
+            "fn f<T: Default>() -> u8 { let _t = T::default(); 1 }",
+            "fn f<T>() -> usize { core::mem::size_of::<T>() }",
+            "fn f<T>(x: u8) -> u8 { g::<T>(x) }",
+            "fn f<T>(x: u8) -> u8 { m!(T, x) }",
+            "fn f<const N: usize>() -> usize { N }",
+            "fn f<T, U>(u: U) -> u8 { 1 }",
+        ] {
+            assert_eq!(lift(src, &plain()), generic, "{src}");
+        }
+    }
+
+    #[test]
+    fn direct_fallible_source_returns_current_states_sb_26() {
+        let types = types_of("struct State { flag: bool }");
+        let option = lift(
+            "fn f(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { a.flag = true; b.flag = true; let y = x?; a.flag = y; Some(y) }",
+            &types,
+        ).expect("direct threaded Option");
+        assert!(
+            option.contains("item0 := (ctor Option.none [Bool]), item1 := a1, item2 := b1"),
+            "{option}"
+        );
+        assert!(option.contains("item1 := a2, item2 := b1"), "{option}");
+        let result = lift(
+            "fn f(a: &mut State, x: Result<bool, bool>) -> Result<bool, bool> { a.flag = true; let y = x?; a.flag = y; Ok(y) }",
+            &types,
+        ).expect("direct threaded Result");
+        assert!(
+            result.contains("Result.error") && result.contains("item1 := a1"),
+            "{result}"
+        );
+        for src in [
+            "fn f(a: &mut State, x: Option<bool>) -> Option<bool> { let other = a; other.flag = true; let y = x?; Some(y) }",
+            "fn f(a: &mut State, x: Result<bool, bool>) -> Result<bool, u8> { a.flag = true; let y = x?; Ok(y) }",
+            "fn f(a: &mut State, x: Option<bool>) -> Option<bool> { let y = g(a)?; Some(y) }",
+        ] {
+            assert!(lift(src, &types).is_err(), "{src}");
+        }
+    }
+
+    #[test]
+    fn forwarded_fallible_source_rebinds_before_propagation_sb_26() {
+        let types = types_of("struct State { flag: bool }");
+        let run = |caller: &str, callee: &str| {
+            let parsed = [callee, caller].map(|src| {
+                let f: syn::ItemFn = syn::parse_str(src).expect("parses");
+                (
+                    crate::convert::signature_of(&f.sig, Some(&f.block)),
+                    crate::convert::block(&f.block),
+                )
+            });
+            let candidates: Vec<_> = parsed
+                .iter()
+                .map(|(sig, block)| {
+                    let (params, result) = types
+                        .fallible_signature(sig)
+                        .expect("fallible")
+                        .expect("signature");
+                    Candidate {
+                        generic: None,
+                        rust: sig.ident.clone(),
+                        name: camel(&[&sig.ident]),
+                        params,
+                        result,
+                        block,
+                        threads: None,
+                        fallible_states: fallible_params(sig),
+                        annotation_aliases: Default::default(),
+                        imports: BTreeMap::new(),
+                        aliases: BTreeMap::new(),
+                        homonyms: BTreeMap::new(),
+                        called: sig.ident.clone(),
+                        formatter: None,
+                    }
+                })
+                .collect();
+            let out = lift_all(&candidates, &types, &pointer_widths(&[]), &BTreeSet::new());
+            (
+                out.failed,
+                out.decls
+                    .iter()
+                    .filter(|d| d.name() == "outer")
+                    .map(crate::lex::render_decl)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        };
+        let callee = "fn inner(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { a.flag = true; b.flag = false; let y = x?; Some(y) }";
+        let (failed, body) = run(
+            "fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let y = inner(b, a, x)?; Some(y) }",
+            callee,
+        );
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!(body.matches("(inner b a x)").count(), 1, "{body}");
+        let b = body
+            .find("let b1 : State := (project forwarded1 item1)")
+            .expect("callee first state");
+        let a = body
+            .find("let a1 : State := (project forwarded1 item2)")
+            .expect("callee second state");
+        let outcome = body
+            .find("(project forwarded1 item0)")
+            .expect("outcome projection");
+        assert!(b < a && a < outcome, "{body}");
+        assert_eq!(
+            body.matches("item1 := a1, item2 := b1").count(),
+            2,
+            "{body}"
+        );
+        assert!(body.contains("Option.none"), "{body}");
+        let result_callee = "fn inner(a: &mut State, b: &mut State, x: Result<bool, bool>) -> Result<bool, bool> { a.flag = true; b.flag = false; let y = x?; Ok(y) }";
+        let (failed, body) = run(
+            "fn outer(a: &mut State, b: &mut State, x: Result<bool, bool>) -> Result<bool, bool> { let y = inner(b, a, x)?; Ok(y) }",
+            result_callee,
+        );
+        assert!(failed.is_empty(), "{failed:?}");
+        assert!(body.contains("Result.error"), "{body}");
+        assert_eq!(
+            body.matches("item1 := a1, item2 := b1").count(),
+            2,
+            "{body}"
+        );
+        for caller in [
+            "fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let y = inner(a, a, x)?; Some(y) }",
+            "fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let y = missing(a, b, x)?; Some(y) }",
+            "fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let y = ::inner(a, b, x)?; Some(y) }",
+            "fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let y = outer(a, b, x)?; Some(y) }",
+            "fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let inner = x; let y = inner(a, b, x)?; Some(y) }",
+        ] {
+            assert!(run(caller, callee).0.contains_key("outer"), "{caller}");
+        }
+        let bad = "fn inner(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let other = a; other.flag = true; Some(true) }";
+        assert!(run("fn outer(a: &mut State, b: &mut State, x: Option<bool>) -> Option<bool> { let y = inner(a, b, x)?; Some(y) }", bad).0.contains_key("outer"));
+    }
+
+    /// A function that returns nothing and writes through its one `&mut`
+    /// parameter lifts as the function to that parameter's new value, its
+    /// writes threaded as a local's are (UE-40): SPL Token packs its state
+    /// into a `&mut [u8]` buffer. Any other use of the borrow stays residue.
+    #[test]
+    fn a_mut_buffer_parameter_threads_its_value_ue_40() {
+        let out = lift(
+            "fn put(dst: &mut [u8], x: u8) { dst[0] = x; dst[1] = 7; }",
+            &plain(),
+        )
+        .expect("a buffer write lifts");
+        assert!(
+            out.contains("parameters: [dst : (List Nat), x : Nat]"),
+            "{out}"
+        );
+        assert!(out.contains("result: (List Nat)"), "{out}");
+        // Each literal index rewrites its element and keeps the others; the
+        // body ends in the buffer's last value.
+        assert!(out.contains("=> (cons x written1Taili)"), "{out}");
+        assert!(
+            out.contains("(cons written2Head (cons 7 written2Tailii))"),
+            "{out}"
+        );
+        assert!(out.ends_with("dst2))\n}"), "{out}");
+        // Beside `&self`, through a field of a struct, and as an array.
+        let p = types_of("struct P { x: u32, y: u32 }");
+        let out =
+            lift("fn reset(p: &mut P, v: u32) { p.x = v; }", &p).expect("a field write lifts");
+        assert!(out.contains("result: P"), "{out}");
+        assert!(
+            out.contains("(record P {x := v, y := (project p y)})"),
+            "{out}"
+        );
+        let out = lift(
+            "fn seal(b: &mut [u8; 2], x: &[u8]) { if x.is_empty() { b[0] = 1; } }",
+            &plain(),
+        )
+        .expect("a conditional write lifts");
+        assert!(out.contains("result: (List Nat)"), "{out}");
+        // A value returned beside the write, or two borrows, is not threaded.
+        let borrowed = Err(Residue::Type("&mut [u8]".to_string()));
+        assert_eq!(
+            lift("fn f(dst: &mut [u8]) -> u8 { dst[0] = 1; 3 }", &plain()),
+            borrowed
+        );
+        assert_eq!(
+            lift("fn f(a: &mut [u8], b: &mut [u8]) { a[0] = 1; }", &plain()),
+            borrowed
+        );
+        // A borrow moved, shadowed, captured, written by a method the lift
+        // does not read or by a place it does not read stays residue.
+        let escapes = Err(Residue::Form(
+            "&mut dst is used other than by reading it or writing one of its places".to_string(),
+        ));
+        for src in [
+            "fn f(dst: &mut [u8]) { let d = dst; d[0] = 1; }",
+            "fn f(dst: &mut [u8], x: &[u8]) { let dst = x; }",
+            "fn f(dst: &mut [u8]) { let mut g = |v: u8| dst[0] = v; g(1); }",
+            "fn f(dst: &mut [u8]) { dst.fill(0); }",
+            "fn f(dst: &mut [u8], x: &[u8]) { dst[0..2].copy_from_slice(x); }",
+            "fn f(dst: &mut [u8]) { g(dst); }",
+            "fn f(dst: &mut [u8]) { (*dst)[0] = 1; }",
+        ] {
+            assert_eq!(lift(src, &plain()), escapes, "{src}");
+        }
+        assert!(lift("fn f(dst: &mut [u8], i: usize) { dst[i] = 1; }", &plain()).is_err());
+        // A mutable reborrow of a place of the borrow, by index or by a
+        // nested field, is refused naming the borrow, as `&mut dst` is.
+        assert_eq!(
+            lift(
+                "fn f(dst: &mut [u8]) { let d = &mut dst[0]; *d = 1; }",
+                &plain()
+            ),
+            escapes
+        );
+        let q = types_of("struct In { v: u32 } struct Q { i: In }");
+        assert_eq!(
+            lift("fn f(q: &mut Q) { let r = &mut q.i.v; *r = 1; }", &q),
+            Err(Residue::Form(
+                "&mut q is used other than by reading it or writing one of its places".to_string()
+            ))
+        );
+        // A shared borrow of a place reads it; a write of a nested field is
+        // still threaded.
+        assert!(lift(
+            "fn f(dst: &mut [u8]) { let a = &dst[0]; dst[1] = *a; }",
+            &plain()
+        )
+        .is_ok());
+        assert!(lift("fn f(q: &mut Q, x: u32) { q.i.v = x; }", &q).is_ok());
+        // The guard itself, on the converted body: a mutable reference rooted
+        // in the lent place is not admitted, a shared one is.
+        let guard = |src: &str, name: &str| {
+            let f: syn::ItemFn = syn::parse_str(src).expect("parses");
+            lent_alone(&crate::convert::block(&f.block).stmts, name).is_ok()
+        };
+        assert!(!guard(
+            "fn f(dst: &mut [u8]) { let d = &mut dst[0]; }",
+            "dst"
+        ));
+        assert!(!guard("fn f(q: &mut Q) { let r = &mut q.i.v; }", "q"));
+        assert!(!guard(
+            "fn f(dst: &mut [u8]) { let d = &mut (dst[0]); }",
+            "dst"
+        ));
+        assert!(guard(
+            "fn f(dst: &mut [u8], k: &mut [u8]) { let d = &mut k[dst[0] as usize]; }",
+            "dst"
+        ));
+        assert!(guard("fn f(dst: &mut [u8]) { let a = &dst[0]; }", "dst"));
+        assert!(guard("fn f(q: &mut Q) { let a = &q.i.v; }", "q"));
+        // An early return leaves the buffer as it is then, which the lift
+        // does not thread: it stays residue, never the unit value.
+        assert!(lift(
+            "fn f(dst: &mut [u8], c: bool) { if c { return; } dst[0] = 1; }",
+            &plain()
+        )
+        .is_err());
+    }
+
+    /// `v.extend_from_slice(s)` of a vector appends the slice's elements, as
+    /// `extend` does: SPL Token packs an instruction by pushing a tag and
+    /// extending by an amount's little-endian bytes (UE-39).
+    #[test]
+    fn a_vector_extended_from_a_slice_appends_it_ue_39() {
+        let out = lifted(
+            "fn pack(amount: u64) -> Vec<u8> { let mut buf: Vec<u8> = Vec::with_capacity(9); \
+             buf.push(3); buf.extend_from_slice(&amount.to_le_bytes()); buf }",
+        );
+        assert!(
+            out.contains("(prim append buf1 (Prelude::leBytes 8 amount) : (List Nat))"),
+            "{out}"
+        );
+        let out = lifted(
+            "fn join(a: &[u8], b: &[u8]) -> Vec<u8> { let mut v = a.to_vec(); \
+             v.extend_from_slice(b); v }",
+        );
+        assert!(out.contains("(prim append v b : (List Nat))"), "{out}");
+        // Only a vector is extended so: a text's update stays residue.
+        assert!(lift(
+            "fn f(a: &str, b: &str) -> String { let mut s = a.to_string(); \
+             s.extend_from_slice(b); s }",
+            &plain()
+        )
+        .is_err());
     }
 
     #[test]
@@ -12164,6 +15276,79 @@ mod tests {
 
     // Types outside the lift.
 
+    /// SB-78: a registered crate's type reads as its admitted model only
+    /// where the scope names its path, and a relative path stays unread
+    /// where a macro of the package may declare a module of the crate's
+    /// name. Ported-from: 5522629b.
+    #[test]
+    fn unsigned_bigint_constructors_use_locked_word_widths_sb_29() {
+        let mut types = plain();
+        let path = "num_bigint::BigInt";
+        types.aliases.insert(path.into(), path.into());
+        types.aliases.insert("BigInt".into(), path.into());
+        for bits in [8, 16, 32, 64, 128] {
+            let source = format!("fn f(x: u{bits}) -> BigInt {{ BigInt::from(x) }}");
+            let body = lift(&source, &types).expect("locked constructor");
+            assert!(
+                body.contains(&format!("Prelude::wordToInteger {bits} ")),
+                "{body}"
+            );
+            assert!(body.contains(&crate::mir::int::pow2(bits)), "{body}");
+        }
+        let source = "fn f(x: u8) -> BigInt { BigInt::from(x) }";
+        assert!(lift(source, &plain()).is_err());
+        assert!(lift("fn f(x: bool) -> BigInt { BigInt::from(x) }", &types).is_err());
+        assert!(lift("fn f() -> BigInt { BigInt::from(1) }", &types).is_err());
+        assert!(lift("fn f(x: u8) -> BigInt { foreign::BigInt::from(x) }", &types).is_err());
+        types.aliases.insert("BigInt".into(), "LocalBigInt".into());
+        assert!(lift(source, &types).is_err());
+    }
+
+    #[test]
+    fn a_registered_number_is_read_only_where_the_lock_admits_it_sb_78() {
+        let read = |types: &Types, src: &str| {
+            types.ty(&crate::convert::ty(
+                &syn::parse_str::<syn::Type>(src).expect("parses"),
+            ))
+        };
+        let mut types = Types::default();
+        for path in ["num_bigint::BigInt", "num_rational::BigRational"] {
+            types.aliases.insert(path.into(), path.into());
+        }
+        types
+            .aliases
+            .insert("BigInt".into(), "num_bigint::BigInt".into());
+        assert_eq!(read(&types, "BigInt"), Ok(Ty::Unbounded));
+        assert_eq!(read(&types, "num_bigint::BigInt"), Ok(Ty::Unbounded));
+        assert_eq!(read(&types, "&::num_bigint::BigInt"), Ok(Ty::Unbounded));
+        assert_eq!(read(&types, "num_rational::BigRational"), Ok(Ty::Ratio));
+        assert_eq!(
+            read(&types, "Vec<BigInt>").map(|t| t.render()),
+            Ok("(List Int)".to_string())
+        );
+        assert_eq!(
+            read(&types, "num_rational::BigRational").map(|t| t.render()),
+            Ok("(Int * Int)".to_string())
+        );
+        // Not admitted by the lock: the name is the leaf, as written.
+        assert_eq!(
+            read(&Types::default(), "BigInt"),
+            Err(Residue::Type("BigInt".to_string()))
+        );
+        assert_eq!(
+            read(&Types::default(), "num_bigint::BigInt"),
+            Err(Residue::Type("num_bigint::BigInt".to_string()))
+        );
+        assert_eq!(
+            read(&types, "num_bigint::BigUint"),
+            Err(Residue::Type("num_bigint::BigUint".to_string()))
+        );
+        // A macro may declare a module of the crate's name.
+        types.paths_open = true;
+        assert!(read(&types, "num_bigint::BigInt").is_err());
+        assert_eq!(read(&types, "BigInt"), Ok(Ty::Unbounded));
+    }
+
     /// The types of one library source, registered as the projection
     /// registers them: every enum and struct of the file, by its own name.
     fn types_of(src: &str) -> Types {
@@ -12324,7 +15509,9 @@ mod tests {
                 name: "Square",
                 receiver: Some(receiver),
             };
-            let src = format!("fn grow({receiver}, by: bool) {{}}");
+            // `&mut self` of a method that returns nothing threads the
+            // value (UT-01); one that returns a value does not.
+            let src = format!("fn grow({receiver}, by: bool) -> bool {{ by }}");
             assert_eq!(
                 method_signature(&src, Some(&owner), &types).err(),
                 Some(Residue::Signature(format!(
@@ -12365,9 +15552,13 @@ mod tests {
                 field("deep", Ty::List(Box::new(Ty::Nat(Some(8))))),
             ]
         );
-        // A cell that changes behind a shared borrow is the leaf, whatever
-        // shares it and whatever it holds.
-        assert_eq!(types.outside["Cellular"], "Cellular.inner: RefCell<u32>");
+        // A cell that changes behind a shared borrow is the leaf where
+        // nothing shares it; a shared one holds the allocation reference,
+        // not a snapshot (SB-12, D-1204-20).
+        assert_eq!(
+            fields(&types, "Cellular"),
+            [field("inner", Ty::Named("Prelude::RcCellRef".into()))]
+        );
         assert_eq!(types.outside["Counted"], "Counted.hits: Cell<u32>");
         assert_eq!(types.outside["Locked"], "Locked.state: Mutex<Vec<u8>>");
         // Another owner, and a new one, are the content.
@@ -12386,6 +15577,64 @@ mod tests {
             own.outside["Holder"],
             format!("Holder.inner: Rc: {PARAMETRIC_STRUCT}")
         );
+    }
+
+    /// SB-12: a shared `RefCell` or `Cell` is the allocation reference.
+    /// Ported-from: adc11652 (lift part of UE-34).
+    #[test]
+    fn shared_cells_keep_allocation_identity_sb_12() {
+        let types = types_of(
+            "struct Cellular { inner: Rc<RefCell<u32>> } \
+             struct Atomic { inner: Arc<Cell<u8>> } \
+             struct Pair { left: Rc<RefCell<u32>>, right: std::rc::Rc<std::cell::RefCell<u32>> } \
+             struct Locked { state: Arc<Mutex<u8>> }",
+        );
+        assert_eq!(
+            fields(&types, "Cellular"),
+            [field("inner", Ty::Named("Prelude::RcCellRef".into()))]
+        );
+        assert_eq!(
+            fields(&types, "Atomic"),
+            [field("inner", Ty::Named("Prelude::ArcCellRef".into()))]
+        );
+        assert_eq!(
+            fields(&types, "Pair"),
+            [
+                field("left", Ty::Named("Prelude::RcCellRef".into())),
+                field("right", Ty::Named("Prelude::RcCellRef".into())),
+            ]
+        );
+        // A lock still needs a synchronization model.
+        assert_eq!(types.outside["Locked"], "Locked.state: Mutex<u8>");
+        // Transport and owner clones keep the identity.
+        let out = lift(
+            "fn again(c: &Cellular) -> Rc<RefCell<u32>> { Rc::clone(&c.inner) }",
+            &types,
+        )
+        .expect("lifts");
+        assert!(out.contains("body: (project c inner)"), "{out}");
+        assert!(out.contains("Prelude::RcCellRef"), "{out}");
+        // Contents, mutation and allocation are no operation the lift reads.
+        assert!(lift("fn read(m: &Cellular) -> u32 { *m.inner.borrow() }", &types).is_err());
+        assert!(lift(
+            "fn write(m: &Cellular) { *m.inner.borrow_mut() = 1; }",
+            &types
+        )
+        .is_err());
+        assert!(lift(
+            "fn make(n: u32) -> Rc<RefCell<u32>> { Rc::new(RefCell::new(n)) }",
+            &types
+        )
+        .is_err());
+        assert!(lift(
+            "fn count(m: &Cellular) -> usize { Rc::strong_count(&m.inner) }",
+            &types
+        )
+        .is_err());
+        // A cell type the workspace declares is not the library's.
+        let own =
+            types_of("struct RefCell<T> { value: T } struct Holder { inner: Rc<RefCell<u8>> }");
+        assert!(own.outside.contains_key("Holder"));
     }
 
     #[test]
@@ -12934,6 +16183,7 @@ mod tests {
         for (rust, name, called, signature, block, imports, aliases, homonyms) in &read {
             match signature {
                 Ok((params, result)) => candidates.push(Candidate {
+                    generic: None,
                     rust: rust.clone(),
                     name: name.clone(),
                     params: params.clone(),
@@ -12943,6 +16193,9 @@ mod tests {
                     aliases: aliases.clone(),
                     homonyms: homonyms.clone(),
                     called: called.clone(),
+                    threads: None,
+                    fallible_states: Vec::new(),
+                    annotation_aliases: Default::default(),
                     formatter: None,
                 }),
                 Err(r) => {
@@ -12976,6 +16229,7 @@ mod tests {
         let f: syn::ItemFn = syn::parse_str(&src).expect("parses");
         let block = crate::convert::block(&f.block);
         let c = Candidate {
+            generic: None,
             rust: format!("{owner}::fmt"),
             name: local_name(&format!("{owner}_fmt")),
             params: vec![(
@@ -12989,6 +16243,9 @@ mod tests {
             aliases: BTreeMap::new(),
             homonyms: BTreeMap::new(),
             called: format!("{owner}::fmt"),
+            threads: None,
+            fallible_states: Vec::new(),
+            annotation_aliases: Default::default(),
             formatter: Some("f".to_string()),
         };
         let out = lift_all(&[c], types, &pointer_widths(&[]), &BTreeSet::new());
@@ -13323,6 +16580,19 @@ mod tests {
             out.contains("| Result.error error1 => (ctor Option.some [String] error1)"),
             "{out}"
         );
+    }
+
+    #[test]
+    fn a_closure_shadowing_another_calls_the_one_it_was_written_after() {
+        // Rust resolves `f` in the second closure's body to the first
+        // closure; lifting it in a scope holding itself recursed forever.
+        let out = lifted(
+            "fn g(n: u32) -> u32 { let f = |x: u32| x.min(3); let f = |x: u32| x.max(f(x)); f(n) }",
+        );
+        assert!(out.contains("3"), "{out}");
+        // A local binding over a closure's name is the local, not the closure.
+        let out = lifted("fn g(n: u32) -> u32 { let f = |x: u32| x.min(3); let f = n; f.max(1) }");
+        assert!(!out.contains("3"), "{out}");
     }
 
     #[test]
@@ -13770,13 +17040,19 @@ mod tests {
             lift("fn f(a: u32) -> u32 { let mut x = a; x += 1; x }", &plain()),
             Err(Residue::Arithmetic("+=".to_string()))
         );
-        // A field of a field is not a local's update.
+        // A field of a field threads by `Threading::placeWrite` (UE-22),
+        // which supersedes the residue this arm was pinned to before.
         let nested = types_of(
             "struct Inner { items: Vec<u32>, n: u32 } struct Outer { inner: Inner, k: u32 }",
         );
-        assert_eq!(
-            lift("fn f(mut o: Outer) -> Outer { o.inner.n = 2; o }", &nested),
-            Err(Residue::Statements)
+        let out = lift("fn f(mut o: Outer) -> Outer { o.inner.n = 2; o }", &nested)
+            .expect("a nested write lifts");
+        assert!(
+            out.contains(
+                "(let o1 : Outer := (record Outer {inner := (record Inner {items := \
+                 (project (project o inner) items), n := 2}), k := (project o k)}); o1)"
+            ),
+            "{out}"
         );
     }
 
@@ -13956,6 +17232,38 @@ mod tests {
             def("tinted").contains("body: (record ColorBand {hue := 2})"),
             "{}",
             def("tinted")
+        );
+    }
+
+    #[test]
+    fn tuple_rendering_preserves_generalized_products() {
+        let empty = Ty::Pair(vec![]);
+        let singleton = Ty::Pair(vec![Ty::Bool]);
+        let pair = Ty::Pair(vec![Ty::Bool; 2]);
+        let triple = Ty::Pair(vec![Ty::Bool; 3]);
+        let quad = Ty::Pair(vec![Ty::Bool; 4]);
+        let items = ["a", "b", "c", "d"].map(String::from);
+
+        assert_eq!(tuple_value(&empty, &[]), "()");
+        assert_eq!(tuple_value(&singleton, &items[..1]), "a");
+        assert_eq!(tuple_value(&pair, &items[..2]), "(a, b)");
+        assert_eq!(tuple_value(&triple, &items[..3]), "(a, (b, c))");
+        assert_eq!(tuple_value(&quad, &items), "(a, (b, (c, d)))");
+        assert_eq!(tuple_value(&pair, &["a".into(), "".into()]), "(a, )");
+
+        assert_eq!(tuple_item(&singleton, "x", 0), "x");
+        assert_eq!(tuple_item(&pair, "x", 0), "(first x)");
+        assert_eq!(tuple_item(&pair, "x", 1), "(second x)");
+        assert_eq!(tuple_item(&triple, "x", 1), "(first (second x))");
+        assert_eq!(tuple_item(&triple, "x", 2), "(second (second x))");
+        assert_eq!(tuple_item(&quad, "x", 2), "(first (second (second x)))");
+        assert_eq!(tuple_item(&quad, "x", 3), "(second (second (second x)))");
+
+        let record = Ty::Tuple(vec![Ty::Bool; 2]);
+        assert_eq!(tuple_item(&record, "x", 1), "(project x item1)");
+        assert_eq!(
+            tuple_value(&record, &items[..2]),
+            "(record TupleBoolBool {item0 := a, item1 := b})"
         );
     }
 }

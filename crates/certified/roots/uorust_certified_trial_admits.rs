@@ -860,6 +860,7 @@ pub enum Adt0 {
     C0,
     C1,
     C2(List<Str>),
+    C3(Str),
 }
 
 pub fn f0(v0: Adt0, v1: Str) -> bool {
@@ -873,6 +874,9 @@ pub fn f0(v0: Adt0, v1: Str) -> bool {
         }
         Adt0::C2(v2) => {
             f1(v2, v1)
+        }
+        Adt0::C3(_) => {
+            false
         }
     }
 }

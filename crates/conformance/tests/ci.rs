@@ -194,9 +194,22 @@ impl Kind {
 /// its own `complete_result`, which PG-01 runs, as `test_obligation_plan.py`
 /// does under CI-02, `test_admit_crates.py` and `test_regeneration_shadow.py`
 /// do under CI-03 and CI-05, `test-push.sh` and `test-land-register.sh`
-/// under CI-06, and `test_pr_ratchet.py` under CI-07.
-const ELSEWHERE: [(&str, &str); 9] = [
+/// under CI-06 together with `test_census_delivery.py`, and
+/// `test_pr_ratchet.py` under CI-07.
+const ELSEWHERE: [(&str, &str); 12] = [
+    (
+        "scripts/ci/test_proposal_custody.py",
+        "run by CI-09 (ci_ci_09), with all fourteen controls required",
+    ),
+    (
+        "scripts/ci/test_proposal_validation.py",
+        "run by CI-08 (ci_ci_08), with all twenty-five controls required",
+    ),
     ("scripts/ci/test-push.sh", "run by CI-06 (ci_ci_06)"),
+    (
+        "scripts/ci/test_census_delivery.py",
+        "run by CI-06 (ci_ci_06), with all nine controls required",
+    ),
     (
         "scripts/ci/test-land-register.sh",
         "run by CI-06 (ci_ci_06)",
@@ -528,6 +541,20 @@ fn ci_ci_06() {
             panic!("{suite}: {why}\nstdout:\n{out}\nstderr:\n{err}");
         }
     }
+    let suite = "scripts/ci/test_census_delivery.py";
+    let output = Command::new("python3")
+        .args(["-I", suite])
+        .current_dir(root())
+        .output()
+        .expect("CI-06 joint census suite is executable");
+    let (out, err) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    match verdict(Kind::Python, output.status.success(), &out, &err) {
+        Ok(9) => (),
+        other => panic!("{suite}: expected nine complete controls, got {other:?}\n{out}\n{err}"),
+    }
     let register = std::fs::read_to_string(root().join("model/ci-delivery-outcomes.toml"))
         .expect("CI-06 outcome register is readable");
     assert!(
@@ -570,6 +597,72 @@ fn ci_ci_07() {
     }
 }
 
+/// CI-08: the ordinary generated-output producer and validator are local
+/// components, not provider authentication or acceptance.
+#[test]
+fn ci_ci_08() {
+    let suite = "scripts/ci/test_proposal_validation.py";
+    let output = Command::new("python3")
+        .args(["-I", suite])
+        .current_dir(root())
+        .output()
+        .expect("CI-08 proposal suite is executable");
+    let (out, err) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    match verdict(Kind::Python, output.status.success(), &out, &err) {
+        Ok(25) => (),
+        other => {
+            panic!("{suite}: expected twenty-five complete controls, got {other:?}\n{out}\n{err}")
+        }
+    }
+}
+
+/// CI-09: offline custody consistency and archive integrity checks.
+#[test]
+fn ci_ci_09() {
+    let suite = "scripts/ci/test_proposal_custody.py";
+    let output = Command::new("python3")
+        .args(["-I", suite])
+        .current_dir(root())
+        .output()
+        .expect("CI-09 custody suite is executable");
+    let (out, err) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    match verdict(Kind::Python, output.status.success(), &out, &err) {
+        Ok(14) => (),
+        other => {
+            panic!("{suite}: expected fourteen complete controls, got {other:?}\n{out}\n{err}")
+        }
+    }
+}
+
+/// `VR-01`: the workspace frontier on CI-07's bound pair
+/// (scripts/ci/pr_ratchet.py `frontier`, run by certified.yml's pr-ratchet
+/// job after the strict ratchet). The suite's VR-01 selection runs exactly
+/// its controls, planted defects included, and is judged by `verdict`, so a
+/// skipped or empty run is refused as one that failed; the whole suite runs
+/// under CI-07 as well.
+#[test]
+fn the_workspace_frontier_only_improves_vr_01() {
+    let suite = "scripts/ci/test_pr_ratchet.py";
+    let output = Command::new("python3")
+        .args(["-I", suite, "--only", "vr-01"])
+        .current_dir(root())
+        .output()
+        .expect("VR-01 fixture suite is executable");
+    let (out, err) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    if let Err(why) = verdict(Kind::Python, output.status.success(), &out, &err) {
+        panic!("{suite} --only vr-01: {why}\nstdout:\n{out}\nstderr:\n{err}");
+    }
+}
+
 /// A register of residue rows, one per translator function named.
 fn translator(functions: &[&str]) -> Register {
     let rows: BTreeMap<String, Row> = functions
@@ -582,6 +675,7 @@ fn translator(functions: &[&str]) -> Register {
                     function,
                     status: Status::Residue("mir".into(), "planted".into()),
                     divergence: None,
+                    stops: None,
                 },
             )
         })
