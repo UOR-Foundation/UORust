@@ -5,7 +5,7 @@
 # stops the functions it counts (the detail their rows state, under its
 # cause), the one that stops the most first: the work queue.
 
-# Honesty report: 567 of 2218 functions of product code are lifted; 1156
+# Honesty report: 569 of 2218 functions of product code are lifted; 1154
 # are residue, 232 foreign and 263 effect rows.
 # Residue by cause:
 #   arithmetic: 1
@@ -40,10 +40,10 @@
 #     1 lex::render_decl::{closure#0}: mir::TerminatorKind::Call: core::fmt::rt::Argument::new_display
 #     1 lex::with_axiom_policies::{closure#0}: mir::TerminatorKind::Call: core::fmt::rt::Argument::new_display
 #     1 library::use_target::{closure#0}: mir::TerminatorKind::Call: std::boxed::Box::new_uninit
-#     1 lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::named::{closure#1}: mir::TerminatorKind::Call: <std::vec::Vec as std::ops::Index>::index
-#     1 lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::nested::{closure#0}: mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::nested::{closure#0}::{closure#0}: mir::TerminatorKind::Call: std::collections::BTreeSet::is_disjoint
-#     1 lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::sizable::{closure#0}: mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::sizable::{closure#0}::{closure#0}: mir::TerminatorKind::Call: std::collections::BTreeSet::is_disjoint
-#     1 lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::variants_read::{closure#0}: mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::variants_read::{closure#0}::{closure#0}: mir::TerminatorKind::Call: std::option::Option::filter
+#     1 lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::named::{closure#1}: mir::TerminatorKind::Call: <std::vec::Vec as std::ops::Index>::index
+#     1 lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::nested::{closure#0}: mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::nested::{closure#0}::{closure#0}: mir::TerminatorKind::Call: std::collections::BTreeSet::is_disjoint
+#     1 lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::sizable::{closure#0}: mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::sizable::{closure#0}::{closure#0}: mir::TerminatorKind::Call: std::collections::BTreeSet::is_disjoint
+#     1 lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::variants_read::{closure#0}: mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::variants_read::{closure#0}::{closure#0}: mir::TerminatorKind::Call: std::option::Option::filter
 #     1 lift::applying::{closure#0}: mir::TerminatorKind::Call: core::fmt::rt::Argument::new_display
 #     1 lift::ascii_byte::{closure#0}: mir::TerminatorKind::Call: core::fmt::rt::Argument::new_display
 #     1 lift::call_cycles::{closure#0}: mir::TerminatorKind::Call: <std::collections::BTreeMap as std::ops::Index>::index
@@ -170,7 +170,7 @@
 #   mir::ProjectionElem::Subslice: 1
 #   mir::Rvalue::Aggregate: 1
 #     1 aggregate field List(List(Scalar)) cannot be stored as List(List(Char))
-#   mir::TerminatorKind::Call: 444
+#   mir::TerminatorKind::Call: 442
 #     1 <&bool as std::cmp::PartialEq>::eq
 #     1 <&lift::Ty as std::cmp::PartialEq>::eq
 #     1 <&std::path::Path as std::cmp::PartialEq>::eq
@@ -195,7 +195,7 @@
 #     1 <std::option::Option as std::iter::IntoIterator>::into_iter
 #     2 <std::slice::Iter as std::iter::Iterator>::collect
 #     2 <std::slice::Iter as std::iter::Iterator>::copied
-#     3 <std::slice::Iter as std::iter::Iterator>::enumerate
+#     2 <std::slice::Iter as std::iter::Iterator>::enumerate
 #     2 <std::slice::Iter as std::iter::Iterator>::find_map
 #     1 <std::slice::Iter as std::iter::Iterator>::for_each
 #     2 <std::slice::Iter as std::iter::Iterator>::position
@@ -218,7 +218,7 @@
 #     2 core::bool::<impl bool>::then
 #     1 core::bool::<impl bool>::then_some
 #     3 core::fmt::rt::Argument::new_debug
-#     74 core::fmt::rt::Argument::new_display
+#     73 core::fmt::rt::Argument::new_display
 #     1 core::num::<impl i32>::checked_add
 #     1 core::num::<impl i64>::div_euclid
 #     1 core::num::<impl u128>::checked_add
@@ -409,32 +409,32 @@
 #     1 std::iter::Enumerate<std::slice::Iter<'_, lex::Decl>>
 #     1 std::iter::Enumerate<std::slice::Iter<'_, lift::Ty>>
 #     1 std::iter::Enumerate<std::slice::Iter<'_, project::Component>>
-#     1 std::iter::Filter<std::slice::Iter<'_, ast::Stmt>, {closure@crates/uorust/src/lift.rs:10882:17: 10882:20}>
+#     1 std::iter::Filter<std::slice::Iter<'_, ast::Stmt>, {closure@crates/uorust/src/lift.rs:10890:17: 10890:20}>
 #     1 std::iter::Filter<std::slice::Iter<'_, embedding::Recorded>, {closure@crates/uorust/src/embedding.rs:375:17: 375:20}>
 #     1 std::iter::Filter<std::slice::Iter<'_, runner::Scenario>, {closure@crates/conformance/src/meta.rs:352:69: 352:72}>
 #     1 std::iter::Filter<std::vec::IntoIter<&str>, {closure@crates/uorust/src/mir/parse.rs:1079:17: 1079:20}>
 #     1 std::iter::Filter<std::vec::IntoIter<project::FnRef>, {closure@crates/uorust/src/project.rs:10658:47: 10658:51}>
 #     1 std::iter::Filter<std::vec::IntoIter<project::FnRef>, {closure@crates/uorust/src/project.rs:2347:17: 2347:20}>
 #     3 std::iter::FilterMap<std::iter::Enumerate<std::slice::Iter<'_, char>>, {closure@crates/uorust/src/mir/site.rs:178:49: 178:62}>
-#     1 std::iter::FilterMap<std::slice::Iter<'_, (std::string::String, ast::RustType)>, {closure@crates/uorust/src/lift.rs:1101:25: 1101:37}>
+#     1 std::iter::FilterMap<std::slice::Iter<'_, (std::string::String, ast::RustType)>, {closure@crates/uorust/src/lift.rs:1109:25: 1109:37}>
 #     1 std::iter::FilterMap<std::slice::Iter<'_, ast::GenericParam>, {closure@crates/uorust/src/project.rs:9102:21: 9102:24}>
 #     1 std::iter::FilterMap<std::slice::Iter<'_, lex::Decl>, {closure@crates/uorust/src/project/library.rs:774:21: 774:27}>
-#     1 std::iter::FilterMap<std::slice::Iter<'_, lift::Ty>, {closure@crates/uorust/src/lift.rs:13395:21: 13395:24}>
+#     1 std::iter::FilterMap<std::slice::Iter<'_, lift::Ty>, {closure@crates/uorust/src/lift.rs:13403:21: 13403:24}>
 #     1 std::iter::FilterMap<std::vec::IntoIter<mir::ir::IrBody>, {closure@crates/uorust/src/mir/definitions.rs:105:21: 105:27}>
-#     1 std::iter::FlatMap<std::collections::btree_set::Iter<'_, std::string::String>, std::vec::Vec<lift::Ty>, {closure@crates/uorust/src/lift.rs:1270:54: 1270:57}>
+#     1 std::iter::FlatMap<std::collections::btree_set::Iter<'_, std::string::String>, std::vec::Vec<lift::Ty>, {closure@crates/uorust/src/lift.rs:1278:54: 1278:57}>
 #     1 std::iter::FlatMap<std::slice::Iter<'_, facts::Package>, std::vec::Vec<std::string::String>, {closure@crates/uorust/src/project.rs:1719:64: 1719:67}>
 #     1 std::iter::Map<std::collections::btree_set::Iter<'_, std::string::String>, {closure@crates/uorust/src/order.rs:184:37: 184:40}>
 #     1 std::iter::Map<std::slice::Iter<'_, &str>, {closure@crates/uorust/src/order.rs:123:18: 123:21}>
 #     1 std::iter::Map<std::slice::Iter<'_, (std::string::String, embed::Sampled)>, {closure@crates/uorust/src/embed.rs:5312:61: 5312:69}>
 #     1 std::iter::Map<std::slice::Iter<'_, (std::string::String, usize)>, {closure@crates/uorust/src/figures.rs:1795:48: 1795:56}>
-#     1 std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:11815:55: 11815:58}>
-#     1 std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:3534:14: 3534:17}>
+#     1 std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:11823:55: 11823:58}>
+#     1 std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:3542:14: 3542:17}>
 #     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/ast.rs:1476:55: 1476:58}>
-#     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:13870:14: 13870:17}>
-#     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:3192:54: 3192:57}>
-#     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:3435:18: 3435:21}>
-#     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:4840:55: 4840:58}>
-#     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:7738:53: 7738:56}>
+#     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:13878:14: 13878:17}>
+#     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:3200:54: 3200:57}>
+#     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:3443:18: 3443:21}>
+#     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:4848:55: 4848:58}>
+#     1 std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:7746:53: 7746:56}>
 #     1 std::iter::Map<std::slice::Iter<'_, ast::Stmt>, {closure@crates/uorust/src/ast.rs:1350:41: 1350:44}>
 #     1 std::iter::Map<std::slice::Iter<'_, bridge::BridgePartOf>, {closure@crates/uorust/src/bridge.rs:1689:43: 1689:46}>
 #     1 std::iter::Map<std::slice::Iter<'_, certify::Root>, {closure@crates/uorust/src/certify.rs:1883:14: 1883:17}>
@@ -442,7 +442,7 @@
 #     1 std::iter::Map<std::slice::Iter<'_, lex::Decl>, {closure@crates/uorust/src/lex/hygiene.rs:525:49: 525:52}>
 #     1 std::iter::Map<std::slice::Iter<'_, lex::Decl>, {closure@crates/uorust/src/mir/memory.rs:581:14: 581:17}>
 #     1 std::iter::Map<std::slice::Iter<'_, lex::Decl>, {closure@crates/uorust/src/project.rs:8336:42: 8336:45}>
-#     1 std::iter::Map<std::slice::Iter<'_, lift::Ty>, {closure@crates/uorust/src/lift.rs:5210:50: 5210:53}>
+#     1 std::iter::Map<std::slice::Iter<'_, lift::Ty>, {closure@crates/uorust/src/lift.rs:5218:50: 5218:53}>
 #     1 std::iter::Map<std::slice::Iter<'_, mir::ir::IrBlock>, {closure@crates/uorust/src/mir/lower.rs:554:14: 554:17}>
 #     1 std::iter::Map<std::slice::Iter<'_, names::Ty>, {closure@crates/uorust/src/names.rs:1563:28: 1563:31}>
 #     1 std::iter::Map<std::slice::Iter<'_, project::Threat>, {closure@crates/uorust/src/project.rs:3275:42: 3275:45}>
@@ -623,8 +623,8 @@ spec = "uorust/register/1"
 
 [lift]
 functions = 2218
-lifted = 567
-residue = 1156
+lifted = 569
+residue = 1154
 foreign = 232
 effect = 263
 
@@ -636,7 +636,7 @@ functions = 108
 [[construct]]
 construct = "mir::TerminatorKind::Call: core::fmt::rt::Argument::new_display"
 cause = "mir::TerminatorKind::Call"
-functions = 74
+functions = 73
 
 [[construct]]
 construct = "signature outside the lift: takes &mut self of Fun: the lift reads self and &self as the value, and threads no other receiver"
@@ -1029,11 +1029,6 @@ cause = "mir::TerminatorKind::Call"
 functions = 3
 
 [[construct]]
-construct = "mir::TerminatorKind::Call: <std::slice::Iter as std::iter::Iterator>::enumerate"
-cause = "mir::TerminatorKind::Call"
-functions = 3
-
-[[construct]]
 construct = "mir::TerminatorKind::Call: core::fmt::rt::Argument::new_debug"
 cause = "mir::TerminatorKind::Call"
 functions = 3
@@ -1280,6 +1275,11 @@ functions = 2
 
 [[construct]]
 construct = "mir::TerminatorKind::Call: <std::slice::Iter as std::iter::Iterator>::copied"
+cause = "mir::TerminatorKind::Call"
+functions = 2
+
+[[construct]]
+construct = "mir::TerminatorKind::Call: <std::slice::Iter as std::iter::Iterator>::enumerate"
 cause = "mir::TerminatorKind::Call"
 functions = 2
 
@@ -2374,22 +2374,22 @@ cause = "mir::AggregateKind::Closure"
 functions = 1
 
 [[construct]]
-construct = "mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::named::{closure#1}: mir::TerminatorKind::Call: <std::vec::Vec as std::ops::Index>::index"
+construct = "mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::named::{closure#1}: mir::TerminatorKind::Call: <std::vec::Vec as std::ops::Index>::index"
 cause = "mir::AggregateKind::Closure"
 functions = 1
 
 [[construct]]
-construct = "mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::nested::{closure#0}: mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::nested::{closure#0}::{closure#0}: mir::TerminatorKind::Call: std::collections::BTreeSet::is_disjoint"
+construct = "mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::nested::{closure#0}: mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::nested::{closure#0}::{closure#0}: mir::TerminatorKind::Call: std::collections::BTreeSet::is_disjoint"
 cause = "mir::AggregateKind::Closure"
 functions = 1
 
 [[construct]]
-construct = "mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::sizable::{closure#0}: mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::sizable::{closure#0}::{closure#0}: mir::TerminatorKind::Call: std::collections::BTreeSet::is_disjoint"
+construct = "mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::sizable::{closure#0}: mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::sizable::{closure#0}::{closure#0}: mir::TerminatorKind::Call: std::collections::BTreeSet::is_disjoint"
 cause = "mir::AggregateKind::Closure"
 functions = 1
 
 [[construct]]
-construct = "mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::variants_read::{closure#0}: mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::variants_read::{closure#0}::{closure#0}: mir::TerminatorKind::Call: std::option::Option::filter"
+construct = "mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::variants_read::{closure#0}: mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::variants_read::{closure#0}::{closure#0}: mir::TerminatorKind::Call: std::option::Option::filter"
 cause = "mir::AggregateKind::Closure"
 functions = 1
 
@@ -3784,7 +3784,7 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, ast::Stmt>, {closure@crates/uorust/src/lift.rs:10882:17: 10882:20}>"
+construct = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, ast::Stmt>, {closure@crates/uorust/src/lift.rs:10890:17: 10890:20}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -3814,7 +3814,7 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::FilterMap<std::slice::Iter<'_, (std::string::String, ast::RustType)>, {closure@crates/uorust/src/lift.rs:1101:25: 1101:37}>"
+construct = "mir::Ty: std::iter::FilterMap<std::slice::Iter<'_, (std::string::String, ast::RustType)>, {closure@crates/uorust/src/lift.rs:1109:25: 1109:37}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -3829,7 +3829,7 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::FilterMap<std::slice::Iter<'_, lift::Ty>, {closure@crates/uorust/src/lift.rs:13395:21: 13395:24}>"
+construct = "mir::Ty: std::iter::FilterMap<std::slice::Iter<'_, lift::Ty>, {closure@crates/uorust/src/lift.rs:13403:21: 13403:24}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -3839,7 +3839,7 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::FlatMap<std::collections::btree_set::Iter<'_, std::string::String>, std::vec::Vec<lift::Ty>, {closure@crates/uorust/src/lift.rs:1270:54: 1270:57}>"
+construct = "mir::Ty: std::iter::FlatMap<std::collections::btree_set::Iter<'_, std::string::String>, std::vec::Vec<lift::Ty>, {closure@crates/uorust/src/lift.rs:1278:54: 1278:57}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -3869,12 +3869,12 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:11815:55: 11815:58}>"
+construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:11823:55: 11823:58}>"
 cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:3534:14: 3534:17}>"
+construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:3542:14: 3542:17}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -3884,27 +3884,27 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:13870:14: 13870:17}>"
+construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:13878:14: 13878:17}>"
 cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:3192:54: 3192:57}>"
+construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:3200:54: 3200:57}>"
 cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:3435:18: 3435:21}>"
+construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:3443:18: 3443:21}>"
 cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:4840:55: 4840:58}>"
+construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:4848:55: 4848:58}>"
 cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:7738:53: 7738:56}>"
+construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:7746:53: 7746:56}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -3944,7 +3944,7 @@ cause = "mir::Ty"
 functions = 1
 
 [[construct]]
-construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, lift::Ty>, {closure@crates/uorust/src/lift.rs:5210:50: 5210:53}>"
+construct = "mir::Ty: std::iter::Map<std::slice::Iter<'_, lift::Ty>, {closure@crates/uorust/src/lift.rs:5218:50: 5218:53}>"
 cause = "mir::Ty"
 functions = 1
 
@@ -6749,7 +6749,7 @@ stops = []
 kappa = "49dada59e0dacc68c3bc1b4af1c816e5a5b473d1c8ed01e90a6c829246856bca"
 function = "uorust::lift::Types::fields_read"
 reason = "mir"
-detail = "mir::Ty: std::iter::FilterMap<std::slice::Iter<'_, (std::string::String, ast::RustType)>, {closure@crates/uorust/src/lift.rs:1101:25: 1101:37}>"
+detail = "mir::Ty: std::iter::FilterMap<std::slice::Iter<'_, (std::string::String, ast::RustType)>, {closure@crates/uorust/src/lift.rs:1109:25: 1109:37}>"
 stops = []
 
 [[residue]]
@@ -6770,14 +6770,14 @@ stops = []
 kappa = "ee655ce01922574b08618951624789790f4b613e7d292d5d56561829b209c680"
 function = "uorust::lift::Types::named"
 reason = "mir"
-detail = "mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::named::{closure#1}: mir::TerminatorKind::Call: <std::vec::Vec as std::ops::Index>::index"
+detail = "mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::named::{closure#1}: mir::TerminatorKind::Call: <std::vec::Vec as std::ops::Index>::index"
 stops = []
 
 [[residue]]
 kappa = "23532c99d6e9c72fe5d6952350105443c53192010ba94055595398e385898b6f"
 function = "uorust::lift::Types::nested"
 reason = "mir"
-detail = "mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::nested::{closure#0}: mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::nested::{closure#0}::{closure#0}: mir::TerminatorKind::Call: std::collections::BTreeSet::is_disjoint"
+detail = "mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::nested::{closure#0}: mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::nested::{closure#0}::{closure#0}: mir::TerminatorKind::Call: std::collections::BTreeSet::is_disjoint"
 stops = []
 
 [[residue]]
@@ -6805,14 +6805,14 @@ stops = []
 kappa = "c08f8c35687e2f59c7334e09ee13307e7ed0f8840a80c13d171418a15e10bf6e"
 function = "uorust::lift::Types::sizable"
 reason = "mir"
-detail = "mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::sizable::{closure#0}: mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::sizable::{closure#0}::{closure#0}: mir::TerminatorKind::Call: std::collections::BTreeSet::is_disjoint"
+detail = "mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::sizable::{closure#0}: mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::sizable::{closure#0}::{closure#0}: mir::TerminatorKind::Call: std::collections::BTreeSet::is_disjoint"
 stops = []
 
 [[residue]]
 kappa = "4d28add5706344e411bf06aa4543ad39e80056879c7d999bd479fa9424eb366d"
 function = "uorust::lift::Types::size_domains"
 reason = "mir"
-detail = "mir::Ty: std::iter::FlatMap<std::collections::btree_set::Iter<'_, std::string::String>, std::vec::Vec<lift::Ty>, {closure@crates/uorust/src/lift.rs:1270:54: 1270:57}>"
+detail = "mir::Ty: std::iter::FlatMap<std::collections::btree_set::Iter<'_, std::string::String>, std::vec::Vec<lift::Ty>, {closure@crates/uorust/src/lift.rs:1278:54: 1278:57}>"
 stops = []
 
 [[residue]]
@@ -6833,7 +6833,7 @@ stops = []
 kappa = "353275f8620103e3af98fce93399ebf71a4af7b79b6a6cf73933aa74d362e8dd"
 function = "uorust::lift::Types::variants_read"
 reason = "mir"
-detail = "mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::variants_read::{closure#0}: mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:806:1: 806:11>::variants_read::{closure#0}::{closure#0}: mir::TerminatorKind::Call: std::option::Option::filter"
+detail = "mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::variants_read::{closure#0}: mir::AggregateKind::Closure: lift::<impl at crates/uorust/src/lift.rs:814:1: 814:11>::variants_read::{closure#0}::{closure#0}: mir::TerminatorKind::Call: std::option::Option::filter"
 stops = []
 
 [[residue]]
@@ -6861,7 +6861,7 @@ stops = []
 kappa = "cfe2cf9bb96f96250321b6e89c53dc7a666e80b16f5a181c13738323364eb64b"
 function = "uorust::lift::applied"
 reason = "mir"
-detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:13870:14: 13870:17}>"
+detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:13878:14: 13878:17}>"
 stops = []
 
 [[residue]]
@@ -6882,7 +6882,7 @@ stops = []
 kappa = "908d4c720768e46449580df96033e99950a2ab33eb0ff15a285696bf3b9d773d"
 function = "uorust::lift::applied_path"
 reason = "mir"
-detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:7738:53: 7738:56}>"
+detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:7746:53: 7746:56}>"
 stops = []
 
 [[residue]]
@@ -7239,7 +7239,7 @@ stops = []
 kappa = "d637e29ce184a8f01e76a8c95c4a3f3afbe87db509772b94e9631ca44687029b"
 function = "uorust::lift::evidence_definitions"
 reason = "mir"
-detail = "mir::Ty: std::iter::FilterMap<std::slice::Iter<'_, lift::Ty>, {closure@crates/uorust/src/lift.rs:13395:21: 13395:24}>"
+detail = "mir::Ty: std::iter::FilterMap<std::slice::Iter<'_, lift::Ty>, {closure@crates/uorust/src/lift.rs:13403:21: 13403:24}>"
 stops = []
 
 [[residue]]
@@ -7449,7 +7449,7 @@ stops = [["type", "type outside the lift: &mut BTreeMap<String, Ty>"]]
 kappa = "eeaae295c522d5406fb08824b080e69cd7c034dc1cf8e3c807bde3c7407d6bc5"
 function = "uorust::lift::instantiated"
 reason = "mir"
-detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, lift::Ty>, {closure@crates/uorust/src/lift.rs:5210:50: 5210:53}>"
+detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, lift::Ty>, {closure@crates/uorust/src/lift.rs:5218:50: 5218:53}>"
 stops = []
 
 [[residue]]
@@ -7638,14 +7638,14 @@ stops = []
 kappa = "3fd5a2e76e118b6b014781f731327612bea70554bc399226356cb2d0c15d0437"
 function = "uorust::lift::match_rest"
 reason = "mir"
-detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:11815:55: 11815:58}>"
+detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:11823:55: 11823:58}>"
 stops = []
 
 [[residue]]
 kappa = "3251722ebe8700388e3f5c35aa0bb027872a72098a3dd049dc505accaf956360"
 function = "uorust::lift::match_value"
 reason = "mir"
-detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:3534:14: 3534:17}>"
+detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::MatchArm>, {closure@crates/uorust/src/lift.rs:3542:14: 3542:17}>"
 stops = []
 
 [[residue]]
@@ -7890,14 +7890,14 @@ stops = []
 kappa = "c1a968da9b4a70f0214171cac0fb39aa53d9a24cfcb5e32d76697c4cdbd0c50c"
 function = "uorust::lift::path_call"
 reason = "mir"
-detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:4840:55: 4840:58}>"
+detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:4848:55: 4848:58}>"
 stops = []
 
 [[residue]]
 kappa = "f4a1889a5e6cd0316b04d387f60ac2e82523bc5d7f462acbe50dfcf55206ed44"
 function = "uorust::lift::path_value"
 reason = "mir"
-detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:3435:18: 3435:21}>"
+detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:3443:18: 3443:21}>"
 stops = []
 
 [[residue]]
@@ -8118,13 +8118,6 @@ detail = "mir::TerminatorKind::SwitchInt: a loop whose header does not exit on a
 stops = []
 
 [[residue]]
-kappa = "aca9cdd41e30fe08be46191a7c9c5ca2cb837804fe4ec023a224df0e7e938e00"
-function = "uorust::lift::tuple_item"
-reason = "mir"
-detail = "mir::TerminatorKind::Call: core::fmt::rt::Argument::new_display"
-stops = []
-
-[[residue]]
 kappa = "8c3ee7823019f95736c609539b26218001c3f74171e2ddaa31fddaab49ecb363"
 function = "uorust::lift::tuple_literal"
 reason = "mir"
@@ -8136,13 +8129,6 @@ kappa = "42d0a3d9436bdfa407946b378d77041cb5214ffc2098bbdfa668bae70e8a9546"
 function = "uorust::lift::tuple_struct_value"
 reason = "mir"
 detail = "mir::Ty: std::iter::Zip<std::slice::Iter<'_, ast::RustExpr>, std::slice::Iter<'_, (std::string::String, lift::Ty)>>"
-stops = []
-
-[[residue]]
-kappa = "f3bd7e5c0b7e20b912c1b28767615b2a69c0462c43623853b35770c9db62b92a"
-function = "uorust::lift::tuple_value"
-reason = "mir"
-detail = "mir::TerminatorKind::Call: <std::slice::Iter as std::iter::Iterator>::enumerate"
 stops = []
 
 [[residue]]
@@ -8240,7 +8226,7 @@ stops = []
 kappa = "320dd976f06a67cf8d9d33886104fc6c6032922183a5d9275b6a9bd628eadcdc"
 function = "uorust::lift::while_loop"
 reason = "mir"
-detail = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, ast::Stmt>, {closure@crates/uorust/src/lift.rs:10882:17: 10882:20}>"
+detail = "mir::Ty: std::iter::Filter<std::slice::Iter<'_, ast::Stmt>, {closure@crates/uorust/src/lift.rs:10890:17: 10890:20}>"
 stops = []
 
 [[residue]]
@@ -8275,7 +8261,7 @@ stops = []
 kappa = "7522152482f521a218708678a4f2f6c7afa28c0be41207fdbf53251782322f24"
 function = "uorust::lift::wrapper"
 reason = "mir"
-detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:3192:54: 3192:57}>"
+detail = "mir::Ty: std::iter::Map<std::slice::Iter<'_, ast::PathSegment>, {closure@crates/uorust/src/lift.rs:3200:54: 3200:57}>"
 stops = []
 
 [[residue]]
@@ -16572,9 +16558,19 @@ function = "uorust::lift::threaded_param"
 definition = "Behavior::threadedParam"
 
 [[lifted]]
+kappa = "2a5c4841194d0ea4594845d512d61f1ac5f5f20a820f4d463a125637704d7cfb"
+function = "uorust::lift::tuple_item"
+definition = "Behavior::tupleItem"
+
+[[lifted]]
 kappa = "199e15dc577b1d2e4baaf50c1a545f5ea261f84c5947e17f432f349e8fb97f9c"
 function = "uorust::lift::tuple_struct"
 definition = "Behavior::tupleStruct"
+
+[[lifted]]
+kappa = "0948922e0b80f4c532ed4b55c8ca9b7e22516c06cbcc153ac5dcaaf4a2f86bc7"
+function = "uorust::lift::tuple_value"
+definition = "Behavior::tupleValue"
 
 [[lifted]]
 kappa = "de2ca02eeaa740e42da48aa79a532dd978a33811a219054f4428d3c5c75563e0"
