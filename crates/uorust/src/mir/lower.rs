@@ -6693,14 +6693,52 @@ impl Fun<'_, '_> {
                     format!("(prim subtract {m} {hn} : Nat)"),
                     format!("({m} + {hn})"),
                 );
-                let key = |t: &str| {
-                    // A sign-extended operand keys branch by branch, so its
-                    // obligation stays linear in each case the verifier
-                    // splits (the nested form exhausts the SDK kernel).
-                    if let Some(keyed) = sign_extended_key(t, int.held) {
-                        return keyed;
+                // A narrower signed value sign-extended, the term
+                // `int::cast` writes, `(if (x <? a) then x else (x + g))`
+                // with `a = 2^(f-1)` and `g = 2^w - 2^f` for `f < w`, keys
+                // branch by branch, so its obligation stays linear in each
+                // case the verifier splits; the nested form exhausts the SDK
+                // kernel (SB-84). Below `a` the pattern is `x`, under
+                // `2^(w-1)`, so its key is `x + 2^(w-1)`; at or above `a` it
+                // is `x + g`, at least `2^(w-1)`, so its key is
+                // `x + (g - 2^(w-1))`: the general key on every pattern.
+                let branchwise = |t: &str| -> Option<String> {
+                    let w = int.held;
+                    if !(2..=128).contains(&w) {
+                        return None;
                     }
-                    format!("(if ({t} <? {h}) then ({t} + {h}) else (prim subtract {t} {h} : Nat))")
+                    let half = 1u128 << (w - 1);
+                    let (head, tail) = t.rsplit_once(" + ")?;
+                    let g: u128 = tail.strip_suffix("))")?.parse().ok()?;
+                    let rest = head.strip_prefix("(if (")?;
+                    for (at, _) in rest.match_indices(" <? ") {
+                        let x = &rest[..at];
+                        let Some((a, _)) = rest[at + 4..].split_once(')') else {
+                            continue;
+                        };
+                        let Ok(a) = a.parse::<u128>() else { continue };
+                        if t != format!("(if ({x} <? {a}) then {x} else ({x} + {g}))") {
+                            continue;
+                        }
+                        if !a.is_power_of_two()
+                            || a > half / 2
+                            || g.checked_add(2 * a) != half.checked_mul(2)
+                        {
+                            return None;
+                        }
+                        return Some(format!(
+                            "(if ({x} <? {a}) then ({x} + {half}) else ({x} + {}))",
+                            g - half
+                        ));
+                    }
+                    None
+                };
+                let key = |t: &str| {
+                    branchwise(t).unwrap_or_else(|| {
+                        format!(
+                            "(if ({t} <? {h}) then ({t} + {h}) else (prim subtract {t} {h} : Nat))"
+                        )
+                    })
                 };
                 let (kx, ky) = (key(&x), key(&y));
                 let wrap = |t: String| format!("(prim remainder {t} {m} 0 : Nat)");
@@ -12196,31 +12234,55 @@ impl Fun<'_, '_> {
 mod tests {
     use super::*;
 
+    // The overflow obligation of a signed sum of sign-extended operands
+    // (`i32::midpoint`'s `i64` add) keys them branch by branch, through the
+    // actual lowering, and the branch-wise key agrees with the general one.
     #[test]
     fn a_sign_extended_operand_keys_branch_by_branch_sb_84() {
-        let (x, _) = super::super::int::cast(
-            "(f a)",
-            Int {
-                held: 32,
-                width: Some(32),
-                check: 32,
-                signed: true,
-            },
-            Int {
-                held: 64,
-                width: Some(64),
-                check: 64,
-                signed: true,
-            },
-            false,
-        );
-        assert_eq!(
-            sign_extended_key(&x, 64).as_deref(),
-            Some(
-                "(if ((f a) <? 2147483648) then ((f a) + 9223372036854775808) \
-                 else ((f a) + 9223372032559808512))"
+        let narrow = Int {
+            held: 32,
+            width: Some(32),
+            check: 32,
+            signed: true,
+        };
+        let wide = Int {
+            held: 64,
+            width: Some(64),
+            check: 64,
+            signed: true,
+        };
+        let (x, _) = super::super::int::cast("(f a)", narrow, wide, false);
+        let i64t = Ty::Signed(Some(64));
+        let statements = with_fun(&Types::default(), |prototype| {
+            let mut f = (*prototype).clone();
+            let mut st = State::default();
+            f.binary_on(
+                spec::MirBinOp::Add,
+                x.clone(),
+                i64t.clone(),
+                "(g b)".into(),
+                i64t.clone(),
+                &mut st,
             )
-        );
+            .unwrap();
+            f.decls
+                .iter()
+                .filter_map(|d| match d {
+                    Decl::Theorem { statement, .. } => Some(statement.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        });
+        let keyed = "(if ((f a) <? 2147483648) then ((f a) + 9223372036854775808) \
+                     else ((f a) + 9223372032559808512))";
+        let general = "(if ((g b) <? 9223372036854775808) then ((g b) + 9223372036854775808) \
+                       else (prim subtract (g b) 9223372036854775808 : Nat))";
+        assert!(!statements.is_empty());
+        for s in &statements {
+            assert!(s.contains(keyed), "{s}");
+            assert!(s.contains(general), "{s}");
+            assert!(!s.contains(&format!("(if ({x} <?")), "{s}");
+        }
         // The branch-wise key agrees with the general one on every pattern.
         let general = |t: u128| {
             let h = 1u128 << 63;
@@ -12243,11 +12305,6 @@ mod tests {
             };
             assert_eq!(general(t), keyed, "{v}");
         }
-        assert_eq!(sign_extended_key("(f a)", 64), None);
-        assert_eq!(
-            sign_extended_key("(if (x <? 3) then x else (x + 5))", 64),
-            None
-        );
     }
 
     #[test]
@@ -15025,39 +15082,4 @@ mod compiler_backward_abi_tests {
         abi.result = input[0].clone();
         assert!(!imported_backward_abi(&abi, &input, &input[0], &[], &types));
     }
-}
-
-/// The order key, `t + 2^(w-1)` mod `2^w`, of a signed pattern `t` held at
-/// `w` bits that is a narrower signed value sign-extended, the term
-/// [`super::int::cast`] writes: `(if (x <? a) then x else (x + g))`, with
-/// `a = 2^(f-1)` and `g = 2^w - 2^f` for `f < w`. Below `a` the pattern is
-/// `x`, under `2^(w-1)`, so its key is `x + 2^(w-1)`; at or above it the
-/// pattern is `x + g`, at least `2^(w-1)`, so its key is `x + (g -
-/// 2^(w-1))`. `None` for any other term.
-fn sign_extended_key(t: &str, w: u32) -> Option<String> {
-    if !(2..=128).contains(&w) {
-        return None;
-    }
-    let h = 1u128 << (w - 1);
-    let (head, tail) = t.rsplit_once(" + ")?;
-    let g: u128 = tail.strip_suffix("))")?.parse().ok()?;
-    let rest = head.strip_prefix("(if (")?;
-    for (at, _) in rest.match_indices(" <? ") {
-        let x = &rest[..at];
-        let Some((a, _)) = rest[at + 4..].split_once(')') else {
-            continue;
-        };
-        let Ok(a) = a.parse::<u128>() else { continue };
-        if t != format!("(if ({x} <? {a}) then {x} else ({x} + {g}))") {
-            continue;
-        }
-        if !a.is_power_of_two() || a > h / 2 || g.checked_add(2 * a) != h.checked_mul(2) {
-            return None;
-        }
-        return Some(format!(
-            "(if ({x} <? {a}) then ({x} + {h}) else ({x} + {}))",
-            g - h
-        ));
-    }
-    None
 }

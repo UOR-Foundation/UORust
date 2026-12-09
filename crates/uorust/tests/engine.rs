@@ -5635,12 +5635,10 @@ pub fn cloned<T:Clone>(mut n:u8,x:&T)->T {while n>0 {n-=1;}x.clone()}
     let files = uorust::project_workspace(&dir, &opts).unwrap();
     // std `Clone` has no admitted dictionary; a workspace trait's does
     // (SB-82), so `mimic` and `dispatch` are translated.
-    for f in ["cloned"] {
-        assert!(
-            residue_detail(&files, &format!("generic_bodies::{f}")).is_some(),
-            "{f}: generic dispatch has no admitted dictionary"
-        );
-    }
+    assert!(
+        residue_detail(&files, "generic_bodies::cloned").is_some(),
+        "cloned: generic dispatch has no admitted dictionary"
+    );
     for f in [
         "transport",
         "product",
@@ -5662,12 +5660,10 @@ pub fn cloned<T:Clone>(mut n:u8,x:&T)->T {while n>0 {n-=1;}x.clone()}
             .any(|r| r["function"].as_str() == Some("generic_bodies::tuple")),
         "generic source product"
     );
-    for f in ["discard"] {
-        assert!(
-            residue_detail(&files, &format!("generic_bodies::{f}")).is_some(),
-            "{f}"
-        );
-    }
+    assert!(
+        residue_detail(&files, "generic_bodies::discard").is_some(),
+        "discard"
+    );
 
     assert!(residue_detail(&files, "generic_bodies::discard")
         .unwrap()
