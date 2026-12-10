@@ -20,6 +20,7 @@
 </p>
 
 <p align="center">
+  <a href="https://uor-foundation.github.io/UORust/"><strong>Website / browser demo</strong></a> ·
   <a href="#try-routing-locally"><strong>Try routing locally</strong></a> ·
   <a href="#quick-start"><strong>Quick start</strong></a> ·
   <a href="https://github.com/UOR-Foundation/UORust/releases/latest"><strong>Releases</strong></a> ·
@@ -101,7 +102,7 @@ UR-R12    error-enum    LexLean.inductive    behavior
 
 The [route table](model/routes.toml) is shared by the [Rust router](crates/uorust/src/route.rs) and the [LexLean model](app/src/Routes.lex.tex). Both are checked against common acceptance examples.
 
-**Important:** This demonstrates categorization, not full translation or verification of an arbitrary Rust project. The prior browser demo URL no longer works, so it is not linked until the replacement deployment is verified.
+**Important:** This demonstrates categorization, not full translation or verification of an arbitrary Rust project. The [UORust website and browser demo](https://uor-foundation.github.io/UORust/) provide the browser-facing routing experience. Consult the [Pages deployment workflow](https://github.com/UOR-Foundation/UORust/actions/workflows/pages.yml) for deployment status.
 
 ## Quick start
 
@@ -246,7 +247,7 @@ The complete and up-to-date catalog belongs in the [route source](model/routes.t
 
 ## Self-model and formal verification
 
-UORust models its own architecture, feature journeys, behavior, security controls, quality requirements, design views, and release process in [`app/src/`](app/src). The browser-facing application uses the route table from that model. Deployment availability is separate from source verification; consult the Pages workflow rather than assuming the site is live.
+UORust models its own architecture, feature journeys, behavior, security controls, quality requirements, design views, and release process in [`app/src/`](app/src). The browser-facing application uses the route table from that model. Visit the [UORust website](https://uor-foundation.github.io/UORust/) for the browser-facing application. Deployment availability is separate from source verification; consult the Pages workflow for deployment status.
 
 The product documentation page is generated from the [application model](app/src) and the [experience configuration](model/experience.toml) by [the site generator](scripts/experience/site.py). The [Pages workflow](.github/workflows/pages.yml) checks repository identity, builds the pinned application, checks content and responsive rendering, and publishes only through its separate deployment job. Source inclusion is not a deployment receipt.
 
