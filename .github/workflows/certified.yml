@@ -3,11 +3,11 @@
 # the certified translator from the generated self register (`just certified`:
 # the lifted translator functions exported through `lexlean production`,
 # kernel-checked, replayed with verify-artifact, taken into crates/certified)
-# and pushes it when it changed. The gate then runs on amd64 and on arm64, each
-# twice: the ratchet against the parent commit on registers generated from both
-# commits (`just ratchet`), and the differential and fixpoint (`just
-# certified-gate`), whose outputs are compared by their κ, never by an exit
-# code. The last job requires both architectures' κ to be equal.
+# and packages an inert proposal. The gate runs on its reconstructed commit
+# on amd64 and arm64, twice each: strict ratchet against the event base and
+# differential/fixpoint. Agreement binds the four candidate identities and κ.
+# Only the manifest that passed that agreement is signed; the protected PR
+# adapter, not this workflow, can create a proposal PR. No admission here.
 #
 # On a branch, generate.yml dispatches this with land_branch only when it was
 # itself dispatched there with `export` and the branch's translator has more
@@ -200,19 +200,75 @@ jobs:
             target/certified-diagnose/.lexlean/verified/*/preserve-src
           retention-days: 14
 
-  # The land: every shard's bundles taken into crates/certified (`just
-  # certified-sync`), the manifest kept for the next export, and pushed; when
-  # main moved under what the sync reads, the sync is taken again on main's
-  # head (land-certified.sh), each package kept only while its κ is the
-  # exported one.
+  # Main produces an inert candidate; the separate branch route remains branch-only.
   land:
-    name: take the shards in and land the certified translator
+    name: Prepare certified proposal
     needs: [plan, export]
-    # main lands on main. A dispatch on another branch exports its shards for
-    # a local `just certified-sync` of that branch and pushes nothing, unless
-    # it was dispatched with land_branch: then it lands on that branch only
-    # (never a tag, never main).
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.plan.result == 'success' && (github.ref == 'refs/heads/main' || (inputs.land_branch && startsWith(github.ref, 'refs/heads/'))) }}
+    # Main only: prepare an inert exact-event candidate without a repository write token.
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.plan.result == 'success' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      manifest_digest: ${{ steps.proposal.outputs.digest }}
+    steps:
+      - name: Check out the exact event revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch every shard
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: shard-*
+          path: target/uorust-certified
+      - name: Take the shards into crates/certified through the locked SDK
+        shell: bash
+        run: scripts/ci/sdk.sh 'just certified-sync'
+      - name: Keep the manifest for the next export
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: certified-manifest
+          path: crates/certified/manifest.toml
+          retention-days: 30
+      - name: Publish the bootstrap's share
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '## Certified translator'
+            echo
+            echo '```'
+            sed -n '/^\[share\]/,/^$/p' crates/certified/manifest.toml
+            # grep -c prints 0 and exits 1 when nothing matches.
+            echo "certified roots: $(grep -c '^\[\[root\]\]' crates/certified/manifest.toml || true)"
+            echo "refused roots: $(grep -c '^\[\[refused\]\]' crates/certified/manifest.toml || true)"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Package the exact certified candidate
+        id: proposal
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -I scripts/ci/proposal_producer.py . "$GITHUB_SHA" "$GITHUB_SHA" "$RUNNER_TEMP/certified-proposal" --worktree --writer certified
+          digest=$(sha256sum "$RUNNER_TEMP/certified-proposal/manifest.json")
+          echo "digest=${digest%% *}" >>"$GITHUB_OUTPUT"
+      - name: Keep the exact attempt's certified proposal
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: certified-proposal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/certified-proposal
+          if-no-files-found: error
+          retention-days: 7
+
+  land_branch:
+    name: Land certified export on dispatched branch only
+    needs: [plan, export]
+    # The existing explicit non-main branch dispatch remains branch-only.
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.plan.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.land_branch && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -269,21 +325,21 @@ jobs:
             echo "refused roots: $(grep -c '^\[\[refused\]\]' crates/certified/manifest.toml || true)"
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
-      - name: Push the certified translator and dispatch the gate and the model
+      - name: Push the certified translator to the dispatched branch only
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REBASE: '1'
           BRANCH: ${{ github.ref_name }}
           INPUTS: 'crates/uorust/src/** crates/uorust/assets/** crates/uorust/Cargo.toml frontier.toml lift-verdicts.toml Cargo.lock rust-toolchain.toml prismpm.lock Justfile .github/workflows/certified.yml'
-        run: scripts/ci/land-certified.sh "$((STARTED + LAND_BY_MINUTES * 60))"
+        run: |
+          test "$BRANCH" != main
+          scripts/ci/land-certified.sh "$((STARTED + LAND_BY_MINUTES * 60))"
 
   gate:
     name: ratchet, differential and fixpoint / ${{ matrix.runner }} / run ${{ matrix.run }}
     needs: land
-    # A shard that failed fails only its roots: the gate runs on what landed.
-    # main's only: a branch's land is gated by the bootstrap run generate.yml
-    # dispatches on it, and its packages here when they land on main.
+    # Qualify the exact reconstructed proposal, never merely the event checkout.
     if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.land.result == 'success' && github.ref == 'refs/heads/main' }}
     strategy:
       fail-fast: false
@@ -298,9 +354,30 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: The ratchet against the parent commit
+      - name: Download the exact attempt's certified proposal
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: certified-proposal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/certified-proposal
+      - name: Reconstruct the exact candidate without provider write authority
         shell: bash
-        run: scripts/ci/sdk.sh 'just ratchet HEAD~1'
+        env:
+          MANIFEST_DIGEST: ${{ needs.land.outputs.manifest_digest }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/ci/proposal_qualify.py . "$GITHUB_SHA" "$RUNNER_TEMP/certified-proposal" "$MANIFEST_DIGEST" certified >"$RUNNER_TEMP/certified-identity.json"
+          candidate=$(jq -er .candidate "$RUNNER_TEMP/certified-identity.json")
+          git checkout --detach "$candidate"
+          test "$(git rev-parse HEAD)" = "$candidate"
+      - name: The ratchet against the exact proposal base
+        shell: bash
+        run: |
+          set -euo pipefail
+          if test "$(git rev-parse HEAD)" = "$GITHUB_SHA"; then
+            scripts/ci/sdk.sh 'just ratchet HEAD~1'
+          else
+            scripts/ci/sdk.sh "just ratchet $GITHUB_SHA strict"
+          fi
       - name: Fetch the core MIR core.yml dumped, by its key
         shell: bash
         env:
@@ -311,11 +388,19 @@ jobs:
       - name: The differential and the fixpoint
         shell: bash
         run: scripts/ci/sdk.sh 'just certified-gate target/certified-gate'
+      - name: Bind the outputs to the tested candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$(jq -er .candidate "$RUNNER_TEMP/certified-identity.json")"
+          cp "$RUNNER_TEMP/certified-identity.json" target/certified-gate/identity.json
       - name: Keep the outputs' κ
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: certified-kappa-${{ matrix.runner }}-${{ matrix.run }}
-          path: target/certified-gate/kappa.txt
+          name: certified-kappa-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.runner }}-${{ matrix.run }}
+          path: |
+            target/certified-gate/kappa.txt
+            target/certified-gate/identity.json
           retention-days: 7
 
   agree:
@@ -327,7 +412,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          pattern: certified-kappa-*
+          pattern: certified-kappa-${{ github.run_id }}-${{ github.run_attempt }}-*
           path: kappa
       - name: Compare the κ of the four runs
         shell: bash
@@ -339,7 +424,16 @@ jobs:
             printf 'expected four runs, found %d\n' "${#files[@]}" >&2
             exit 1
           fi
+          for runner in ubuntu-24.04 ubuntu-24.04-arm; do
+            for n in 1 2; do
+              expected="kappa/certified-kappa-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$runner-$n"
+              test -s "$expected/kappa.txt"
+              test -s "$expected/identity.json"
+            done
+          done
           for f in "${files[@]}"; do
+            test -f "$(dirname "$f")/identity.json"
+            cmp "$(dirname "$f")/identity.json" "$(dirname "${files[0]}")/identity.json"
             if ! cmp -s "$f" "${files[0]}"; then
               printf '%s differs from %s\n' "$f" "${files[0]}" >&2
               diff "${files[0]}" "$f" >&2 || true
@@ -353,6 +447,36 @@ jobs:
             cat "${files[0]}"
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
+
+  attest_proposal:
+    name: Sign the qualified certified proposal
+    needs: [land, agree]
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.land.result == 'success' && needs.agree.result == 'success' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the qualified manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: certified-proposal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/certified-proposal
+      - name: Verify the manifest is the one qualified
+        shell: bash
+        env:
+          MANIFEST_DIGEST: ${{ needs.land.outputs.manifest_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$MANIFEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$MANIFEST_DIGEST" "$RUNNER_TEMP/certified-proposal/manifest.json" | sha256sum --check -
+      - name: Sign the qualified manifest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: ${{ runner.temp }}/certified-proposal/manifest.json
 
   # CI-07: the ratchet before merge. The checkout is GitHub's prospective
   # merge commit (refs/pull/N/merge, github.sha); the binding refuses it
@@ -395,3 +519,21 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: scripts/ci/sdk.sh "just ratchet $BASE_SHA strict"
+      # VR-01: the workspace frontier of the registers the strict ratchet just
+      # generated for the bound base and merge, the binding verified again;
+      # it reads them and builds nothing.
+      - name: The workspace frontier of the merge against the bound base
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MERGE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          {
+            echo '## Workspace frontier before merge'
+            echo
+            echo '```json'
+            python3 -I scripts/ci/pr_ratchet.py frontier --base "$BASE_SHA" --head "$HEAD_SHA" --merge "$MERGE_SHA"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

@@ -31,7 +31,7 @@ use super::ir::{
     IrAggregate, IrBlockId, IrBody, IrConstant, IrLocal, IrOperand, IrPlace, IrProjection,
     IrRvalue, IrStatement, IrTerminator,
 };
-use super::parse::{split_path, split_top};
+use super::parse::{split_path, split_top, splits_at_top};
 use super::spec;
 use super::stdlib;
 use crate::lex::{Arm, Decl, Expr};
@@ -41,7 +41,16 @@ use crate::lift::{self, Lift, Residue, Ty, Types};
 #[derive(Clone, Debug)]
 pub(crate) struct Callee {
     pub(crate) name: String,
+    /// Distinct computed outcome ABI; never callable as a normal value.
+    pub(crate) outcomes: bool,
+    /// For a method of a registered trait impl: its owner, trait and name
+    /// as Rust type identities. Only such a method can be bound by a
+    /// compiler-qualified trait call (SB-56, SB-57).
+    pub(crate) method: Option<super::identity::Method>,
     pub(crate) params: Vec<Ty>,
+    /// Its type parameters and dictionary, where the source lift read it as
+    /// a generic definition (SB-44).
+    pub(crate) generic: Option<crate::lift::Generic>,
     /// The forward result: the type of the body's `_0`.
     pub(crate) result: Ty,
     /// Where the definition threads `&mut` parameters: its result type and
@@ -49,13 +58,77 @@ pub(crate) struct Callee {
     pub(crate) threads: Option<(Ty, Vec<usize>)>,
 }
 
+/// An actual compiler body a call may import (SB-63): the body and its own
+/// crate's type environment and constants.
+pub(crate) struct CompilerDefinition<'a> {
+    pub(crate) body: &'a IrBody,
+    /// The body's paired runtime body, where its dump has one (SC-11).
+    pub(crate) runtime: Option<&'a IrBody>,
+    pub(crate) types: &'a Types,
+    pub(crate) consts: &'a BTreeMap<String, IrBody>,
+    pub(crate) krate: String,
+}
+
+/// A source constant's exact admitted value model, distinct from a function item.
+#[derive(Clone, Debug)]
+pub(crate) struct Constant {
+    pub(crate) name: String,
+    pub(crate) result: Ty,
+}
+
+/// Both translators must read this immutable value through the same ABI.
+pub(crate) fn constant_interface(written: &str, result: &Ty, types: &Types) -> bool {
+    super::source::constant_type(written, types).as_ref() == Some(result)
+        && ty(written, types).as_ref() == Ok(result)
+        && super::source::callable_environment(result, types)
+}
+
+/// The source and native readings of Self share the declaring owner's frame.
+pub(crate) fn constant_scope(types: &Types, owner: &str) -> Types {
+    let mut scope = types.clone();
+    scope.aliases.insert("Self".into(), types.resolve(owner));
+    scope.generic.remove("Self");
+    scope.native_views.remove("Self");
+    if let Ok(native) = ty(owner, types) {
+        scope.native_views.insert("Self".into(), native);
+    }
+    scope
+}
+
+/// Source-admitted dictionary slots and exact compiler call bindings (SB-82).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DictionaryFrame {
+    pub(crate) entries: Vec<lift::Entry>,
+    pub(crate) calls: BTreeMap<String, usize>,
+}
+
+/// Resolve a consumer source method using the exact caller frame, never the library namespace.
+pub(crate) type ConsumerDispatch<'a> = dyn Fn(&str, &[Option<String>], &str) -> Option<Callee> + 'a;
+
 /// What every function of a crate is translated against.
 pub(crate) struct Cx<'a> {
     pub(crate) types: &'a Types,
+    /// Admitted source signatures in this crate's coherent impl scope.
+    pub(crate) source_sigs: &'a BTreeMap<String, crate::lift::Sig>,
     /// `usize`'s widths on the declared targets, narrowest first.
     pub(crate) widths: &'a [(u32, Vec<String>)],
+    pub(crate) captured_source_width: Option<u32>,
     /// Functions by the path MIR prints for them, with the crate prefixed.
     pub(crate) callees: &'a BTreeMap<String, Callee>,
+    /// Exact source constant declarations, separate from callable names (SB-50).
+    pub(crate) constants: &'a BTreeMap<String, Constant>,
+    /// The frame of the source question being translated: the key of its
+    /// compiler-qualified calls' bindings.
+    pub(crate) compiler_scope: &'a str,
+    /// Each source question's compiler-qualified calls, bound by identity.
+    pub(crate) compiler_bindings: &'a super::identity::Bindings,
+    pub(crate) consumer_dispatch: Option<&'a ConsumerDispatch<'a>>,
+    pub(crate) dictionary_frames: &'a BTreeMap<String, DictionaryFrame>,
+    /// The frame each closure's body belongs to, by the closure's type.
+    pub(crate) closure_scopes: &'a BTreeMap<String, String>,
+    /// The content-bound compiler bodies a bound callee imports, by the
+    /// callee's name (SB-63).
+    pub(crate) compiler_definitions: &'a BTreeMap<String, CompilerDefinition<'a>>,
     /// The crate's identifier, which MIR leaves off its own paths.
     pub(crate) krate: String,
     /// Names a parameter or helper may not take.
@@ -69,11 +142,17 @@ pub(crate) struct Cx<'a> {
     pub(crate) consts: &'a BTreeMap<String, IrBody>,
     /// The closures' bodies, by the closure's type as MIR prints it.
     pub(crate) closures: &'a BTreeMap<String, IrBody>,
+    /// A closure's paired runtime body, by the closure's type, where its
+    /// compiler environment is unique (SC-09).
+    pub(crate) residual_closures: &'a BTreeMap<String, IrBody>,
     /// The std instances being translated, outermost first: one that would
     /// translate itself again is residue.
     pub(crate) active: &'a [String],
     /// In core's scope, core's own bodies, which its calls name.
     pub(crate) core: Option<&'a super::link::CoreLink>,
+    /// Library-owned semantics without switching the consumer to the core census ABI.
+    pub(crate) library: Option<&'a super::link::CoreLink>,
+    pub(crate) library_module: String,
     /// The data layout of each target the translation answers for (see
     /// [`super::layout`]); none where the dumps record none.
     pub(crate) layouts: &'a [super::layout::DataLayout],
@@ -84,6 +163,10 @@ pub(crate) struct Cx<'a> {
 }
 
 impl<'a> Cx<'a> {
+    fn semantics(&self) -> Option<&'a super::link::CoreLink> {
+        self.core.or(self.library)
+    }
+
     /// The same context, with `active` the instances being translated.
     fn within<'b>(&'b self, active: &'b [String]) -> Cx<'b>
     where
@@ -91,20 +174,114 @@ impl<'a> Cx<'a> {
     {
         Cx {
             types: self.types,
+            source_sigs: self.source_sigs,
             widths: self.widths,
+            captured_source_width: self.captured_source_width,
             callees: self.callees,
+            constants: self.constants,
+            compiler_scope: self.compiler_scope,
+            compiler_bindings: self.compiler_bindings,
+            consumer_dispatch: self.consumer_dispatch,
+            dictionary_frames: self.dictionary_frames,
+            closure_scopes: self.closure_scopes,
+            compiler_definitions: self.compiler_definitions,
             krate: self.krate.clone(),
             taken: self.taken,
             explicit: self.explicit,
             limit: self.limit,
             consts: self.consts,
             closures: self.closures,
+            residual_closures: self.residual_closures,
             active,
             core: self.core,
+            library: self.library,
+            library_module: self.library_module.clone(),
             layouts: self.layouts,
             backward: false,
         }
     }
+
+    /// The definition a call of `path` binds: a compiler-qualified trait
+    /// path only through its question's identity bindings (a shared method
+    /// name supplies no provider), any other path by the path MIR prints,
+    /// with the crate prefixed or as printed.
+    fn callee(&self, path: &str) -> Option<&Callee> {
+        if self.library.is_some() {
+            return None;
+        }
+        // A path the question's bindings name (a qualified trait call, or a
+        // free function of a literal path module, SC-04) binds that.
+        let bound = self
+            .compiler_bindings
+            .get(self.compiler_scope)
+            .and_then(|frame| frame.get(path));
+        if bound.is_some() || super::identity::qualified(path) {
+            return bound;
+        }
+        self.callees
+            .get(&format!("{}::{path}", self.krate))
+            .or_else(|| self.callees.get(path))
+    }
+}
+
+/// Only an exact, closed, single-constructor data schema supplies an
+/// exhaustive projection without a dominating variant test.
+fn singleton_schema(ty: &Ty, variant: &str, types: &Types) -> Option<Vec<Ty>> {
+    let Ty::Named(owner) = ty else { return None };
+    let [(declared, fields)] = types.datas.get(owner)?.as_slice() else {
+        return None;
+    };
+    if declared != variant || fields.iter().any(|(_, ty)| !ty.parameters().is_empty()) {
+        return None;
+    }
+    Some(fields.iter().map(|(_, ty)| ty.clone()).collect())
+}
+
+/// The storage leaf must retain its semantic carrier, not merely its
+/// printed SDK representation. Wider conversions require a separate codec.
+fn storage_carrier(incoming: &Ty, stored: &Ty) -> bool {
+    incoming == stored
+}
+
+/// Read the callable's emitted interface rather than inferring purity from
+/// its Rust signature. A memory argument is additional to the Rust arguments,
+/// and its returned state is last in the same tuple as the mutable values.
+fn closure_call_abi(
+    parameters: &[(String, String)],
+    result: &str,
+    arguments: &[Ty],
+    returned: &Ty,
+    threaded_values: &[Ty],
+    types: &Types,
+) -> Lift<(bool, Ty)> {
+    let bad = || {
+        kind(
+            "TerminatorKind::Call",
+            "a closure whose emitted state interface differs from the call",
+        )
+    };
+    let memory = super::memory::memory_ty();
+    let takes_memory = parameters.len() == arguments.len() + 1
+        && parameters
+            .last()
+            .is_some_and(|(_, t)| *t == memory.render());
+    if parameters.len() != arguments.len() + usize::from(takes_memory)
+        || parameters
+            .iter()
+            .zip(arguments)
+            .any(|((_, p), a)| *p != a.render())
+    {
+        return Err(bad());
+    }
+    let mut rest = threaded_values.to_vec();
+    if takes_memory {
+        rest.push(memory);
+    }
+    let full = threaded_result(returned, &rest, types);
+    if result != full.render() {
+        return Err(bad());
+    }
+    Ok((takes_memory, full))
 }
 
 /// A translated function: its declarations, in dependency order, the
@@ -112,10 +289,41 @@ impl<'a> Cx<'a> {
 /// needs.
 #[derive(Clone, Debug)]
 pub(crate) struct Lowered {
+    /// Exact typed interface of a lowered body; synthetic proof slices have none.
+    pub(crate) abi: Option<NativeAbi>,
+    /// A reached compiler-library body requires an explicit outcome candidate.
+    pub(crate) library_outcomes: bool,
     pub(crate) decls: Vec<Decl>,
     pub(crate) calls: BTreeSet<String>,
     pub(crate) types: BTreeSet<Ty>,
     pub(crate) aux: BTreeMap<String, Decl>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NativeAbi {
+    parameters: Vec<Ty>,
+    result: Ty,
+    memory: bool,
+}
+
+fn imported_backward_abi(
+    abi: &NativeAbi,
+    parameters: &[Ty],
+    returned: &Ty,
+    states: &[Ty],
+    types: &Types,
+) -> bool {
+    let result = match states {
+        [] => return false,
+        [one] => one.clone(),
+        several => types.tuple(several.to_vec()),
+    };
+    !abi.memory
+        && abi
+            .parameters
+            .iter()
+            .eq(parameters.iter().chain([returned]))
+        && abi.result == result
 }
 
 /// A value in the environment.
@@ -126,8 +334,8 @@ enum Val {
     /// The pair an overflow-checked operator yields: the exact value, and
     /// whether it leaves the type's range.
     Checked(String, String, Ty),
-    /// The discriminant of the value at a place.
-    Disc(IrPlace),
+    /// The discriminant of an enum, captured when MIR reads it.
+    Disc(Box<TagRead>),
     /// A mutable borrow of a place (a local or a part of one): a call that
     /// takes it returns the place's new value as well (its backward
     /// function, as in Aeneas), and a write through it writes the place.
@@ -146,10 +354,34 @@ enum Val {
     },
 }
 
+/// An enum as it was when MIR read its discriminant: its value and type,
+/// its one inhabited variant where its type has one, and, for a guarded
+/// option, its guard and held value. A later write of the enum does not
+/// change a tag already read.
+#[derive(Clone, Debug)]
+struct TagRead {
+    value: String,
+    ty: Ty,
+    only: Option<Inhabited>,
+    guarded: Option<(String, String)>,
+}
+
+/// The tag read saved in the local `op` names.
+fn saved_tag<'a>(op: &IrOperand, st: &'a State) -> Option<&'a TagRead> {
+    let (IrOperand::Copy(place) | IrOperand::Move(place)) = op else {
+        return None;
+    };
+    match st.env.get(&place.local) {
+        Some(Val::Disc(tag)) if place.projection.is_empty() => Some(tag),
+        _ => None,
+    }
+}
+
 /// What a call gives: its value, the new value of each mutably borrowed
 /// argument (by position), and the guard of a guarded `Option`.
 struct Called {
     term: String,
+    outcomes: bool,
     updates: BTreeMap<usize, String>,
     guard: Option<String>,
     /// A callee that threads `&mut` parameters: `term` is its tuple, of
@@ -169,6 +401,7 @@ impl Called {
     fn value(term: String) -> Self {
         Self {
             term,
+            outcomes: false,
             updates: BTreeMap::new(),
             guard: None,
             threads: None,
@@ -176,6 +409,57 @@ impl Called {
             backward: None,
         }
     }
+}
+
+/// An administrative result binding retains its carrier until emission.
+struct CallBinding {
+    name: String,
+    ty: Ty,
+    value: String,
+    frame: Option<String>,
+}
+
+impl CallBinding {
+    fn constructor(&self) -> Option<(String, String)> {
+        let schema = self.frame.as_ref()?;
+        let ty = self.ty.render();
+        Some((
+            format!("(ctor {schema}.Bound [{ty}] {})", self.value),
+            format!("(ctor {schema}.Bound [{ty}] {})", self.name),
+        ))
+    }
+
+    fn wrap(self, rest: Expr) -> Expr {
+        if let Some((scrutinee, _)) = self.constructor() {
+            Expr::Match {
+                scrutinee,
+                arms: vec![Arm {
+                    pattern: format!(
+                        "{}.Bound {}",
+                        self.frame.as_deref().expect("constructor frame"),
+                        self.name
+                    ),
+                    body: rest,
+                }],
+            }
+        } else {
+            Expr::Let {
+                name: self.name,
+                ty: self.ty.render(),
+                value: Box::new(Expr::Flat(self.value)),
+                body: Box::new(rest),
+            }
+        }
+    }
+}
+
+enum CallFlow {
+    Binding(CallBinding),
+    Outcome {
+        binding: CallBinding,
+        value: String,
+        result: Ty,
+    },
 }
 
 /// A condition a branch establishes.
@@ -190,10 +474,12 @@ enum MirStep {
 #[derive(Clone, Debug, Default)]
 struct State {
     env: BTreeMap<IrLocal, Val>,
+    /// Immutable dictionary slots in the current callable frame.
+    dictionaries: BTreeMap<String, (String, Ty)>,
     path: Vec<MirStep>,
     /// Match binders in scope, with their types.
     binders: Vec<(String, Ty)>,
-    /// The binders of each variant a place is known to hold: place text,
+    /// The binders of each variant an immutable value is known to hold: typed value,
     /// variant -> binder names.
     bound: BTreeMap<(String, String), Vec<String>>,
     /// Facts the language guarantees about terms on this path.
@@ -229,6 +515,7 @@ type Transform = (String, Option<(Ty, usize)>);
 struct Loop {
     name: String,
     live: Vec<(IrLocal, String, Ty)>,
+    dictionaries: Vec<String>,
     /// The locals whose values live in memory, by their pointers'
     /// parameters, and the memory's parameter, after the live locals.
     carried: Vec<(IrLocal, String)>,
@@ -241,9 +528,119 @@ struct Loop {
     /// In a backward function, the parameter that takes the returned
     /// borrow's new value, last.
     new: Option<String>,
+    boundary: Option<RegionBoundary>,
+    /// Packet carrier, parameter, and independently derived unpacked measure.
+    packet: Option<(Ty, String, String)>,
 }
 
+/// A nested region returns only state it changes; its caller owns continuation.
+#[derive(Clone, Debug)]
+struct RegionBoundary {
+    name: String,
+    blocks: BTreeSet<IrBlockId>,
+    exits: BTreeMap<IrBlockId, Vec<(IrLocal, Ty)>>,
+}
+
+/// Natural-loop structure derived solely from the compiler control-flow graph.
+fn natural_regions(body: &IrBody) -> Lift<BTreeMap<IrBlockId, BTreeSet<IrBlockId>>> {
+    let mut regions: BTreeMap<IrBlockId, BTreeSet<IrBlockId>> = BTreeMap::new();
+    let n = body.blocks.len();
+    if n == 0 {
+        return Err(kind("IrBody", "a control-flow graph without an entry"));
+    }
+    let succ: Vec<Vec<IrBlockId>> = body
+        .blocks
+        .iter()
+        .map(|b| b.terminator.successors())
+        .collect();
+    if succ.iter().flatten().any(|s| *s >= n) {
+        return Err(kind("TerminatorKind::Goto", "an edge to a missing block"));
+    }
+    // Depth-first, iteratively: an edge to a block on the stack is a back
+    // edge.
+    let mut state = vec![0u8; n];
+    let mut back: Vec<(IrBlockId, IrBlockId)> = Vec::new();
+    let mut stack: Vec<(IrBlockId, usize)> = vec![(0, 0)];
+    state[0] = 1;
+    while let Some((b, i)) = stack.pop() {
+        if let Some(&s) = succ[b].get(i) {
+            stack.push((b, i + 1));
+            if s >= n {
+                return Err(kind("TerminatorKind::Goto", "an edge to a missing block"));
+            }
+            match state[s] {
+                0 => {
+                    state[s] = 1;
+                    stack.push((s, 0));
+                }
+                1 => back.push((b, s)),
+                _ => {}
+            }
+        } else {
+            state[b] = 2;
+        }
+    }
+    let mut pred: Vec<Vec<IrBlockId>> = vec![Vec::new(); n];
+    for (b, ss) in succ.iter().enumerate() {
+        for &s in ss {
+            pred[s].push(b);
+        }
+    }
+    if back.is_empty() {
+        return Ok(regions);
+    }
+    let mut by_header: BTreeMap<IrBlockId, Vec<IrBlockId>> = BTreeMap::new();
+    for (tail, head) in back {
+        by_header.entry(head).or_default().push(tail);
+    }
+    for (head, tails) in by_header {
+        // A header dominates its latches iff deleting it disconnects every
+        // latch from entry. Keep only one linear-size reachability set.
+        let mut bypass = vec![false; n];
+        let mut work = if head == 0 { Vec::new() } else { vec![0] };
+        while let Some(b) = work.pop() {
+            if b == head || bypass[b] {
+                continue;
+            }
+            bypass[b] = true;
+            work.extend(succ[b].iter().copied());
+        }
+        if tails.iter().any(|tail| bypass[*tail]) {
+            return Err(kind(
+                "TerminatorKind::Goto",
+                "an irreducible region with multiple entries",
+            ));
+        }
+        let region = regions.entry(head).or_default();
+        region.insert(head);
+        let mut work = tails;
+        while let Some(b) = work.pop() {
+            if region.insert(b) {
+                work.extend(pred[b].iter().copied().filter(|p| state[*p] != 0));
+            }
+        }
+    }
+    let heads: Vec<IrBlockId> = regions.keys().copied().collect();
+    for &h in &heads {
+        for &g in &heads {
+            if h != g
+                && !regions[&h].is_disjoint(&regions[&g])
+                && !regions[&h].is_subset(&regions[&g])
+                && !regions[&g].is_subset(&regions[&h])
+            {
+                return Err(kind(
+                    "TerminatorKind::Goto",
+                    "overlapping regions without a natural nesting hierarchy",
+                ));
+            }
+        }
+    }
+    Ok(regions)
+}
+
+#[derive(Clone)]
 struct Fun<'a, 'c> {
+    library_outcomes: bool,
     cx: &'a Cx<'c>,
     body: &'a IrBody,
     name: String,
@@ -254,12 +651,15 @@ struct Fun<'a, 'c> {
     /// The definition's result: `_0`'s type, followed by the new value of
     /// each `&mut` parameter where it has any (see [`threaded`]).
     result: Ty,
+    /// Explicit computed compiler assertion exits, not a normal-only ABI.
+    outcomes: bool,
     /// Whether the body returns `!`: it never returns, so a diverging call
     /// is its meaning, and the theorem that the call is unreachable is its
     /// callers' to prove.
     diverges: bool,
     loops: BTreeMap<IrBlockId, Option<Loop>>,
     regions: BTreeMap<IrBlockId, BTreeSet<IrBlockId>>,
+    boundary: Option<RegionBoundary>,
     decls: Vec<Decl>,
     calls: BTreeSet<String>,
     types: BTreeSet<Ty>,
@@ -695,14 +1095,449 @@ fn through_pointer(what: &str) -> Residue {
     )
 }
 
+/// `body` lowered, or else its paired runtime body `runtime` in the same
+/// frame, the primary residue kept where both fail: a closure's
+/// environment and an imported dependency keep their owner's frame, and a
+/// primary body that lowers always takes precedence (SC-09, SC-11).
+fn lower_paired(cx: &Cx<'_>, body: &IrBody, runtime: Option<&IrBody>, name: &str) -> Lift<Lowered> {
+    lower(cx, body, name).or_else(|reason| match runtime {
+        Some(alternate) => lower(cx, alternate, name).map_err(|_| reason),
+        None => Err(reason),
+    })
+}
+
 /// Translate one body to the definition `name`.
 pub(crate) fn lower(cx: &Cx<'_>, body: &IrBody, name: &str) -> Lift<Lowered> {
+    lower_mode(cx, body, name, false)
+}
+
+/// Explicit internal outcome model. The normal admission path never
+/// selects it; only an isolated, identity-bound qualification can.
+fn lower_outcomes(cx: &Cx<'_>, body: &IrBody, name: &str) -> Lift<Lowered> {
+    if body.has_cleanup
+        || body
+            .blocks
+            .iter()
+            .any(|b| matches!(b.terminator, IrTerminator::Drop(_)))
+    {
+        return Err(kind(
+            "TerminatorKind::Assert",
+            "panic cleanup needs an admitted effect interface",
+        ));
+    }
+    let returned = body.locals.first().map(String::as_str).unwrap_or("").trim();
+    if cx.backward
+        || returned == "!"
+        || mut_target(returned).is_some()
+        || syn::parse_str::<syn::Type>(returned)
+            .ok()
+            .is_some_and(|t| super::views::borrows_mutably(&crate::convert::ty(&t)))
+    {
+        return Err(kind(
+            "TerminatorKind::Return",
+            "a panic outcome needs an admitted returned-borrow interface",
+        ));
+    }
+    if !outcome_required(cx, body)
+        && !lower(cx, body, name).is_ok_and(|normal| normal.library_outcomes)
+    {
+        return Err(kind(
+            "TerminatorKind::Assert",
+            "no compiler assertion or outcome dependency exit",
+        ));
+    }
+    lower_mode(cx, body, name, true)
+}
+
+/// Whether this body directly computes an assertion or calls an already
+/// constructed outcome ABI. The caller must not fall back to its normal ABI
+/// when this is true and the alternate lowering refuses.
+pub(crate) fn outcome_required(cx: &Cx<'_>, body: &IrBody) -> bool {
+    body.blocks.iter().any(|b| match &b.terminator {
+        IrTerminator::Assert { .. } => true,
+        IrTerminator::Call { callee, .. } => cx.callee(callee).is_some_and(|c| c.outcomes),
+        _ => false,
+    })
+}
+
+/// Read an alternate interface from its actual declaration. Threaded
+/// positions are inherited only from the exact original value-state ABI.
+fn outcome_callee(normal: &Callee, decl: &Decl, types: &Types) -> Lift<Callee> {
+    let refuse = || {
+        kind(
+            "TerminatorKind::Call",
+            "incompatible native outcome provider interface",
+        )
+    };
+    let Decl::Definition {
+        name,
+        parameters,
+        result,
+        type_parameters,
+        ..
+    } = decl
+    else {
+        return Err(refuse());
+    };
+    if normal.outcomes
+        || normal.generic.is_some()
+        || name == &normal.name
+        || !type_parameters.is_empty()
+        || parameters.len() != normal.params.len()
+        || parameters
+            .iter()
+            .zip(&normal.params)
+            .any(|((_, p), t)| *p != t.render())
+    {
+        return Err(refuse());
+    }
+    let outcome = Ty::Outcome(Box::new(normal.result.clone()), Box::new(Ty::Str));
+    let threads = if let Some((full, positions)) = &normal.threads {
+        if positions.is_empty() || positions.windows(2).any(|p| p[0] >= p[1]) {
+            return Err(refuse());
+        }
+        let values: Vec<_> = positions
+            .iter()
+            .map(|&i| normal.params.get(i).cloned())
+            .collect::<Option<_>>()
+            .ok_or_else(refuse)?;
+        if *full != threaded_result(&normal.result, &values, types) {
+            return Err(refuse());
+        }
+        Some((threaded_result(&outcome, &values, types), positions.clone()))
+    } else {
+        None
+    };
+    let expected = threads.as_ref().map_or(&outcome, |(full, _)| full);
+    if *result != expected.render() {
+        return Err(refuse());
+    }
+    Ok(Callee {
+        name: name.clone(),
+        outcomes: true,
+        threads,
+        ..normal.clone()
+    })
+}
+
+/// Construct just the alternate provider, without creating or presuming
+/// an equivalence verdict for its original interface.
+pub(crate) fn lower_outcome_provider(
+    cx: &Cx<'_>,
+    body: &IrBody,
+    normal: &Callee,
+    name: &str,
+) -> Lift<(Callee, Lowered)> {
+    if cx.taken.contains(name) || super::closure_type(body).is_some() {
+        return Err(kind(
+            "TerminatorKind::Call",
+            "invalid native outcome provider identity",
+        ));
+    }
+    let model = lower_outcomes(cx, body, name)?;
+    let decl = model
+        .decls
+        .iter()
+        .find(|d| d.name() == name)
+        .ok_or_else(|| {
+            kind(
+                "TerminatorKind::Call",
+                "missing native outcome provider declaration",
+            )
+        })?;
+    let interface = outcome_callee(normal, decl, cx.types)?;
+    Ok((interface, model))
+}
+
+/// Build an isolated conversion candidate from the same compiler body and
+/// original question. A panic cannot produce a value of the old ABI.
+/// The SDK must establish the total-success equivalence before this could
+/// stand in for the original normal-return model (D-1204-11).
+pub(crate) struct OutcomeBridge {
+    pub(crate) lowered: Lowered,
+    pub(crate) identity: String,
+    pub(crate) outcome_roots: Vec<String>,
+    pub(crate) outcome_calls: BTreeSet<String>,
+    pub(crate) equivalence_root: String,
+}
+
+pub(crate) fn lower_outcome_bridge(
+    cx: &Cx<'_>,
+    outcome_cx: &Cx<'_>,
+    body: &IrBody,
+    original: &str,
+    source_kappa: &str,
+) -> Lift<OutcomeBridge> {
+    let refuse = |reason: &str| kind("TerminatorKind::Return", reason);
+    if !super::verdict::valid_sha256(source_kappa) {
+        return Err(refuse(
+            "outcome conversion needs an exact source question identity",
+        ));
+    }
+    let normal = lower(cx, body, original)?;
+    // Only closed, direct interfaces are convertible at this stage.
+    let Some(Decl::Definition {
+        parameters,
+        result,
+        type_parameters,
+        ..
+    }) = normal.decls.iter().find(|d| d.name() == original)
+    else {
+        return Err(refuse("missing original interface"));
+    };
+    if !type_parameters.is_empty()
+        || !cx.types.generic.is_empty()
+        || parameters.len() != body.arity
+        || super::closure_type(body).is_some()
+        || parameters.iter().any(|(_, t)| t.contains('\''))
+    {
+        return Err(refuse("outcome conversion needs a closed direct interface"));
+    }
+    let returned = ty(
+        body.locals
+            .first()
+            .ok_or_else(|| refuse("missing original result"))?,
+        cx.types,
+    )?;
+    let threads: Vec<Ty> = threaded(&body.locals, body.arity, false, cx.types)
+        .into_iter()
+        .map(|i| ty(&body.locals[i], cx.types))
+        .collect::<Lift<_>>()?;
+    let original_result = threaded_result(&returned, &threads, cx.types);
+    let outcome_ty = Ty::Outcome(Box::new(returned.clone()), Box::new(Ty::Str));
+    let outcome_result = threaded_result(&outcome_ty, &threads, cx.types);
+    if *result != original_result.render() {
+        return Err(refuse(
+            "original result does not match the typed conversion",
+        ));
+    }
+    let normal_bytes: Vec<String> = normal
+        .aux
+        .values()
+        .chain(&normal.decls)
+        .map(crate::lex::render_decl)
+        .collect();
+    let identity = crate::project::sha(
+        serde_json::json!([
+            "uorust/native-outcome-bridge/1",
+            source_kappa,
+            &body.path,
+            original,
+            normal_bytes
+        ])
+        .to_string()
+        .as_bytes(),
+    );
+    let outcome_name = format!("nativeOutcome{identity}");
+    let conversion_name = format!("nativeSuccess{identity}");
+    let proof_name = format!("nativeEquivalent{identity}");
+    let reserved = [&outcome_name, &conversion_name, &proof_name];
+    if reserved.iter().any(|n| {
+        cx.taken.contains(*n)
+            || normal
+                .decls
+                .iter()
+                .chain(normal.aux.values())
+                .any(|d| d.name() == n.as_str())
+    }) {
+        return Err(refuse("outcome conversion identity collides"));
+    }
+    let mut outcome = lower_outcomes(outcome_cx, body, &outcome_name)?;
+    let outcome_calls = outcome.calls.clone();
+    let outcome_roots = outcome
+        .aux
+        .keys()
+        .cloned()
+        .chain(outcome.decls.iter().map(|d| d.name().to_string()))
+        .collect();
+    let Some(Decl::Definition {
+        parameters: outcome_parameters,
+        result: outcome_type,
+        type_parameters,
+        ..
+    }) = outcome.decls.iter().find(|d| d.name() == outcome_name)
+    else {
+        return Err(refuse("missing computed outcome interface"));
+    };
+    if outcome_parameters != parameters
+        || *outcome_type != outcome_result.render()
+        || !type_parameters.is_empty()
+        || outcome
+            .decls
+            .iter()
+            .chain(outcome.aux.values())
+            .any(|d| d.name() == conversion_name || d.name() == proof_name)
+    {
+        return Err(refuse(
+            "computed outcome interface differs from its original binding",
+        ));
+    }
+    let argument = |base: &str| {
+        let mut name = base.to_string();
+        while parameters.iter().any(|(p, _)| p == &name) {
+            name.push('V');
+        }
+        name
+    };
+    let value = argument("outcomeValue");
+    let held = argument("normalValue");
+    let failed = argument("panicReason");
+    let call = |name: &str| {
+        if parameters.is_empty() {
+            // A nullary global uses explicit application, not a local name.
+            format!("({name})")
+        } else {
+            format!(
+                "({name} {})",
+                parameters
+                    .iter()
+                    .map(|(p, _)| p.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )
+        }
+    };
+    let success = if threads.is_empty() {
+        held.clone()
+    } else {
+        let mut fields = vec![held.clone()];
+        fields.extend((1..=threads.len()).map(|i| lift::tuple_item(&outcome_result, &value, i)));
+        lift::tuple_value(&original_result, &fields)
+    };
+    let scrutinee = if threads.is_empty() {
+        value.clone()
+    } else {
+        lift::tuple_item(&outcome_result, &value, 0)
+    };
+    let optional = Ty::Option(Box::new(original_result.clone()));
+    outcome.decls.push(Decl::Definition {
+        name: conversion_name.clone(),
+        type_parameters: Vec::new(),
+        parameters: parameters.clone(),
+        result: optional.render(),
+        body: Expr::Let {
+            name: value,
+            ty: outcome_result.render(),
+            value: Box::new(Expr::Flat(call(&outcome_name))),
+            body: Box::new(Expr::Match {
+                scrutinee,
+                arms: vec![
+                    Arm {
+                        pattern: format!("Result.ok {held}"),
+                        body: Expr::Flat(format!(
+                            "(ctor Option.some [{}] {success})",
+                            original_result.render()
+                        )),
+                    },
+                    Arm {
+                        pattern: format!("Result.error {failed}"),
+                        body: Expr::Flat(format!(
+                            "(ctor Option.none [{}])",
+                            original_result.render()
+                        )),
+                    },
+                ],
+            }),
+        },
+        axioms: Vec::new(),
+        recursive: None,
+        termination: None,
+        mutual: None,
+    });
+    // This is an obligation, not a receipt. In particular the equality
+    // cannot hold for an input whose computed outcome is a panic.
+    // Closed computations can be checked by definitional equality. The
+    // restricted simplifier does not reduce every closed if/match redex.
+    let proof = if parameters.is_empty() {
+        "reflexivity{}".into()
+    } else {
+        // The SDK requires definition identities in strict lexical order.
+        let mut definitions = [conversion_name.as_str(), outcome_name.as_str(), original];
+        definitions.sort_unstable();
+        format!("simplify{{definitions: [{}]}}", definitions.join(", "))
+    };
+    outcome.decls.push(Decl::Theorem {
+        name: proof_name.clone(),
+        type_parameters: Vec::new(),
+        parameters: parameters.clone(),
+        statement: format!(
+            "({} = (ctor Option.some [{}] {}))",
+            call(&conversion_name),
+            original_result.render(),
+            call(original)
+        ),
+        proof,
+        axioms: Vec::new(),
+    });
+    for d in normal.decls.iter().chain(normal.aux.values()) {
+        if outcome.decls.iter().chain(outcome.aux.values()).any(|o| {
+            o.name() == d.name() && crate::lex::render_decl(o) != crate::lex::render_decl(d)
+        }) {
+            return Err(refuse("original and outcome declaration collision"));
+        }
+    }
+    // The equivalence obligation references the original definition:
+    // emit original definitions first, then the outcome and its bridge.
+    let mut original_decls: Vec<_> = normal
+        .decls
+        .into_iter()
+        .filter(|d| !outcome.decls.iter().any(|o| o.name() == d.name()))
+        .collect();
+    original_decls.append(&mut outcome.decls);
+    outcome.decls = original_decls;
+    for (name, d) in normal.aux {
+        outcome.aux.entry(name).or_insert(d);
+    }
+    outcome.library_outcomes |= normal.library_outcomes;
+    outcome.calls.extend(normal.calls);
+    outcome.types.extend(normal.types);
+    outcome.types.extend(optional.mentions());
+    outcome.types.insert(optional);
+    Ok(OutcomeBridge {
+        lowered: outcome,
+        identity,
+        outcome_roots,
+        outcome_calls,
+        equivalence_root: proof_name,
+    })
+}
+
+fn lower_mode(cx: &Cx<'_>, body: &IrBody, name: &str, outcomes: bool) -> Lift<Lowered> {
+    if !cx.types.generic.is_empty()
+        || body
+            .locals
+            .iter()
+            .any(|t| super::views::touches(t, cx.types))
+        || body
+            .locals
+            .iter()
+            .filter_map(|t| ty(t, cx.types).ok())
+            .any(|t| !t.parameters().is_empty())
+    {
+        let mut pending = vec![0];
+        let mut visited = BTreeSet::new();
+        while let Some(block) = pending.pop() {
+            if !visited.insert(block) {
+                continue;
+            }
+            let Some(block) = body.blocks.get(block) else {
+                continue;
+            };
+            if matches!(block.terminator, IrTerminator::Drop(_)) {
+                return Err(kind(
+                    "TerminatorKind::Drop",
+                    "a generic body's drop glue needs an admitted effect model",
+                ));
+            }
+            pending.extend(block.terminator.successors());
+        }
+    }
     // A body reaches memory where it takes an address or reads through a
     // pointer, or where a callee does: then the memory is threaded through
     // it.
     let direct = reaches_memory(body);
-    match lower_in(cx, body, name, direct) {
-        Err(r) if !direct && is_needs_memory(&r) => lower_in(cx, body, name, true),
+    match lower_in(cx, body, name, direct, outcomes) {
+        Err(r) if !direct && is_needs_memory(&r) => lower_in(cx, body, name, true, outcomes),
         Err(r) if is_needs_memory(&r) => Err(kind(
             MEMORY_KIND,
             "a memory the body's translation cannot thread",
@@ -711,17 +1546,26 @@ pub(crate) fn lower(cx: &Cx<'_>, body: &IrBody, name: &str) -> Lift<Lowered> {
     }
 }
 
-fn lower_in(cx: &Cx<'_>, body: &IrBody, name: &str, memory: bool) -> Lift<Lowered> {
+fn lower_in(cx: &Cx<'_>, body: &IrBody, name: &str, memory: bool, outcomes: bool) -> Lift<Lowered> {
+    if outcomes && memory {
+        return Err(kind(
+            MEMORY_KIND,
+            "panic outcomes need an admitted heap-state interface",
+        ));
+    }
     let mut f = Fun {
+        library_outcomes: false,
         cx,
         body,
         name: name.to_string(),
         params: Vec::new(),
         ret: Ty::Unit,
         result: Ty::Unit,
+        outcomes,
         diverges: body.locals.first().is_some_and(|t| t.trim() == "!"),
         loops: BTreeMap::new(),
         regions: BTreeMap::new(),
+        boundary: None,
         decls: Vec::new(),
         calls: BTreeSet::new(),
         types: BTreeSet::new(),
@@ -769,6 +1613,31 @@ fn lower_in(cx: &Cx<'_>, body: &IrBody, name: &str, memory: bool) -> Lift<Lowere
     f.mut_params.extend(threads.iter().copied());
     f.ret = f.local_ty(0, &[])?;
     let mut st = State::default();
+    if super::closure_type(body).is_none() {
+        if let Some(frame) = cx.dictionary_frames.get(cx.compiler_scope) {
+            if !frame.entries.is_empty() && (memory || cx.backward || !threads.is_empty()) {
+                return Err(kind(
+                    spec::MirTerminatorKind::Call.path(),
+                    "a source dictionary needs its immutable native interface",
+                ));
+            }
+            for entry in &frame.entries {
+                let name = f.fresh(Some(&entry.name), usize::MAX);
+                f.params.push((name.clone(), entry.ty.clone()));
+                if st
+                    .dictionaries
+                    .insert(entry.name.clone(), (name, entry.ty.clone()))
+                    .is_some()
+                {
+                    return Err(kind(
+                        spec::MirTerminatorKind::Call.path(),
+                        "duplicate dictionary slot",
+                    ));
+                }
+                f.mention(&entry.ty);
+            }
+        }
+    }
     // A closure's definition takes its environment first (the struct of its
     // captures), then its arguments.
     let closure = super::closure_type(body);
@@ -859,7 +1728,12 @@ fn lower_in(cx: &Cx<'_>, body: &IrBody, name: &str, memory: bool) -> Lift<Lowere
         st.memory = Some(m);
         threads_ty.push(super::memory::memory_ty());
     }
-    f.result = threaded_result(&f.ret, &threads_ty, cx.types);
+    let forward = if outcomes {
+        Ty::Outcome(Box::new(f.ret.clone()), Box::new(Ty::Str))
+    } else {
+        f.ret.clone()
+    };
+    f.result = threaded_result(&forward, &threads_ty, cx.types);
     // The backward function takes the returned borrow's new value last, and
     // gives the last value of the one `&mut` parameter it threads.
     if cx.backward {
@@ -926,6 +1800,7 @@ fn lower_in(cx: &Cx<'_>, body: &IrBody, name: &str, memory: bool) -> Lift<Lowere
         f.mention(&t);
     }
     let main = Decl::Definition {
+        type_parameters: Vec::new(),
         name: name.to_string(),
         parameters: f
             .params
@@ -941,6 +1816,12 @@ fn lower_in(cx: &Cx<'_>, body: &IrBody, name: &str, memory: bool) -> Lift<Lowere
     };
     f.decls.push(main);
     Ok(Lowered {
+        abi: Some(NativeAbi {
+            parameters: f.params.iter().map(|(_, ty)| ty.clone()).collect(),
+            result,
+            memory,
+        }),
+        library_outcomes: f.library_outcomes,
         decls: f.decls,
         calls: f.calls,
         types: f.types,
@@ -993,6 +1874,30 @@ impl Fun<'_, '_> {
     /// The type of the value at the place `steps` reach from the local
     /// `l`: a borrow (shared or mutable) is the value it borrows, so a
     /// dereference keeps the type.
+    /// The Rust type MIR prints for an operand, where it prints one.
+    fn operand_type(&self, operand: &IrOperand) -> Option<String> {
+        match operand {
+            IrOperand::Copy(place) | IrOperand::Move(place) => {
+                let mut written = self.body.locals.get(place.local)?.clone();
+                for projection in &place.projection {
+                    written = match projection {
+                        IrProjection::Deref => referent(&written)?,
+                        IrProjection::Field(_, ty) => ty.clone(),
+                        IrProjection::Downcast(_) => written,
+                        _ => return None,
+                    };
+                }
+                Some(written)
+            }
+            IrOperand::Constant(IrConstant::Int(_, suffix)) => Some(suffix.clone()),
+            IrOperand::Constant(IrConstant::Bool(_)) => Some("bool".into()),
+            IrOperand::Constant(IrConstant::Char(_)) => Some("char".into()),
+            IrOperand::Constant(IrConstant::Str(_)) => Some("&str".into()),
+            IrOperand::Constant(IrConstant::Unit) => Some("()".into()),
+            _ => None,
+        }
+    }
+
     fn local_ty(&self, l: IrLocal, steps: &[IrProjection]) -> Lift<Ty> {
         let text = self
             .body
@@ -1059,68 +1964,9 @@ impl Fun<'_, '_> {
         }
     }
 
-    /// Back edges, loop headers and their regions. A loop inside another
-    /// would make two helpers call each other: that is residue.
     fn find_loops(&mut self) -> Lift<()> {
-        let n = self.body.blocks.len();
-        let succ: Vec<Vec<IrBlockId>> = self
-            .body
-            .blocks
-            .iter()
-            .map(|b| b.terminator.successors())
-            .collect();
-        // Depth-first, iteratively: an edge to a block on the stack is a back
-        // edge.
-        let mut state = vec![0u8; n];
-        let mut back: Vec<(IrBlockId, IrBlockId)> = Vec::new();
-        let mut stack: Vec<(IrBlockId, usize)> = vec![(0, 0)];
-        state[0] = 1;
-        while let Some((b, i)) = stack.pop() {
-            if let Some(&s) = succ[b].get(i) {
-                stack.push((b, i + 1));
-                if s >= n {
-                    return Err(kind("TerminatorKind::Goto", "an edge to a missing block"));
-                }
-                match state[s] {
-                    0 => {
-                        state[s] = 1;
-                        stack.push((s, 0));
-                    }
-                    1 => back.push((b, s)),
-                    _ => {}
-                }
-            } else {
-                state[b] = 2;
-            }
-        }
-        let mut pred: Vec<Vec<IrBlockId>> = vec![Vec::new(); n];
-        for (b, ss) in succ.iter().enumerate() {
-            for &s in ss {
-                pred[s].push(b);
-            }
-        }
-        for (tail, head) in back {
-            let region = self.regions.entry(head).or_default();
-            region.insert(head);
-            let mut work = vec![tail];
-            while let Some(b) = work.pop() {
-                if region.insert(b) {
-                    work.extend(pred[b].iter().copied());
-                }
-            }
-        }
-        let heads: Vec<IrBlockId> = self.regions.keys().copied().collect();
-        for &h in &heads {
-            for &g in &heads {
-                if h != g && self.regions[&h].contains(&g) {
-                    return Err(kind(
-                        "TerminatorKind::Goto",
-                        "a loop nested in a loop, whose helpers would call each other",
-                    ));
-                }
-            }
-            self.loops.insert(h, None);
-        }
+        self.regions = natural_regions(self.body)?;
+        self.loops = self.regions.keys().map(|h| (*h, None)).collect();
         Ok(())
     }
 
@@ -1161,16 +2007,36 @@ impl Fun<'_, '_> {
                 }
             }
             match &block.terminator {
-                IrTerminator::Switch(o, ..) | IrTerminator::Assert { condition: o, .. } => {
+                IrTerminator::Switch(o, ..) => {
                     for l in operand_reads(o) {
                         read(l, &d);
                     }
                 }
+                IrTerminator::Assert { condition, .. } => {
+                    for l in operand_reads(condition) {
+                        read(l, &d);
+                    }
+                    if self.outcomes {
+                        // A failed assertion exits with the state at this
+                        // point, even if the success path overwrites it.
+                        for &l in &threads {
+                            read(l, &d);
+                        }
+                    }
+                }
                 IrTerminator::Call {
-                    destination, args, ..
+                    destination,
+                    args,
+                    callee,
+                    ..
                 } => {
                     for o in args {
                         for l in operand_reads(o) {
+                            read(l, &d);
+                        }
+                    }
+                    if self.outcomes && self.cx.callee(callee).is_some_and(|c| c.outcomes) {
+                        for &l in &threads {
                             read(l, &d);
                         }
                     }
@@ -1225,6 +2091,37 @@ impl Fun<'_, '_> {
 
     /// Control reaching `b`: a loop header becomes a call of its helper.
     fn goto(&mut self, b: IrBlockId, st: State) -> Lift<Expr> {
+        if let Some(boundary) = self.boundary.clone().filter(|r| !r.blocks.contains(&b)) {
+            if !st.lends.is_empty() {
+                return Err(kind(
+                    "TerminatorKind::Goto",
+                    "a region exit holding mutable borrows",
+                ));
+            }
+            let locals = boundary
+                .exits
+                .get(&b)
+                .ok_or_else(|| kind("TerminatorKind::Goto", "an undeclared region exit"))?;
+            let mut values = Vec::new();
+            for (local, ty) in locals {
+                match st.env.get(local) {
+                    Some(Val::V(value, actual)) if ty.same(actual) => values.push(value.clone()),
+                    _ => {
+                        return Err(kind(
+                            "TerminatorKind::Goto",
+                            "a region exit with an untransportable live value",
+                        ))
+                    }
+                }
+            }
+            let value = format!(
+                "(ctor {}.Exit{b}{})",
+                boundary.name,
+                values.iter().map(|v| format!(" {v}")).collect::<String>()
+            );
+            self.grow(&value)?;
+            return Ok(Expr::Flat(value));
+        }
         if !self.loops.contains_key(&b) {
             return self.block(b, st);
         }
@@ -1288,18 +2185,223 @@ impl Fun<'_, '_> {
         if let (Some(_), Some((n, _))) = (&lp.new, &self.backward) {
             args.push(n.clone());
         }
-        let call = if args.is_empty() {
+        for slot in &lp.dictionaries {
+            let (value, _) = st.dictionaries.get(slot).ok_or_else(|| {
+                kind(
+                    "TerminatorKind::Goto",
+                    "a loop dictionary slot is unavailable",
+                )
+            })?;
+            args.push(value.clone());
+        }
+        let packet = if let Some((ty, _, _)) = &lp.packet {
+            if args.len() != lp.live.len()
+                || !st.dictionaries.is_empty()
+                || st.memory.is_some()
+                || !st.placed.is_empty()
+                || !st.shared.is_empty()
+                || !st.lends.is_empty()
+                || lp.live.iter().any(|(local, _, expected)| {
+                    !matches!(st.env.get(local), Some(Val::V(_, actual)) if actual == expected)
+                })
+            {
+                return Err(kind("TerminatorKind::Goto", "a loop packet with extra or mistyped state"));
+            }
+            Some(lift::tuple_value(ty, &args))
+        } else {
+            None
+        };
+        let call = if let Some(value) = &packet {
+            format!("({} {value})", lp.name)
+        } else if args.is_empty() {
             lp.name.clone()
         } else {
             format!("({} {})", lp.name, args.join(" "))
         };
         if st.inside == Some(b) {
-            self.decreases(b, &lp, &st)?;
+            self.decreases(b, &lp, &st, packet.as_deref())?;
         } else {
             self.calls.insert(lp.name.clone());
         }
         self.grow(&call)?;
+        if let Some(boundary) = &lp.boundary {
+            if st.inside != Some(b) {
+                return self.continue_region(boundary, call, st);
+            }
+        }
         Ok(Expr::Flat(call))
+    }
+
+    fn returned(&self, value: String) -> String {
+        match &self.boundary {
+            Some(region) => format!("(ctor {}.Return {value})", region.name),
+            None => value,
+        }
+    }
+
+    fn continue_region(
+        &mut self,
+        region: &RegionBoundary,
+        call: String,
+        entry: State,
+    ) -> Lift<Expr> {
+        let mut arms = Vec::new();
+        let returned = self.fresh(Some("returned"), 0);
+        arms.push(Arm {
+            pattern: format!("{}.Return {returned}", region.name),
+            body: Expr::Flat(self.returned(returned)),
+        });
+        for (&target, locals) in &region.exits {
+            let mut state = entry.clone();
+            let mut names = Vec::new();
+            for (local, ty) in locals {
+                let name = self.fresh(
+                    self.body.names.get(*local).cloned().flatten().as_deref(),
+                    *local,
+                );
+                state.env.insert(*local, Val::V(name.clone(), ty.clone()));
+                state.binders.push((name.clone(), ty.clone()));
+                names.push(name);
+            }
+            let suffix = names.iter().map(|n| format!(" {n}")).collect::<String>();
+            state.path.push(MirStep::Match(
+                call.clone(),
+                format!("(ctor {}.Exit{target}{suffix})", region.name),
+            ));
+            arms.push(Arm {
+                pattern: format!("{}.Exit{target}{suffix}", region.name),
+                body: self.goto(target, state)?,
+            });
+        }
+        Ok(Expr::Match {
+            scrutinee: call,
+            arms,
+        })
+    }
+
+    fn region_boundary(
+        &mut self,
+        header: IrBlockId,
+        name: &str,
+        entry: &State,
+    ) -> Lift<Option<RegionBoundary>> {
+        if !self
+            .regions
+            .iter()
+            .any(|(parent, blocks)| *parent != header && blocks.contains(&header))
+        {
+            return Ok(None);
+        }
+        if entry.memory.is_some() || !entry.placed.is_empty() || !entry.lends.is_empty() {
+            return Err(kind(
+                "TerminatorKind::Goto",
+                "a nested region with untransportable memory or borrow state",
+            ));
+        }
+        let blocks = self.regions[&header].clone();
+        let mut written = BTreeSet::new();
+        let mut aliases = Vec::new();
+        for block in &self.body.blocks {
+            for statement in &block.statements {
+                if let IrStatement::Assign(destination, value) = statement {
+                    let reference = self
+                        .body
+                        .locals
+                        .get(destination.local)
+                        .is_some_and(|t| t.starts_with('&') || t.starts_with('*'));
+                    match value {
+                        IrRvalue::Ref(spec::MirBorrowKind::Mut, place) => {
+                            aliases.push((destination.local, place.local))
+                        }
+                        IrRvalue::Use(IrOperand::Copy(place) | IrOperand::Move(place))
+                            if reference =>
+                        {
+                            aliases.push((destination.local, place.local))
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        for &b in &blocks {
+            let block = &self.body.blocks[b];
+            for statement in &block.statements {
+                if let IrStatement::Assign(destination, value) = statement {
+                    written.insert(destination.local);
+                    if let IrRvalue::Ref(spec::MirBorrowKind::Mut, place) = value {
+                        written.insert(place.local);
+                    }
+                }
+            }
+            if let IrTerminator::Call {
+                destination, args, ..
+            } = &block.terminator
+            {
+                written.insert(destination.local);
+                for arg in args {
+                    if let IrOperand::Copy(place) | IrOperand::Move(place) = arg {
+                        if self
+                            .body
+                            .locals
+                            .get(place.local)
+                            .is_some_and(|t| t.starts_with("&mut "))
+                        {
+                            written.insert(place.local);
+                        }
+                    }
+                }
+            }
+        }
+        loop {
+            let old = written.len();
+            for (alias, origin) in &aliases {
+                if written.contains(alias) {
+                    written.insert(*origin);
+                }
+            }
+            if old == written.len() {
+                break;
+            }
+        }
+        let targets: BTreeSet<_> = blocks
+            .iter()
+            .flat_map(|b| self.body.blocks[*b].terminator.successors())
+            .filter(|b| !blocks.contains(b))
+            .collect();
+        let mut exits = BTreeMap::new();
+        for target in targets {
+            let mut locals = Vec::new();
+            for local in self.live_at(target) {
+                if written.contains(&local) || !entry.env.contains_key(&local) {
+                    let ty = self.local_ty(local, &[])?;
+                    self.mention(&ty);
+                    locals.push((local, ty));
+                }
+            }
+            exits.insert(target, locals);
+        }
+        let mut name = crate::lex::pascal(&[name, "Exit"]);
+        while !self.used.insert(name.clone()) {
+            name.push('_');
+        }
+        let mut constructors = vec![("Return".into(), vec![self.result.render()])];
+        constructors.extend(exits.iter().map(|(target, locals)| {
+            (
+                format!("Exit{target}"),
+                locals.iter().map(|(_, t)| t.render()).collect(),
+            )
+        }));
+        self.decls.push(Decl::Data {
+            type_parameters: Vec::new(),
+            name: name.clone(),
+            constructors,
+            mutual: None,
+        });
+        Ok(Some(RegionBoundary {
+            name,
+            blocks,
+            exits,
+        }))
     }
 
     /// The helper of the loop at `h`, built on first use.
@@ -1329,6 +2431,13 @@ impl Fun<'_, '_> {
             inside: Some(h),
             ..State::default()
         };
+        let mut dictionaries = Vec::new();
+        for (slot, (_, ty)) in &entry.dictionaries {
+            let name = self.fresh(Some(slot), usize::MAX);
+            st.dictionaries
+                .insert(slot.clone(), (name.clone(), ty.clone()));
+            dictionaries.push((slot.clone(), name, ty.clone()));
+        }
         for l in live {
             let t = self.local_ty(l, &[]).map_err(|_| {
                 kind(
@@ -1380,6 +2489,11 @@ impl Fun<'_, '_> {
                     .map(|m| (m.clone(), super::memory::memory_ty())),
             )
             .chain(new.iter().cloned())
+            .chain(
+                dictionaries
+                    .iter()
+                    .map(|(_, name, ty)| (name.clone(), ty.clone())),
+            )
             .collect();
         // A loop whose header does not exit on an order of naturals: its
         // measure a natural every write in the loop makes smaller (`x / c`,
@@ -1387,7 +2501,32 @@ impl Fun<'_, '_> {
         // entered under, and keeps, hold (`exp != 0` before `loop { ..
         // exp /= 2 }`): the helper's invariants.
         let mut invariants: Vec<(String, bool)> = Vec::new();
-        let measure = match self.derive_measure(h, &st) {
+        // Rejected speculation must not leak names, declarations or evidence.
+        // The packed carrier is a global, monomorphic record. Generic
+        // state already has a parameter-bound unpacked representation;
+        // emitting a global record for it would leave free type variables.
+        let packet_base = (params.len() > 1
+            && params.iter().all(|(_, _, ty)| ty.parameters().is_empty())
+            && carried.is_empty()
+            && memory.is_none()
+            && new.is_none()
+            && dictionaries.is_empty()
+            && !self.memory
+            && self.mut_params.is_empty()
+            && self.boundary.is_none()
+            && entry.shared.is_empty()
+            && entry.lends.is_empty()
+            && self.packet_header_is_direct(h)
+            && params.iter().all(|(local, _, expected)| {
+                matches!(entry.env.get(local), Some(Val::V(_, actual)) if actual == expected)
+            })
+            && self.regions.get(&h).is_some_and(|region| {
+                !self.regions.iter().any(|(other, blocks)| {
+                    *other != h && !blocks.is_disjoint(region)
+                })
+            }))
+        .then(|| self.clone());
+        let mut measure = match self.derive_measure(h, &st) {
             Ok(m) => m,
             Err(none) => {
                 let region = self.regions.get(&h).cloned().unwrap_or_default();
@@ -1494,13 +2633,73 @@ impl Fun<'_, '_> {
                 (p, vec![l])
             }
         };
+        let mut packet = None;
+        if let Some(mut candidate) =
+            packet_base.filter(|_| invariants.is_empty() && measure.1.is_empty())
+        {
+            let ty = Ty::Tuple(params.iter().map(|(_, _, t)| t.clone()).collect());
+            let state = candidate.fresh(Some("loopState"), 0);
+            let mut packed = st.clone();
+            let mut substitution = BTreeMap::new();
+            for (i, (local, old, t)) in params.iter().enumerate() {
+                let value = lift::tuple_item(&ty, &state, i);
+                substitution.insert(old.clone(), value.clone());
+                if let Some(bits) = fixed(t) {
+                    candidate.ranged.insert(value.clone(), bits);
+                }
+                packed.env.insert(*local, Val::V(value, t.clone()));
+            }
+            candidate.scope = vec![(state.clone(), ty.clone())];
+            candidate.mention(&ty);
+            if let Ok(derived) = candidate.derive_measure(h, &packed) {
+                // Exact rederivation is necessary, but not an SDK proof.
+                // Do not substitute header-generated proof or auxiliary
+                // declarations merely because their counts match. Keep the
+                // original lowering unless their exact bytes agree.
+                let same_declarations = |a: &[Decl], b: &[Decl]| {
+                    a.len() == b.len()
+                        && a.iter()
+                            .zip(b)
+                            .all(|(a, b)| crate::lex::render_decl(a) == crate::lex::render_decl(b))
+                };
+                let same_aux = candidate.aux.len() == self.aux.len()
+                    && candidate.aux.iter().all(|(name, decl)| {
+                        self.aux.get(name).is_some_and(|old| {
+                            crate::lex::render_decl(decl) == crate::lex::render_decl(old)
+                        })
+                    });
+                if derived.1.is_empty()
+                    && derived.0 == stdlib::substitute(&measure.0, &substitution)
+                    && candidate.calls == self.calls
+                    && candidate.obligations == self.obligations
+                    && same_declarations(&candidate.decls, &self.decls)
+                    && same_declarations(&candidate.evidence, &self.evidence)
+                    && same_aux
+                    && candidate.admitted == self.admitted
+                {
+                    packet = Some((ty, state, measure.0.clone()));
+                    measure = derived;
+                    st = packed;
+                    *self = candidate;
+                }
+            }
+        }
+        let boundary = self.region_boundary(h, &name, entry)?;
+        let parent_boundary = self.boundary.clone();
+        self.boundary = boundary.clone();
         let lp = Loop {
             name: name.clone(),
             live: params.clone(),
+            dictionaries: dictionaries
+                .iter()
+                .map(|(slot, _, _)| slot.clone())
+                .collect(),
             carried: carried.clone(),
             memory: memory.clone(),
             invariants: invariants.clone(),
             new: new.as_ref().map(|(n, _)| n.clone()),
+            boundary: boundary.clone(),
+            packet,
         };
         self.loops.insert(h, Some(lp.clone()));
         self.measure = Some(measure.clone());
@@ -1518,9 +2717,9 @@ impl Fun<'_, '_> {
         if let Some(d) = lift::default_of(&self.result, self.cx.types) {
             for (c, holds) in invariants.iter().rev() {
                 let (then, otherwise) = if *holds {
-                    (body, Expr::Flat(d.clone()))
+                    (body, Expr::Flat(self.returned(d.clone())))
                 } else {
-                    (Expr::Flat(d.clone()), body)
+                    (Expr::Flat(self.returned(d.clone())), body)
                 };
                 body = Expr::If {
                     condition: Box::new(Expr::Flat(c.clone())),
@@ -1548,9 +2747,12 @@ impl Fun<'_, '_> {
             .collect();
         self.decls.extend(evidence);
         self.decls.push(Decl::Definition {
+            type_parameters: Vec::new(),
             name: name.clone(),
             parameters,
-            result: result.render(),
+            result: boundary
+                .as_ref()
+                .map_or_else(|| result.render(), |r| r.name.clone()),
             body,
             axioms: vec!["Quot.sound".into(), "propext".into()],
             recursive: None,
@@ -1558,7 +2760,51 @@ impl Fun<'_, '_> {
             mutual: None,
         });
         (self.scope, self.evidence, self.measure) = saved;
+        self.boundary = parent_boundary;
         Ok(lp)
+    }
+
+    /// Packed-state substitution is only valid for a direct, effect-free
+    /// header. The general header evaluator also lowers calls, projections
+    /// and arithmetic that may create proof obligations. Those headers keep
+    /// the existing unpacked representation until separately qualified.
+    fn packet_header_is_direct(&self, h: IrBlockId) -> bool {
+        use spec::MirBinOp as B;
+        let direct = |operand: &IrOperand| match operand {
+            IrOperand::Copy(place) | IrOperand::Move(place) => place.projection.is_empty(),
+            IrOperand::Constant(IrConstant::Int(..) | IrConstant::Bool(_)) => true,
+            _ => false,
+        };
+        let mut seen = BTreeSet::new();
+        let mut b = h;
+        while seen.insert(b) {
+            let Some(block) = self.body.blocks.get(b) else {
+                return false;
+            };
+            for statement in &block.statements {
+                match statement {
+                    IrStatement::Marker(_) | IrStatement::Assume(_) => {}
+                    IrStatement::Assign(place, IrRvalue::Use(value))
+                        if place.projection.is_empty() && direct(value) => {}
+                    IrStatement::Assign(place, IrRvalue::Binary(op, left, right))
+                        if place.projection.is_empty()
+                            && matches!(op, B::Lt | B::Le | B::Gt | B::Ge)
+                            && direct(left)
+                            && direct(right) => {}
+                    _ => return false,
+                }
+            }
+            match &block.terminator {
+                IrTerminator::Goto(next) | IrTerminator::False(_, next)
+                    if !self.loops.contains_key(next) =>
+                {
+                    b = *next;
+                }
+                IrTerminator::Switch(operand, _, _) => return direct(operand),
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// The measure of the loop at `h`, from the condition its header exits
@@ -1627,20 +2873,21 @@ impl Fun<'_, '_> {
                     };
                     // A switch on a guarded option's discriminant exits on
                     // its guard: `None` is 0 and `Some` is 1.
-                    let (c, on_true, on_false) = match self.guarded_disc(op, &st) {
-                        Some((guard, _, _)) => (guard, target(1), target(0)),
-                        None => {
-                            let (c, t) = self.operand(op, &st)?;
-                            if t != Ty::Bool {
-                                return Ok(None);
+                    let (c, on_true, on_false) =
+                        match saved_tag(op, &st).and_then(|tag| tag.guarded.as_ref()) {
+                            Some((guard, _)) => (guard.clone(), target(1), target(0)),
+                            None => {
+                                let (c, t) = self.operand(op, &st)?;
+                                if t != Ty::Bool {
+                                    return Ok(None);
+                                }
+                                match arms.as_slice() {
+                                    [(0, f)] => (c, *otherwise, *f),
+                                    [(1, t)] => (c, *t, *otherwise),
+                                    _ => return Ok(None),
+                                }
                             }
-                            match arms.as_slice() {
-                                [(0, f)] => (c, *otherwise, *f),
-                                [(1, t)] => (c, *t, *otherwise),
-                                _ => return Ok(None),
-                            }
-                        }
-                    };
+                        };
                     return Ok(
                         match (region.contains(&on_true), region.contains(&on_false)) {
                             (true, false) => Some((c, true)),
@@ -1658,7 +2905,13 @@ impl Fun<'_, '_> {
     /// The theorem that a recursive call of the loop at `h` decreases its
     /// measure: the header's condition, evaluated at the call's arguments,
     /// against the same condition at the parameters.
-    fn decreases(&mut self, h: IrBlockId, lp: &Loop, st: &State) -> Lift<()> {
+    fn decreases(
+        &mut self,
+        h: IrBlockId,
+        lp: &Loop,
+        st: &State,
+        argument: Option<&str>,
+    ) -> Lift<()> {
         let Some((measure, _)) = self.measure.clone() else {
             return Err(kind("TerminatorKind::Goto", "a loop without a measure"));
         };
@@ -1669,6 +2922,12 @@ impl Fun<'_, '_> {
             .as_ref()
             .and_then(|(_, ls)| ls.first().copied());
         if let Some(l) = shrinking {
+            if lp.packet.is_some() || argument.is_some() {
+                return Err(kind(
+                    "TerminatorKind::Goto",
+                    "a packed loop cannot use an invariant fallback measure",
+                ));
+            }
             let Some(Val::V(after, _)) = st.env.get(&l) else {
                 return Err(kind(
                     "TerminatorKind::Goto",
@@ -1684,6 +2943,7 @@ impl Fun<'_, '_> {
                 .collect();
             parameters.extend(st.binders.iter().map(|(n, t)| (n.clone(), t.render())));
             self.evidence.push(Decl::Theorem {
+                type_parameters: Vec::new(),
                 name,
                 parameters,
                 statement,
@@ -1691,6 +2951,14 @@ impl Fun<'_, '_> {
                 axioms: vec!["Quot.sound".into(), "propext".into()],
             });
             return Ok(());
+        }
+        // Check the packet boundary before evaluating its next header.
+        // Malformed or effectful packets must not enter the general evaluator.
+        if lp.packet.is_some() && (!self.packet_header_is_direct(h) || argument.is_none()) {
+            return Err(kind(
+                "TerminatorKind::Goto",
+                "a packed loop without a direct header or recursive argument",
+            ));
         }
         let mut next = State {
             inside: Some(h),
@@ -1701,6 +2969,7 @@ impl Fun<'_, '_> {
                 next.env.insert(*l, v.clone());
             }
         }
+        next.dictionaries = st.dictionaries.clone();
         next.placed = st.placed.clone();
         next.memory = st.memory.clone();
         let after = self
@@ -1718,6 +2987,64 @@ impl Fun<'_, '_> {
             ("<?", false) => format!("(prim subtract ({x} + 1) {y} : Nat)"),
             _ => format!("(prim subtract {x} {y} : Nat)"),
         };
+        let then = match (&lp.packet, argument) {
+            (Some((ty, state, old)), Some(argument)) => {
+                if self.scope.as_slice() != [(state.clone(), ty.clone())] {
+                    return Err(kind(
+                        "TerminatorKind::Goto",
+                        "a loop packet outside its scope",
+                    ));
+                }
+                let expected_ty = Ty::Tuple(lp.live.iter().map(|(_, _, t)| t.clone()).collect());
+                let projections: BTreeMap<_, _> = lp
+                    .live
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (_, name, _))| (name.clone(), lift::tuple_item(ty, state, i)))
+                    .collect();
+                if *ty != expected_ty
+                    || projections.len() != lp.live.len()
+                    || measure != stdlib::substitute(old, &projections)
+                {
+                    return Err(kind(
+                        "TerminatorKind::Goto",
+                        "a mismatched packed entry measure",
+                    ));
+                }
+                let mut replacements = BTreeMap::new();
+                let mut values = Vec::new();
+                for (local, name, t) in &lp.live {
+                    let Some(Val::V(value, actual)) = st.env.get(local) else {
+                        return Err(kind("TerminatorKind::Goto", "a missing loop packet value"));
+                    };
+                    if actual != t {
+                        return Err(kind("TerminatorKind::Goto", "a mistyped loop packet value"));
+                    }
+                    replacements.insert(name.clone(), value.clone());
+                    values.push(value.clone());
+                }
+                if argument != lift::tuple_value(ty, &values)
+                    || then != stdlib::substitute(old, &replacements)
+                {
+                    return Err(kind(
+                        "TerminatorKind::Goto",
+                        "a nonequivalent loop packet measure",
+                    ));
+                }
+                // Keep the SDK-exact application to the recursive argument.
+                stdlib::substitute(
+                    &measure,
+                    &BTreeMap::from([(state.clone(), argument.to_string())]),
+                )
+            }
+            (None, None) => then,
+            _ => {
+                return Err(kind(
+                    "TerminatorKind::Goto",
+                    "a missing or unexpected loop packet",
+                ))
+            }
+        };
         let name = format!("decreases_{}_{}", lp.name, self.evidence.len());
         let statement = implication(&hypotheses(&st.path), &format!("({then} < {measure})"));
         let mut parameters: Vec<(String, String)> = self
@@ -1727,6 +3054,7 @@ impl Fun<'_, '_> {
             .collect();
         parameters.extend(st.binders.iter().map(|(n, t)| (n.clone(), t.render())));
         self.evidence.push(Decl::Theorem {
+            type_parameters: Vec::new(),
             name,
             parameters,
             statement,
@@ -1783,12 +3111,85 @@ impl Fun<'_, '_> {
             proof
         };
         self.decls.push(Decl::Theorem {
+            type_parameters: Vec::new(),
             name,
             parameters,
             statement,
             proof,
             axioms: vec!["Quot.sound".into(), "propext".into()],
         });
+    }
+
+    /// Share one content-bound polymorphic identity frame, rejecting collisions
+    /// rather than accepting an unrelated declaration under its name.
+    fn call_binding_schema(&mut self) -> Lift<String> {
+        let digest = crate::project::sha(b"uorust single-value recursive binding v1");
+        let name = format!("MirBoundValue{digest}");
+        let proof = format!("{name}Identity");
+        let declarations = [
+            Decl::Data {
+                name: name.clone(), type_parameters: vec!["Value".into()],
+                constructors: vec![("Bound".into(), vec!["'Value".into()])], mutual: None,
+            },
+            Decl::Theorem {
+                name: proof, type_parameters: vec!["Value".into()],
+                parameters: vec![("value".into(), "'Value".into())],
+                statement: format!("((match (ctor {name}.Bound ['Value] value) | {name}.Bound unbound => unbound) = value)"),
+                proof: "reflexivity{}".into(), axioms: vec![],
+            },
+        ];
+        for declaration in &declarations {
+            let key = declaration.name();
+            if self.cx.taken.contains(key)
+                || self.aux.get(key).is_some_and(|old| {
+                    crate::lex::render_decl(old) != crate::lex::render_decl(declaration)
+                })
+                || (self.used.contains(key) && !self.aux.contains_key(key))
+            {
+                return Err(kind(
+                    spec::MirTerminatorKind::Call.path(),
+                    "recursive call frame identity collision",
+                ));
+            }
+        }
+        for declaration in declarations {
+            self.used.insert(declaration.name().to_string());
+            self.aux
+                .entry(declaration.name().to_string())
+                .or_insert(declaration);
+        }
+        Ok(name)
+    }
+
+    /// Install the binder and the real enclosing match hypothesis before
+    /// any state update can produce evidence that refers to the binding.
+    fn bind_call_result(
+        &mut self,
+        name: String,
+        ty: Ty,
+        value: String,
+        st: &mut State,
+    ) -> Lift<CallBinding> {
+        let frame = if st.inside.is_some() {
+            Some(self.call_binding_schema()?)
+        } else {
+            None
+        };
+        let binding = CallBinding {
+            name,
+            ty,
+            value,
+            frame,
+        };
+        st.binders.push((binding.name.clone(), binding.ty.clone()));
+        self.mention(&binding.ty);
+        if let Some((scrutinee, constructor)) = binding.constructor() {
+            st.path.push(MirStep::Match(scrutinee, constructor));
+        } else {
+            st.facts
+                .insert(format!("({} = {})", binding.name, binding.value));
+        }
+        Ok(binding)
     }
 
     fn block(&mut self, b: IrBlockId, mut st: State) -> Lift<Expr> {
@@ -1841,12 +3242,15 @@ impl Fun<'_, '_> {
                         [one] => one.clone(),
                         _ => lift::tuple_value(&self.result, &items),
                     };
+                    let v = self.returned(v);
                     self.grow(&v)?;
                     return Ok(Expr::Flat(v));
                 }
                 let v = match st.env.get(&0) {
                     // A returned borrow is the value of the place it borrows.
-                    Some(Val::V(..) | Val::Mut(_)) => self.read(&whole, &st)?.0,
+                    Some(Val::V(..) | Val::Mut(_) | Val::Disc(_) | Val::Guarded { .. }) => {
+                        self.read(&whole, &st)?.0
+                    }
                     _ if self.ret == Ty::Unit => "()".into(),
                     _ => {
                         return Err(kind(
@@ -1856,12 +3260,17 @@ impl Fun<'_, '_> {
                     }
                 };
                 let threads = self.threads();
+                let returned = if self.outcomes {
+                    format!("(ctor Result.ok [{}, String] {v})", self.ret.render())
+                } else {
+                    v.clone()
+                };
                 let v = if threads.is_empty() && !self.memory {
-                    v
+                    returned
                 } else {
                     // `_0`, then the last value of each `&mut` parameter,
                     // then the memory.
-                    let mut items = vec![v];
+                    let mut items = vec![returned];
                     for l in threads {
                         let place = IrPlace {
                             local: l,
@@ -1870,10 +3279,11 @@ impl Fun<'_, '_> {
                         items.push(self.read(&place, &st)?.0);
                     }
                     if self.memory {
-                        items.push(self.returned_memory(&items[0], &st)?);
+                        items.push(self.returned_memory(&v, &st)?);
                     }
                     lift::tuple_value(&self.result, &items)
                 };
+                let v = self.returned(v);
                 self.grow(&v)?;
                 Ok(Expr::Flat(v))
             }
@@ -1890,6 +3300,41 @@ impl Fun<'_, '_> {
                         spec::MirTerminatorKind::Assert.path(),
                         "a condition that is not a bool",
                     ));
+                }
+                if self.outcomes {
+                    // Only ordinary bounds/arithmetic panic classes have
+                    // this internal value-state interface. Pointer validity,
+                    // coroutine and unknown assertion classes stay open.
+                    use spec::MirAssertKind as A;
+                    if !matches!(
+                        k,
+                        A::BoundsCheck
+                            | A::Overflow
+                            | A::OverflowNeg
+                            | A::DivisionByZero
+                            | A::RemainderByZero
+                    ) {
+                        return Err(kind(
+                            k.path(),
+                            "assertion outcome has no admitted panic interface",
+                        ));
+                    }
+                    let mut success = st.clone();
+                    success.path.push(MirStep::If(c.clone(), *expected));
+                    let mut panic = st;
+                    panic.path.push(MirStep::If(c.clone(), !*expected));
+                    let success = self.goto(*target, success)?;
+                    let panic = self.panic_exit(&panic, *k)?;
+                    let (then, otherwise) = if *expected {
+                        (success, panic)
+                    } else {
+                        (panic, success)
+                    };
+                    return Ok(Expr::If {
+                        condition: Box::new(Expr::Flat(c)),
+                        then: Box::new(then),
+                        otherwise: Box::new(otherwise),
+                    });
                 }
                 let goal = format!("({c} = {expected})");
                 self.obligation(&st, &goal, k.path());
@@ -1922,24 +3367,84 @@ impl Fun<'_, '_> {
                                 "a diverging body whose result has no value to stand for `!`",
                             )
                         })?;
-                        return Ok(Expr::Flat(d));
+                        return Ok(Expr::Flat(self.returned(d)));
                     }
                     return self.unreachable(&st, callee);
                 };
-                let binding = self.call_into(destination, callee, args, *target, &mut st)?;
-                let rest = self.goto(*target, st)?;
-                Ok(match binding {
-                    Some((name, ty, value)) => Expr::Let {
-                        name,
-                        ty,
-                        value: Box::new(Expr::Flat(value)),
-                        body: Box::new(rest),
-                    },
-                    None => rest,
-                })
+                match self.call_into(destination, callee, args, *target, &mut st)? {
+                    Some(CallFlow::Outcome {
+                        binding,
+                        value,
+                        result,
+                    }) => {
+                        let returned = self.fresh(Some("returned"), destination.local);
+                        let reason = self.fresh(Some("panicReason"), destination.local);
+                        let mut success = st.clone();
+                        success.binders.push((returned.clone(), result.clone()));
+                        success.path.push(MirStep::Match(
+                            value.clone(),
+                            format!("(ctor Result.ok [{}, String] {returned})", result.render()),
+                        ));
+                        self.write(destination, Val::V(returned.clone(), result), &mut success)?;
+                        let success = self.goto(*target, success)?;
+                        st.binders.push((reason.clone(), Ty::Str));
+                        let failure = self.outcome_exit(&st, &reason)?;
+                        Ok(binding.wrap(Expr::Match {
+                            scrutinee: value,
+                            arms: vec![
+                                Arm {
+                                    pattern: format!("Result.ok {returned}"),
+                                    body: success,
+                                },
+                                Arm {
+                                    pattern: format!("Result.error {reason}"),
+                                    body: failure,
+                                },
+                            ],
+                        }))
+                    }
+                    Some(CallFlow::Binding(binding)) => Ok(binding.wrap(self.goto(*target, st)?)),
+                    None => self.goto(*target, st),
+                }
             }
             IrTerminator::Other(k, _) => Err(kind(k.path(), "")),
         }
+    }
+
+    /// Assertion failure returns the same tracked mutable state as a normal
+    /// exit, but with a compiler assertion-kind tag rather than a fake value.
+    fn panic_exit(&mut self, st: &State, assertion: spec::MirAssertKind) -> Lift<Expr> {
+        self.outcome_exit(
+            st,
+            &toml::Value::String(assertion.path().into()).to_string(),
+        )
+    }
+
+    fn outcome_exit(&mut self, st: &State, reason: &str) -> Lift<Expr> {
+        let failure = format!(
+            "(ctor Result.error [{}, String] {reason})",
+            self.ret.render()
+        );
+        let mut items = vec![failure];
+        for local in self.threads() {
+            items.push(
+                self.read(
+                    &IrPlace {
+                        local,
+                        projection: Vec::new(),
+                    },
+                    st,
+                )?
+                .0,
+            );
+        }
+        let value = if items.len() == 1 {
+            items.remove(0)
+        } else {
+            lift::tuple_value(&self.result, &items)
+        };
+        self.grow(&value)?;
+        Ok(Expr::Flat(self.returned(value)))
     }
 
     /// The place a mutable borrow of `p` borrows: through a borrow it
@@ -2003,7 +3508,17 @@ impl Fun<'_, '_> {
     /// value is replaced in a new value of the local, and a write through a
     /// mutable borrow writes the place it borrows.
     fn write(&mut self, p: &IrPlace, v: Val, st: &mut State) -> Lift<()> {
-        if let Some((view, steps)) = self.view_of(p, st)? {
+        let view = self.view_of(p, st)?;
+        // A tag stored into a part of a value, or through a view, is its
+        // integer at the destination's type.
+        let v = match v {
+            Val::Disc(tag) if !p.projection.is_empty() || view.is_some() => {
+                let dt = self.local_ty(p.local, &p.projection)?;
+                Val::V(self.tag_integer(&tag, &dt)?, dt)
+            }
+            value => value,
+        };
+        if let Some((view, steps)) = view {
             return self.store(&view, &steps, v, st);
         }
         let k = spec::MirStatementKind::Assign.path();
@@ -2026,7 +3541,7 @@ impl Fun<'_, '_> {
         if steps.is_empty() {
             st.env.insert(p.local, v);
         } else {
-            let Val::V(new, _) = v else {
+            let Val::V(new, new_type) = v else {
                 return Err(kind(k, "a pair or a borrow written into a part of a value"));
             };
             let (whole, wt, env) = match st.env.get(&p.local).cloned() {
@@ -2046,7 +3561,7 @@ impl Fun<'_, '_> {
                     ))
                 }
             };
-            let updated = self.replace(&whole, &wt, &steps, &new, st)?;
+            let updated = self.replace(&whole, &wt, &steps, &new, &new_type, st)?;
             self.grow(&updated)?;
             st.env.insert(
                 p.local,
@@ -2119,11 +3634,14 @@ impl Fun<'_, '_> {
         t: &Ty,
         steps: &[IrProjection],
         new: &str,
+        new_type: &Ty,
         st: &State,
     ) -> Lift<String> {
         let k = spec::MirStatementKind::Assign.path();
         let Some((step, rest)) = steps.split_first() else {
-            return Ok(new.to_string());
+            return self.representation(new, new_type, t).ok_or_else(|| {
+                kind(k, &format!("a write of {new_type:?} into stored {t:?} needs an admitted representation codec"))
+            });
         };
         // An item of a list: the list with that item replaced, which an
         // `assert` (or a slice pattern's length check) before the write
@@ -2147,7 +3665,7 @@ impl Fun<'_, '_> {
         if let (Some(i), Ty::List(elem)) = (at, t) {
             let read = self.index_aux(elem, false)?;
             let part = format!("({read} {whole} {i})");
-            let inner = self.replace(&part, elem, rest, new, st)?;
+            let inner = self.replace(&part, elem, rest, new, new_type, st)?;
             let update = self.index_aux(elem, true)?;
             return Ok(format!("({update} {whole} {i} {inner})"));
         }
@@ -2161,7 +3679,7 @@ impl Fun<'_, '_> {
         {
             if v == "Some" {
                 let held = self.fresh(Some("held"), 0);
-                let inner = self.replace(&held, item, after, new, st)?;
+                let inner = self.replace(&held, item, after, new, new_type, st)?;
                 let i = item.render();
                 return Ok(format!(
                     "(match {whole} | Option.none => (ctor Option.none [{i}]) | Option.some {held} => (ctor Option.some [{i}] {inner}))"
@@ -2182,7 +3700,7 @@ impl Fun<'_, '_> {
                     .ok_or_else(|| kind(MEMORY_KIND, "a MaybeUninit of a type with no value"))?;
                 let part =
                     format!("(match {whole} | Option.none => {d} | Option.some held => held)");
-                let inner_new = self.replace(&part, inner, rest, new, st)?;
+                let inner_new = self.replace(&part, inner, rest, new, new_type, st)?;
                 return Ok(format!(
                     "(ctor Option.some [{}] {inner_new})",
                     inner.render()
@@ -2193,7 +3711,7 @@ impl Fun<'_, '_> {
             if (is_pointer(t) || !matches!(t, Ty::Named(_) | Ty::Tuple(_) | Ty::Pair(_)))
                 && ty(fty, self.cx.types).ok().as_ref() == Some(t)
             {
-                return self.replace(whole, t, rest, new, st);
+                return self.replace(whole, t, rest, new, new_type, st);
             }
         }
         let IrProjection::Field(i, _) = step else {
@@ -2209,7 +3727,7 @@ impl Fun<'_, '_> {
         };
         let part = self.field(whole, t, *i)?;
         let pt = self.field_ty(t, *i)?;
-        let inner = self.replace(&part, &pt, rest, new, st)?;
+        let inner = self.replace(&part, &pt, rest, new, new_type, st)?;
         match t {
             Ty::Tuple(ts) | Ty::Pair(ts) => {
                 let items: Vec<String> = (0..ts.len())
@@ -2271,7 +3789,7 @@ impl Fun<'_, '_> {
         args: &[IrOperand],
         target: IrBlockId,
         st: &mut State,
-    ) -> Lift<Option<(String, String, String)>> {
+    ) -> Lift<Option<CallFlow>> {
         if let Some(g) = self
             .selected(callee, args)
             .filter(|_| destination.projection.is_empty())
@@ -2289,7 +3807,7 @@ impl Fun<'_, '_> {
                 IrOperand::Copy(p) | IrOperand::Move(p) if p.projection.is_empty() => Some(p.local),
                 _ => None,
             };
-            texts.push(whole.and_then(|l| self.body.locals.get(l).cloned()));
+            texts.push(self.operand_type(a));
             lends_place.push(whole.and_then(|l| match st.env.get(&l) {
                 Some(Val::Mut(q)) => Some(q.clone()),
                 _ => st.shared.get(&l).cloned().or_else(|| {
@@ -2374,6 +3892,7 @@ impl Fun<'_, '_> {
         };
         let Called {
             term,
+            outcomes,
             mut updates,
             guard,
             threads,
@@ -2386,16 +3905,14 @@ impl Fun<'_, '_> {
         let term = match threads {
             Some((rt, positions)) => {
                 let name = self.fresh(Some("called"), destination.local);
-                st.facts.insert(format!("({name} = {term})"));
-                st.binders.push((name.clone(), rt.clone()));
-                self.mention(&rt);
+                let bound = self.bind_call_result(name.clone(), rt.clone(), term, st)?;
                 for (k, p) in positions.iter().enumerate() {
                     updates.insert(*p, lift::tuple_item(&rt, &name, k + 1));
                 }
                 if memory {
                     st.memory = Some(lift::tuple_item(&rt, &name, positions.len() + 1));
                 }
-                binding = Some((name.clone(), rt.render(), term));
+                binding = Some(bound);
                 lift::tuple_item(&rt, &name, 0)
             }
             None => term,
@@ -2423,7 +3940,8 @@ impl Fun<'_, '_> {
             let Some(new) = updates.get(&i) else {
                 // A borrowed value no one reads again needs no new value,
                 // unless it holds a borrow of a place that lives on.
-                if !self.live_at(target).contains(&place.local)
+                if !outcomes
+                    && !self.live_at(target).contains(&place.local)
                     && !st.lends.contains_key(&place.local)
                 {
                     continue;
@@ -2438,6 +3956,38 @@ impl Fun<'_, '_> {
             };
             self.grow(new)?;
             self.write(&place, Val::V(new.clone(), vals[i].1.clone()), st)?;
+        }
+        if outcomes {
+            if !self.outcomes
+                || guard.is_some()
+                || backward.is_some()
+                || memory
+                || !destination.projection.is_empty()
+                || st.placed.contains_key(&destination.local)
+                || st.lends.contains_key(&destination.local)
+                || mut_target(&dest_text).is_some()
+                || syn::parse_str::<syn::Type>(&dest_text)
+                    .ok()
+                    .is_some_and(|t| super::views::borrows_mutably(&crate::convert::ty(&t)))
+            {
+                return Err(kind(
+                    spec::MirTerminatorKind::Call.path(),
+                    "a panic outcome needs a closed value-state destination",
+                ));
+            }
+            let (binding, value) = match binding {
+                Some(binding) => (binding, term),
+                None => {
+                    let name = self.fresh(Some("calledOutcome"), destination.local);
+                    let ty = Ty::Outcome(Box::new(dt.clone()), Box::new(Ty::Str));
+                    (self.bind_call_result(name.clone(), ty, term, st)?, name)
+                }
+            };
+            return Ok(Some(CallFlow::Outcome {
+                binding,
+                value,
+                result: dt,
+            }));
         }
         let v = term;
         let value = match (guard, &dt) {
@@ -2516,14 +4066,14 @@ impl Fun<'_, '_> {
         } else {
             self.write(destination, value, st)?;
         }
-        Ok(binding)
+        Ok(binding.map(CallFlow::Binding))
     }
 
     /// In core's scope, the function a call of the intrinsic
     /// `const_eval_select(arg, called_in_const, called_at_rt)` selects at
     /// run time: its third argument.
     fn selected(&self, callee: &str, args: &[IrOperand]) -> Option<String> {
-        let link = self.cx.core?;
+        let link = self.cx.semantics()?;
         let path = link
             .path(&erase(callee))
             .filter(|p| link.decls.intrinsics.contains(p))?;
@@ -2594,26 +4144,6 @@ impl Fun<'_, '_> {
         Ok(())
     }
 
-    /// The guard, held value and item type of the guarded option whose
-    /// discriminant `op` reads.
-    fn guarded_disc(&self, op: &IrOperand, st: &State) -> Option<(String, String, Ty)> {
-        let (IrOperand::Copy(p) | IrOperand::Move(p)) = op else {
-            return None;
-        };
-        let Some(Val::Disc(place)) = st.env.get(&p.local) else {
-            return None;
-        };
-        if !(p.projection.is_empty() && place.projection.is_empty()) {
-            return None;
-        }
-        match st.env.get(&place.local) {
-            Some(Val::Guarded { guard, value, item }) => {
-                Some((guard.clone(), value.clone(), item.clone()))
-            }
-            _ => None,
-        }
-    }
-
     fn unreachable(&mut self, st: &State, what: &str) -> Lift<Expr> {
         self.obligation(st, "(false = true)", what);
         let result = self.result.clone();
@@ -2623,7 +4153,7 @@ impl Fun<'_, '_> {
                 "a result type with no value to stand for a path proved unreachable",
             )
         })?;
-        Ok(Expr::Flat(d))
+        Ok(Expr::Flat(self.returned(d)))
     }
 
     fn switch(
@@ -2633,20 +4163,8 @@ impl Fun<'_, '_> {
         otherwise: IrBlockId,
         st: State,
     ) -> Lift<Expr> {
-        if let Some((guard, value, _)) = self.guarded_disc(op, &st) {
-            return self.guarded_switch(op, &guard, &value, arms, otherwise, st);
-        }
-        let disc = match op {
-            IrOperand::Copy(p) | IrOperand::Move(p) if p.projection.is_empty() => {
-                match st.env.get(&p.local) {
-                    Some(Val::Disc(place)) => Some(place.clone()),
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
-        if let Some(place) = disc {
-            return self.match_on(&place, arms, otherwise, st);
+        if let Some(tag) = saved_tag(op, &st).cloned() {
+            return self.match_on(tag, arms, otherwise, st);
         }
         let (c, t) = self.operand(op, &st)?;
         let target = |v: i128| {
@@ -2708,72 +4226,47 @@ impl Fun<'_, '_> {
         }
     }
 
-    /// A switch on a guarded option's discriminant: an `if` on the guard,
-    /// whose `Some` arm reads the held value as the variant's field.
-    fn guarded_switch(
-        &mut self,
-        op: &IrOperand,
-        guard: &str,
-        value: &str,
-        arms: &[(i128, IrBlockId)],
-        otherwise: IrBlockId,
-        st: State,
-    ) -> Lift<Expr> {
-        let target = |v: i128| {
-            arms.iter()
-                .find(|(a, _)| *a == v)
-                .map_or(otherwise, |(_, b)| *b)
-        };
-        let (IrOperand::Copy(p) | IrOperand::Move(p)) = op else {
-            return Err(kind(spec::MirRvalue::Discriminant.path(), "of a constant"));
-        };
-        let Some(Val::Disc(place)) = st.env.get(&p.local).cloned() else {
-            return Err(kind(spec::MirRvalue::Discriminant.path(), "of no place"));
-        };
-        let mut yes = st.clone();
-        yes.path.push(MirStep::If(guard.to_string(), true));
-        yes.bound.insert(
-            (
-                place_key(
-                    &place,
-                    self.mut_params.contains(&place.local) || st.lends.contains_key(&place.local),
-                ),
-                "Some".into(),
-            ),
-            vec![value.to_string()],
-        );
-        let mut no = st;
-        no.path.push(MirStep::If(guard.to_string(), false));
-        let then = self.goto(target(1), yes)?;
-        let otherwise = self.goto(target(0), no)?;
-        Ok(Expr::If {
-            condition: Box::new(Expr::Flat(guard.to_string())),
-            then: Box::new(then),
-            otherwise: Box::new(otherwise),
-        })
-    }
-
     /// A switch on a discriminant: a `match` with one arm per constructor,
     /// in declaration order, which is the discriminant's value.
     fn match_on(
         &mut self,
-        place: &IrPlace,
+        tag: TagRead,
         arms: &[(i128, IrBlockId)],
         otherwise: IrBlockId,
         st: State,
     ) -> Lift<Expr> {
-        let (scrutinee, t) = self.read(place, &st)?;
-        let key = place_key(
-            place,
-            self.mut_params.contains(&place.local) || st.lends.contains_key(&place.local),
-        );
+        let TagRead {
+            value: scrutinee,
+            ty: t,
+            only,
+            guarded,
+        } = tag;
+        let key = variant_key(&scrutinee, &t);
+        // A guarded option's switch is an `if` on its guard, whose `Some`
+        // arm reads the held value as the variant's field: `None` is 0 and
+        // `Some` is 1.
+        if let Some((guard, value)) = guarded {
+            let target = |v: i128| {
+                arms.iter()
+                    .find(|(a, _)| *a == v)
+                    .map_or(otherwise, |(_, b)| *b)
+            };
+            let mut yes = st.clone();
+            yes.path.push(MirStep::If(guard.clone(), true));
+            yes.bound.insert((key, "Some".into()), vec![value]);
+            let mut no = st;
+            no.path.push(MirStep::If(guard.clone(), false));
+            let then = self.goto(target(1), yes)?;
+            let otherwise = self.goto(target(0), no)?;
+            return Ok(Expr::If {
+                condition: Box::new(Expr::Flat(guard)),
+                then: Box::new(then),
+                otherwise: Box::new(otherwise),
+            });
+        }
         // An enum with one inhabited variant is that variant's field: the
         // switch takes that arm, whose field is the value itself.
-        let printed = (place.projection.is_empty())
-            .then(|| self.body.locals.get(place.local))
-            .flatten()
-            .and_then(|text| inhabited_variant(text));
-        if let Some(only) = printed {
+        if let Some(only) = only {
             let target = arms
                 .iter()
                 .find(|(a, _)| *a == only.discriminant)
@@ -3235,7 +4728,10 @@ impl Fun<'_, '_> {
                     let lit = p
                         .strip_suffix(t.as_str())
                         .map(|l| l.strip_suffix('_').unwrap_or(l));
-                    let named = p.strip_prefix(&format!("{t}::<impl {t}>::"));
+                    let named = p
+                        .rsplit_once("::")
+                        .filter(|(owner, _)| super::int::primitive_owner(owner) == Some(t.as_str()))
+                        .map(|(_, literal)| literal);
                     lit.or(named).and_then(|l| float::literal(*f, l)).is_some()
                 }) =>
             {
@@ -3246,7 +4742,12 @@ impl Fun<'_, '_> {
                         let lit = p
                             .strip_suffix(t.as_str())
                             .map(|l| l.strip_suffix('_').unwrap_or(l));
-                        let named = p.strip_prefix(&format!("{t}::<impl {t}>::"));
+                        let named = p
+                            .rsplit_once("::")
+                            .filter(|(owner, _)| {
+                                super::int::primitive_owner(owner) == Some(t.as_str())
+                            })
+                            .map(|(_, literal)| literal);
                         let term = lit.or(named).and_then(|l| float::literal(*f, l))?;
                         Some((term, Ty::Float(*f)))
                     })
@@ -3256,18 +4757,20 @@ impl Fun<'_, '_> {
                 // A primitive integer's `BITS`, `MAX` or `MIN`: `num::<impl
                 // u32>::MAX`, or a module's `i8::MIN`, from its own rule.
                 None if p.rsplit_once("::").is_some_and(|(o, _)| {
-                    let o = o
-                        .strip_prefix("num::<impl ")
-                        .and_then(|o| o.strip_suffix('>'))
-                        .unwrap_or(o);
+                    let o = if super::int::primitive_owner(o).is_some() {
+                        o
+                    } else {
+                        o.strip_prefix("core::").unwrap_or(o)
+                    };
                     ty(o, self.cx.types).is_ok_and(|t| Int::of(&t, self.cx.widths).is_some())
                 }) =>
                 {
                     let (o, name) = p.rsplit_once("::").unwrap_or_default();
-                    let o = o
-                        .strip_prefix("num::<impl ")
-                        .and_then(|o| o.strip_suffix('>'))
-                        .unwrap_or(o);
+                    let o = if super::int::primitive_owner(o).is_some() {
+                        o
+                    } else {
+                        o.strip_prefix("core::").unwrap_or(o)
+                    };
                     let t = ty(o, self.cx.types)?;
                     let int = Int::of(&t, self.cx.widths).ok_or_else(|| kind(k, p))?;
                     match super::int::assoc(name, &t, int) {
@@ -3285,7 +4788,7 @@ impl Fun<'_, '_> {
                 // either does not.
                 Some(_)
                     if !p.contains("promoted[")
-                        && self.cx.core.is_some_and(|l| {
+                        && self.cx.semantics().is_some_and(|l| {
                             l.bodies
                                 .get(p)
                                 .is_some_and(|ts| ts.iter().any(|t| *t != ts[0]))
@@ -3297,9 +4800,53 @@ impl Fun<'_, '_> {
                     ))
                 }
                 Some(body) => self.const_body(p, body),
-                // In core's scope, a constant a trait of core provides.
-                None if self.cx.core.and_then(|l| l.constant(p)).is_some() => {
-                    let inst = self.cx.core.and_then(|l| l.constant(p)).expect("checked");
+                // Source fallback only for a compiler constant operand in its
+                // own crate. A zero-argument function is never a constant.
+                None if matches!(c, IrConstant::Path(_)) && self.source_constant(p).is_some() => {
+                    let constant = self.source_constant(p).expect("checked");
+                    let name = constant.name.clone();
+                    let result = constant.result.clone();
+                    self.calls.insert(name.clone());
+                    self.mention(&result);
+                    Ok((format!("({name})"), result))
+                }
+                // A retained compiler constant is a dependency of the exact
+                // source/target graph, never a consumer callable or a guessed value.
+                None if (self.cx.types.std_paths || self.cx.library.is_some())
+                    && super::link::compiler_constant_for(
+                        p,
+                        self.cx.layouts,
+                        self.cx.semantics(),
+                    )
+                    .is_some() =>
+                {
+                    let (graph, inst) =
+                        super::link::compiler_constant_for(p, self.cx.layouts, self.cx.semantics())
+                            .ok_or_else(|| kind(k, "compiler constant provider changed"))?;
+                    let normalized = super::parse::unspanned(&super::parse::dumped(&inst.text));
+                    let body = super::parse::bodies(&normalized)
+                        .into_iter()
+                        .next()
+                        .ok_or_else(|| {
+                            kind(
+                                k,
+                                &format!(
+                                    "the constant item {p}, whose captured body does not read"
+                                ),
+                            )
+                        })?;
+                    self.const_body_in(p, &body, Some(graph))
+                }
+                // Retain the existing census route. Imported qualified trait
+                // constants cannot bypass the captured source-provider gate.
+                None if (self.cx.library.is_none() || !p.starts_with('<'))
+                    && self.cx.semantics().and_then(|l| l.constant(p)).is_some() =>
+                {
+                    let inst = self
+                        .cx
+                        .semantics()
+                        .and_then(|l| l.constant(p))
+                        .expect("checked");
                     let body = super::parse::bodies(&inst.text)
                         .into_iter()
                         .next()
@@ -3318,10 +4865,10 @@ impl Fun<'_, '_> {
                 // `bool` literal.
                 None if self
                     .cx
-                    .core
+                    .semantics()
                     .is_some_and(|l| l.decls.items.contains_key(p.as_str())) =>
                 {
-                    let decls = &self.cx.core.expect("checked").decls;
+                    let decls = &self.cx.semantics().expect("checked").decls;
                     let (written, expr) = decls.items[p.as_str()].clone();
                     let t = ty(&written, self.cx.types)?;
                     let unfolded = || kind(k, &format!("the constant item {p}, of {expr}"));
@@ -3431,17 +4978,155 @@ impl Fun<'_, '_> {
                     Ok((lit, t))
                 }
                 None => match c {
-                    IrConstant::Path(p) => Err(kind(k, &format!("the constant item {p}"))),
+                    IrConstant::Path(p) => self
+                        .function_item(p)
+                        .ok_or_else(|| kind(k, &format!("the constant item {p}"))),
                     _ => Err(kind(k, p)),
                 },
             },
         }
     }
 
+    /// Bind only the compiler's own crate namespace. If the spelling can
+    /// refer to two declarations, neither is selected.
+    fn source_constant(&self, path: &str) -> Option<&Constant> {
+        let relative = format!("{}::{path}", self.cx.krate);
+        let prefix = format!("{}::", self.cx.krate);
+        let explicit = path
+            .starts_with(&prefix)
+            .then(|| self.cx.constants.get(path))
+            .flatten();
+        match (self.cx.constants.get(&relative), explicit) {
+            (Some(_), Some(_)) => None,
+            (Some(value), None) | (None, Some(value)) => Some(value),
+            (None, None) => None,
+        }
+    }
+
+    /// A function item carries its admitted signature, including dependencies.
+    /// Mutable functions need an environment/backward function, not a pure value.
+    fn function_item(&mut self, path: &str) -> Option<(String, Ty)> {
+        let key = format!("{}::{path}", self.cx.krate);
+        if let Some(c) = self
+            .cx
+            .callees
+            .get(&key)
+            .or_else(|| self.cx.callees.get(path))
+            .cloned()
+        {
+            if c.outcomes
+                || c.generic.is_some()
+                || c.threads.is_some()
+                || c.name == self.name
+                || c.params.is_empty()
+            {
+                return None;
+            }
+            self.calls.insert(c.name.clone());
+            let arguments: Vec<String> = (0..c.params.len())
+                .map(|i| self.fresh(Some("argument"), i))
+                .collect();
+            let parameters = arguments
+                .iter()
+                .zip(&c.params)
+                .map(|(name, ty)| format!("({name} : {})", ty.render()))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let term = format!("(fun {parameters} => ({} {}))", c.name, arguments.join(" "));
+            let t = Ty::Fn(c.params, Box::new(c.result));
+            self.mention(&t);
+            return Some((term, t));
+        }
+        if let Some(constructor) = self.constructor_item(path) {
+            return Some(constructor);
+        }
+        let inner = shared_borrow_item(path, self.cx.types)?;
+        let argument = self.fresh(Some("borrowed"), 0);
+        let term = format!("(fun ({argument} : {}) => {argument})", inner.render());
+        let t = Ty::Fn(vec![inner.clone()], Box::new(inner));
+        self.mention(&t);
+        Some((term, t))
+    }
+
+    /// Reuse aggregate lowering once per closed constructor interface.
+    fn constructor_item(&mut self, path: &str) -> Option<(String, Ty)> {
+        let (owner, variant, target, inputs) = constructor_schema(path, self.cx.types)?;
+        let identity = crate::project::sha(
+            format!("constructor/1\0{target:?}\0{variant}\0{inputs:?}").as_bytes(),
+        );
+        let name = format!("mirConstructor{identity}");
+        // A content-addressed helper may share an identical definition but
+        // cannot replace a user symbol or another reserved declaration.
+        if self.cx.taken.contains(&name) || self.used.contains(&name) {
+            return None;
+        }
+        let parameters: Vec<_> = inputs
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (format!("constructorArg{i}"), t.render()))
+            .collect();
+        let arguments: Vec<_> = parameters.iter().map(|(n, _)| n.clone()).collect();
+        let operands: Vec<_> = inputs
+            .iter()
+            .enumerate()
+            .map(|(i, _)| {
+                (
+                    None,
+                    IrOperand::Copy(IrPlace {
+                        local: i + 1,
+                        projection: Vec::new(),
+                    }),
+                )
+            })
+            .collect();
+        let aggregate = IrAggregate::Adt(owner, Some(variant));
+        self.check_aggregate_fields(&aggregate, &target, &operands, &inputs)
+            .ok()?;
+        let body = self
+            .aggregate(&aggregate, &target, &operands, arguments.clone())
+            .ok()?;
+        let declaration = Decl::Definition {
+            name: name.clone(),
+            type_parameters: Vec::new(),
+            parameters: parameters.clone(),
+            result: target.render(),
+            body: Expr::Flat(body),
+            axioms: Vec::new(),
+            recursive: None,
+            termination: None,
+            mutual: None,
+        };
+        if self.aux.get(&name).is_some_and(|prior| {
+            crate::lex::render_decl(prior) != crate::lex::render_decl(&declaration)
+        }) {
+            return None;
+        }
+        self.aux.entry(name.clone()).or_insert(declaration);
+        self.calls.insert(name.clone());
+        let binders = parameters
+            .iter()
+            .map(|(n, t)| format!("({n} : {t})"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let term = format!("(fun {binders} => ({name} {}))", arguments.join(" "));
+        let function = Ty::Fn(inputs, Box::new(target));
+        self.mention(&function);
+        Some((term, function))
+    }
+
     /// A constant's own body (a promoted constant or a constant item),
     /// lowered like any body: its value inline where it is one term, else
     /// a definition of its own.
     fn const_body(&mut self, path: &str, body: &IrBody) -> Lift<(String, Ty)> {
+        self.const_body_in(path, body, None)
+    }
+
+    fn const_body_in(
+        &mut self,
+        path: &str,
+        body: &IrBody,
+        graph: Option<&super::link::CoreLink>,
+    ) -> Lift<(String, Ty)> {
         let k = spec::MirOperand::Constant.path();
         let segs: Vec<String> = super::parse::split_path(path)
             .iter()
@@ -3451,7 +5136,22 @@ impl Fun<'_, '_> {
             .chain(std::iter::once(self.name.as_str()))
             .chain(segs.iter().map(String::as_str))
             .collect();
-        let name = crate::lex::camel(&parts);
+        let name = if let Some(graph) = graph {
+            let producer = super::link::compiler_library_identity(graph)
+                .ok_or_else(|| kind(k, "unbound compiler constant graph"))?;
+            format!(
+                "compilerConstant{}",
+                crate::project::sha(
+                    format!(
+                        "compiler-constant/1\0{}\0{}\0{}\0{:?}",
+                        producer, self.name, path, self.cx.layouts
+                    )
+                    .as_bytes()
+                )
+            )
+        } else {
+            crate::lex::camel(&parts)
+        };
         // A constant is active by its path too: its name holds the name
         // of the body that reads it, which grows as constants nest.
         let marker = format!("\u{0}{path}");
@@ -3461,11 +5161,74 @@ impl Fun<'_, '_> {
         let mut active = self.cx.active.to_vec();
         active.push(name.clone());
         active.push(marker);
-        let cx = self.cx.within(&active);
+        let mut cx = self.cx.within(&active);
+        // Imported constants use a closed library scope, not consumer definitions,
+        // promoted constants, dictionaries, or source aliases.
+        let scope = Types {
+            std_paths: true,
+            floats: self.cx.types.floats.clone(),
+            ..Types::default()
+        };
+        let empty_callees = BTreeMap::new();
+        let empty_consts = BTreeMap::new();
+        let empty_constants = BTreeMap::new();
+        let empty_signatures = BTreeMap::new();
+        let empty_bindings = BTreeMap::new();
+        let empty_frames = BTreeMap::new();
+        let empty_scopes = BTreeMap::new();
+        let empty_definitions = BTreeMap::new();
+        if let Some(graph) = graph {
+            cx.types = &scope;
+            cx.library = Some(graph);
+            cx.core = None;
+            cx.krate = graph.library_origin().unwrap_or("core").into();
+            cx.library_module.clear();
+            cx.compiler_scope = "";
+            cx.consumer_dispatch = None;
+            cx.callees = &empty_callees;
+            cx.consts = &empty_consts;
+            cx.constants = &empty_constants;
+            cx.source_sigs = &empty_signatures;
+            cx.compiler_bindings = &empty_bindings;
+            cx.dictionary_frames = &empty_frames;
+            cx.closure_scopes = &empty_scopes;
+            cx.compiler_definitions = &empty_definitions;
+            cx.closures = &empty_consts;
+            cx.residual_closures = &empty_consts;
+        }
+        let result_text = body
+            .locals
+            .first()
+            .ok_or_else(|| kind(k, "constant result type absent"))?;
+        let t = ty(result_text, self.cx.types)?;
         let lowered =
             lower(&cx, body, &name).map_err(|r| kind(k, &format!("{path}: {}", r.detail())))?;
-        let t = ty(&body.locals[0], self.cx.types)?;
+        if graph.is_some()
+            && (body.arity != 0
+                || lowered.library_outcomes
+                || !lowered
+                    .abi
+                    .as_ref()
+                    .is_some_and(|abi| abi.parameters.is_empty() && !abi.memory && abi.result == t)
+                || ty(result_text, &scope).as_ref() != Ok(&t))
+        {
+            return Err(kind(
+                k,
+                "compiler constant has an incompatible, fallible, or stateful native ABI",
+            ));
+        }
+        if graph.is_some()
+            && lowered.decls.iter().chain(lowered.aux.values()).any(|d| {
+                self.cx.taken.contains(d.name())
+                    || self.aux.get(d.name()).is_some_and(|prior| {
+                        crate::lex::render_decl(prior) != crate::lex::render_decl(d)
+                    })
+            })
+        {
+            return Err(kind(k, "conflicting compiler constant declaration"));
+        }
         self.types.extend(lowered.types.iter().cloned());
+        self.library_outcomes |= lowered.library_outcomes;
         self.calls.extend(lowered.calls.iter().cloned());
         if let (
             [Decl::Definition {
@@ -3488,6 +5251,80 @@ impl Fun<'_, '_> {
     }
 
     /// The value at a place.
+    fn singleton_fields(&mut self, value: &str, ty: &Ty, variant: &str) -> Option<Vec<String>> {
+        let Ty::Named(owner) = ty else { return None };
+        let fields = singleton_schema(ty, variant, self.cx.types)?;
+        let digest = crate::project::sha(
+            format!("singleton-projection/1\\0{owner}\\0{variant}\\0{fields:?}").as_bytes(),
+        );
+        let input = super::codec::binding(&format!("singletonValue{digest}"), self.cx.taken);
+        let names: Vec<_> = fields
+            .iter()
+            .enumerate()
+            .map(|(i, _)| {
+                super::codec::binding(&format!("singletonField{digest}_{i}"), self.cx.taken)
+            })
+            .collect();
+        let constructor = format!("{owner}.{variant}");
+        let term = ctor_term(ty, &constructor, &names);
+        let pattern = std::iter::once(constructor)
+            .chain(names.iter().cloned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut projections = Vec::new();
+        let mut declarations = Vec::new();
+        for (i, field) in fields.iter().enumerate() {
+            let name = format!("mirSingletonProjection{digest}Field{i}");
+            declarations.push(Decl::Definition {
+                name: name.clone(),
+                type_parameters: vec![],
+                parameters: vec![(input.clone(), ty.render())],
+                result: field.render(),
+                body: Expr::Match {
+                    scrutinee: input.clone(),
+                    arms: vec![Arm {
+                        pattern: pattern.clone(),
+                        body: Expr::Flat(names[i].clone()),
+                    }],
+                },
+                axioms: vec![],
+                recursive: None,
+                termination: None,
+                mutual: None,
+            });
+            declarations.push(Decl::Theorem {
+                name: format!("{name}Identity"),
+                type_parameters: vec![],
+                parameters: names
+                    .iter()
+                    .cloned()
+                    .zip(fields.iter().map(Ty::render))
+                    .collect(),
+                statement: format!("(({name} {term}) = {})", names[i]),
+                proof: "reflexivity{}".into(),
+                axioms: vec![],
+            });
+            projections.push(format!("({name} {value})"));
+        }
+        for declaration in &declarations {
+            if self.cx.taken.contains(declaration.name())
+                || self.aux.get(declaration.name()).is_some_and(|prior| {
+                    crate::lex::render_decl(prior) != crate::lex::render_decl(declaration)
+                })
+            {
+                return None;
+            }
+        }
+        for declaration in declarations {
+            self.aux.insert(declaration.name().to_string(), declaration);
+        }
+        for field in &fields {
+            self.mention(field);
+        }
+        self.mention(ty);
+        Some(projections)
+    }
+
     fn read(&mut self, p: &IrPlace, st: &State) -> Lift<(String, Ty)> {
         if let Some((view, steps)) = self.view_of(p, st)? {
             return self.load(&view, &steps, st);
@@ -3517,14 +5354,8 @@ impl Fun<'_, '_> {
             }
             Val::Guarded { item, .. } => match p.projection.first() {
                 Some(IrProjection::Downcast(variant)) => {
-                    let key = (
-                        place_key(
-                            &prefix,
-                            self.mut_params.contains(&prefix.local)
-                                || st.lends.contains_key(&prefix.local),
-                        ),
-                        variant.clone(),
-                    );
+                    let (whole, option) = self.read(&prefix, st)?;
+                    let key = (variant_key(&whole, &option), variant.clone());
                     let Some(names) = st.bound.get(&key).cloned() else {
                         return Err(kind(
                             spec::MirProjectionElem::Downcast.path(),
@@ -3564,43 +5395,11 @@ impl Fun<'_, '_> {
                     ))
                 }
             },
-            // A discriminant read as a value: of an enum of unit variants,
-            // the value its source sets for each variant (its index where
-            // it sets none), at the local's unsigned type.
-            Val::Disc(place) if p.projection.is_empty() => {
-                let k = spec::MirRvalue::Discriminant.path();
-                let as_value = || kind(k, "a discriminant read as a value");
-                let declared = self
-                    .body
-                    .locals
-                    .get(p.local)
-                    .cloned()
-                    .ok_or_else(as_value)?;
-                let dt = ty(&declared, self.cx.types)?;
-                let (x, et) = self.read(&place, st)?;
-                let Ty::Named(n) = &et else {
-                    return Err(as_value());
-                };
-                let vs = self.cx.types.enums.get(n).ok_or_else(as_value)?;
-                let values: Vec<i128> = match self.cx.types.discriminants.get(n) {
-                    Some(v) => v.iter().map(|x| i128::from(*x)).collect(),
-                    None if !self.cx.explicit.contains(n) => (0..vs.len() as i128).collect(),
-                    None => return Err(as_value()),
-                };
-                let fits = |v: &i128| match dt {
-                    Ty::Nat(Some(bits)) => *v >= 0 && *v < (1i128 << bits),
-                    Ty::Nat(None) => *v >= 0,
-                    _ => false,
-                };
-                if values.len() != vs.len() || !values.iter().all(fits) {
-                    return Err(as_value());
-                }
-                let arms: Vec<String> = vs
-                    .iter()
-                    .zip(&values)
-                    .map(|(v, d)| format!("| {n}.{v} => {d}"))
-                    .collect();
-                return Ok((format!("(match ({x} : {n}) {})", arms.join(" ")), dt));
+            // A discriminant read as a value: the integer of the variant
+            // the enum held when MIR read it, at the local's type.
+            Val::Disc(tag) if p.projection.is_empty() => {
+                let dt = self.local_ty(p.local, &[])?;
+                return Ok((self.tag_integer(&tag, &dt)?, dt));
             }
             Val::Disc(_) => {
                 return Err(kind(
@@ -3718,7 +5517,14 @@ impl Fun<'_, '_> {
                 }
                 IrProjection::Field(i, fty) => {
                     let ft = ty(fty, self.cx.types)?;
-                    v = self.field(&v, &t, *i)?;
+                    let stored = self.field_ty(&t, *i)?;
+                    let field = self.field(&v, &t, *i)?;
+                    v = self.representation(&field, &stored, &ft).ok_or_else(|| {
+                        kind(
+                            spec::MirProjectionElem::Field.path(),
+                            &format!("field representation {stored:?} cannot be read as {ft:?}"),
+                        )
+                    })?;
                     t = ft;
                     text = Some(fty.clone());
                 }
@@ -3729,14 +5535,7 @@ impl Fun<'_, '_> {
                         "Break" if matches!(t, Ty::Outcome(..)) => "Err".to_string(),
                         v => v.to_string(),
                     };
-                    let key = (
-                        place_key(
-                            &prefix,
-                            self.mut_params.contains(&prefix.local)
-                                || st.lends.contains_key(&prefix.local),
-                        ),
-                        variant.clone(),
-                    );
+                    let key = (variant_key(&v, &t), variant.clone());
                     // The one inhabited variant of an enum is its value,
                     // matched or not.
                     let only = (prefix.projection.is_empty())
@@ -3745,7 +5544,13 @@ impl Fun<'_, '_> {
                         .and_then(|text| inhabited_variant(text))
                         .filter(|o| o.variant == variant && o.field.is_some())
                         .map(|_| vec![v.clone()]);
-                    let Some(names) = st.bound.get(&key).cloned().or(only) else {
+                    let Some(names) = st
+                        .bound
+                        .get(&key)
+                        .cloned()
+                        .or(only)
+                        .or_else(|| self.singleton_fields(&v, &t, &variant))
+                    else {
                         return Err(kind(
                             spec::MirProjectionElem::Downcast.path(),
                             "a variant's field read outside a match on it",
@@ -3754,12 +5559,31 @@ impl Fun<'_, '_> {
                     match steps.next() {
                         Some(IrProjection::Field(i, fty)) => {
                             let ft = ty(fty, self.cx.types)?;
-                            v = names.get(*i).cloned().ok_or_else(|| {
+                            let field = names.get(*i).cloned().ok_or_else(|| {
                                 kind(
                                     spec::MirProjectionElem::Field.path(),
                                     "a field past the variant's",
                                 )
                             })?;
+                            let stored = if let Ty::Named(n) = &t {
+                                self.cx
+                                    .types
+                                    .datas
+                                    .get(n)
+                                    .and_then(|vs| vs.iter().find(|(name, _)| name == &variant))
+                                    .and_then(|(_, fields)| fields.get(*i))
+                                    .map(|(_, ty)| ty.clone())
+                            } else {
+                                None
+                            };
+                            v = self
+                                .representation(&field, stored.as_ref().unwrap_or(&ft), &ft)
+                                .ok_or_else(|| {
+                                    kind(
+                                        spec::MirProjectionElem::Field.path(),
+                                        "incompatible variant field carrier",
+                                    )
+                                })?;
                             t = ft;
                             prefix.projection.push(step.clone());
                             prefix.projection.push(IrProjection::Field(*i, fty.clone()));
@@ -3867,6 +5691,7 @@ impl Fun<'_, '_> {
             self.aux.insert(
                 name.clone(),
                 Decl::Definition {
+                    type_parameters: Vec::new(),
                     name: name.clone(),
                     parameters: parameters.clone(),
                     result: format!("(List {e})"),
@@ -3893,6 +5718,7 @@ impl Fun<'_, '_> {
             self.aux.insert(
                 length.clone(),
                 Decl::Theorem {
+                    type_parameters: Vec::new(),
                     name: length,
                     parameters,
                     statement: format!("((prim length ({name} count value) : Nat) = count)"),
@@ -3921,7 +5747,7 @@ impl Fun<'_, '_> {
                 let e = elem.render();
                 self.aux.insert(
                     name.clone(),
-                    Decl::Definition {
+                    Decl::Definition { type_parameters: Vec::new(),
                         name: name.clone(),
                         parameters: vec![
                             ("items".into(), format!("(List {e})")),
@@ -3971,6 +5797,7 @@ impl Fun<'_, '_> {
             self.aux.insert(
                 name.clone(),
                 Decl::Definition {
+                    type_parameters: Vec::new(),
                     name: name.clone(),
                     parameters: vec![
                         ("items".into(), format!("(List {e})")),
@@ -4054,7 +5881,27 @@ impl Fun<'_, '_> {
                 Ok(Val::V(v, t))
             }
             IrRvalue::Ref(spec::MirBorrowKind::Mut, p) => self.borrowed(p, st).map(Val::Mut),
-            IrRvalue::Discriminant(p) => Ok(Val::Disc(p.clone())),
+            IrRvalue::Discriminant(p) => {
+                let (value, ty) = self.read(p, st)?;
+                let only = p
+                    .projection
+                    .is_empty()
+                    .then(|| self.body.locals.get(p.local))
+                    .flatten()
+                    .and_then(|text| inhabited_variant(text));
+                let guarded = match st.env.get(&p.local) {
+                    Some(Val::Guarded { guard, value, .. }) if p.projection.is_empty() => {
+                        Some((guard.clone(), value.clone()))
+                    }
+                    _ => None,
+                };
+                Ok(Val::Disc(Box::new(TagRead {
+                    value,
+                    ty,
+                    only,
+                    guarded,
+                })))
+            }
             IrRvalue::Unary(op, o) => {
                 let (v, t) = self.operand(o, st)?;
                 match (op, &t) {
@@ -4145,16 +5992,47 @@ impl Fun<'_, '_> {
                 }
                 let t = self.local_ty(dest.local, &dest.projection)?;
                 let mut vals = Vec::new();
+                let mut operand_types = Vec::new();
                 for (_, o) in ops {
-                    vals.push(self.operand(o, st)?.0);
+                    let (value, ty) = self.operand(o, st)?;
+                    vals.push(value);
+                    operand_types.push(ty);
                 }
-                let v = self.aggregate(agg, &t, ops, vals)?;
+                // The admitted declaration, not the printed path's casing,
+                // decides a constructor's kind (SB-68).
+                let resolved = self.resolved_aggregate(agg, &t);
+                if let Some(expected) =
+                    self.aggregate_field_types(&resolved, &t, ops, &operand_types)?
+                {
+                    if expected.len() != operand_types.len() {
+                        return Err(kind(
+                            spec::MirRvalue::Aggregate.path(),
+                            "aggregate field representation arity mismatch",
+                        ));
+                    }
+                    for ((value, actual), expected) in
+                        vals.iter_mut().zip(&operand_types).zip(&expected)
+                    {
+                        *value = self.representation(value, actual, expected).ok_or_else(|| kind(
+                            spec::MirRvalue::Aggregate.path(), &format!("aggregate field {actual:?} cannot be stored as {expected:?}"),
+                        ))?;
+                    }
+                }
+                let v = self.aggregate(&resolved, &t, ops, vals)?;
                 self.mention(&t);
                 Ok(Val::V(v, t))
             }
             IrRvalue::Cast(k, o, target) => {
                 let (v, from) = self.operand(o, st)?;
                 let to = self.local_ty(dest.local, &dest.projection)?;
+                // A reinterpretation is core's `transmute`: one kernel for
+                // both forms.
+                if *k == spec::MirCastKind::Transmute {
+                    let source = self.operand_type(o).unwrap_or_default();
+                    return self
+                        .reinterpret(&v, &from, &to, (&source, target), k.path(), st)
+                        .map(|term| Val::V(term, to));
+                }
                 // A reference coerced to a trait object the table models as
                 // a function (`&dyn fmt::Debug`): the trait's method applied
                 // to the value, as an `rt::Argument` is.
@@ -4324,14 +6202,6 @@ impl Fun<'_, '_> {
                         let (e, m) = (f.exp.to_string(), f.frac.to_string());
                         Ok(Val::V(g.term("Convert", &[&e, &m, &v]), to))
                     }
-                    // A float is its bit pattern: `transmute` to or from the
-                    // unsigned integer of its width is the value itself.
-                    (spec::MirCastKind::Transmute, Ty::Float(f), Ty::Nat(Some(w)))
-                    | (spec::MirCastKind::Transmute, Ty::Nat(Some(w)), Ty::Float(f))
-                        if 1 + f.exp + f.frac == *w =>
-                    {
-                        Ok(Val::V(v, to))
-                    }
                     // `ptr as usize`, `expose_provenance`: the address. The
                     // provenance it exposes matters only to
                     // `with_exposed_provenance`, which is residue.
@@ -4346,13 +6216,6 @@ impl Fun<'_, '_> {
                     // type is unchanged. A raw pointer's metadata may change.
                     (spec::MirCastKind::PointerCoercion, f, t) if f == t && !is_pointer(f) => {
                         Ok(Val::V(v, to))
-                    }
-                    (spec::MirCastKind::Transmute, f, Ty::Nat(None)) if is_pointer(f) => {
-                        self.observes_address = true;
-                        Ok(Val::V(address(&v), to))
-                    }
-                    (spec::MirCastKind::Transmute, Ty::Nat(None), t) if is_pointer(t) => {
-                        Ok(Val::V(pointer_value("0", &v, "0"), to))
                     }
                     _ => Err(kind(
                         k.path(),
@@ -4549,6 +6412,7 @@ impl Fun<'_, '_> {
         self.aux.insert(
             evidence.clone(),
             Decl::Theorem {
+                type_parameters: Vec::new(),
                 name: evidence.clone(),
                 parameters: parameters.clone(),
                 statement: implication(
@@ -4562,6 +6426,7 @@ impl Fun<'_, '_> {
         self.aux.insert(
             name.to_string(),
             Decl::Definition {
+                type_parameters: Vec::new(),
                 name: name.to_string(),
                 parameters,
                 result: "Nat".into(),
@@ -4673,6 +6538,24 @@ impl Fun<'_, '_> {
                 _ => return Err(bad()),
             };
             return Ok(Val::V(f.term(name, &[&x, &y]), t));
+        }
+        // Core's optimized bodies expose wrapping arithmetic as plain MIR
+        // operations. They use the same modular kernels as the intrinsic
+        // form; explicit overflow asserts and unchecked operations keep
+        // their obligations.
+        if self.cx.core.is_some() && xt == yt && matches!(xt, Ty::Nat(_) | Ty::Signed(_)) {
+            let kernel = match op {
+                B::Add => Some("wrapping_add"),
+                B::Sub => Some("wrapping_sub"),
+                B::Mul => Some("wrapping_mul"),
+                _ => None,
+            };
+            if let Some(kernel) = kernel {
+                let args = [(x, xt.clone()), (y, yt)];
+                return self
+                    .int_intrinsic(op.path(), kernel, &args, st)
+                    .map(|term| Val::V(term, xt));
+            }
         }
         let nat = matches!(xt, Ty::Nat(_)) && matches!(yt, Ty::Nat(_));
         let boolean = xt == Ty::Bool && yt == Ty::Bool;
@@ -4810,8 +6693,52 @@ impl Fun<'_, '_> {
                     format!("(prim subtract {m} {hn} : Nat)"),
                     format!("({m} + {hn})"),
                 );
+                // A narrower signed value sign-extended, the term
+                // `int::cast` writes, `(if (x <? a) then x else (x + g))`
+                // with `a = 2^(f-1)` and `g = 2^w - 2^f` for `f < w`, keys
+                // branch by branch, so its obligation stays linear in each
+                // case the verifier splits; the nested form exhausts the SDK
+                // kernel (SB-84). Below `a` the pattern is `x`, under
+                // `2^(w-1)`, so its key is `x + 2^(w-1)`; at or above `a` it
+                // is `x + g`, at least `2^(w-1)`, so its key is
+                // `x + (g - 2^(w-1))`: the general key on every pattern.
+                let branchwise = |t: &str| -> Option<String> {
+                    let w = int.held;
+                    if !(2..=128).contains(&w) {
+                        return None;
+                    }
+                    let half = 1u128 << (w - 1);
+                    let (head, tail) = t.rsplit_once(" + ")?;
+                    let g: u128 = tail.strip_suffix("))")?.parse().ok()?;
+                    let rest = head.strip_prefix("(if (")?;
+                    for (at, _) in rest.match_indices(" <? ") {
+                        let x = &rest[..at];
+                        let Some((a, _)) = rest[at + 4..].split_once(')') else {
+                            continue;
+                        };
+                        let Ok(a) = a.parse::<u128>() else { continue };
+                        if t != format!("(if ({x} <? {a}) then {x} else ({x} + {g}))") {
+                            continue;
+                        }
+                        if !a.is_power_of_two()
+                            || a > half / 2
+                            || g.checked_add(2 * a) != half.checked_mul(2)
+                        {
+                            return None;
+                        }
+                        return Some(format!(
+                            "(if ({x} <? {a}) then ({x} + {half}) else ({x} + {}))",
+                            g - half
+                        ));
+                    }
+                    None
+                };
                 let key = |t: &str| {
-                    format!("(if ({t} <? {h}) then ({t} + {h}) else (prim subtract {t} {h} : Nat))")
+                    branchwise(t).unwrap_or_else(|| {
+                        format!(
+                            "(if ({t} <? {h}) then ({t} + {h}) else (prim subtract {t} {h} : Nat))"
+                        )
+                    })
                 };
                 let (kx, ky) = (key(&x), key(&y));
                 let wrap = |t: String| format!("(prim remainder {t} {m} 0 : Nat)");
@@ -4940,6 +6867,414 @@ impl Fun<'_, '_> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn represented_source_call(
+        &mut self,
+        callee: &str,
+        args: &[(String, Ty)],
+        texts: &[Option<String>],
+        destination: &str,
+        result: &Ty,
+        name: &str,
+    ) -> Lift<Option<Called>> {
+        let Some(source_result) = super::source::representation(destination, self.cx.types) else {
+            return Ok(None);
+        };
+        if args.len() != texts.len() {
+            return Ok(None);
+        }
+        let mut represented = Vec::new();
+        for (i, ((_, native), text)) in args.iter().zip(texts).enumerate() {
+            let Some(text) = text.as_deref() else {
+                return Ok(None);
+            };
+            if ty(text, self.cx.types).ok().as_ref() != Some(native) {
+                return Ok(None);
+            }
+            let Some(source) = super::source::representation(text, self.cx.types) else {
+                return Ok(None);
+            };
+            represented.push((
+                self.fresh(Some(&format!("sourceArgument{i}")), usize::MAX),
+                source,
+            ));
+        }
+        if source_result == *result && args.iter().zip(&represented).all(|(a, b)| a.1 == b.1) {
+            return Ok(None);
+        }
+        let pointer = super::source::pointer_sized(&source_result, self.cx.types)
+            || represented
+                .iter()
+                .any(|(_, t)| super::source::pointer_sized(t, self.cx.types));
+        let captured = if pointer {
+            let Some(widths) =
+                super::source::source_widths(self.cx.captured_source_width, self.cx.widths)
+            else {
+                return Ok(None);
+            };
+            Some(widths)
+        } else {
+            None
+        };
+        let widths = captured.as_deref().unwrap_or(self.cx.widths);
+        let Some(imported) = super::source::apply(
+            callee,
+            &represented,
+            texts,
+            &source_result,
+            self.cx.types,
+            widths,
+            self.cx.taken,
+            name,
+        ) else {
+            return Ok(None);
+        };
+        let bad = || {
+            kind(
+                spec::MirTerminatorKind::Call.path(),
+                "source semantic import has an incompatible representation",
+            )
+        };
+        let mut term = imported.term;
+        for ((value, native), (binding, source)) in args.iter().zip(&represented).rev() {
+            let converted = self.representation(value, native, source).ok_or_else(bad)?;
+            term = format!(
+                "(let {binding} : {} := {converted}; {term})",
+                source.render()
+            );
+        }
+        for declaration in imported.decls {
+            let name = declaration.name().to_string();
+            if self.aux.get(&name).is_some_and(|old| {
+                crate::lex::render_decl(old) != crate::lex::render_decl(&declaration)
+            }) {
+                return Err(bad());
+            }
+            self.calls.insert(name.clone());
+            self.aux.insert(name, declaration);
+        }
+        self.types.extend(imported.types);
+        let term = self
+            .representation(&term, &source_result, result)
+            .ok_or_else(bad)?;
+        Ok(Some(Called::value(term)))
+    }
+
+    /// A conversion is a single call to a closed, content-bound helper.
+    /// Range obligations are emitted in that helper's own scope, not with
+    /// free binders from a caller or recursive container branch.
+    fn representation(&mut self, value: &str, from: &Ty, to: &Ty) -> Option<String> {
+        if storage_carrier(from, to) {
+            return Some(value.into());
+        }
+        let codec_input = super::codec::binding("codecInput", self.cx.taken);
+        if let Some(converted) =
+            super::codec::scalar(&codec_input, from, to, self.cx.widths, self.cx.taken)
+        {
+            let identity = crate::project::sha(
+                format!(
+                    "integer-carrier/1\\0{from:?}\\0{to:?}\\0{}\\0{:?}",
+                    converted.value, converted.valid
+                )
+                .as_bytes(),
+            );
+            let name = format!("mirIntegerCarrier{identity}");
+            if self.cx.taken.contains(&name) {
+                return None;
+            }
+            let parameters = vec![(codec_input, from.render())];
+            let mut declarations = converted.declarations;
+            for (i, statement) in converted.valid.into_iter().enumerate() {
+                declarations.push(Decl::Theorem {
+                    name: format!("{name}Valid{i}"),
+                    type_parameters: vec![],
+                    parameters: parameters.clone(),
+                    statement,
+                    proof: "linear_arithmetic{}".into(),
+                    axioms: vec!["Quot.sound".into(), "propext".into()],
+                });
+            }
+            declarations.push(Decl::Definition {
+                name: name.clone(),
+                type_parameters: vec![],
+                parameters,
+                result: to.render(),
+                body: Expr::Flat(converted.value),
+                axioms: vec!["Quot.sound".into(), "propext".into()],
+                recursive: None,
+                termination: None,
+                mutual: None,
+            });
+            for d in &declarations {
+                if self.cx.taken.contains(d.name())
+                    || self.aux.get(d.name()).is_some_and(|old| {
+                        crate::lex::render_decl(old) != crate::lex::render_decl(d)
+                    })
+                {
+                    return None;
+                }
+            }
+            for d in declarations {
+                self.aux.insert(d.name().to_string(), d);
+            }
+            self.mention(from);
+            self.mention(to);
+            self.calls.insert(name.clone());
+            return Some(format!("({name} {value})"));
+        }
+        let (from, to) = super::codec::structural_pair(from, to)?;
+        let input = super::codec::binding("carrierValue", self.cx.taken);
+        let head = super::codec::binding("carrierHead", self.cx.taken);
+        let tail = super::codec::binding("carrierTail", self.cx.taken);
+        let name = format!(
+            "mirStructuralCarrier{}",
+            crate::project::sha(
+                format!("structural-carrier/1\\0{from:?}\\0{to:?}\\0{input}\\0{head}\\0{tail}")
+                    .as_bytes()
+            )
+        );
+        if self.cx.taken.contains(&name) {
+            return None;
+        }
+        let mut recursive = None;
+        let body = match (&from, &to) {
+            (Ty::Tuple(fs) | Ty::Pair(fs), Ty::Tuple(ts) | Ty::Pair(ts))
+                if fs.len() == ts.len() =>
+            {
+                let mut items = Vec::new();
+                for (i, (f, t)) in fs.iter().zip(ts).enumerate() {
+                    items.push(self.representation(&lift::tuple_item(&from, &input, i), f, t)?);
+                }
+                Expr::Flat(lift::tuple_value(&to, &items))
+            }
+            (Ty::List(f), Ty::List(t)) => {
+                let item = self.representation(&head, f, t)?;
+                recursive = Some(input.clone());
+                Expr::Match {
+                    scrutinee: input.clone(),
+                    arms: vec![
+                        Arm {
+                            pattern: "List.nil".into(),
+                            body: Expr::Flat(format!("(nil {})", t.render())),
+                        },
+                        Arm {
+                            pattern: format!("List.cons {head} {tail}"),
+                            body: Expr::Flat(format!("(cons {item} ({name} {tail}))")),
+                        },
+                    ],
+                }
+            }
+            (Ty::Option(f), Ty::Option(t)) => {
+                let item = self.representation(&head, f, t)?;
+                Expr::Match {
+                    scrutinee: input.clone(),
+                    arms: vec![
+                        Arm {
+                            pattern: "Option.none".into(),
+                            body: Expr::Flat(format!("(ctor Option.none [{}])", t.render())),
+                        },
+                        Arm {
+                            pattern: format!("Option.some {head}"),
+                            body: Expr::Flat(format!("(ctor Option.some [{}] {item})", t.render())),
+                        },
+                    ],
+                }
+            }
+            (Ty::Outcome(f, fe), Ty::Outcome(t, te)) => {
+                let ok = self.representation(&head, f, t)?;
+                let err = self.representation(&head, fe, te)?;
+                let params = format!("[{}, {}]", t.render(), te.render());
+                Expr::Match {
+                    scrutinee: input.clone(),
+                    arms: vec![
+                        Arm {
+                            pattern: format!("Result.ok {head}"),
+                            body: Expr::Flat(format!("(ctor Result.ok {params} {ok})")),
+                        },
+                        Arm {
+                            pattern: format!("Result.error {head}"),
+                            body: Expr::Flat(format!("(ctor Result.error {params} {err})")),
+                        },
+                    ],
+                }
+            }
+            _ => return None,
+        };
+        let declaration = Decl::Definition {
+            name: name.clone(),
+            type_parameters: vec![],
+            parameters: vec![(input, from.render())],
+            result: to.render(),
+            body,
+            axioms: vec!["Quot.sound".into(), "propext".into()],
+            recursive,
+            termination: None,
+            mutual: None,
+        };
+        if self.aux.get(&name).is_some_and(|old| {
+            crate::lex::render_decl(old) != crate::lex::render_decl(&declaration)
+        }) {
+            return None;
+        }
+        self.aux.insert(name.clone(), declaration);
+        self.mention(&from);
+        self.mention(&to);
+        self.calls.insert(name.clone());
+        Some(format!("({name} {value})"))
+    }
+
+    /// Source fields and native locals may use distinct representations of
+    /// the same Rust integer. Construction cannot silently convert them.
+    ///
+    /// Written in the forms the lift reads: the fields a construction
+    /// leaves unchecked are `None`, and a struct field no operand names is
+    /// the one error found before the comparison.
+    fn aggregate_field_types(
+        &self,
+        agg: &IrAggregate,
+        target: &Ty,
+        ops: &[(Option<String>, IrOperand)],
+        actual: &[Ty],
+    ) -> Lift<Option<Vec<Ty>>> {
+        let k = spec::MirRvalue::Aggregate.path();
+        let name = match agg {
+            IrAggregate::Adt(path, None) => wrapper(path)
+                .map(|(n, _)| n)
+                .or_else(|| split_path(path).last().copied()),
+            _ => None,
+        };
+        if matches!(
+            name,
+            Some("ManuallyDrop" | "MaybeUninit" | "NonNull" | "Unique")
+        ) {
+            return Ok(None);
+        }
+        let expected: Result<Option<Vec<&Ty>>, Residue> = match (agg, target) {
+            (IrAggregate::Tuple, Ty::Unit) if actual.is_empty() => Ok(Some(Vec::new())),
+            // A tuple of one item is the item, as `aggregate` reads it,
+            // even where the item is itself a tuple.
+            (IrAggregate::Tuple, t) if actual.len() == 1 => Ok(Some(vec![t])),
+            (IrAggregate::Tuple, Ty::Tuple(ts) | Ty::Pair(ts)) => Ok(Some(ts.iter().collect())),
+            (IrAggregate::Array, Ty::List(t)) => Ok(Some(actual.iter().map(|_| &**t).collect())),
+            (IrAggregate::Adt(_, Some(v)), Ty::Option(t)) => match v.as_str() {
+                "Some" => Ok(Some(vec![&**t])),
+                "None" => Ok(Some(Vec::new())),
+                _ => Ok(None),
+            },
+            (IrAggregate::Adt(_, Some(v)), Ty::Outcome(ok, err)) => match v.as_str() {
+                "Ok" | "Continue" => Ok(Some(vec![&**ok])),
+                "Err" | "Break" => Ok(Some(vec![&**err])),
+                _ => Ok(None),
+            },
+            (IrAggregate::Adt(_, Some(v)), Ty::Named(n)) => {
+                if let Some((_, fields)) = self
+                    .cx
+                    .types
+                    .datas
+                    .get(n)
+                    .and_then(|vs| vs.iter().find(|(name, _)| name == v))
+                {
+                    // Check each operand against the same declared slot used
+                    // by the constructor emitter, not its textual position.
+                    let names: Vec<_> = fields.iter().map(|(n, _)| n.as_deref()).collect();
+                    let positions = aggregate_positions(&names, ops)?;
+                    Ok(Some(positions.into_iter().map(|i| &fields[i].1).collect()))
+                } else {
+                    Ok(None)
+                }
+            }
+            (IrAggregate::Adt(_, None), Ty::Named(n)) => match self.cx.types.structs.get(n) {
+                None => Ok(None),
+                Some(fields) => {
+                    let found: Vec<Option<&Ty>> = ops
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (name, _))| {
+                            let field = match name {
+                                Some(name) => {
+                                    fields.iter().find(|(f, _)| *f == lift::local_name(name))
+                                }
+                                None => fields.get(i),
+                            };
+                            field.map(|(_, t)| t)
+                        })
+                        .collect();
+                    if found.iter().any(Option::is_none) {
+                        Err(kind(k, "an unknown aggregate field"))
+                    } else {
+                        Ok(Some(found.iter().filter_map(|f| *f).collect()))
+                    }
+                }
+            },
+            _ => Ok(None),
+        };
+        Ok(expected?.map(|fields| fields.into_iter().cloned().collect()))
+    }
+
+    fn check_aggregate_fields(
+        &self,
+        agg: &IrAggregate,
+        target: &Ty,
+        ops: &[(Option<String>, IrOperand)],
+        actual: &[Ty],
+    ) -> Lift<()> {
+        let k = spec::MirRvalue::Aggregate.path();
+        let expected = self.aggregate_field_types(agg, target, ops, actual)?;
+        match expected {
+            None => Ok(()),
+            Some(expected) if expected.len() != actual.len() => {
+                Err(kind(k, "aggregate field representation arity mismatch"))
+            }
+            Some(expected) => match expected
+                .iter()
+                .zip(actual)
+                .enumerate()
+                .find(|(_, (expected, actual))| !expected.same(actual))
+            {
+                Some((i, (expected, actual))) => Err(kind(
+                    k,
+                    &format!(
+                        "aggregate field representation {i}: {} cannot be stored as {}",
+                        actual.render(),
+                        expected.render()
+                    ),
+                )),
+                None => Ok(()),
+            },
+        }
+    }
+
+    /// The constructor a printed aggregate is, read against the admitted
+    /// nominal declaration of its type (SB-68): a record-shaped enum
+    /// variant printed as a struct path, and a struct of a capitalized
+    /// module printed as a variant path, are what their declarations are.
+    fn resolved_aggregate(&self, aggregate: &IrAggregate, target: &Ty) -> IrAggregate {
+        let Ty::Named(name) = target else {
+            return aggregate.clone();
+        };
+        match aggregate {
+            IrAggregate::Adt(path, None) if self.cx.types.datas.contains_key(name) => {
+                let parts = split_path(path);
+                if let [owner @ .., variant] = parts.as_slice() {
+                    let owner = owner.join("::");
+                    if ty(&owner, self.cx.types).ok().as_ref() == Some(target)
+                        && self.cx.types.datas[name].iter().any(|(v, _)| v == variant)
+                    {
+                        return IrAggregate::Adt(owner, Some((*variant).into()));
+                    }
+                }
+            }
+            IrAggregate::Adt(path, Some(variant)) if self.cx.types.structs.contains_key(name) => {
+                let full = format!("{path}::{variant}");
+                if ty(&full, self.cx.types).ok().as_ref() == Some(target) {
+                    return IrAggregate::Adt(full, None);
+                }
+            }
+            _ => {}
+        }
+        aggregate.clone()
+    }
+
     fn aggregate(
         &mut self,
         agg: &IrAggregate,
@@ -4973,9 +7308,10 @@ impl Fun<'_, '_> {
         }
         match (agg, t) {
             (IrAggregate::Tuple, Ty::Unit) if vals.is_empty() => Ok("()".into()),
-            (IrAggregate::Tuple, Ty::Tuple(_) | Ty::Pair(_)) => Ok(lift::tuple_value(t, &vals)),
-            // A tuple of one item is the item.
+            // A tuple of one item is the item, a tuple among them (whose
+            // type is a tuple of more items than the one value given).
             (IrAggregate::Tuple, _) if vals.len() == 1 => Ok(vals[0].clone()),
+            (IrAggregate::Tuple, Ty::Tuple(_) | Ty::Pair(_)) => Ok(lift::tuple_value(t, &vals)),
             (IrAggregate::Array, Ty::List(e)) => {
                 let mut out = format!("(nil {})", e.render());
                 for v in vals.iter().rev() {
@@ -5005,12 +7341,22 @@ impl Fun<'_, '_> {
                 if types.enums.get(n).is_some_and(|vs| vs.contains(variant)) && vals.is_empty() {
                     return Ok(format!("(ctor {n}.{variant})"));
                 }
-                if types.datas.get(n).is_some_and(|vs| {
-                    vs.iter()
-                        .any(|(v, fs)| v == variant && fs.len() == vals.len())
-                }) {
+                if let Some(fields) = types
+                    .datas
+                    .get(n)
+                    .and_then(|vs| vs.iter().find(|(v, _)| v == variant))
+                    .map(|(_, fields)| fields)
+                {
+                    // A record-shaped variant's fields in the order the
+                    // variant declares them.
+                    let names: Vec<_> = fields.iter().map(|(n, _)| n.as_deref()).collect();
+                    let positions = aggregate_positions(&names, ops)?;
+                    let mut ordered = vec![String::new(); vals.len()];
+                    for (i, value) in positions.into_iter().zip(vals) {
+                        ordered[i] = value;
+                    }
                     let mut parts = vec![format!("ctor {n}.{variant}")];
-                    parts.extend(vals);
+                    parts.extend(ordered);
                     return Ok(format!("({})", parts.join(" ")));
                 }
                 Err(kind(k, &format!("the variant {n}::{variant}")))
@@ -5022,26 +7368,15 @@ impl Fun<'_, '_> {
                     .structs
                     .get(n)
                     .ok_or_else(|| kind(k, &format!("{n}, which is not a struct")))?;
-                // Named fields in the order the struct declares them.
-                let mut by: BTreeMap<String, String> = BTreeMap::new();
-                for (i, ((f, _), v)) in ops.iter().zip(vals).enumerate() {
-                    // A tuple struct's fields by position.
-                    let f = match f {
-                        Some(f) => lift::local_name(f),
-                        None => fields
-                            .get(i)
-                            .map(|(f, _)| f.clone())
-                            .ok_or_else(|| kind(k, "a tuple struct's field past its own"))?,
-                    };
-                    by.insert(f, v);
+                // Named fields in the order the struct declares them, a
+                // tuple struct's by position; each field exactly once.
+                let names: Vec<_> = fields.iter().map(|(n, _)| Some(n.as_str())).collect();
+                let positions = aggregate_positions(&names, ops)?;
+                let mut ordered = vec![String::new(); vals.len()];
+                for (i, value) in positions.into_iter().zip(vals) {
+                    ordered[i] = value;
                 }
-                let mut parts = Vec::new();
-                for (f, _) in fields {
-                    let v = by.get(f).ok_or_else(|| {
-                        kind(k, &format!("a struct literal without the field {f}"))
-                    })?;
-                    parts.push((f, v.clone()));
-                }
+                let parts: Vec<_> = fields.iter().map(|(n, _)| n).zip(ordered).collect();
                 Ok(lift::struct_value(n, &parts, self.cx.types))
             }
             (IrAggregate::Coroutine(_), _) => {
@@ -5081,8 +7416,16 @@ impl Fun<'_, '_> {
         if !self.aux.contains_key(&name) {
             let mut active = self.cx.active.to_vec();
             active.push(name.clone());
-            let cx = self.cx.within(&active);
-            let lowered = lower(&cx, body, &name)
+            let mut cx = self.cx.within(&active);
+            // A closure's calls are bound in its own function's frame.
+            cx.compiler_scope = self
+                .cx
+                .closure_scopes
+                .get(closure)
+                .map_or("", String::as_str);
+            // A closure whose primary body leaves a residue may take its
+            // paired runtime body, which reads the same environment.
+            let lowered = lower_paired(&cx, body, cx.residual_closures.get(closure), &name)
                 .map_err(|r| kind(k, &format!("{}: {}", body.path, r.detail())))?;
             for d in lowered.decls {
                 self.aux.insert(d.name().to_string(), d);
@@ -5090,6 +7433,7 @@ impl Fun<'_, '_> {
             for (n, d) in lowered.aux {
                 self.aux.entry(n).or_insert(d);
             }
+            self.library_outcomes |= lowered.library_outcomes;
             self.calls.extend(lowered.calls);
             self.types.extend(lowered.types);
         }
@@ -5130,6 +7474,102 @@ impl Fun<'_, '_> {
             _ => lift::tuple_value(&t, &values),
         };
         Ok(Val::V(term, t))
+    }
+
+    /// Reify compiler closure environments only for value-model interfaces.
+    /// Other lowering paths retain the original environment and Rust type.
+    fn model_callables(
+        &mut self,
+        args: &[(String, Ty)],
+        texts: &[Option<String>],
+    ) -> (Vec<(String, Ty)>, Vec<Option<String>>) {
+        let mut values = args.to_vec();
+        let mut signatures = texts.to_vec();
+        for (position, ((environment, et), text)) in args.iter().zip(texts).enumerate() {
+            let Some(written) = text.as_deref() else {
+                continue;
+            };
+            let closure = written
+                .trim_start_matches('&')
+                .trim_start_matches("mut ")
+                .trim();
+            let Some(body) = self.cx.closures.get(closure).cloned() else {
+                continue;
+            };
+            if body.arity == 0
+                || !threaded(&body.locals, body.arity, true, self.cx.types).is_empty()
+                || !super::source::callable_environment(et, self.cx.types)
+                || reaches_memory(&body)
+            {
+                continue;
+            }
+            let inputs: Lift<Vec<Ty>> = body
+                .locals
+                .iter()
+                .take(body.arity + 1)
+                .skip(2)
+                .map(|t| ty(t, self.cx.types))
+                .collect();
+            let (Ok(mut inputs), Some(Ok(result))) =
+                (inputs, body.locals.first().map(|t| ty(t, self.cx.types)))
+            else {
+                continue;
+            };
+            let Ok((name, _)) = self.closure_def(closure) else {
+                continue;
+            };
+            let Some(Decl::Definition {
+                parameters,
+                result: actual,
+                ..
+            }) = self.aux.get(&name)
+            else {
+                continue;
+            };
+            // Memory and threaded results cannot hide behind a pure Fn carrier.
+            if parameters.len() != body.arity || *actual != result.render() {
+                continue;
+            }
+            let rust_inputs = body
+                .locals
+                .iter()
+                .take(body.arity + 1)
+                .skip(2)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            if inputs.is_empty() {
+                inputs.push(Ty::Unit);
+            }
+            let binders: Vec<_> = inputs
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (self.fresh(Some("callbackInput"), i), t.clone()))
+                .collect();
+            let params = binders
+                .iter()
+                .map(|(n, t)| format!("({n} : {})", t.render()))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let arguments = binders
+                .iter()
+                .take(body.arity - 1)
+                .map(|(n, _)| n.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            // Bind the complete environment once, so the SDK capture list is
+            // exact without guessing the free variables of its expression.
+            let captured = self.fresh(Some("callbackEnvironment"), usize::MAX);
+            let term = format!(
+                "(let {captured} : {} := {environment}; (fun [{captured}] {params} => ({name} {captured} {arguments})))",
+                et.render()
+            );
+            let function = Ty::Fn(inputs, Box::new(result));
+            self.mention(&function);
+            values[position] = (term, function);
+            signatures[position] = Some(format!("fn({rust_inputs}) -> {}", body.locals[0]));
+        }
+        (values, signatures)
     }
 
     /// A call: a function the lift has, or one of the standard library's
@@ -5196,12 +7636,17 @@ impl Fun<'_, '_> {
             };
             let _ = captured;
             let mut items: Vec<String> = vec![env.clone()];
+            let mut argument_types = vec![et.clone()];
             let inputs = self.cx.closures[&closure].arity.saturating_sub(1);
             match (inputs, at) {
-                (0, _) => {}
-                (1, _) => items.push(a.clone()),
+                (0, Ty::Unit) => {}
+                (1, _) => {
+                    items.push(a.clone());
+                    argument_types.push(at.clone());
+                }
                 (n, Ty::Tuple(ts) | Ty::Pair(ts)) if ts.len() == n => {
                     items.extend((0..n).map(|j| lift::tuple_item(at, a, j)));
+                    argument_types.extend(ts.iter().cloned());
                 }
                 _ => return Err(kind(k, "a closure applied to another arity")),
             }
@@ -5219,24 +7664,57 @@ impl Fun<'_, '_> {
                     "a closure that writes through a `&mut` argument, passed in the arguments' tuple",
                 ));
             }
+            let positions: Vec<usize> = threads.iter().map(|l| l - 1).collect();
+            let rest: Vec<Ty> = threads
+                .iter()
+                .map(|l| if *l == 1 { et.clone() } else { at.clone() })
+                .collect();
+            let Some(Decl::Definition {
+                parameters,
+                result,
+                type_parameters,
+                ..
+            }) = self.aux.get(&name)
+            else {
+                return Err(kind(k, "a closure whose emitted definition is missing"));
+            };
+            if !type_parameters.is_empty() {
+                return Err(kind(k, "a closure with an unbound callable type parameter"));
+            }
+            let (takes_memory, full) = closure_call_abi(
+                parameters,
+                result,
+                &argument_types,
+                dt,
+                &rest,
+                self.cx.types,
+            )?;
+            let returns_borrow = cb.locals.first().is_some_and(|t| {
+                threaded(&[String::new(), t.clone()], 1, false, self.cx.types).len() == 1
+            });
+            if takes_memory {
+                // The existing call_into path binds this tuple once and
+                // restores memory before writing any returned mutable values.
+                // Do not encode an effectful call inside a pure outcome ABI.
+                if self.outcomes || returns_borrow {
+                    return Err(kind(MEMORY_KIND, "a closure memory call needs a compatible outcome and returned-borrow interface"));
+                }
+                items.push(st.memory.clone().ok_or_else(needs_memory)?);
+            }
             let term = format!("({name} {})", items.join(" "));
-            if !threads.is_empty() {
-                let positions: Vec<usize> = threads.iter().map(|l| l - 1).collect();
-                let rest: Vec<Ty> = threads
-                    .iter()
-                    .map(|l| if *l == 1 { et.clone() } else { at.clone() })
-                    .collect();
-                let full = threaded_result(dt, &rest, self.cx.types);
+            if !threads.is_empty() || takes_memory {
                 // A closure that returns a borrow into what it threads: its
                 // backward function, lowered from the same body.
-                let returns_borrow = cb.locals.first().is_some_and(|t| {
-                    threaded(&[String::new(), t.clone()], 1, false, self.cx.types).len() == 1
-                });
                 let back = format!("{name}Back");
                 if returns_borrow && !self.aux.contains_key(&back) {
                     let mut active = self.cx.active.to_vec();
                     active.push(back.clone());
                     let mut cx = self.cx.within(&active);
+                    cx.compiler_scope = self
+                        .cx
+                        .closure_scopes
+                        .get(&closure)
+                        .map_or("", String::as_str);
                     cx.backward = true;
                     if let Ok(lowered) = lower(&cx, &cb, &back) {
                         for d in lowered.decls {
@@ -5245,6 +7723,7 @@ impl Fun<'_, '_> {
                         for (n, d) in lowered.aux {
                             self.aux.entry(n).or_insert(d);
                         }
+                        self.library_outcomes |= lowered.library_outcomes;
                         self.calls.extend(lowered.calls);
                         self.types.extend(lowered.types);
                     }
@@ -5260,14 +7739,22 @@ impl Fun<'_, '_> {
                         (rest.len() > 1).then(|| self.cx.types.tuple(rest.clone())),
                     )
                 });
+                let updates = if takes_memory && !positions.contains(&0) {
+                    BTreeMap::from([(0, env.clone())])
+                } else {
+                    BTreeMap::new()
+                };
                 return Ok(Called {
                     threads: Some((full, positions)),
+                    memory: takes_memory,
+                    updates,
                     backward,
                     ..Called::value(term)
                 });
             }
             return Ok(Called {
                 term,
+                outcomes: false,
                 updates: BTreeMap::from([(0, env.clone())]),
                 guard: None,
                 threads: None,
@@ -5275,25 +7762,205 @@ impl Fun<'_, '_> {
                 backward: None,
             });
         }
-        let key = format!("{}::{callee}", self.cx.krate);
-        // A trait method of one of the crate's types is its impl's method.
-        let own = callee
+        // Only a captured library body may ask the consumer frame for a method.
+        // The callback returns a source definition, not a new proof admission.
+        if self.cx.library.is_some() {
+            if let Some(c) = self
+                .cx
+                .consumer_dispatch
+                .and_then(|dispatch| dispatch(callee, texts, dest))
+            {
+                if c.outcomes
+                    || c.generic.is_some()
+                    || c.threads.is_some()
+                    || self.outcomes
+                    || c.name == self.name
+                    || self.cx.active.contains(&c.name)
+                    || c.result != *dt
+                    || c.params.len() != args.len()
+                    || c.params
+                        .iter()
+                        .zip(&args)
+                        .any(|(p, (_, actual))| p != actual)
+                    || texts.iter().flatten().any(|t| t.contains("&mut "))
+                    || dest.contains("&mut ")
+                {
+                    return Err(kind(
+                        k,
+                        "consumer trait dispatch has an unadmitted native interface",
+                    ));
+                }
+                self.calls.insert(c.name.clone());
+                let values = args
+                    .iter()
+                    .map(|(value, _)| value.as_str())
+                    .collect::<Vec<_>>();
+                let term = if values.is_empty() {
+                    format!("({})", c.name)
+                } else {
+                    format!("({} {})", c.name, values.join(" "))
+                };
+                return Ok(Called::value(term));
+            }
+        }
+        // A bound permits Rust to dispatch here; it does not supply a value
+        // model for the method. In particular, a same-named standard adapter
+        // must never stand in for an arbitrary trait implementation.
+        if let Some((owner, _)) = callee
             .strip_prefix('<')
-            .and_then(|r| r.split_once(" as "))
-            .and_then(|(t, rest)| Some((t, rest.rsplit_once(">::")?.1)))
-            .map(|(t, m)| format!("{}::{}::{m}", self.cx.krate, erase(t)));
+            .and_then(|q| q.rsplit_once(">::").map(|(q, _)| q))
+            .and_then(|q| q.split_once(" as "))
+        {
+            if super::views::touches(owner, self.cx.types)
+                || ty(owner, self.cx.types).is_ok_and(|t| !t.parameters().is_empty())
+            {
+                if let Some(frame) = self.cx.dictionary_frames.get(self.cx.compiler_scope) {
+                    if let Some(entry) = frame.calls.get(callee).and_then(|i| frame.entries.get(*i))
+                    {
+                        let (dictionary, actual_ty) = st.dictionaries.get(&entry.name)
+                            .ok_or_else(|| kind(k, "the admitted dictionary is unavailable in this callable interface"))?;
+                        let Ty::Fn(inputs, output) = &entry.ty else {
+                            return Err(kind(k, "an admitted dictionary entry is not callable"));
+                        };
+                        if actual_ty != &entry.ty || inputs.len() != args.len() || **output != *dt {
+                            return Err(kind(k, "native dictionary arity or result carrier differs from its admitted interface"));
+                        }
+                        let mut values = Vec::new();
+                        for ((value, actual), expected) in args.iter().zip(inputs) {
+                            if actual != expected {
+                                return Err(kind(k, "native dictionary argument carrier differs from its admitted interface"));
+                            }
+                            values.push(value.clone());
+                        }
+                        return Ok(Called::value(format!(
+                            "(apply {dictionary} {})",
+                            values.join(" ")
+                        )));
+                    }
+                }
+                return Err(kind(
+                    k,
+                    "parametric trait dispatch needs an admitted dictionary",
+                ));
+            }
+        }
+        // A trait method of one of the crate's types is the impl method its
+        // owner and trait identities name in this question's scope; a
+        // generic source definition is found at its erased path (SB-44).
+        let generic_key = format!("{}::{erased}", self.cx.krate);
         if let Some(c) = self
             .cx
-            .callees
-            .get(&key)
-            .or_else(|| self.cx.callees.get(callee))
-            .or_else(|| own.as_ref().and_then(|o| self.cx.callees.get(o)))
+            .callee(callee)
+            .or_else(|| {
+                self.cx
+                    .callees
+                    .get(&generic_key)
+                    .filter(|c| c.generic.is_some())
+            })
+            .or_else(|| self.cx.callees.get(&erased).filter(|c| c.generic.is_some()))
         {
+            if c.outcomes
+                && (!self.outcomes
+                    || c.generic.is_some()
+                    || c.result != *dt
+                    || c.params.iter().zip(&args).any(|(p, (_, a))| p != a))
+            {
+                return Err(kind(
+                    k,
+                    "a native panic outcome needs its exact caller interface",
+                ));
+            }
             if c.name == self.name {
                 return Err(kind(
                     k,
                     "a call of the function itself, whose measure is not derived",
                 ));
+            }
+            // A generic source definition: the source lift's own binder
+            // fixes its type arguments and dictionary from the values
+            // passed (SB-44).
+            if c.generic.is_some() {
+                let bad_types = || {
+                    kind(
+                        k,
+                        &format!("{callee}, at other types than the lift gives it"),
+                    )
+                };
+                if c.params.len() != args.len()
+                    || c.threads.is_some()
+                    || texts.iter().flatten().any(|t| t.contains("&mut "))
+                    || dest.contains("&mut ")
+                {
+                    return Err(bad_types());
+                }
+                let (modeled, _) = self.model_callables(&args, texts);
+                if modeled
+                    .iter()
+                    .map(|(_, t)| t)
+                    .chain(std::iter::once(dt))
+                    .any(|t| !super::source::generic_environment(t, self.cx.types))
+                {
+                    return Err(kind(
+                        k,
+                        "a generic dependency whose schema exposes mutable or unregistered state",
+                    ));
+                }
+                let sig = lift::Sig {
+                    name: c.name.clone(),
+                    params: c.params.clone(),
+                    result: c.result.clone(),
+                    generic: c.generic.clone(),
+                };
+                let (term, result, calls, declarations) = lift::bind_model_call(
+                    &sig,
+                    &modeled,
+                    self.cx.types,
+                    self.cx.source_sigs,
+                    self.cx.widths,
+                    self.cx.taken,
+                )
+                .map_err(|r| kind(k, &format!("{callee}: {}", r.detail())))?;
+                if !result.same(dt) {
+                    return Err(bad_types());
+                }
+                for declaration in declarations {
+                    let name = declaration.name().to_string();
+                    if self.aux.get(&name).is_some_and(|prior| {
+                        crate::lex::render_decl(prior) != crate::lex::render_decl(&declaration)
+                    }) {
+                        return Err(kind(k, "conflicting generic carrier declaration"));
+                    }
+                    self.aux.insert(name, declaration);
+                }
+                self.calls.extend(calls);
+                return Ok(Called::value(term));
+            }
+            if c.params.len() == args.len()
+                && c.threads.is_none()
+                && !c.outcomes
+                && !texts.iter().flatten().any(|t| t.contains("&mut "))
+                && !dest.contains("&mut ")
+                && (c.result != *dt || c.params.iter().zip(&args).any(|(p, (_, a))| p != a))
+            {
+                let c = c.clone();
+                let mut terms = Vec::new();
+                for (expected, (value, actual)) in c.params.iter().zip(&args) {
+                    terms.push(
+                        self.representation(value, actual, expected)
+                            .ok_or_else(|| kind(k, "incompatible native argument carrier"))?,
+                    );
+                }
+                self.import_compiler_definition(&c)?;
+                self.calls.insert(c.name.clone());
+                let term = if terms.is_empty() {
+                    format!("({})", c.name)
+                } else {
+                    format!("({} {})", c.name, terms.join(" "))
+                };
+                let term = self
+                    .representation(&term, &c.result, dt)
+                    .ok_or_else(|| kind(k, "incompatible native return carrier"))?;
+                return Ok(Called::value(term));
             }
             if c.params.len() != args.len()
                 || c.params
@@ -5307,17 +7974,124 @@ impl Fun<'_, '_> {
                     &format!("{callee}, at other types than the lift gives it"),
                 ));
             }
+            if c.outcomes {
+                if self.cx.compiler_definitions.contains_key(&c.name) {
+                    return Err(kind(
+                        k,
+                        "an outcome dependency cannot import a normal compiler body",
+                    ));
+                }
+            } else {
+                self.import_compiler_definition(c)?;
+            }
             self.calls.insert(c.name.clone());
             let term = if args.is_empty() {
-                c.name.clone()
+                format!("({})", c.name)
             } else {
                 let a: Vec<String> = args.into_iter().map(|(v, _)| v).collect();
                 format!("({} {})", c.name, a.join(" "))
             };
             return Ok(Called {
+                outcomes: c.outcomes,
                 threads: c.threads.clone(),
                 ..Called::value(term)
             });
+        }
+        // Compiler-owned numeric constructors share the source word fold.
+        let constructor = erased
+            .strip_prefix('<')
+            .and_then(|s| s.rsplit_once(">::"))
+            .and_then(|(owner, method)| {
+                let (on, tr) = owner.split_once(" as ")?;
+                (method == "from" && matches!(tr, "std::convert::From" | "core::convert::From"))
+                    .then_some(on)
+            });
+        if constructor == Some("num_bigint::BigInt")
+            && self.cx.types.registered("num_bigint::BigInt") == Some(Ty::Unbounded)
+            && *dt == Ty::Unbounded
+        {
+            if let [(value, input)] = args.as_slice() {
+                if *input == Ty::Unbounded {
+                    return Ok(Called::value(value.clone()));
+                }
+                if matches!(input, Ty::Nat(_) | Ty::Signed(_))
+                    && (!matches!(input, Ty::Nat(None) | Ty::Signed(None))
+                        || !self.cx.widths.is_empty())
+                {
+                    if let Some(word) = Int::of(input, self.cx.widths) {
+                        if let Some(term) = word.width.and_then(|bits| {
+                            crate::registered::word_integer(value, bits, word.signed)
+                        }) {
+                            return Ok(Called::value(term));
+                        }
+                    }
+                }
+            }
+        }
+        if erased == "num_rational::Ratio::from_integer"
+            && self.cx.types.registered("num_rational::BigRational") == Some(Ty::Ratio)
+            && self.cx.types.registered("num_bigint::BigInt") == Some(Ty::Unbounded)
+            && *dt == Ty::Ratio
+        {
+            if let [(value, Ty::Unbounded)] = args.as_slice() {
+                if let Some((term, _)) =
+                    crate::registered::numeric_observation(&Ty::Ratio, "from_integer", value)
+                {
+                    return Ok(Called::value(term));
+                }
+            }
+        }
+        // The compiler has resolved the trait, so an unrelated method of
+        // the same spelling cannot select these locked numeric readings.
+        let numeric = erased
+            .strip_prefix('<')
+            .and_then(|s| s.rsplit_once(">::"))
+            .and_then(|(owner, method)| {
+                let (on, tr) = owner.split_once(" as ")?;
+                let allowed = match tr {
+                    "num_traits::Zero" | "num_traits::identities::Zero" => {
+                        matches!(method, "zero" | "is_zero")
+                    }
+                    "num_traits::One" | "num_traits::identities::One" => {
+                        matches!(method, "one" | "is_one")
+                    }
+                    "num_traits::Signed" | "num_traits::sign::Signed" => {
+                        matches!(method, "abs" | "signum" | "is_positive" | "is_negative")
+                    }
+                    "std::ops::Neg" | "core::ops::Neg" | "core::ops::arith::Neg" => method == "neg",
+                    _ => false,
+                };
+                allowed.then_some((on, method))
+            })
+            .or_else(|| {
+                erased
+                    .strip_prefix("num_rational::Ratio::")
+                    .filter(|m| matches!(*m, "numer" | "denom" | "is_integer"))
+                    .map(|m| ("num_rational::Ratio", m))
+            });
+        if let Some((owner, method)) = numeric {
+            let owner = owner.strip_prefix('&').map(str::trim).unwrap_or(owner);
+            let carrier = match owner {
+                "num_bigint::BigInt" => self.cx.types.registered(owner),
+                "num_rational::Ratio" => self.cx.types.registered("num_rational::BigRational"),
+                _ => None,
+            };
+            if let Some(carrier) = carrier {
+                let value = match args.as_slice() {
+                    [] if matches!(method, "zero" | "one") => Some(""),
+                    [(v, t)] if *t == carrier && !matches!(method, "zero" | "one") => {
+                        Some(v.as_str())
+                    }
+                    _ => None,
+                };
+                if let Some((term, result)) =
+                    value.and_then(|v| crate::registered::numeric_observation(&carrier, method, v))
+                {
+                    if result.render() == dt.render() {
+                        return Ok(Called::value(term));
+                    }
+                }
+            }
         }
         // Core's float intrinsics (which core's own bodies call by their
         // bare name), and the methods and operator impls of a float type,
@@ -5359,16 +8133,21 @@ impl Fun<'_, '_> {
                     let (on, tr) = q.split_once(" as ")?;
                     Some((
                         on.to_string(),
-                        split_path(tr).last()?.to_string(),
+                        float::trait_name(tr, self.cx.types.core)?.to_string(),
                         m.to_string(),
                     ))
                 }),
-                None => match segs.as_slice() {
-                    [on, m] => Some((on.to_string(), String::new(), m.to_string())),
-                    [on, imp, m] if *imp == format!("<impl {on}>") => {
-                        Some((on.to_string(), String::new(), m.to_string()))
-                    }
-                    _ => None,
+                None => match erased.rsplit_once("::").and_then(|(owner, method)| {
+                    super::int::primitive_owner(owner).map(|primitive| (primitive, method))
+                }) {
+                    Some((on, m)) => Some((on.to_string(), String::new(), m.to_string())),
+                    None => match segs.as_slice() {
+                        [on, m] => Some((on.to_string(), String::new(), m.to_string())),
+                        [on, imp, m] if *imp == format!("<impl {on}>") => {
+                            Some((on.to_string(), String::new(), m.to_string()))
+                        }
+                        _ => None,
+                    },
                 },
             };
             parts.and_then(|(on, tr, m)| {
@@ -5392,6 +8171,7 @@ impl Fun<'_, '_> {
                 float::Kind::Assign if typed && *dt == Ty::Unit => {
                     return Ok(Called {
                         term: "()".into(),
+                        outcomes: false,
                         updates: BTreeMap::from([(0, f.term(op, &terms))]),
                         guard: None,
                         threads: None,
@@ -5401,12 +8181,25 @@ impl Fun<'_, '_> {
                 }
                 float::Kind::Bits
                     if args.len() == 1
-                        && ((args[0].1 == float && *dt == bits)
-                            || (args[0].1 == bits && *dt == float)) =>
+                        && match erased.rsplit_once("::").map(|(_, method)| method) {
+                            Some("to_bits") => args[0].1 == float && *dt == bits,
+                            Some("from_bits") => args[0].1 == bits && *dt == float,
+                            _ => false,
+                        } =>
                 {
                     return Ok(Called::value(args[0].0.clone()))
                 }
                 _ => {}
+            }
+        }
+        if let [(value, input)] = args.as_slice() {
+            if let Some((term, guard)) =
+                super::int::unary_method(&erased, value, input, dt, self.cx.widths)
+            {
+                return Ok(Called {
+                    guard,
+                    ..Called::value(term)
+                });
             }
         }
         if let Some(v) = std_call(callee, &args, dt, self, st) {
@@ -5415,7 +8208,10 @@ impl Fun<'_, '_> {
         // A std operation whose body bottoms out below values: its model.
         let types = self.cx.types;
         let defaults = |t: &Ty| lift::default_of(t, types);
-        if let Some(applied) = stdlib::apply(&erase(callee), &args, dt, &defaults) {
+        let (model_args, model_texts) = self.model_callables(&args, texts);
+        if let Some(applied) =
+            stdlib::apply_with_types(&erase(callee), &model_args, dt, &defaults, types)
+        {
             for t in &applied.mentions {
                 self.mention(t);
             }
@@ -5425,12 +8221,65 @@ impl Fun<'_, '_> {
             }
             return Ok(Called {
                 term: applied.term,
+                outcomes: false,
                 updates: applied.updates,
                 guard: applied.guard,
                 threads: None,
                 memory: false,
                 backward: None,
             });
+        }
+        // Reuse the source translator's semantics after compiler ownership and
+        // exact immutable carrier bindings have been established. No operation
+        // name acquires a second, handwritten model here.
+        let import_name = self.fresh(Some(&format!("{}SourceModel", self.name)), usize::MAX);
+        let pointer_source = super::source::pointer_sized(dt, self.cx.types)
+            || model_args
+                .iter()
+                .any(|(_, t)| super::source::pointer_sized(t, self.cx.types));
+        let captured_widths = if pointer_source {
+            super::source::source_widths(self.cx.captured_source_width, self.cx.widths)
+        } else {
+            None
+        };
+        let owned_callee = self
+            .cx
+            .library
+            .and_then(|link| link.source_callable(callee, &self.cx.library_module));
+        if let Some(imported) = (!pointer_source || captured_widths.is_some())
+            .then(|| {
+                super::source::apply(
+                    owned_callee.as_deref().unwrap_or(callee),
+                    &model_args,
+                    &model_texts,
+                    dt,
+                    self.cx.types,
+                    captured_widths.as_deref().unwrap_or(self.cx.widths),
+                    self.cx.taken,
+                    &import_name,
+                )
+            })
+            .flatten()
+        {
+            self.types.extend(imported.types);
+            for declaration in imported.decls {
+                let name = declaration.name().to_string();
+                if self.aux.get(&name).is_some_and(|prior| {
+                    crate::lex::render_decl(prior) != crate::lex::render_decl(&declaration)
+                }) {
+                    return Err(kind(k, "conflicting imported source carrier declaration"));
+                }
+                self.calls.insert(name.clone());
+                self.aux.entry(name).or_insert(declaration);
+            }
+            return Ok(Called::value(imported.term));
+        }
+        // The immutable source ABI may differ from the compiler's native
+        // carriers. Resolve the source operation before creating any codec.
+        if let Some(called) =
+            self.represented_source_call(callee, &model_args, &model_texts, dest, dt, &import_name)?
+        {
+            return Ok(called);
         }
         // `Arguments::new(template, args)` of `format_args!`, where the
         // table models Arguments as its pieces: the template is the
@@ -5724,7 +8573,7 @@ impl Fun<'_, '_> {
         // In a library's scope, an intrinsic's model or the library's own
         // body.
         let mut unimplemented: Option<String> = None;
-        if let Some(link) = self.cx.core {
+        if let Some(link) = self.cx.semantics() {
             if let Some(path) = link
                 .path(&erase(callee))
                 .filter(|p| link.decls.intrinsics.contains(p))
@@ -5761,7 +8610,23 @@ impl Fun<'_, '_> {
                     .intrinsic(link, &path, callee, &args, dt, st)
                     .map(Called::value);
             }
-            if let Some(inst) = link.instance(callee, texts, dest) {
+            let imported = if self.cx.core.is_none() {
+                link.imported_library_instance(callee, texts, dest)
+            } else {
+                link.instance(callee, texts, dest).map(|inst| (link, inst))
+            };
+            if let Some((owner, inst)) = imported {
+                if self.cx.core.is_none() {
+                    return self.compiler_library_shared(
+                        owner,
+                        inst,
+                        &args,
+                        texts,
+                        dest,
+                        dt,
+                        st.memory.as_deref(),
+                    );
+                }
                 let krate = self.cx.krate.clone();
                 let memory = st.memory.clone();
                 return self.shared(inst, &krate, &args, dt, memory.as_deref());
@@ -5825,10 +8690,64 @@ impl Fun<'_, '_> {
         let memory = st.memory.clone();
         match self.std_instance(callee, &args, texts, dest, dt, memory.as_deref())? {
             Some(called) => Ok(called),
-            None => Err(match unimplemented {
-                Some(why) => kind("Instantiation", &why),
-                None => kind(k, &erase(callee)),
-            }),
+            None => {
+                // Primitive standard trait dispatch must pass the stronger owner
+                // gate; do not fall back to the generic graph resolver on refusal.
+                if super::link::primitive_trait_query(callee) {
+                    if self.cx.types.std_paths {
+                        if let Some((owner, inst)) = super::link::primitive_trait_instance(
+                            callee,
+                            texts,
+                            dest,
+                            self.cx.layouts,
+                        ) {
+                            return self.compiler_library_shared(
+                                owner,
+                                inst,
+                                &args,
+                                texts,
+                                dest,
+                                dt,
+                                memory.as_deref(),
+                            );
+                        }
+                    }
+                    return Err(kind(
+                        k,
+                        "primitive trait implementation is not uniquely source/target bound",
+                    ));
+                }
+                // Preserve established providers. Only captured compiler-owned
+                // paths may open the pinned library graph from a workspace.
+                let owned = [
+                    "std::", "core::", "alloc::", "<std::", "<core::", "<alloc::",
+                ]
+                .iter()
+                .any(|root| callee.starts_with(root));
+                let library = self.cx.library.or_else(|| {
+                    (owned && self.cx.types.std_paths)
+                        .then(|| super::link::compiler_library_for(self.cx.layouts))
+                        .flatten()
+                });
+                if let Some(link) = library {
+                    if let Some((owner, inst)) = link.imported_library_instance(callee, texts, dest)
+                    {
+                        return self.compiler_library_shared(
+                            owner,
+                            inst,
+                            &args,
+                            texts,
+                            dest,
+                            dt,
+                            st.memory.as_deref(),
+                        );
+                    }
+                }
+                Err(match unimplemented {
+                    Some(why) => kind("Instantiation", &why),
+                    None => kind(k, &erase(callee)),
+                })
+            }
         }
     }
 
@@ -5930,8 +8849,6 @@ impl Fun<'_, '_> {
                     Err(kind(k, &format!("{path} of {}, which panics", t.render())))
                 }
             }
-            // `transmute` between two types the lift holds alike.
-            (Some(M::Transmute), [(v, t)], [_, _]) if t == dt => Ok(v.clone()),
             // `discriminant_value` of an enum whose variants set no
             // discriminant of their own: the index of `v`'s variant, read by
             // a match on it.
@@ -5956,50 +8873,7 @@ impl Fun<'_, '_> {
                     None => None,
                 };
                 let int = Int::of(dt, self.cx.widths).ok_or_else(unmodeled)?;
-                let ctors = match (vt, values.is_some()) {
-                    // The source's own variants, in order, where the lift's
-                    // enum holds them (as `CmpOrdering` holds `Ordering`'s).
-                    (Ty::Named(n), true) => self
-                        .cx
-                        .types
-                        .enums
-                        .get(n)
-                        .ok_or_else(unmodeled)?
-                        .iter()
-                        .map(|v| (v.clone(), format!("{n}.{v}"), Vec::new()))
-                        .collect(),
-                    _ => constructors(vt, self.cx.types, self.cx.explicit)?,
-                };
-                if values.as_ref().is_some_and(|vs| vs.len() != ctors.len()) {
-                    // A variant the source declares under a `cfg` the
-                    // census's target leaves out.
-                    return Err(kind(
-                        k,
-                        &format!(
-                            "{path} of {printed}, whose variants its source declares by target"
-                        ),
-                    ));
-                }
-                let mut arms = Vec::new();
-                for (i, (variant, ctor, fields)) in ctors.iter().enumerate() {
-                    let n = match &values {
-                        Some(vs) => Some(super::core::discriminant(vs[i], int.signed)),
-                        None => i128::try_from(i).ok(),
-                    };
-                    let value = n
-                        .and_then(|n| super::int::literal(n, int))
-                        .ok_or_else(unmodeled)?;
-                    let mut pattern = ctor.clone();
-                    for j in 0..fields.len() {
-                        pattern.push(' ');
-                        pattern.push_str(
-                            &self.fresh(Some(&format!("{}{j}", variant.to_lowercase())), j),
-                        );
-                    }
-                    arms.push(format!("| {pattern} => {value}"));
-                }
-                self.mention(vt);
-                Ok(format!("(match {v} {})", arms.join(" ")))
+                self.tag_value(v, vt, int, values.as_deref(), k)
             }
             // A transmute between types of one layout: the scalar the
             // source wraps, rewrapped as the destination wraps it. Into an
@@ -6015,107 +8889,7 @@ impl Fun<'_, '_> {
             // Into a `char`, the value is a scalar value, and into a `str`,
             // the bytes are UTF-8: core's preconditions, obligations.
             (Some(M::Transmute), [(v, src)], [ps, pd]) => {
-                if *dt == Ty::Scalar && *src != Ty::Scalar {
-                    self.obligation(st, &format!("({} = true)", scalar_value(v)), k);
-                }
-                // Into a `str`, the bytes are UTF-8: they decode.
-                if *dt == Ty::Str && matches!(src, Ty::List(b) if **b == Ty::Nat(Some(u8::BITS))) {
-                    self.obligation(
-                        st,
-                        &format!(
-                            "((prim equal (prim utf8_decode ({}::shaBytesOf {v}) : (Option String)) (ctor Option.none [String]) : Bool) = false)",
-                            lift::PRELUDE
-                        ),
-                        k,
-                    );
-                }
-                let st = src;
-                let unrelated = || {
-                    kind(
-                        k,
-                        &format!(
-                            "{path} from {} to {}, of layouts the lift does not relate",
-                            st.render(),
-                            dt.render()
-                        ),
-                    )
-                };
-                if let Some(t) = self.transmuted(v, st, dt) {
-                    return Ok(t);
-                }
-                // (total bits, the element width of an array side).
-                let shape = |t: &Ty, printed: &str| match t {
-                    Ty::List(e) => {
-                        let e = fixed(e)?;
-                        let n: u32 = printed
-                            .strip_prefix('[')?
-                            .strip_suffix(']')?
-                            .rsplit_once("; ")?
-                            .1
-                            .parse()
-                            .ok()?;
-                        Some((e.checked_mul(n)?, Some(e)))
-                    }
-                    // A scalar's width is its size in every target's layout.
-                    _ => {
-                        let size = super::layout::agreed(t, self.cx.layouts).ok()?.size;
-                        let w = u32::try_from(size.checked_mul(u64::from(u8::BITS))?).ok()?;
-                        (Int::of(t, self.cx.widths)?.held == w).then_some((w, None))
-                    }
-                };
-                let orders: BTreeSet<bool> = self.cx.layouts.iter().map(|l| l.big_endian).collect();
-                let orders: Vec<bool> = orders.into_iter().collect();
-                let (Some((sw, se)), Some((dw, de)), [big]) =
-                    (shape(st, ps), shape(dt, pd), orders.as_slice())
-                else {
-                    return Err(unrelated());
-                };
-                if sw != dw || (se.is_none() && de.is_none()) {
-                    return Err(unrelated());
-                }
-                // The shift of element `i` of the `n` of width `e`.
-                let big = *big;
-                let shift = |i: u32, n: u32, e: u32| if big { e * (n - 1 - i) } else { e * i };
-                let whole = match (se, st) {
-                    (Some(e), Ty::List(et)) => {
-                        let n = sw / e;
-                        let et = et.render();
-                        let held = self.fresh(Some("held"), usize::MAX);
-                        let mut sum = "0".to_string();
-                        for i in 0..n {
-                            sum = format!(
-                                "({sum} + ((match (prim index {v} {i} : (Option {et})) | Option.none => 0 | Option.some {held} => {held}) * {}))",
-                                super::int::pow2(shift(i, n, e))
-                            );
-                        }
-                        sum
-                    }
-                    _ => v.clone(),
-                };
-                match (de, dt) {
-                    (Some(e), Ty::List(et)) => {
-                        let n = dw / e;
-                        // An array source's sum, bound once.
-                        let bits = self.fresh(Some("bits"), usize::MAX);
-                        let (bound, whole) = match se {
-                            Some(_) => (Some(whole), bits.clone()),
-                            None => (None, whole),
-                        };
-                        let mut out = format!("(nil {})", et.render());
-                        for i in (0..n).rev() {
-                            out = format!(
-                                "(cons (prim remainder (prim quotient {whole} {} 0 : Nat) {} 0 : Nat) {out})",
-                                super::int::pow2(shift(i, n, e)),
-                                super::int::pow2(e)
-                            );
-                        }
-                        Ok(match bound {
-                            Some(sum) => format!("(let {bits} : Nat := {sum}; {out})"),
-                            None => out,
-                        })
-                    }
-                    _ => Ok(whole),
-                }
+                self.reinterpret(v, src, dt, (ps, pd), k, st)
             }
             // `three_way_compare` of two integers: `Less` where `a < b` by
             // the type's order, `Equal` where they are equal.
@@ -6236,6 +9010,226 @@ impl Fun<'_, '_> {
                 lift::tuple_value(&pair, &[applied.value, over])
             }
         })
+    }
+
+    /// The integer of a captured tag at the integer type `dt`.
+    fn tag_integer(&mut self, tag: &TagRead, dt: &Ty) -> Lift<String> {
+        let k = spec::MirRvalue::Discriminant.path();
+        let int = Int::of(dt, self.cx.widths)
+            .filter(|_| matches!(dt, Ty::Nat(_) | Ty::Signed(_)))
+            .ok_or_else(|| kind(k, "a discriminant read at a noninteger type"))?;
+        if let Some(only) = &tag.only {
+            return super::int::literal(only.discriminant, int)
+                .ok_or_else(|| kind(k, "an out-of-range discriminant"));
+        }
+        let values = match &tag.ty {
+            Ty::Named(name) => self.cx.types.discriminants.get(name).cloned(),
+            _ => None,
+        };
+        self.tag_value(&tag.value, &tag.ty, int, values.as_deref(), k)
+    }
+
+    /// The discriminant of the enum `v` as an integer of `int`, by a match
+    /// on its constructors in their order: the discriminants its source
+    /// sets (`values`), else each variant's index. A discriminant read and
+    /// core's `discriminant_value` share it.
+    fn tag_value(
+        &mut self,
+        v: &str,
+        vt: &Ty,
+        int: Int,
+        values: Option<&[i64]>,
+        k: &str,
+    ) -> Lift<String> {
+        let ctors = match (vt, values.is_some()) {
+            // The source's own variants, in order, where the lift's enum
+            // holds them (as `CmpOrdering` holds `Ordering`'s).
+            (Ty::Named(n), true) => self
+                .cx
+                .types
+                .enums
+                .get(n)
+                .ok_or_else(|| kind(k, "unknown or unrepresentable discriminant"))?
+                .iter()
+                .map(|v| (v.clone(), format!("{n}.{v}"), Vec::new()))
+                .collect(),
+            _ => constructors(vt, self.cx.types, self.cx.explicit)?,
+        };
+        if values.is_some_and(|vs| vs.len() != ctors.len()) {
+            // A variant the source declares under a `cfg` the census's
+            // target leaves out.
+            return Err(kind(
+                k,
+                "an enum whose variants its source declares by target",
+            ));
+        }
+        let mut arms = Vec::new();
+        for (i, (variant, ctor, fields)) in ctors.iter().enumerate() {
+            let n = match values {
+                Some(vs) => Some(super::core::discriminant(vs[i], int.signed)),
+                None => i128::try_from(i).ok(),
+            };
+            let value = n
+                .and_then(|n| super::int::literal(n, int))
+                .ok_or_else(|| kind(k, "unknown or unrepresentable discriminant"))?;
+            let mut pattern = ctor.clone();
+            for j in 0..fields.len() {
+                pattern.push(' ');
+                pattern.push_str(&self.fresh(Some(&format!("{}{j}", variant.to_lowercase())), j));
+            }
+            arms.push(format!("| {pattern} => {value}"));
+        }
+        self.mention(vt);
+        Ok(format!("(match {v} {})", arms.join(" ")))
+    }
+
+    /// One representation kernel for MIR reinterpret casts and core's
+    /// `transmute` intrinsic: a pointer view is kept only between views of
+    /// one wrapper, a scalar or UTF-8 destination states its validity as an
+    /// obligation, and a layout change between integers and arrays needs
+    /// the targets' one byte order.
+    fn reinterpret(
+        &mut self,
+        v: &str,
+        src: &Ty,
+        dt: &Ty,
+        printed: (&str, &str),
+        k: &str,
+        st: &mut State,
+    ) -> Lift<String> {
+        let (ps, pd) = printed;
+        // Erasing a pointer view does not establish a stronger destination
+        // invariant or ownership view. Keep those constructions unadmitted.
+        if is_pointer(dt) && !pd.trim().starts_with("*const ") && !pd.trim().starts_with("*mut ") {
+            let source_view = wrapper(ps).map(|(name, _)| name);
+            let target_view = wrapper(pd).map(|(name, _)| name);
+            if target_view.is_none() || source_view != target_view {
+                return Err(kind(
+                    k,
+                    "a pointer view requires an admitted destination validity model",
+                ));
+            }
+        }
+        if src == dt {
+            return Ok(v.to_string());
+        }
+        match (src, dt) {
+            (Ty::Float(f), Ty::Nat(Some(w))) | (Ty::Nat(Some(w)), Ty::Float(f))
+                if 1 + f.exp + f.frac == *w =>
+            {
+                return Ok(v.to_string())
+            }
+            (source, Ty::Nat(None)) if is_pointer(source) => {
+                self.observes_address = true;
+                return Ok(address(v));
+            }
+            (Ty::Nat(None), target) if is_pointer(target) => return Ok(pointer_value("0", v, "0")),
+            _ => {}
+        }
+        if matches!(dt, Ty::Scalar | Ty::Char) && !matches!(src, Ty::Scalar | Ty::Char) {
+            let scalar = self
+                .transmuted(v, src, &Ty::Scalar)
+                .ok_or_else(|| kind(k, "a scalar validity check needs its native bit carrier"))?;
+            self.obligation(st, &format!("({} = true)", scalar_value(&scalar)), k);
+        }
+        // Into a `str`, the bytes are UTF-8: they decode.
+        if *dt == Ty::Str && matches!(src, Ty::List(b) if **b == Ty::Nat(Some(u8::BITS))) {
+            self.obligation(
+                st,
+                &format!(
+                    "((match (prim utf8_decode ({}::shaBytesOf {v}) : (Option String)) | Option.none => false | Option.some validText => true) = true)",
+                    lift::PRELUDE
+                ),
+                k,
+            );
+        }
+        let source = src;
+        let unrelated = || {
+            kind(
+                k,
+                &format!(
+                    "reinterpretation from {} to {}, of layouts the lift does not relate",
+                    source.render(),
+                    dt.render()
+                ),
+            )
+        };
+        if let Some(t) = self.transmuted(v, source, dt) {
+            return Ok(t);
+        }
+        // (total bits, the element width of an array side).
+        let shape = |t: &Ty, printed: &str| match t {
+            Ty::List(e) => {
+                let e = fixed(e)?;
+                let n: u32 = printed
+                    .strip_prefix('[')?
+                    .strip_suffix(']')?
+                    .rsplit_once("; ")?
+                    .1
+                    .parse()
+                    .ok()?;
+                Some((e.checked_mul(n)?, Some(e)))
+            }
+            // A scalar's width is its size in every target's layout.
+            _ => {
+                let size = super::layout::agreed(t, self.cx.layouts).ok()?.size;
+                let w = u32::try_from(size.checked_mul(u64::from(u8::BITS))?).ok()?;
+                (Int::of(t, self.cx.widths)?.held == w).then_some((w, None))
+            }
+        };
+        let orders: BTreeSet<bool> = self.cx.layouts.iter().map(|l| l.big_endian).collect();
+        let orders: Vec<bool> = orders.into_iter().collect();
+        let (Some((sw, se)), Some((dw, de)), [big]) =
+            (shape(source, ps), shape(dt, pd), orders.as_slice())
+        else {
+            return Err(unrelated());
+        };
+        if sw != dw || (se.is_none() && de.is_none()) {
+            return Err(unrelated());
+        }
+        // The shift of element `i` of the `n` of width `e`.
+        let big = *big;
+        let shift = |i: u32, n: u32, e: u32| if big { e * (n - 1 - i) } else { e * i };
+        let whole = match (se, source) {
+            (Some(e), Ty::List(et)) => {
+                let n = sw / e;
+                let et = et.render();
+                let held = self.fresh(Some("held"), usize::MAX);
+                let mut sum = "0".to_string();
+                for i in 0..n {
+                    sum = format!(
+                        "({sum} + ((match (prim index {v} {i} : (Option {et})) | Option.none => 0 | Option.some {held} => {held}) * {}))",
+                        super::int::pow2(shift(i, n, e))
+                    );
+                }
+                sum
+            }
+            _ => v.to_string(),
+        };
+        match (de, dt) {
+            (Some(e), Ty::List(et)) => {
+                let n = dw / e;
+                // An array source's sum, bound once.
+                let bits = self.fresh(Some("bits"), usize::MAX);
+                let (bound, whole) = match se {
+                    Some(_) => (Some(whole), bits.clone()),
+                    None => (None, whole),
+                };
+                let mut out = format!("(nil {})", et.render());
+                for i in (0..n).rev() {
+                    out = format!(
+                        "(cons (prim remainder (prim quotient {whole} {} 0 : Nat) {} 0 : Nat) {out})",
+                        super::int::pow2(shift(i, n, e)),
+                        super::int::pow2(e)
+                    );
+                }
+                Ok(match bound {
+                    Some(sum) => format!("(let {bits} : Nat := {sum}; {out})"),
+                    None => out,
+                })
+            }
+            _ => Ok(whole),
+        }
     }
 
     /// `v` of type `from` as a value of type `to` of the same layout.
@@ -6390,6 +9384,529 @@ impl Fun<'_, '_> {
         }
     }
 
+    /// Import the content-bound compiler body `callee` names, if any,
+    /// through the ordinary lowering in its own crate's frame (SB-63): its
+    /// lowered definition must have exactly the callee's interface, and a
+    /// compiler dependency cycle is refused.
+    fn import_compiler_definition(&mut self, callee: &Callee) -> Lift<()> {
+        let Some(definition) = self.cx.compiler_definitions.get(&callee.name) else {
+            return Ok(());
+        };
+        let k = spec::MirTerminatorKind::Call.path();
+        if self.cx.active.contains(&callee.name) || self.name == callee.name {
+            return Err(kind(
+                k,
+                "a compiler dependency cycle whose measure is not derived",
+            ));
+        }
+        if self.aux.contains_key(&callee.name) {
+            return Ok(());
+        }
+        let mut active = self.cx.active.to_vec();
+        active.push(callee.name.clone());
+        let mut cx = self.cx.within(&active);
+        cx.types = definition.types;
+        cx.consts = definition.consts;
+        cx.krate.clone_from(&definition.krate);
+        cx.compiler_scope = &callee.name;
+        cx.consumer_dispatch = None;
+        cx.library = None;
+        cx.library_module.clear();
+        let lowered = lower_paired(&cx, definition.body, definition.runtime, &callee.name)?;
+        // A free function's body is its whole interface: one that threads
+        // a `&mut` parameter back is not a closed native dependency (SC-04).
+        if callee.method.is_none() && callee.threads.is_some() {
+            return Err(kind(
+                k,
+                "compiler free function differs from its closed native ABI",
+            ));
+        }
+        let expected_result = callee
+            .threads
+            .as_ref()
+            .map_or(&callee.result, |(t, _)| t)
+            .render();
+        let expected_parameters: Vec<_> = callee.params.iter().map(Ty::render).collect();
+        if !lowered.decls.iter().any(|d| {
+            matches!(d, Decl::Definition { name, parameters, result, .. }
+            if name == &callee.name && result == &expected_result
+                && parameters.iter().map(|(_, t)| t).eq(expected_parameters.iter()))
+        }) {
+            return Err(kind(
+                k,
+                "compiler dependency ABI differs from its lowered body",
+            ));
+        }
+        self.library_outcomes |= lowered.library_outcomes;
+        self.calls.extend(lowered.calls);
+        self.types.extend(lowered.types);
+        for declaration in lowered.decls {
+            self.aux.insert(declaration.name().to_string(), declaration);
+        }
+        for (name, declaration) in lowered.aux {
+            self.aux.entry(name).or_insert(declaration);
+        }
+        Ok(())
+    }
+
+    /// Import a closed library instance through the current emitted-definition
+    /// ABI. A separate scope prevents workspace names from binding library calls.
+    #[allow(clippy::too_many_arguments)]
+    fn compiler_library_shared(
+        &mut self,
+        link: &super::link::CoreLink,
+        inst: stdlib::Instance,
+        args: &[(String, Ty)],
+        texts: &[Option<String>],
+        dest: &str,
+        dt: &Ty,
+        memory: Option<&str>,
+    ) -> Lift<Called> {
+        let k = spec::MirTerminatorKind::Call.path();
+        let refuse = |why: &str| kind(k, &format!("compiler library {}: {why}", inst.path));
+        // The alternate ABI is built only while an explicit outcome trial
+        // is lowering its identity-bound proof input.
+        let normalized = super::parse::unspanned(&super::parse::dumped(&inst.text));
+        let body = super::parse::bodies(&normalized)
+            .into_iter()
+            .next()
+            .ok_or_else(|| refuse("captured body does not read"))?;
+        let returns_borrow = body.locals.first().is_some_and(|t| mut_target(t).is_some());
+        let direct_outcome = body
+            .blocks
+            .iter()
+            .any(|b| matches!(b.terminator, IrTerminator::Assert { .. }));
+        if returns_borrow && (self.outcomes || direct_outcome) {
+            return Err(refuse(
+                "returned borrow needs an admitted panic/state interface",
+            ));
+        }
+        self.library_outcomes |= direct_outcome;
+        if args.len() != body.arity || texts.len() != args.len() {
+            return Err(refuse("captured arity differs"));
+        }
+        // Import only captured interface schemas. A body that introduces a
+        // new nominal dependency needs the shared declaration-closure work.
+        let requested: Vec<String> = texts
+            .iter()
+            .flatten()
+            .cloned()
+            .chain(std::iter::once(dest.to_string()))
+            .collect();
+        let mut scope = Types {
+            std_paths: true,
+            floats: self.cx.types.floats.clone(),
+            ..Types::default()
+        };
+        super::core::import_standard_schemas(&mut scope, &requested, &BTreeSet::new());
+        // Both sides must own the same existing declaration, not just a
+        // same-spelled native view. Internal dependencies are not assumed.
+        if scope
+            .structs
+            .iter()
+            .any(|(n, fields)| self.cx.types.structs.get(n) != Some(fields))
+            || scope
+                .enums
+                .iter()
+                .any(|(n, variants)| self.cx.types.enums.get(n) != Some(variants))
+            || scope
+                .datas
+                .iter()
+                .any(|(n, variants)| self.cx.types.datas.get(n) != Some(variants))
+        {
+            return Err(refuse(
+                "compiler schema is not present in the consumer declaration scope",
+            ));
+        }
+        for (written, name) in scope.aliases.clone() {
+            let canonical = link.decls.compiler_type(&written);
+            if scope
+                .aliases
+                .get(&canonical)
+                .is_some_and(|prior| prior != &name)
+            {
+                return Err(refuse("ambiguous compiler schema alias"));
+            }
+            scope.aliases.insert(canonical, name);
+        }
+        // Generic substitutions may carry a closed caller record through
+        // a library body. Import only its exact bound nominal identity and
+        // flat, value-only fields; never the caller's entire namespace.
+        for (_, bound) in &inst.bound {
+            let written = bound
+                .trim_start_matches('&')
+                .trim_start_matches("mut ")
+                .trim();
+            let Ok(Ty::Named(name)) = ty(written, self.cx.types) else {
+                continue;
+            };
+            if ty(written, &scope) == Ok(Ty::Named(name.clone())) {
+                continue;
+            }
+            let observed = args.iter().any(|(_, t)| *t == Ty::Named(name.clone()))
+                || *dt == Ty::Named(name.clone());
+            let Some(fields) = self.cx.types.structs.get(&name) else {
+                continue;
+            };
+            let closed = fields.iter().all(|(_, field)| {
+                matches!(
+                    field,
+                    Ty::Bool
+                        | Ty::Nat(Some(_))
+                        | Ty::Signed(Some(_))
+                        | Ty::Int(_)
+                        | Ty::Unit
+                        | Ty::Str
+                )
+            });
+            if !observed
+                || !closed
+                || self.cx.types.borrowing.contains_key(&name)
+                || self.cx.types.valid.contains_key(&name)
+                || written.starts_with("std::")
+                || written.starts_with("core::")
+                || written.starts_with("alloc::")
+                || link.decls.structs.iter().any(|s| {
+                    s.path == written
+                        || (!written.contains("::") && s.path.rsplit("::").next() == Some(written))
+                })
+                || scope.structs.contains_key(&name)
+                || scope.aliases.contains_key(written)
+            {
+                return Err(refuse("unbound or conflicting caller record substitution"));
+            }
+            scope.structs.insert(name.clone(), fields.clone());
+            scope.aliases.insert(written.to_string(), name.clone());
+            scope.native_views.insert(name.clone(), Ty::Named(name));
+        }
+        // Import only closed compiler-owned local dependencies into this
+        // isolated scope. A schema introduced here travels with its proof.
+        let mut module = split_path(&inst.path);
+        module.pop();
+        if module.last().is_some_and(|part| part.starts_with("<impl")) {
+            module.pop();
+        }
+        let module = module.join("::");
+        super::core::bind_compiler_caller_scope(
+            self.cx.types,
+            &mut scope,
+            &link.decls,
+            texts.iter().filter_map(Option::as_deref).chain([dest]),
+        )?;
+        super::core::import_compiler_schemas(
+            &mut scope,
+            &body.locals,
+            self.cx.taken,
+            &link.decls,
+            &module,
+        );
+        for (i, (_, actual)) in args.iter().enumerate() {
+            let written = body
+                .locals
+                .get(i + 1)
+                .ok_or_else(|| refuse("missing parameter type"))?;
+            if ty(written, &scope).as_ref() != Ok(actual) {
+                return Err(refuse(
+                    "parameter carrier differs from compiler declaration",
+                ));
+            }
+        }
+        if body
+            .locals
+            .first()
+            .and_then(|t| ty(t, &scope).ok())
+            .as_ref()
+            != Some(dt)
+        {
+            return Err(refuse("result carrier differs from compiler declaration"));
+        }
+        let carriers: Vec<_> = args.iter().map(|(_, t)| t).collect();
+        let positions: Vec<_> = threaded(&body.locals, body.arity, false, &scope)
+            .into_iter()
+            .map(|i| i - 1)
+            .collect();
+        let rest: Vec<Ty> = positions
+            .iter()
+            .map(|&i| args.get(i).map(|(_, t)| t.clone()))
+            .collect::<Option<_>>()
+            .ok_or_else(|| refuse("missing caller state carrier"))?;
+        if returns_borrow
+            && (rest.is_empty()
+                || positions.iter().any(|&i| {
+                    texts
+                        .get(i)
+                        .and_then(Option::as_deref)
+                        .and_then(mut_target)
+                        .is_none()
+                })
+                || threaded(&body.locals, body.arity, false, self.cx.types)
+                    != threaded(&body.locals, body.arity, false, &scope))
+        {
+            return Err(refuse("returned borrow needs exact caller state positions"));
+        }
+        let producer = super::link::compiler_library_identity(link)
+            .ok_or_else(|| refuse("unbound compiler-library producer"))?;
+        let name = format!("compilerLibrary{}", crate::project::sha(format!(
+            "compiler-library-instance/7\0{}\0{}\0{}\0{:?}\0{:?}\0{:?}\0{:?}\0{:?}\0{}\0{:?}\0{:?}",
+            producer, inst.path, inst.text, inst.bound, carriers, dt, self.cx.layouts, scope.compiler_query_types, self.outcomes,
+            self.cx.consumer_dispatch.map(|_| self.cx.compiler_scope), requested
+        ).as_bytes()));
+        if self.cx.active.contains(&name) || self.name == name || self.cx.taken.contains(&name) {
+            return Err(refuse("recursive or reserved instance"));
+        }
+        let back = format!("{name}Back");
+        if returns_borrow && (self.cx.taken.contains(&back) || self.cx.active.contains(&back)) {
+            return Err(refuse("reserved or recursive backward instance"));
+        }
+        if !self.aux.contains_key(&name) {
+            let mut active = self.cx.active.to_vec();
+            active.push(name.clone());
+            let empty = BTreeMap::new();
+            let empty_consts = BTreeMap::new();
+            let empty_constants = BTreeMap::new();
+            let empty_signatures = BTreeMap::new();
+            let empty_bindings = BTreeMap::new();
+            let empty_frames = BTreeMap::new();
+            let empty_scopes = BTreeMap::new();
+            let empty_definitions = BTreeMap::new();
+            let parent_dispatch = self.cx.consumer_dispatch;
+            let origins =
+                super::core::CallerTypes::new(&link.decls, requested.iter().map(String::as_str));
+            let dispatch = |callee: &str, inputs: &[Option<String>], result: &str| {
+                let (method, owner, reference) = link.decls.dispatch_reference(&module, callee)?;
+                if !origins.contains_owner(&owner) {
+                    return None;
+                }
+                let callee = format!(
+                    "<{} as {}>::{method}",
+                    origins.restore(&owner)?,
+                    origins.restore(&reference)?
+                );
+                let inputs = inputs
+                    .iter()
+                    .map(|text| text.as_deref().and_then(|text| origins.restore(text)))
+                    .collect::<Vec<_>>();
+                (parent_dispatch?)(&callee, &inputs, &origins.restore(result)?)
+            };
+            let mut cx = self.cx.within(&active);
+            cx.types = &scope;
+            cx.library = Some(link);
+            cx.core = None;
+            cx.krate = link.library_origin().unwrap_or("core").into();
+            cx.library_module = module.clone();
+            // Retain the root caller frame only for instance identity. All ordinary bindings stay empty.
+            cx.consumer_dispatch = parent_dispatch.map(|_| &dispatch as &ConsumerDispatch<'_>);
+            cx.callees = &empty;
+            cx.consts = &empty_consts;
+            cx.constants = &empty_constants;
+            cx.source_sigs = &empty_signatures;
+            cx.compiler_bindings = &empty_bindings;
+            cx.dictionary_frames = &empty_frames;
+            cx.closure_scopes = &empty_scopes;
+            cx.compiler_definitions = &empty_definitions;
+            cx.closures = &empty_consts;
+            cx.residual_closures = &empty_consts;
+            let normal = lower(&cx, &body, &name).map_err(|r| refuse(&r.detail()))?;
+            let requires_outcome = direct_outcome || normal.library_outcomes;
+            self.library_outcomes |= requires_outcome;
+            if returns_borrow && requires_outcome {
+                return Err(refuse("returned borrow has a transitive panic dependency"));
+            }
+            let mut lowered = if self.outcomes && requires_outcome {
+                lower_outcomes(&cx, &body, &name).map_err(|r| refuse(&r.detail()))?
+            } else {
+                normal
+            };
+            if returns_borrow {
+                let expected = threaded_result(dt, &rest, &scope);
+                let exact_parameters: Vec<Ty> = args.iter().map(|(_, t)| t.clone()).collect();
+                let forward = lowered
+                    .abi
+                    .as_ref()
+                    .ok_or_else(|| refuse("missing typed forward ABI"))?;
+                if forward.memory
+                    || forward.parameters != exact_parameters
+                    || forward.result != expected
+                    || expected != threaded_result(dt, &rest, self.cx.types)
+                {
+                    return Err(refuse("incompatible returned-borrow forward ABI"));
+                }
+                let mut backward_active = active.clone();
+                backward_active.push(back.clone());
+                let mut backward_cx = cx.within(&backward_active);
+                backward_cx.backward = true;
+                let backward = lower(&backward_cx, &body, &back)
+                    .map_err(|r| refuse(&format!("backward: {}", r.detail())))?;
+                if backward.library_outcomes
+                    || !backward.abi.as_ref().is_some_and(|abi| {
+                        imported_backward_abi(abi, &exact_parameters, dt, &rest, &scope)
+                    })
+                {
+                    return Err(refuse("incompatible returned-borrow backward ABI"));
+                }
+                // Do not silently overwrite a dependency from either direction.
+                for (key, declaration) in backward.aux {
+                    if lowered.aux.get(&key).is_some_and(|prior| {
+                        crate::lex::render_decl(prior) != crate::lex::render_decl(&declaration)
+                    }) {
+                        return Err(refuse("conflicting backward dependency"));
+                    }
+                    lowered.aux.insert(key, declaration);
+                }
+                lowered.decls.extend(backward.decls);
+                lowered.types.extend(backward.types);
+                lowered.calls.extend(backward.calls);
+            }
+            let compared: BTreeSet<_> = scope.enums.keys().cloned().collect();
+            let mut emitted = BTreeSet::new();
+            let mut schemas = Vec::new();
+            for ty in &lowered.types {
+                for reached in ty.mentions() {
+                    if let Ty::Named(ref n) = reached {
+                        if scope.structs.contains_key(n) && !self.cx.types.structs.contains_key(n) {
+                            crate::project::type_decls(
+                                &reached,
+                                &scope,
+                                &compared,
+                                &mut emitted,
+                                &mut schemas,
+                            );
+                        }
+                    }
+                }
+            }
+            // Existing declarations are supplied by the consumer's type
+            // kernel, not emitted a second time by this imported scope.
+            schemas.retain(|d| {
+                !self.cx.types.structs.contains_key(d.name())
+                    && !self.cx.types.enums.contains_key(d.name())
+                    && !self.cx.types.datas.contains_key(d.name())
+            });
+            for d in schemas
+                .into_iter()
+                .chain(lowered.decls)
+                .chain(lowered.aux.into_values())
+            {
+                let key = d.name().to_string();
+                if self.aux.get(&key).is_some_and(|prior| {
+                    crate::lex::render_decl(prior) != crate::lex::render_decl(&d)
+                }) {
+                    return Err(refuse("conflicting imported declaration"));
+                }
+                self.aux.insert(key, d);
+            }
+            self.library_outcomes |= lowered.library_outcomes;
+            self.calls.extend(lowered.calls);
+            self.types.extend(lowered.types);
+        }
+        let Some(Decl::Definition {
+            parameters,
+            result,
+            type_parameters,
+            ..
+        }) = self.aux.get(&name)
+        else {
+            return Err(refuse("emitted definition missing"));
+        };
+        if !type_parameters.is_empty() {
+            return Err(refuse("open compiler instance"));
+        }
+        let (parameters, result) = (parameters.clone(), result.clone());
+        if self.outcomes {
+            let positions: Vec<_> = threaded(&body.locals, body.arity, false, &scope)
+                .into_iter()
+                .map(|i| i - 1)
+                .collect();
+            let state: Vec<Ty> = positions
+                .iter()
+                .map(|&i| args.get(i).map(|(_, t)| t.clone()))
+                .collect::<Option<_>>()
+                .ok_or_else(|| refuse("missing threaded carrier"))?;
+            let outcome = Ty::Outcome(Box::new(dt.clone()), Box::new(Ty::Str));
+            let full = threaded_result(&outcome, &state, self.cx.types);
+            let emitted_outcome =
+                result == full.render() && full == threaded_result(&outcome, &state, &scope);
+            if emitted_outcome {
+                if memory.is_some()
+                    || parameters.len() != args.len()
+                    || parameters
+                        .iter()
+                        .zip(args)
+                        .any(|((_, p), (_, t))| *p != t.render())
+                {
+                    return Err(refuse(
+                        "outcome dependency has incompatible state or parameter ABI",
+                    ));
+                }
+                self.library_outcomes = true;
+                self.calls.insert(name.clone());
+                self.mention(&outcome);
+                self.mention(&full);
+                let values = args.iter().map(|(v, _)| v.as_str()).collect::<Vec<_>>();
+                // A parameterless definition is applied, never read as a
+                // bare local (SB-55).
+                let term = if values.is_empty() {
+                    format!("({name})")
+                } else {
+                    format!("({name} {})", values.join(" "))
+                };
+                return Ok(Called {
+                    outcomes: true,
+                    threads: (!positions.is_empty()).then_some((full, positions)),
+                    ..Called::value(term)
+                });
+            }
+            // An instance without an outcome exit may use its unchanged
+            // normal interface. A direct assertion must never be erased.
+            if direct_outcome {
+                return Err(refuse("missing emitted outcome interface"));
+            }
+        }
+        if returns_borrow {
+            let Some(Decl::Definition {
+                parameters: back_params,
+                result: back_result,
+                type_parameters,
+                ..
+            }) = self.aux.get(&back)
+            else {
+                return Err(refuse("missing backward definition"));
+            };
+            let state = match rest.as_slice() {
+                [one] => one.clone(),
+                several => scope.tuple(several.to_vec()),
+            };
+            if !type_parameters.is_empty()
+                || back_params
+                    .iter()
+                    .map(|(_, t)| t.clone())
+                    .ne(args.iter().map(|(_, t)| t.render()).chain([dt.render()]))
+                || *back_result != state.render()
+                || parameters
+                    .iter()
+                    .map(|(_, t)| t.clone())
+                    .ne(args.iter().map(|(_, t)| t.render()))
+                || result != threaded_result(dt, &rest, &scope).render()
+            {
+                return Err(refuse("emitted returned-borrow ABI mismatch"));
+            }
+        }
+        let called = self.instance_called(
+            &name,
+            &inst.path,
+            &body,
+            &parameters,
+            &result,
+            args,
+            dt,
+            memory,
+        )?;
+        if returns_borrow && called.backward.is_none() {
+            return Err(refuse("caller lens did not bind backward interface"));
+        }
+        Ok(called)
+    }
+
     /// The definition an instance of a library body is lowered to, shared
     /// by its callers and named by its path and the types it binds, applied
     /// to the call's arguments; a definition of no parameters whose value
@@ -6410,8 +9927,11 @@ impl Fun<'_, '_> {
         for (_, b) in &bound {
             // A const parameter's value, `40`, names the instance; a type
             // parameter's type must lift.
+            // A `&mut` parameter names an instance of a macro's impls by
+            // `mut T` (`link::CoreLink::instance`): its type is the `T` the
+            // borrow holds, as `ty` reads `&mut T`; the name keeps `mut`.
             if !is_const_argument(b) {
-                ty(b, self.cx.types)?;
+                ty(b.strip_prefix("mut ").unwrap_or(b), self.cx.types)?;
             }
             tags.push_str(&crate::lex::pascal(&[b.as_str()]));
         }
@@ -6439,6 +9959,7 @@ impl Fun<'_, '_> {
             for (n, d) in lowered.aux {
                 self.aux.entry(n).or_insert(d);
             }
+            self.library_outcomes |= lowered.library_outcomes;
             self.calls.extend(lowered.calls);
             self.types.extend(lowered.types);
         }
@@ -6546,8 +10067,10 @@ impl Fun<'_, '_> {
         }
         self.calls.insert(name.to_string());
         let a: Vec<String> = args.iter().map(|(v, _)| v.clone()).collect();
+        // A parameterless definition is applied, never read as a bare local
+        // (SB-55).
         let term = if a.is_empty() {
-            name.to_string()
+            format!("({name})")
         } else {
             format!("({name} {})", a.join(" "))
         };
@@ -6572,6 +10095,7 @@ impl Fun<'_, '_> {
                         for (n, d) in lowered.aux {
                             self.aux.entry(n).or_insert(d);
                         }
+                        self.library_outcomes |= lowered.library_outcomes;
                         self.calls.extend(lowered.calls);
                         self.types.extend(lowered.types);
                     }
@@ -6651,6 +10175,7 @@ impl Fun<'_, '_> {
             for (n, d) in lowered.aux {
                 self.aux.entry(n).or_insert(d);
             }
+            self.library_outcomes |= lowered.library_outcomes;
             self.calls.extend(lowered.calls);
             self.types.extend(lowered.types);
         }
@@ -6666,6 +10191,112 @@ impl Fun<'_, '_> {
         let (parameters, result) = (parameters.clone(), result.clone());
         self.instance_called(&name, &path, &body, &parameters, &result, args, dt, memory)
             .map(Some)
+    }
+}
+
+/// A constructor function item has the exact fields of its admitted variant.
+/// Source-only scalar carriers cannot stand in for native callable parameters.
+fn constructor_schema(path: &str, types: &Types) -> Option<(String, String, Ty, Vec<Ty>)> {
+    fn native_parameter(t: &Ty) -> bool {
+        match t {
+            Ty::Int(_) | Ty::Integer(_) | Ty::Char | Ty::Param(_) => false,
+            Ty::Option(t) | Ty::List(t) | Ty::Set(t, _) => native_parameter(t),
+            Ty::Map(a, b, _) | Ty::Outcome(a, b) => native_parameter(a) && native_parameter(b),
+            Ty::Tuple(ts) | Ty::Pair(ts) => ts.iter().all(native_parameter),
+            Ty::Fn(ins, out) => ins.iter().all(native_parameter) && native_parameter(out),
+            _ => true,
+        }
+    }
+    let (owner, variant) = path.rsplit_once("::")?;
+    let target = ty(owner, types).ok()?;
+    if !target.parameters().is_empty()
+        || !native_parameter(&target)
+        || !super::source::generic_environment(&target, types)
+    {
+        return None;
+    }
+    let standard = erase(owner);
+    let fields = match (&target, variant) {
+        (Ty::Option(t), "Some")
+            if matches!(
+                standard.as_str(),
+                "std::option::Option" | "core::option::Option"
+            ) =>
+        {
+            vec![(None, (**t).clone())]
+        }
+        (Ty::Outcome(ok, _), "Ok")
+            if matches!(
+                standard.as_str(),
+                "std::result::Result" | "core::result::Result"
+            ) =>
+        {
+            vec![(None, (**ok).clone())]
+        }
+        (Ty::Outcome(_, error), "Err")
+            if matches!(
+                standard.as_str(),
+                "std::result::Result" | "core::result::Result"
+            ) =>
+        {
+            vec![(None, (**error).clone())]
+        }
+        (Ty::Named(name), _)
+            if !owner.contains("::") || owner == name || types.aliases.get(owner) == Some(name) =>
+        {
+            types
+                .datas
+                .get(name)?
+                .iter()
+                .find(|(name, _)| name == variant)?
+                .1
+                .clone()
+        }
+        _ => return None,
+    };
+    if fields.is_empty()
+        || fields
+            .iter()
+            .any(|(name, t)| name.is_some() || !native_parameter(t))
+    {
+        return None;
+    }
+    Some((
+        owner.into(),
+        variant.into(),
+        target,
+        fields.into_iter().map(|(_, t)| t).collect(),
+    ))
+}
+
+/// The exact standard shared-owner adapters whose function values borrow content.
+fn shared_borrow_item(path: &str, types: &Types) -> Option<Ty> {
+    let (owner, rest) = path.strip_prefix('<')?.split_once(" as ")?;
+    if !matches!(
+        erase(owner).as_str(),
+        "std::rc::Rc" | "alloc::rc::Rc" | "std::sync::Arc" | "alloc::sync::Arc"
+    ) {
+        return None;
+    }
+    let (tr, method) = rest.rsplit_once(">::")?;
+    let content = owner.split_once('<')?.1.strip_suffix('>')?;
+    let inner = ty(content, types).ok()?;
+    if ty(owner, types).ok()? != inner {
+        return None;
+    }
+    let (trait_name, target) = match tr.split_once('<') {
+        Some((name, target)) => (name, Some(target.strip_suffix('>')?)),
+        None => (tr, None),
+    };
+    match (trait_name, method, target) {
+        ("std::convert::AsRef" | "core::convert::AsRef", "as_ref", Some(target))
+        | ("std::borrow::Borrow" | "core::borrow::Borrow", "borrow", Some(target))
+            if ty(target, types).ok()? == inner =>
+        {
+            Some(inner)
+        }
+        ("std::ops::Deref" | "core::ops::Deref", "deref", None) => Some(inner),
+        _ => None,
     }
 }
 
@@ -6689,7 +10320,9 @@ fn std_call(
         ("clone" | "deref" | "as_str" | "to_string" | "to_owned" | "into" | "from" | "as_ref" | "borrow" | "new"
             | "as_slice" | "to_vec" | "as_deref", [(v, t)])
             if same(t, dt)
-                && (last != "new" || path.starts_with("std::boxed::Box"))
+                && (last != "new"
+                    || path.starts_with("std::boxed::Box")
+                    || matches!(path.as_str(), "std::rc::Rc::new" | "alloc::rc::Rc::new" | "std::sync::Arc::new" | "alloc::sync::Arc::new"))
                 && (last != "to_string" || matches!(t, Ty::Str))
                 && (last != "from" && last != "into" || matches!(t, Ty::Str)) =>
         {
@@ -6978,21 +10611,44 @@ fn implication(hyps: &[String], goal: &str) -> String {
     out
 }
 
-/// The key a match binds a variant's fields under, of the place it
-/// switches on. A local that holds the value a `&mut` borrows (a `&mut` parameter, a
-/// lending local) is that value, so `(*_1)` and `_1` are the one place: a
-/// match on `(*_1)` binds the fields a read through the borrow, of `_1`,
-/// finds.
-fn place_key(p: &IrPlace, held: bool) -> String {
-    if held {
-        let steps: Vec<&IrProjection> = p
-            .projection
-            .iter()
-            .filter(|s| !matches!(s, IrProjection::Deref))
-            .collect();
-        return format!("{:?}{steps:?}", p.local);
+/// Copying a reference changes its compiler local, not the value matched.
+/// A functional update changes the value term, so it cannot reuse a stale
+/// constructor binder even when it writes the same local or address.
+fn variant_key(value: &str, ty: &Ty) -> String {
+    format!("{ty:?}:{value}")
+}
+
+/// Each aggregate operand's slot among a declaration's fields `names`
+/// (SB-68): all by name or all by position, each field exactly once, so a
+/// duplicate cannot replace a field and none is missing or unknown.
+fn aggregate_positions(
+    names: &[Option<&str>],
+    operands: &[(Option<String>, IrOperand)],
+) -> Lift<Vec<usize>> {
+    let bad = |text| kind(spec::MirRvalue::Aggregate.path(), text);
+    if names.len() != operands.len() {
+        return Err(bad("aggregate field representation arity mismatch"));
     }
-    format!("{p:?}")
+    let positional = operands.iter().all(|(n, _)| n.is_none());
+    let mut seen = BTreeSet::new();
+    let mut positions = Vec::new();
+    for (i, (name, _)) in operands.iter().enumerate() {
+        let at = match name {
+            None if positional => i,
+            Some(name) => names
+                .iter()
+                .position(|field| {
+                    field.is_some_and(|f| lift::local_name(f) == lift::local_name(name))
+                })
+                .ok_or_else(|| bad("an unknown aggregate field"))?,
+            None => return Err(bad("mixed named and positional aggregate fields")),
+        };
+        if !seen.insert(at) {
+            return Err(bad("a duplicate aggregate field"));
+        }
+        positions.push(at);
+    }
+    Ok(positions)
 }
 
 /// The constructors of a type a discriminant switches over, in the order of
@@ -7133,7 +10789,7 @@ fn one_tuple(text: &str) -> bool {
 
 /// The type a reference or box MIR prints points to: `T` of `&T`,
 /// `&mut T` or `Box<T>`.
-fn referent(text: &str) -> Option<String> {
+pub(crate) fn referent(text: &str) -> Option<String> {
     let t = text.trim();
     if let Some(rest) = t.strip_prefix('&') {
         let rest = rest.trim_start();
@@ -7183,23 +10839,79 @@ fn inhabited_variant(text: &str) -> Option<Inhabited> {
 
 /// A std type as std's own bodies print it, without its crate
 /// (`slice::iter::Iter<'_, T>` inside core): the table's model of it.
-fn std_printed(segs: &[&str], name: &str, args: &[Ty]) -> Option<Ty> {
+fn std_printed(segs: &[&str], name: &str, args: &[Ty], types: &Types) -> Option<Ty> {
     if segs.len() < 2 {
         return None;
     }
     let head: Vec<&str> = segs[..segs.len() - 1].to_vec();
     stdlib::model_type(&format!("{}::{name}", head.join("::")), args)
+        .filter(|model| types.model_declared(model))
 }
 
 /// A type as MIR prints it, as the lift names it.
 pub(crate) fn ty(text: &str, types: &Types) -> Lift<Ty> {
-    let t = text.trim();
+    native_type(text, types).or_else(|cause| super::source::type_model(text, types).ok_or(cause))
+}
+
+pub(super) fn native_type(text: &str, types: &Types) -> Lift<Ty> {
+    let original = text.trim();
+    if let Some(primitive) = super::int::primitive_owner(original) {
+        // The compiler-owned identity is not a workspace alias.
+        return match primitive {
+            "bool" => Ok(Ty::Bool),
+            "char" => Ok(Ty::Scalar),
+            "str" => Ok(Ty::Str),
+            "isize" => Ok(Ty::Signed(None)),
+            "usize" => Ok(Ty::Nat(None)),
+            p if p.starts_with('i') => Ok(Ty::Signed(Some(
+                p[1..].parse().map_err(|_| Residue::Type(original.into()))?,
+            ))),
+            p if p.starts_with('u') => Ok(Ty::Nat(Some(
+                p[1..].parse().map_err(|_| Residue::Type(original.into()))?,
+            ))),
+            p => types
+                .floats
+                .get(p)
+                .copied()
+                .map(Ty::Float)
+                .ok_or_else(|| Residue::Type(original.into())),
+        };
+    }
+    if original
+        .rsplit_once("::")
+        .is_some_and(|(_, owner)| owner.starts_with("<impl ") && owner.ends_with('>'))
+        && !original.starts_with('&')
+        && !original.starts_with('*')
+        && !original.starts_with('(')
+        && !original.starts_with('[')
+    {
+        return Err(Residue::Type(original.into()));
+    }
+    let t = original;
+    if let Some(reading) = types.generic.get(t) {
+        return Ok(reading.clone());
+    }
+    if let Some(reading) = types.compiler_query_types.get(t) {
+        return Ok(reading.clone());
+    }
+    if let Some(reading) = types.native_views.get(&types.resolve(t)) {
+        return Ok(reading.clone());
+    }
     let bad = || Err(Residue::Type(t.to_string()));
+    // A registered crate's type, where the package's lock admits its
+    // reading: the source lift's carrier (SB-20).
+    if let Some(reading) = types.registered(t) {
+        return Ok(reading);
+    }
     // `!`, the type of no value: a place of it is never written, so its
     // stand-in is the unit, never observed (a call that returns it does not
     // return, and the path to it is proved unreachable).
     if t == "!" {
         return Ok(Ty::Unit);
+    }
+    // A literal path module's unit enum, by its exact path (SC-16).
+    if let Some(name) = types.path_enum_types.get(t) {
+        return Ok(Ty::Named(name.clone()));
     }
     // A pointee's metadata (`core::ptr::Pointee`): a slice's or a `str`'s
     // is its length, a `usize`; a sized type's is the unit. A trait
@@ -7255,7 +10967,10 @@ pub(crate) fn ty(text: &str, types: &Types) -> Lift<Ty> {
             .into_iter()
             .map(str::trim)
             .find(|b| !b.starts_with('\'') && !matches!(*b, "Send" | "Sync" | "Unpin"));
-        if let Some(model) = trait_path.and_then(|p| stdlib::model_type(&format!("dyn {p}"), &[])) {
+        if let Some(model) = trait_path
+            .and_then(|p| stdlib::model_type(&format!("dyn {p}"), &[]))
+            .filter(|model| types.model_declared(model))
+        {
             return Ok(model);
         }
         return bad();
@@ -7323,7 +11038,7 @@ pub(crate) fn ty(text: &str, types: &Types) -> Lift<Ty> {
         return Ok(match ts.len() {
             0 => Ty::Unit,
             1 => ts.remove(0),
-            _ => Ty::Tuple(ts),
+            _ => types.tuple(ts),
         });
     }
     if let Some(inner) = t.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
@@ -7356,6 +11071,18 @@ pub(crate) fn ty(text: &str, types: &Types) -> Lift<Ty> {
         .into_iter()
         .filter(|a| !a.is_empty() && !a.starts_with('\'') && !is_const_argument(a))
         .collect();
+    // rustc prints the expanded alias rather than `BigRational`. Both
+    // dependencies must have their exact lock-admitted registry readings
+    // (SB-20).
+    if segs.as_slice() == ["num_rational", last]
+        && name == "Ratio"
+        && raw.as_slice() == ["num_bigint::BigInt"]
+        && types.registered("num_bigint::BigInt") == Some(Ty::Unbounded)
+    {
+        if let Some(reading) = types.registered("num_rational::BigRational") {
+            return Ok(reading);
+        }
+    }
     // A variant whose field is uninhabited never holds a value, so an enum
     // of std is the type of its one inhabited variant: `Result<T, E>` is `T`
     // where `E` is uninhabited and `E` where `T` is, and `Option<T>` holds
@@ -7401,6 +11128,18 @@ pub(crate) fn ty(text: &str, types: &Types) -> Lift<Ty> {
     // core's paths there without the crate.
     let std = segs.len() > 1 && (matches!(segs[0], "std" | "core" | "alloc") || types.core);
     match (name, raw.as_slice()) {
+        // The source lift's unordered carriers do not expose the hash
+        // builder, its storage layout or an iteration-order operation.
+        ("HashMap", [key, value] | [key, value, _]) if std => {
+            return Ok(Ty::Map(
+                Box::new(ty(key, types)?),
+                Box::new(ty(value, types)?),
+                false,
+            ));
+        }
+        ("HashSet", [element] | [element, _]) if std => {
+            return Ok(Ty::Set(Box::new(ty(element, types)?), false));
+        }
         // In core's scope a signature prints it by its name alone.
         ("ControlFlow", [b, c]) if std || types.core => {
             return Ok(Ty::Outcome(
@@ -7460,6 +11199,11 @@ pub(crate) fn ty(text: &str, types: &Types) -> Lift<Ty> {
         ("Result", [a, e]) => Ty::Outcome(Box::new(a.clone()), Box::new(e.clone())),
         ("Vec", [a]) => Ty::List(Box::new(a.clone())),
         ("Box", [a]) => a.clone(),
+        // The source reads readonly shared owners by their contents. An
+        // interior cell still fails while translating `a`; counts and
+        // pointer identity have no content operation in `std_call`.
+        ("Rc", [a]) if matches!(segs.as_slice(), ["std" | "alloc", "rc", _]) => a.clone(),
+        ("Arc", [a]) if matches!(segs.as_slice(), ["std" | "alloc", "sync", _]) => a.clone(),
         // A std type whose representation bottoms out in raw pointers: the
         // table's model of it.
         // A std type the scope lifts as its own: `cmp::Ordering`.
@@ -7472,14 +11216,7 @@ pub(crate) fn ty(text: &str, types: &Types) -> Lift<Ty> {
             // A model that names a struct of the crate's needs the scope
             // to declare it.
             return stdlib::model_type(&path, &args)
-                .filter(|m| {
-                    m.mentions().iter().all(|n| match n {
-                        Ty::Named(n) => {
-                            types.structs.contains_key(n) || types.enums.contains_key(n)
-                        }
-                        _ => true,
-                    })
-                })
+                .filter(|m| types.model_declared(m))
                 .ok_or_else(|| Residue::Type(t.to_string()));
         }
         (n, []) => {
@@ -7517,21 +11254,20 @@ pub(crate) fn ty(text: &str, types: &Types) -> Lift<Ty> {
                 // In core's scope, a type the std table models, printed by
                 // its name alone.
                 if types.core {
-                    if let Some(m) = stdlib::model_type(n, &args).filter(|m| {
-                        m.mentions().iter().all(|x| match x {
-                            Ty::Named(x) => {
-                                types.structs.contains_key(x) || types.enums.contains_key(x)
-                            }
-                            _ => true,
-                        })
-                    }) {
+                    if let Some(m) =
+                        stdlib::model_type(n, &args).filter(|m| types.model_declared(m))
+                    {
                         return Ok(m);
                     }
                 }
-                return std_printed(&segs, name, &args).ok_or_else(|| Residue::Type(t.to_string()));
+                return std_printed(&segs, name, &args, types)
+                    .ok_or_else(|| Residue::Type(t.to_string()));
             }
         }
-        _ => return std_printed(&segs, name, &args).ok_or_else(|| Residue::Type(t.to_string())),
+        _ => {
+            return std_printed(&segs, name, &args, types)
+                .ok_or_else(|| Residue::Type(t.to_string()))
+        }
     })
 }
 
@@ -7790,14 +11526,16 @@ fn holds_no_pointer(t: &Ty) -> bool {
 }
 
 /// The type's name and its one argument, where `text` is an instance of a
-/// generic struct of one parameter: `MaybeUninit<T>`.
+/// generic struct of one parameter: `MaybeUninit<T>`. One argument is what
+/// `split_top(arg, ',')` reads as one item: no separator at the top level,
+/// and not blank.
 fn wrapper(text: &str) -> Option<(&str, &str)> {
     let t = text.trim();
     let last = split_path(t).last().copied()?;
-    let at = last.find('<')?;
-    let name = last[..at].trim_end_matches("::");
-    let arg = last[at + 1..].strip_suffix('>')?;
-    (split_top(arg, ',').len() == 1).then_some((name, arg))
+    let (name, rest) = last.split_once('<')?;
+    let arg = rest.strip_suffix('>')?;
+    let one = !splits_at_top(arg, ',') && arg.chars().any(|c| !c.is_whitespace());
+    one.then_some((name.trim_end_matches("::"), arg))
 }
 
 impl Fun<'_, '_> {
@@ -8496,6 +12234,226 @@ impl Fun<'_, '_> {
 mod tests {
     use super::*;
 
+    // The overflow obligation of a signed sum of sign-extended operands
+    // (`i32::midpoint`'s `i64` add) keys them branch by branch, through the
+    // actual lowering, and the branch-wise key agrees with the general one.
+    #[test]
+    fn a_sign_extended_operand_keys_branch_by_branch_sb_84() {
+        let narrow = Int {
+            held: 32,
+            width: Some(32),
+            check: 32,
+            signed: true,
+        };
+        let wide = Int {
+            held: 64,
+            width: Some(64),
+            check: 64,
+            signed: true,
+        };
+        let (x, _) = super::super::int::cast("(f a)", narrow, wide, false);
+        let i64t = Ty::Signed(Some(64));
+        let statements = with_fun(&Types::default(), |prototype| {
+            let mut f = (*prototype).clone();
+            let mut st = State::default();
+            f.binary_on(
+                spec::MirBinOp::Add,
+                x.clone(),
+                i64t.clone(),
+                "(g b)".into(),
+                i64t.clone(),
+                &mut st,
+            )
+            .unwrap();
+            f.decls
+                .iter()
+                .filter_map(|d| match d {
+                    Decl::Theorem { statement, .. } => Some(statement.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        });
+        let keyed = "(if ((f a) <? 2147483648) then ((f a) + 9223372036854775808) \
+                     else ((f a) + 9223372032559808512))";
+        let general = "(if ((g b) <? 9223372036854775808) then ((g b) + 9223372036854775808) \
+                       else (prim subtract (g b) 9223372036854775808 : Nat))";
+        assert!(!statements.is_empty());
+        for s in &statements {
+            assert!(s.contains(keyed), "{s}");
+            assert!(s.contains(general), "{s}");
+            assert!(!s.contains(&format!("(if ({x} <?")), "{s}");
+        }
+        // The branch-wise key agrees with the general one on every pattern.
+        let general = |t: u128| {
+            let h = 1u128 << 63;
+            if t < h {
+                t + h
+            } else {
+                t - h
+            }
+        };
+        for v in [0u128, 1, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff] {
+            let t = if v < 0x8000_0000 {
+                v
+            } else {
+                v + 18446744069414584320
+            };
+            let keyed = if v < 0x8000_0000 {
+                v + (1 << 63)
+            } else {
+                v + 9223372032559808512
+            };
+            assert_eq!(general(t), keyed, "{v}");
+        }
+    }
+
+    #[test]
+    fn recursive_call_frames_preserve_one_evaluation_and_typed_binder_sb_61() {
+        let binding = CallBinding {
+            name: "called".into(),
+            ty: Ty::Bool,
+            value: "(step input)".into(),
+            frame: Some("MirBoundValue".into()),
+        };
+        assert_eq!(
+            binding.constructor(),
+            Some((
+                "(ctor MirBoundValue.Bound [Bool] (step input))".into(),
+                "(ctor MirBoundValue.Bound [Bool] called)".into(),
+            ))
+        );
+        let rest = Expr::Flat("(recur called called)".into());
+        assert_eq!(
+            binding.wrap(rest.clone()),
+            Expr::Match {
+                scrutinee: "(ctor MirBoundValue.Bound [Bool] (step input))".into(),
+                arms: vec![Arm {
+                    pattern: "MirBoundValue.Bound called".into(),
+                    body: rest.clone()
+                }],
+            }
+        );
+        let outside = CallBinding {
+            name: "called".into(),
+            ty: Ty::Bool,
+            value: "(step input)".into(),
+            frame: None,
+        };
+        assert_eq!(
+            outside.wrap(rest.clone()),
+            Expr::Let {
+                name: "called".into(),
+                ty: "Bool".into(),
+                value: Box::new(Expr::Flat("(step input)".into())),
+                body: Box::new(rest),
+            }
+        );
+    }
+
+    #[test]
+    fn threaded_calls_in_recursive_regions_use_constructor_evidence_sb_61() {
+        let text = r#"fn caller(_1: u8, _2: &mut u8) -> u8 {
+ let mut _0: u8;
+ let mut _3: bool;
+ let mut _4: ();
+ bb0: {
+ goto -> bb1;
+ }
+ bb1: {
+ _3 = Lt(const 0_u8, copy _1);
+ switchInt(move _3) -> [0: bb4, otherwise: bb2];
+ }
+ bb2: {
+ _4 = step(copy _2) -> [return: bb3, unwind continue];
+ }
+ bb3: {
+ _1 = Sub(copy _1, const 1_u8);
+ goto -> bb1;
+ }
+ bb4: {
+ _0 = copy (*_2);
+ return;
+ }
+}"#;
+        let byte = Ty::Nat(Some(8));
+        let full = threaded_result(&Ty::Unit, std::slice::from_ref(&byte), &Types::default());
+        let callees = BTreeMap::from([(
+            "pins::step".into(),
+            Callee {
+                name: "stepState".into(),
+                outcomes: false,
+                method: None,
+                params: vec![byte],
+                generic: None,
+                result: Ty::Unit,
+                threads: Some((full, vec![0])),
+            },
+        )]);
+        let lifted = lowered_test_with_callees(text, "pins", None, false, None, &callees).unwrap();
+        assert!(
+            lifted.contains("MirBoundValue") && lifted.contains(".Bound called"),
+            "{lifted}"
+        );
+        assert!(
+            lifted.contains("decreases_") && lifted.contains("stepState"),
+            "{lifted}"
+        );
+        assert!(!lifted.contains("(let called"), "{lifted}");
+    }
+
+    #[test]
+    fn source_constant_abi_keeps_aggregate_and_mutability_guards_sb_75() {
+        let mut types = Types::default();
+        types
+            .structs
+            .insert("Packet".into(), vec![("value".into(), Ty::Nat(Some(8)))]);
+        let result = Ty::Named("Packet".into());
+        assert!(constant_interface("Packet", &result, &types));
+        assert!(!constant_interface(
+            "Packet",
+            &Ty::Named("Other".into()),
+            &types
+        ));
+        assert!(!constant_interface("&mut Packet", &result, &types));
+        assert!(!constant_interface("char", &Ty::Scalar, &types));
+        assert!(!constant_interface("i8", &Ty::Signed(Some(8)), &types));
+        types
+            .native_views
+            .insert("Packet".into(), Ty::Pair(vec![Ty::Nat(Some(8))]));
+        let own = constant_scope(&types, "Packet");
+        assert_eq!(ty("Self", &own), ty("Packet", &types));
+        assert!(!constant_interface("Self", &result, &own));
+    }
+
+    /// `(x,)` where `x` is itself a tuple (the arguments std's MIR passes
+    /// `FnOnce::call_once` for a closure of one tuple parameter): the
+    /// one-item tuple is its item, a tuple, never a tuple value built of
+    /// one item where the type has two.
+    #[test]
+    fn a_one_item_tuple_of_a_tuple_is_its_item() {
+        let text = "// MIR for `wrap` before ElaborateBoxDerefs
+
+fn wrap(_1: (u8, u8)) -> ((u8, u8),) {
+    debug pair => _1;
+    let mut _0: ((u8, u8),);
+    let mut _2: (u8, u8);
+
+    bb0: {
+        StorageLive(_2);
+        _2 = move _1;
+        _0 = (move _2,);
+        StorageDead(_2);
+        return;
+    }
+}
+";
+        for _ in 0..2 {
+            let out = lowers(text);
+            assert!(!out.contains("item1"), "a tuple built of one item: {out}");
+            assert!(!out.contains("record"), "a tuple built of one item: {out}");
+        }
+    }
+
     #[test]
     fn a_tuple_of_one_item_is_told_from_a_wider_one() {
         assert!(one_tuple("(&&std::string::String,)"));
@@ -8555,6 +12513,42 @@ mod tests {
     }
 
     #[test]
+    fn natural_regions_refuse_irreducible_or_malformed_graphs_sb_41() {
+        let block = |terminator| super::super::ir::IrBlock {
+            statements: Vec::new(),
+            terminator,
+            span: None,
+        };
+        let condition = IrOperand::Copy(IrPlace {
+            local: 1,
+            projection: Vec::new(),
+        });
+        let body = IrBody {
+            blocks: vec![
+                block(IrTerminator::Switch(condition.clone(), vec![(0, 1)], 2)),
+                block(IrTerminator::Goto(2)),
+                block(IrTerminator::Switch(condition, vec![(0, 1)], 3)),
+                block(IrTerminator::Return),
+            ],
+            ..IrBody::default()
+        };
+        assert!(natural_regions(&body)
+            .unwrap_err()
+            .detail()
+            .contains("irreducible"));
+        let mut broken = body.clone();
+        broken.blocks[3].terminator = IrTerminator::Goto(99);
+        assert!(natural_regions(&broken)
+            .unwrap_err()
+            .detail()
+            .contains("missing block"));
+        assert!(natural_regions(&IrBody::default())
+            .unwrap_err()
+            .detail()
+            .contains("without an entry"));
+    }
+
+    #[test]
     fn generic_arguments_are_erased_from_callees() {
         assert_eq!(erase("std::vec::Vec::<u8>::len"), "std::vec::Vec::len");
         assert_eq!(
@@ -8586,17 +12580,76 @@ mod tests {
     }
 
     #[test]
-    fn a_held_borrow_and_its_place_share_a_match_key() {
-        let deref = IrPlace {
-            local: 1,
-            projection: vec![IrProjection::Deref],
-        };
-        let whole = IrPlace {
-            local: 1,
-            projection: Vec::new(),
-        };
-        assert_eq!(place_key(&deref, true), place_key(&whole, true));
-        assert_ne!(place_key(&deref, false), place_key(&whole, false));
+    fn variant_bindings_distinguish_updated_values_and_types_sb_33() {
+        assert_ne!(
+            variant_key("before", &Ty::Bool),
+            variant_key("after", &Ty::Bool)
+        );
+        assert_ne!(
+            variant_key("same", &Ty::Nat(Some(8))),
+            variant_key("same", &Ty::Nat(Some(32)))
+        );
+        // A held borrow and its place, or a copied reference, read the one
+        // value: they share the key the place-keyed scheme gave them.
+        assert_eq!(
+            variant_key("held", &Ty::Bool),
+            variant_key("held", &Ty::Bool)
+        );
+    }
+
+    #[test]
+    fn constructor_items_require_exact_closed_variant_interfaces_sb_81() {
+        let mut types = Types::default();
+        types.datas.insert(
+            "Packet".into(),
+            vec![
+                ("Value".into(), vec![(None, Ty::Nat(Some(8)))]),
+                ("Character".into(), vec![(None, Ty::Char)]),
+                (
+                    "Named".into(),
+                    vec![(Some("value".into()), Ty::Nat(Some(8)))],
+                ),
+                ("Empty".into(), Vec::new()),
+            ],
+        );
+        assert!(constructor_schema("Packet::Value", &types).is_some());
+        assert!(constructor_schema("std::result::Result::<u8,bool>::Ok", &types).is_some());
+        for path in [
+            "Packet::Character",
+            "Packet::Named",
+            "Packet::Empty",
+            "Packet::Missing",
+            "Unknown::Value",
+            "foreign::Packet::Value",
+            "workspace::Result::<u8,bool>::Ok",
+        ] {
+            assert!(constructor_schema(path, &types).is_none(), "{path}");
+        }
+    }
+
+    #[test]
+    fn shared_borrow_function_items_require_exact_owners_and_targets_sb_39() {
+        let types = Types::default();
+        for path in [
+            "<std::sync::Arc<u32> as std::convert::AsRef<u32>>::as_ref",
+            "<alloc::rc::Rc<u32> as core::borrow::Borrow<u32>>::borrow",
+            "<std::rc::Rc<u32> as std::ops::Deref>::deref",
+        ] {
+            assert_eq!(
+                shared_borrow_item(path, &types),
+                Some(Ty::Nat(Some(32))),
+                "{path}"
+            );
+        }
+        for path in [
+            "<other::Arc<u32> as std::convert::AsRef<u32>>::as_ref",
+            "<std::sync::Arc<u32> as other::AsRef<u32>>::as_ref",
+            "<std::sync::Arc<u32> as std::convert::AsRef<u64>>::as_ref",
+            "<std::sync::Arc<u32> as std::convert::AsMut<u32>>::as_mut",
+            "<std::sync::Arc<std::sync::Mutex<u32>> as std::ops::Deref>::deref",
+        ] {
+            assert_eq!(shared_borrow_item(path, &types), None, "{path}");
+        }
     }
 
     #[test]
@@ -8620,6 +12673,46 @@ mod tests {
         let types = Types::default();
         assert_eq!(threaded(&locals, 3, false, &types), vec![1, 3]);
         assert_eq!(threaded(&locals, 3, true, &types), vec![3]);
+    }
+
+    #[test]
+    fn readonly_owner_paths_and_registered_contents_stay_scoped_sb_35() {
+        let mut types = Types::default();
+        for path in [
+            "std::sync::Arc<u32>",
+            "alloc::sync::Arc<u32>",
+            "std::rc::Rc<u32>",
+            "alloc::rc::Rc<u32>",
+        ] {
+            assert_eq!(ty(path, &types), Ok(Ty::Nat(Some(32))));
+        }
+        for path in [
+            "other::Arc<u32>",
+            "other::Rc<u32>",
+            "std::other::Arc<u32>",
+            "std::sync::Arc<std::sync::Mutex<u32>>",
+            "std::cell::RefCell<u32>",
+            "std::sync::Arc<num_rational::Ratio<num_bigint::BigInt>>",
+        ] {
+            assert!(ty(path, &types).is_err(), "{path}");
+        }
+        // SB-43 imports the source's allocation identity, never the u32
+        // contents that the readonly owner model would otherwise expose
+        // (D-1204-20).
+        assert_eq!(
+            ty("std::rc::Rc<std::cell::RefCell<u32>>", &types),
+            Ok(Ty::Named("Prelude::RcCellRef".into()))
+        );
+        for path in ["num_rational::BigRational", "num_bigint::BigInt"] {
+            types.aliases.insert(path.into(), path.into());
+        }
+        assert_eq!(
+            ty(
+                "std::sync::Arc<num_rational::Ratio<num_bigint::BigInt>>",
+                &types
+            ),
+            Ok(Ty::Ratio)
+        );
     }
 
     #[test]
@@ -9071,12 +13164,53 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         krate: &str,
         core: Option<&super::super::link::CoreLink>,
     ) -> Lift<String> {
+        lowered_test_mode(text, krate, core, false)
+    }
+
+    fn lowered_test_mode(
+        text: &str,
+        krate: &str,
+        core: Option<&super::super::link::CoreLink>,
+        outcomes: bool,
+    ) -> Lift<String> {
+        lowered_test_candidate(text, krate, core, outcomes, None)
+    }
+
+    fn lowered_test_candidate(
+        text: &str,
+        krate: &str,
+        core: Option<&super::super::link::CoreLink>,
+        outcomes: bool,
+        bridge: Option<&str>,
+    ) -> Lift<String> {
+        lowered_test_with_callees(text, krate, core, outcomes, bridge, &BTreeMap::new())
+    }
+
+    fn lowered_test_with_callees(
+        text: &str,
+        krate: &str,
+        core: Option<&super::super::link::CoreLink>,
+        outcomes: bool,
+        bridge: Option<&str>,
+        callees: &BTreeMap<String, Callee>,
+    ) -> Lift<String> {
+        lowered_test_with_interfaces(text, krate, core, outcomes, bridge, callees, callees)
+    }
+
+    fn lowered_test_with_interfaces(
+        text: &str,
+        krate: &str,
+        core: Option<&super::super::link::CoreLink>,
+        outcomes: bool,
+        bridge: Option<&str>,
+        callees: &BTreeMap<String, Callee>,
+        alternate_callees: &BTreeMap<String, Callee>,
+    ) -> Lift<String> {
         let mut read = super::super::parse::bodies(text);
         assert_eq!(read.len(), 1, "one body");
         let body = read.remove(0);
         let types = Types::default();
         let widths = vec![(64, vec!["x86_64-unknown-linux-gnu".to_string()])];
-        let callees = BTreeMap::new();
         let none = BTreeSet::new();
         let consts = BTreeMap::new();
         let closures = BTreeMap::new();
@@ -9084,26 +13218,890 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         let active = [name.clone()];
         let cx = Cx {
             types: &types,
+            source_sigs: &BTreeMap::new(),
             widths: &widths,
-            callees: &callees,
+            captured_source_width: None,
+            callees,
+            constants: &BTreeMap::new(),
+            compiler_scope: "",
+            compiler_bindings: &BTreeMap::new(),
+            consumer_dispatch: None,
+            dictionary_frames: &BTreeMap::new(),
+            closure_scopes: &BTreeMap::new(),
+            compiler_definitions: &BTreeMap::new(),
             krate: krate.to_string(),
             taken: &none,
             explicit: &none,
             limit: crate::project::MAX_FILE_BYTES,
             consts: &consts,
             closures: &closures,
+            residual_closures: &BTreeMap::new(),
             active: &active,
             core,
+            library: None,
+            library_module: String::new(),
             layouts: &[],
             backward: false,
         };
-        lower(&cx, &body, &name).map(|l| {
+        let lowered = if let Some(kappa) = bridge {
+            let alternate = Cx {
+                callees: alternate_callees,
+                consumer_dispatch: None,
+                ..cx.within(&active)
+            };
+            lower_outcome_bridge(&cx, &alternate, &body, &name, kappa).map(|b| b.lowered)
+        } else if outcomes {
+            lower_outcomes(&cx, &body, &name)
+        } else {
+            lower(&cx, &body, &name)
+        };
+        lowered.map(|l| {
             l.aux
                 .values()
                 .chain(&l.decls)
                 .map(crate::lex::render_decl)
                 .collect()
         })
+    }
+
+    #[test]
+    fn outcome_bridge_preserves_distinct_normal_and_alternate_dependencies_sb_74() {
+        let text = "fn caller(_1: bool) -> u8 {\n let mut _0: u8;\n bb0: {\n _0 = partial(copy _1) -> [return: bb1, unwind continue];\n }\n bb1: {\n return;\n }\n}\n";
+        let original = Callee {
+            name: "partialNormal".into(),
+            outcomes: false,
+            method: None,
+            params: vec![Ty::Bool],
+            generic: None,
+            result: Ty::Nat(Some(8)),
+            threads: None,
+        };
+        let alternative = Callee {
+            name: "partialOutcome".into(),
+            outcomes: true,
+            ..original.clone()
+        };
+        let normal = BTreeMap::from([("pins::partial".into(), original)]);
+        let alternate = BTreeMap::from([("pins::partial".into(), alternative)]);
+        let key = "a".repeat(64);
+        let bridge =
+            lowered_test_with_interfaces(text, "pins", None, true, Some(&key), &normal, &alternate)
+                .unwrap();
+        assert!(
+            bridge.contains("partialNormal") && bridge.contains("partialOutcome"),
+            "{bridge}"
+        );
+        assert!(
+            bridge.contains("Result.ok") && bridge.contains("Result.error"),
+            "{bridge}"
+        );
+        assert!(bridge.contains("nativeEquivalent"), "{bridge}");
+        assert!(lowered_test_with_interfaces(
+            text,
+            "pins",
+            None,
+            true,
+            Some(&key),
+            &normal,
+            &normal,
+        )
+        .is_err());
+        assert!(lowered_test_with_interfaces(
+            text,
+            "pins",
+            None,
+            true,
+            Some(&key),
+            &alternate,
+            &alternate,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn singleton_projection_requires_closed_exact_variant_sb_66() {
+        let mut types = Types::default();
+        let owner = Ty::Named("Packet".into());
+        let fields = vec![(None, Ty::Int(8)), (None, Ty::Bool)];
+        types
+            .datas
+            .insert("Packet".into(), vec![("Only".into(), fields)]);
+        assert_eq!(
+            singleton_schema(&owner, "Only", &types),
+            Some(vec![Ty::Int(8), Ty::Bool])
+        );
+        assert!(singleton_schema(&owner, "Other", &types).is_none());
+        types
+            .datas
+            .get_mut("Packet")
+            .unwrap()
+            .push(("Other".into(), vec![]));
+        assert!(singleton_schema(&owner, "Only", &types).is_none());
+        types.datas.insert(
+            "Packet".into(),
+            vec![("Only".into(), vec![(None, Ty::Param("T".into()))])],
+        );
+        assert!(singleton_schema(&owner, "Only", &types).is_none());
+        assert!(singleton_schema(&Ty::Bool, "Only", &types).is_none());
+    }
+
+    #[test]
+    fn storage_carriers_require_exact_leaf_identity_sb_48() {
+        assert!(storage_carrier(&Ty::Nat(Some(8)), &Ty::Nat(Some(8))));
+        assert!(!storage_carrier(&Ty::Nat(Some(8)), &Ty::Signed(Some(8))));
+        assert!(!storage_carrier(&Ty::Nat(Some(8)), &Ty::Nat(Some(16))));
+        assert!(!storage_carrier(&Ty::Bool, &Ty::Param("Payload".into())));
+        assert!(!storage_carrier(
+            &Ty::Named("Left".into()),
+            &Ty::Named("Right".into())
+        ));
+    }
+
+    #[test]
+    fn compiler_primitive_namespace_keeps_builtin_identity_sb_80() {
+        let mut types = Types::default();
+        types.generic.insert("i32".into(), Ty::Bool);
+        assert_eq!(ty("i32", &types), Ok(Ty::Bool));
+        assert_eq!(
+            ty("core::num::<impl i32>", &types),
+            Ok(Ty::Signed(Some(32)))
+        );
+        assert_eq!(ty("std::num::<impl usize>", &types), Ok(Ty::Nat(None)));
+        // Recover the nonnumeric primitive carriers from the historical port;
+        // explicit compiler owners must not resolve through workspace aliases.
+        for (primitive, carrier) in [("bool", Ty::Bool), ("char", Ty::Scalar), ("str", Ty::Str)] {
+            types.generic.insert(primitive.into(), Ty::Unit);
+            assert_eq!(ty(primitive, &types), Ok(Ty::Unit));
+            for prefix in ["", "core::", "std::"] {
+                let owner = format!("{prefix}{primitive}::<impl {primitive}>");
+                assert_eq!(ty(&owner, &types), Ok(carrier.clone()), "{owner}");
+            }
+        }
+        assert_eq!(
+            super::super::int::primitive_owner("f64::<impl f64>"),
+            Some("f64")
+        );
+        for path in [
+            "workspace::num::<impl i32>",
+            "core::num::<impl Workspace>",
+            "core::f32::<impl f64>",
+            "workspace::char::<impl char>",
+            "core::bool::<impl str>",
+            "core::str::<impl bool>",
+        ] {
+            assert!(ty(path, &Types::default()).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn closure_memory_abi_threads_exact_state_once_sb_76() {
+        let types = Types::default();
+        let byte = Ty::Nat(Some(8));
+        let memory = super::super::memory::memory_ty();
+        let mut parameters = vec![
+            ("env".into(), Ty::Unit.render()),
+            ("input".into(), byte.render()),
+        ];
+        let args = vec![Ty::Unit, byte.clone()];
+        let full = threaded_result(&byte, std::slice::from_ref(&memory), &types);
+        parameters.push(("memory".into(), memory.render()));
+        let (takes_memory, result) =
+            closure_call_abi(&parameters, &full.render(), &args, &byte, &[], &types).unwrap();
+        assert!(takes_memory);
+        assert_eq!(result, full);
+        assert!(closure_call_abi(&parameters, &byte.render(), &args, &byte, &[], &types).is_err());
+        let threaded = threaded_result(&byte, &[Ty::Unit, memory.clone()], &types);
+        assert_eq!(
+            closure_call_abi(
+                &parameters,
+                &threaded.render(),
+                &args,
+                &byte,
+                &[Ty::Unit],
+                &types,
+            )
+            .unwrap(),
+            (true, threaded)
+        );
+        parameters.pop();
+        assert_eq!(
+            closure_call_abi(&parameters, &byte.render(), &args, &byte, &[], &types,).unwrap(),
+            (false, byte.clone())
+        );
+        assert!(closure_call_abi(
+            &parameters,
+            &byte.render(),
+            &[Ty::Bool, byte.clone()],
+            &byte,
+            &[],
+            &types
+        )
+        .is_err());
+        assert!(closure_call_abi(&parameters, &full.render(), &args, &byte, &[], &types).is_err());
+    }
+
+    #[test]
+    fn outcome_provider_abi_is_exact_and_threads_state_sb_74() {
+        let byte = Ty::Nat(Some(8));
+        let normal = Callee {
+            name: "normal".into(),
+            outcomes: false,
+            method: None,
+            params: vec![Ty::Bool, byte.clone()],
+            generic: None,
+            result: byte.clone(),
+            threads: Some((
+                threaded_result(&byte, std::slice::from_ref(&byte), &Types::default()),
+                vec![1],
+            )),
+        };
+        let expected = Ty::Outcome(Box::new(byte.clone()), Box::new(Ty::Str));
+        let result = threaded_result(&expected, std::slice::from_ref(&byte), &Types::default());
+        let definition = |result: String| Decl::Definition {
+            name: "alternate".into(),
+            type_parameters: Vec::new(),
+            parameters: vec![
+                ("flag".into(), Ty::Bool.render()),
+                ("state".into(), byte.render()),
+            ],
+            result,
+            body: Expr::Flat("unused".into()),
+            axioms: Vec::new(),
+            recursive: None,
+            termination: None,
+            mutual: None,
+        };
+        let valid = definition(result.render());
+        let alternative = outcome_callee(&normal, &valid, &Types::default()).unwrap();
+        assert!(alternative.outcomes);
+        assert_eq!(alternative.name, "alternate");
+        assert_eq!(alternative.result, byte);
+        assert_eq!(alternative.threads, Some((result, vec![1])));
+        assert!(!normal.outcomes);
+        assert!(
+            outcome_callee(&normal, &definition(Ty::Bool.render()), &Types::default()).is_err()
+        );
+        let mut wrong = normal.clone();
+        wrong.threads.as_mut().unwrap().1 = vec![2];
+        assert!(outcome_callee(&wrong, &valid, &Types::default()).is_err());
+        assert!(outcome_callee(&alternative, &valid, &Types::default()).is_err());
+    }
+
+    #[test]
+    fn direct_outcome_calls_bind_once_and_do_not_continue_after_panic_sb_74() {
+        let text = "fn caller(_1: u8, _2: &mut u8) -> u8 {\n let mut _0: u8;\n bb0: {\n _0 = partial(copy _1, copy _2) -> [return: bb1, unwind continue];\n }\n bb1: {\n (*_2) = const 19_u8;\n return;\n }\n}\n";
+        let byte = Ty::Nat(Some(8));
+        let result = Ty::Outcome(Box::new(byte.clone()), Box::new(Ty::Str));
+        let full = threaded_result(&result, std::slice::from_ref(&byte), &Types::default());
+        let callees = BTreeMap::from([(
+            "pins::partial".into(),
+            Callee {
+                name: "partialOutcome".into(),
+                outcomes: true,
+                method: None,
+                params: vec![byte.clone(), byte.clone()],
+                generic: None,
+                result: byte,
+                threads: Some((full, vec![1])),
+            },
+        )]);
+        let lowered = lowered_test_with_callees(text, "pins", None, true, None, &callees).unwrap();
+        assert!(
+            lowered.contains("Result.ok") && lowered.contains("Result.error"),
+            "{lowered}"
+        );
+        assert!(
+            lowered.contains("panicReason") && lowered.contains("item1"),
+            "{lowered}"
+        );
+        assert!(lowered_test_with_callees(text, "pins", None, false, None, &callees).is_err());
+        let mut wrong = callees.clone();
+        wrong.get_mut("pins::partial").unwrap().result = Ty::Bool;
+        assert!(lowered_test_with_callees(text, "pins", None, true, None, &wrong).is_err());
+    }
+
+    #[test]
+    fn outcome_conversion_is_partial_and_identity_bound_sb_73() {
+        let text = "fn guard(_1: bool, _2: &mut u8) -> u8 {\n let mut _0: u8;\n bb0: {\n (*_2) = const 7_u8;\n assert(copy _1, \"attempt to add with overflow\") -> [success: bb1, unwind continue];\n }\n bb1: {\n _0 = const 9_u8;\n return;\n }\n}\n";
+        let key = "a".repeat(64);
+        let bridge = lowered_test_candidate(text, "pins", None, true, Some(&key)).unwrap();
+        assert!(bridge.contains("nativeOutcome") && bridge.contains("nativeSuccess"));
+        assert!(bridge.contains("nativeEquivalent") && bridge.contains("theorem{"));
+        assert!(bridge.contains("Result.error") && bridge.contains("Option.none"));
+        assert!(bridge.contains("Option.some") && bridge.contains("item1"));
+        let definitions: Vec<_> = bridge
+            .split_once("simplify{definitions: [")
+            .unwrap()
+            .1
+            .split_once("]}")
+            .unwrap()
+            .0
+            .split(", ")
+            .collect();
+        assert_eq!(definitions.len(), 3);
+        assert!(definitions.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(definitions[0].starts_with("nativeOutcome"));
+        assert!(definitions[1].starts_with("nativeSuccess"));
+        assert_eq!(definitions[2], "pinsGuard");
+        let changed =
+            lowered_test_candidate(text, "pins", None, true, Some(&"b".repeat(64))).unwrap();
+        assert_ne!(
+            bridge, changed,
+            "distinct original questions never share an outcome identity"
+        );
+        assert!(lowered_test_candidate(text, "pins", None, true, Some("bad")).is_err());
+    }
+
+    /// Requires the pinned SDK. The controlled negative selects just the
+    /// equivalence obligation and its definitions, not the original
+    /// normal-mode assertion theorem. Thus a panic cannot be hidden by
+    /// the separate failure of that original theorem.
+    #[test]
+    fn sdk_checks_total_success_and_rejects_panic_conversion_sb_73() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let opts = crate::Options {
+            name: "outcome_bridge".into(),
+            last_modified: "2026-11-11T00:00:00Z".into(),
+            advisories: None,
+            mir: None,
+            limits: None,
+            embedding: None,
+        };
+        let base = crate::project_workspace(&root.join("tests/fixtures/thermostat"), &opts)
+            .expect("SDK scaffold");
+        for condition in ["true", "false"] {
+            let text = format!("fn guard() -> u8 {{\n let mut _0: u8;\n bb0: {{\n assert(const {condition}, \"attempt to add with overflow\") -> [success: bb1, unwind continue];\n }}\n bb1: {{\n _0 = const 9_u8;\n return;\n }}\n}}\n");
+            let bridge =
+                lowered_test_candidate(&text, "pins", None, true, Some(&"a".repeat(64))).unwrap();
+            let theorem = bridge
+                .lines()
+                .find_map(|line| {
+                    let name = line
+                        .trim()
+                        .strip_prefix("name: nativeEquivalent")?
+                        .strip_suffix(',')?;
+                    Some(format!("nativeEquivalent{name}"))
+                })
+                .expect("equivalence theorem identity");
+            let mut files = base.clone();
+            let original = std::str::from_utf8(&files["src/Behavior.lex.tex"]).unwrap();
+            let (header, _) = original.split_once("\\begin{semanticmodule}").unwrap();
+            let model = format!("{header}\\begin{{semanticmodule}}\n{bridge}\n\\end{{semanticmodule}}\n\\end{{lexlean}}\n");
+            let scoped = crate::lex::rooted_proof_closure(&model, &[theorem])
+                .expect("isolated proof obligation");
+            // The closed obligation uses kernel definitional equality, not
+            // an axiom or a simplifier rule list.
+            assert!(scoped.text.contains("proof: reflexivity{}"));
+            // Ensure the proof closure retains the actual three definitions,
+            // and that the nullary calls are applications, not free locals.
+            for prefix in ["nativeOutcome", "nativeSuccess", "pinsGuard"] {
+                let name = scoped
+                    .names
+                    .iter()
+                    .find(|name| name.starts_with(prefix))
+                    .expect("required equivalence dependency");
+                assert!(scoped.text.contains(&format!("({name})")), "{name}");
+            }
+            files.insert("src/Behavior.lex.tex".into(), scoped.text.into_bytes());
+            let dir = std::env::temp_dir().join(format!(
+                "uorust-outcome-bridge-{}-{condition}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            crate::write(&dir, &files).expect("SDK project");
+            let run = std::process::Command::new("lexlean")
+                .args([
+                    "verify",
+                    "src/Behavior.lex.tex",
+                    "--diagnostic-format",
+                    "json",
+                ])
+                .current_dir(&dir)
+                .output()
+                .expect("pinned SDK");
+            let receipt: serde_json::Value = serde_json::from_slice(&run.stdout).expect("SDK JSON");
+            let _ = std::fs::remove_dir_all(&dir);
+            if condition == "true" {
+                assert!(run.status.success(), "{receipt}");
+                assert_eq!(receipt["success"], true);
+            } else {
+                assert!(!run.status.success(), "{receipt}");
+                assert_eq!(receipt["success"], false);
+                assert!(
+                    receipt["diagnostics"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|diagnostic| diagnostic["code"] == "LLV7002"),
+                    "{receipt}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn computed_assertion_outcomes_are_explicit_and_retain_state_sb_73() {
+        let text = "fn guard(_1: bool, _2: &mut u8) -> u8 {\n let mut _0: u8;\n bb0: {\n (*_2) = const 7_u8;\n assert(copy _1, \"attempt to add with overflow\") -> [success: bb1, unwind continue];\n }\n bb1: {\n _0 = const 9_u8;\n return;\n }\n}\n";
+        let normal = lowered(text).unwrap();
+        let outcome = lowered_test_mode(text, "pins", None, true).unwrap();
+        assert!(!normal.contains("Result.error"));
+        assert!(
+            outcome.contains("Result.ok") && outcome.contains("Result.error"),
+            "{outcome}"
+        );
+        assert!(outcome.contains("7") && outcome.contains("9"), "{outcome}");
+        let negated = text.replace("assert(copy _1,", "assert(!copy _1,");
+        let reversed = lowered_test_mode(&negated, "pins", None, true).unwrap();
+        assert_ne!(outcome, reversed, "assertion polarity matters");
+        let unknown = text.replace("attempt to add with overflow", "unknown compiler assertion");
+        assert!(lowered_test_mode(&unknown, "pins", None, true)
+            .unwrap_err()
+            .detail()
+            .contains("no admitted panic interface"));
+        let cleanup = text.replace("\n}\n", "\n bb2 (cleanup): {\n resume;\n }\n}\n");
+        assert!(lowered_test_mode(&cleanup, "pins", None, true)
+            .unwrap_err()
+            .detail()
+            .contains("cleanup"));
+        let no_assert = text.replace(
+            "assert(copy _1, \"attempt to add with overflow\") -> [success: bb1, unwind continue];",
+            "goto -> bb1;",
+        );
+        assert!(lowered_test_mode(&no_assert, "pins", None, true)
+            .unwrap_err()
+            .detail()
+            .contains("no compiler assertion"));
+    }
+
+    /// SC-03 (source UE-122 of PR #11, Alexander Flom, 53320728): a
+    /// discriminant is captured when MIR reads it. A tag saved before its
+    /// enum is replaced is the original variant's, as a returned value, a
+    /// switch and a field write, so each body lowers exactly as the body
+    /// that reads the original directly; a tag read after the replacement
+    /// is the replacement's.
+    #[test]
+    fn discriminants_are_captured_at_the_read_sc_03() {
+        let body = |stmts: &str| {
+            format!(
+                "fn tag(_1: Option<u8>, _2: Option<u8>) -> isize {{\n    let mut _0: isize;\n    let mut _3: isize;\n    let mut _4: (isize, isize);\n    let mut _5: (bool, bool);\n\n    bb0: {{\n{stmts}\n    }}\n\n    bb1: {{\n        _0 = const 0_isize;\n        return;\n    }}\n\n    bb2: {{\n        _0 = const 1_isize;\n        return;\n    }}\n}}\n"
+            )
+        };
+        let direct = lowers(&body("        _0 = discriminant(_1);\n        return;"));
+        let of_second = lowers(&body("        _0 = discriminant(_2);\n        return;"));
+        assert_ne!(direct, of_second);
+        assert!(direct.contains("Option.none"), "{direct}");
+        let saved = lowers(&body(
+            "        _3 = discriminant(_1);\n        _1 = move _2;\n        _0 = copy _3;\n        return;",
+        ));
+        assert_eq!(saved, direct, "the saved tag is the original's");
+        let after = lowers(&body(
+            "        _1 = move _2;\n        _3 = discriminant(_1);\n        _0 = copy _3;\n        return;",
+        ));
+        assert_eq!(after, of_second, "a later read is the replacement's");
+        let switch = |first: &str| {
+            body(&format!(
+                "        _3 = discriminant({first});\n        switchInt(move _3) -> [0: bb1, otherwise: bb2];"
+            ))
+        };
+        let branch = lowers(&body(
+            "        _3 = discriminant(_1);\n        _1 = move _2;\n        switchInt(move _3) -> [0: bb1, otherwise: bb2];",
+        ));
+        assert_eq!(branch, lowers(&switch("_1")));
+        assert_ne!(branch, lowers(&switch("_2")));
+        let field = lowers(&body(
+            "        _4 = (const 0_isize, const 0_isize);\n        (_4.0: isize) = discriminant(_1);\n        _1 = move _2;\n        _0 = copy (_4.0: isize);\n        return;",
+        ));
+        assert!(field.contains("Option.none"), "{field}");
+        let field_second = lowers(&body(
+            "        _4 = (const 0_isize, const 0_isize);\n        (_4.0: isize) = discriminant(_2);\n        _0 = copy (_4.0: isize);\n        return;",
+        ));
+        assert_ne!(field, field_second);
+        // A tag stored at a type that is not an integer stays refused.
+        let refused = lowered(&body(
+            "        _5 = (const false, const false);\n        (_5.0: bool) = discriminant(_1);\n        _0 = const 0_isize;\n        return;",
+        ))
+        .unwrap_err();
+        assert!(refused.detail().contains("noninteger"), "{refused:?}");
+    }
+
+    /// SB-88 (source UE-108 of PR #11, Alexander Flom, 3987765d): a MIR
+    /// `Transmute` cast and core's `transmute` intrinsic share one
+    /// representation kernel. The cast now relates a word to its byte
+    /// array in the targets' one byte order, states a `char`'s scalar
+    /// validity and a `str`'s UTF-8 validity as obligations, refuses to
+    /// make a pointer view out of a raw pointer, and refuses targets whose
+    /// byte orders differ and layouts whose sizes differ.
+    #[test]
+    fn mir_reinterpretation_keeps_validity_and_layout_guards_sb_88() {
+        let types = Types::default();
+        let target: toml::Table =
+            toml::from_str("triple = \"x86_64-test\"\ndata_layout = \"e-p:64:64-i64:64\"\n")
+                .expect("a target");
+        let layouts = super::super::layout::from_target_toml(&target).expect("a layout");
+        let (callees, none, consts, closures) = (
+            BTreeMap::new(),
+            BTreeSet::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+        );
+        let widths = [(64, vec!["x86_64-test".to_string()])];
+        let cx = Cx {
+            types: &types,
+            source_sigs: &BTreeMap::new(),
+            widths: &widths,
+            captured_source_width: None,
+            callees: &callees,
+            constants: &BTreeMap::new(),
+            compiler_scope: "",
+            compiler_bindings: &BTreeMap::new(),
+            consumer_dispatch: None,
+            dictionary_frames: &BTreeMap::new(),
+            closure_scopes: &BTreeMap::new(),
+            compiler_definitions: &BTreeMap::new(),
+            krate: "test".into(),
+            taken: &none,
+            explicit: &none,
+            limit: 1_000_000,
+            consts: &consts,
+            closures: &closures,
+            residual_closures: &BTreeMap::new(),
+            active: &[],
+            core: None,
+            library: None,
+            library_module: String::new(),
+            layouts: &layouts,
+            backward: false,
+        };
+        let body = |from: &str, to: &str| {
+            super::super::parse::bodies(&format!(
+                "fn view(_1: {from}) -> {to} {{\nlet mut _0: {to};\nbb0: {{\n_0 = copy _1 as {to} (Transmute);\nreturn;\n}}\n}}\n"
+            ))
+            .remove(0)
+        };
+        let theorems = |l: &Lowered| {
+            l.decls
+                .iter()
+                .filter_map(|d| match d {
+                    Decl::Theorem { statement, .. } => Some(statement.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(lower(&cx, &body("u32", "[u8; 4]"), "word").is_ok());
+        assert!(lower(&cx, &body("*const u8", "std::ptr::NonNull<u8>"), "nonnull").is_err());
+        let scalar = lower(&cx, &body("u32", "char"), "scalar").expect("a scalar lowers");
+        assert!(
+            theorems(&scalar).iter().any(|s| s.contains("55296")),
+            "{:?}",
+            theorems(&scalar)
+        );
+        let text = lower(&cx, &body("&[u8]", "&str"), "text").expect("a text view lowers");
+        assert!(
+            theorems(&text).iter().any(|s| s.contains("utf8_decode")),
+            "{:?}",
+            theorems(&text)
+        );
+        assert!(lower(&cx, &body("u64", "[u8; 4]"), "sizes").is_err());
+        let mut big = layouts[0].clone();
+        big.big_endian = true;
+        big.target = "big-test".into();
+        let mixed = [layouts[0].clone(), big];
+        let inconsistent = Cx {
+            layouts: &mixed,
+            ..cx
+        };
+        assert!(lower(&inconsistent, &body("u32", "[u8; 4]"), "mixed").is_err());
+        assert!(lower(&inconsistent, &body("u64", "[u8; 4]"), "wrong_size").is_err());
+    }
+
+    /// SB-87 (source UE-107 of PR #11, Alexander Flom, 270bfd43): in core's
+    /// scope a plain fixed-width `Add` is the modular `wrapping_add` kernel,
+    /// with no range obligation; the unchecked form keeps core's
+    /// precondition, a pointer-sized width that differs between targets is
+    /// refused, and a carrier that is not an integer stays refused.
+    #[test]
+    fn compiler_integer_forms_keep_unsafe_and_width_guards_sb_87() {
+        let types = Types::default();
+        let link = super::super::link::CoreLink::new(
+            Default::default(),
+            std::path::Path::new("/library"),
+            std::path::Path::new("/library/core"),
+            std::iter::empty::<(&str, &String)>(),
+        );
+        let (callees, none, consts, closures) = (
+            BTreeMap::new(),
+            BTreeSet::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+        );
+        let wide = [(64, vec!["test".to_string()])];
+        let cx = Cx {
+            types: &types,
+            source_sigs: &BTreeMap::new(),
+            widths: &wide,
+            captured_source_width: None,
+            callees: &callees,
+            constants: &BTreeMap::new(),
+            compiler_scope: "",
+            compiler_bindings: &BTreeMap::new(),
+            consumer_dispatch: None,
+            dictionary_frames: &BTreeMap::new(),
+            closure_scopes: &BTreeMap::new(),
+            compiler_definitions: &BTreeMap::new(),
+            krate: "core".into(),
+            taken: &none,
+            explicit: &none,
+            limit: 1_000_000,
+            consts: &consts,
+            closures: &closures,
+            residual_closures: &BTreeMap::new(),
+            active: &[],
+            core: Some(&link),
+            library: None,
+            library_module: String::new(),
+            layouts: &[],
+            backward: false,
+        };
+        let body = |op: &str, ty: &str| {
+            super::super::parse::bodies(&format!(
+                "fn read(_1: {ty}, _2: {ty}) -> {ty} {{\nlet mut _0: {ty};\nbb0: {{\n_0 = {op}(copy _1, copy _2);\nreturn;\n}}\n}}\n"
+            ))
+            .remove(0)
+        };
+        let theorems = |l: &Lowered| {
+            l.decls
+                .iter()
+                .filter_map(|d| match d {
+                    Decl::Theorem { statement, .. } => Some(statement.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let plain = lower(&cx, &body("Add", "u8"), "plain").expect("plain lowers");
+        assert!(theorems(&plain).is_empty(), "{:?}", theorems(&plain));
+        let signed = lower(&cx, &body("Mul", "i16"), "signed").expect("signed lowers");
+        assert!(theorems(&signed).is_empty(), "{:?}", theorems(&signed));
+        let unchecked = lower(&cx, &body("AddUnchecked", "u8"), "unchecked").expect("lowers");
+        assert!(
+            theorems(&unchecked).iter().any(|s| s.contains("255")),
+            "{:?}",
+            theorems(&unchecked)
+        );
+        // Outside core's scope a plain operation keeps its range theorem.
+        let workspace = Cx { core: None, ..cx };
+        let own = lower(&workspace, &body("Add", "u8"), "own").expect("lowers");
+        assert!(theorems(&own).iter().any(|s| s.contains("255")));
+        let narrow = [
+            (32, vec!["narrow".to_string()]),
+            (64, vec!["wide".to_string()]),
+        ];
+        let varying = Cx {
+            widths: &narrow,
+            core: Some(&link),
+            ..workspace
+        };
+        let rejected = lower(&varying, &body("Add", "usize"), "varying").unwrap_err();
+        assert!(rejected.detail().contains("width differs"), "{rejected:?}");
+        assert!(lower(&varying, &body("Add", "bool"), "incompatible").is_err());
+    }
+
+    /// SB-56 (source UE-78 of PR #11, Alexander Flom, 1c23cffc) and SB-57
+    /// (source UE-79, 5121f0ca): a qualified trait call binds a registered
+    /// trait impl's method, which its question's identity bindings name; an
+    /// inherent method sharing the owner's path and the name is never the
+    /// trait's provider.
+    #[test]
+    fn qualified_trait_calls_bind_only_registered_trait_methods_sb_56() {
+        let callee = "<Mark as std::convert::From<u8>>::from";
+        let text = format!("fn caller(_1: u8) -> u8 {{\n    let mut _0: u8;\n\n    bb0: {{\n        _0 = {callee}(copy _1) -> [return: bb1, unwind continue];\n    }}\n\n    bb1: {{\n        return;\n    }}\n}}\n");
+        let body = super::super::parse::bodies(&text).remove(0);
+        let types = Types::default();
+        let widths = vec![(64, vec!["x86_64-unknown-linux-gnu".to_string()])];
+        let none = BTreeSet::new();
+        let consts = BTreeMap::new();
+        let closures = BTreeMap::new();
+        let active = ["pinsCaller".to_string()];
+        let definition = |name: &str| Callee {
+            name: name.into(),
+            outcomes: false,
+            method: None,
+            generic: None,
+            params: vec![Ty::Nat(Some(8))],
+            result: Ty::Nat(Some(8)),
+            threads: None,
+        };
+        // The inherent method at the owner's erased path.
+        let callees =
+            BTreeMap::from([("pins::Mark::from".to_string(), definition("pinsMarkFrom"))]);
+        let lower_with = |bindings: &super::super::identity::Bindings| {
+            let cx = Cx {
+                types: &types,
+                source_sigs: &BTreeMap::new(),
+                widths: &widths,
+                captured_source_width: None,
+                callees: &callees,
+                constants: &BTreeMap::new(),
+                compiler_scope: "scope",
+                compiler_bindings: bindings,
+                consumer_dispatch: None,
+                dictionary_frames: &BTreeMap::new(),
+                closure_scopes: &BTreeMap::new(),
+                compiler_definitions: &BTreeMap::new(),
+                krate: "pins".into(),
+                taken: &none,
+                explicit: &none,
+                limit: crate::project::MAX_FILE_BYTES,
+                consts: &consts,
+                closures: &closures,
+                residual_closures: &BTreeMap::new(),
+                active: &active,
+                core: None,
+                library: None,
+                library_module: String::new(),
+                layouts: &[],
+                backward: false,
+            };
+            lower(&cx, &body, "pinsCaller").map(|l| {
+                l.decls
+                    .iter()
+                    .map(crate::lex::render_decl)
+                    .collect::<String>()
+            })
+        };
+        let bound = BTreeMap::from([(
+            "scope".to_string(),
+            BTreeMap::from([(callee.to_string(), definition("pinsMarkFromU8"))]),
+        )]);
+        let text = lower_with(&bound).expect("the bound trait impl's method lowers");
+        assert!(text.contains("(pinsMarkFromU8 "), "{text}");
+        assert!(!text.contains("(pinsMarkFrom "), "{text}");
+        // In another question's scope, or with nothing bound, the inherent
+        // method is not chosen for the trait call.
+        let elsewhere = BTreeMap::from([("other".to_string(), bound["scope"].clone())]);
+        for bindings in [BTreeMap::new(), elsewhere] {
+            if let Ok(text) = lower_with(&bindings) {
+                assert!(!text.contains("pinsMarkFrom"), "{text}");
+            }
+        }
+    }
+
+    /// SB-68 (source UE-90 of PR #11, Alexander Flom, 4ad7bf1f): each
+    /// aggregate operand maps to one declared slot: duplicates, missing and
+    /// unknown fields and mixed named/positional operands are refused.
+    #[test]
+    fn aggregate_field_identity_rejects_duplicates_missing_and_unknown_slots_sb_68() {
+        let op = IrOperand::Constant(IrConstant::Bool(false));
+        let operands = |names: &[Option<&str>]| {
+            names
+                .iter()
+                .map(|n| (n.map(str::to_string), op.clone()))
+                .collect::<Vec<_>>()
+        };
+        let fields = [Some("flag"), Some("number")];
+        assert_eq!(
+            aggregate_positions(&fields, &operands(&[Some("number"), Some("flag")])).unwrap(),
+            vec![1, 0]
+        );
+        for names in [
+            vec![Some("flag"), Some("flag")],
+            vec![Some("flag")],
+            vec![Some("flag"), Some("other")],
+            vec![None, Some("number")],
+        ] {
+            assert!(aggregate_positions(&fields, &operands(&names)).is_err());
+        }
+        assert_eq!(
+            aggregate_positions(&[None, None], &operands(&[None, None])).unwrap(),
+            vec![0, 1]
+        );
+    }
+
+    /// SB-68: a record-shaped enum variant printed as a struct path is the
+    /// variant, its fields in declared order; a struct of a capitalized
+    /// module printed as a variant path is the struct.
+    #[test]
+    fn compiler_aggregate_forms_follow_admitted_shapes_sb_68() {
+        let mut types = Types::default();
+        types.datas.insert(
+            "Record".into(),
+            vec![
+                (
+                    "Named".into(),
+                    vec![
+                        (Some("flag".into()), Ty::Bool),
+                        (Some("number".into()), Ty::Nat(Some(8))),
+                    ],
+                ),
+                ("Empty".into(), Vec::new()),
+            ],
+        );
+        types.structs.insert(
+            "CapitalPair".into(),
+            vec![("0".into(), Ty::Nat(Some(8))), ("1".into(), Ty::Bool)],
+        );
+        types.aliases.insert("Record".into(), "Record".into());
+        types
+            .aliases
+            .insert("Capital::Pair".into(), "CapitalPair".into());
+        let widths = vec![(64, vec!["x86_64-unknown-linux-gnu".to_string()])];
+        let none = BTreeSet::new();
+        let consts = BTreeMap::new();
+        let closures = BTreeMap::new();
+        let callees = BTreeMap::new();
+        let run = |text: &str| {
+            let body = super::super::parse::bodies(text).remove(0);
+            let active = ["pinsMake".to_string()];
+            let cx = Cx {
+                types: &types,
+                source_sigs: &BTreeMap::new(),
+                widths: &widths,
+                captured_source_width: None,
+                callees: &callees,
+                constants: &BTreeMap::new(),
+                compiler_scope: "",
+                compiler_bindings: &BTreeMap::new(),
+                consumer_dispatch: None,
+                dictionary_frames: &BTreeMap::new(),
+                closure_scopes: &BTreeMap::new(),
+                compiler_definitions: &BTreeMap::new(),
+                krate: "pins".into(),
+                taken: &none,
+                explicit: &none,
+                limit: crate::project::MAX_FILE_BYTES,
+                consts: &consts,
+                closures: &closures,
+                residual_closures: &BTreeMap::new(),
+                active: &active,
+                core: None,
+                library: None,
+                library_module: String::new(),
+                layouts: &[],
+                backward: false,
+            };
+            lower(&cx, &body, "pinsMake").map(|l| {
+                l.decls
+                    .iter()
+                    .map(crate::lex::render_decl)
+                    .collect::<String>()
+            })
+        };
+        let record = run("fn make(_1: bool, _2: u8) -> Record {\n    let mut _0: Record;\n\n    bb0: {\n        _0 = Record::Named { number: copy _2, flag: copy _1 };\n        return;\n    }\n}\n");
+        assert!(
+            record
+                .as_deref()
+                .is_ok_and(|t| t.contains("(ctor Record.Named local1 local2)")),
+            "{record:?}"
+        );
+        let pair = run("fn pair(_1: u8, _2: bool) -> Capital::Pair {\n    let mut _0: Capital::Pair;\n\n    bb0: {\n        _0 = Capital::Pair(copy _1, copy _2);\n        return;\n    }\n}\n");
+        assert!(
+            pair.as_deref()
+                .is_ok_and(|t| t.contains("(record CapitalPair {0 := local1, 1 := local2})")),
+            "{pair:?}"
+        );
+        // A duplicate field is refused, not taken as the last write.
+        assert!(run("fn make(_1: bool, _2: u8) -> Record {\n    let mut _0: Record;\n\n    bb0: {\n        _0 = Record::Named { flag: copy _1, flag: copy _1 };\n        return;\n    }\n}\n").is_err());
+        // Matching names do not authorize storing an incompatible carrier.
+        assert!(run("fn make(_1: bool, _2: u8) -> Record {\n    let mut _0: Record;\n\n    bb0: {\n        _0 = Record::Named { number: copy _1, flag: copy _2 };\n        return;\n    }\n}\n").is_err());
     }
 
     /// `text` lowered as the workspace path lowers it: no core in scope.
@@ -9124,6 +14122,7 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         std::fs::write(&file, INTRINSICS).expect("writes");
         let link = super::super::link::CoreLink::new(
             super::super::core::core_decls(&root),
+            &root,
             &root,
             std::iter::empty::<(&str, &String)>(),
         );
@@ -9146,6 +14145,138 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
         for f in fragments {
             assert!(text.contains(f), "{f} not in {text}");
         }
+    }
+
+    /// The link of core's `ops` dumps in `tests/fixtures/core-mut-borrow`:
+    /// `impl AddAssign<&u8> for u8` (`forward_ref_op_assign!`, which passes
+    /// its `&mut self` on) and the by-value `AddAssign` impls of `u8` and
+    /// `u16`, two bodies at the one path `add_assign_impl!` gives them, as
+    /// the pinned toolchain dumps them (`scripts/mir/dump-lib.sh`'s flags)
+    /// and the census reads them (their spans dropped), with the two files
+    /// of rust-src they are written in.
+    fn mut_borrow_link() -> (super::super::link::CoreLink, String) {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/core-mut-borrow");
+        let dir = root.join("mir/ops");
+        let mut texts: Vec<(String, String)> = std::fs::read_dir(&dir)
+            .expect("reads the dumps")
+            .map(|e| {
+                let p = e.expect("an entry").path();
+                let name = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default()
+                    .to_string();
+                (
+                    name,
+                    crate::embed::read_plain_dump(&p).expect("reads a dump"),
+                )
+            })
+            .collect();
+        texts.sort();
+        let forwarder = texts
+            .iter()
+            .find(|(_, t)| t.contains("internal_macros.rs:61:9: 61:36>::add_assign(_1: &mut u8"))
+            .map(|(_, t)| t.clone())
+            .expect("the forwarder's dump");
+        let link = super::super::link::CoreLink::new(
+            super::super::core::core_decls(&root),
+            &root,
+            &root,
+            texts.iter().map(|(n, t)| (n.as_str(), t)),
+        );
+        (link, forwarder)
+    }
+
+    /// A body that passes its `&mut` on to an impl a macro writes lowers:
+    /// the link names the callee's instance by the types its signature
+    /// takes (`mut u8` for its `&mut u8`), and that name's type is the type
+    /// the borrow holds, as `ty` reads `&mut u8`. The instance keeps the
+    /// name, so the `&mut`-taking impl and a by-value one at one path stay
+    /// two definitions.
+    #[test]
+    fn a_call_passing_a_mut_borrow_to_a_macros_impl_lowers_ue_17() {
+        let (link, forwarder) = mut_borrow_link();
+        let lowered = lowered_in(&forwarder, "core", Some(&link));
+        if let Err(Residue::Type(t)) = &lowered {
+            assert!(
+                !t.starts_with("mut "),
+                "the instance's name read as a type: {t}"
+            );
+        }
+        let text = lowered.unwrap_or_else(|r| panic!("lowers in core, not {r:?}"));
+        // The callee's definition, named by `mut u8` and `u8`.
+        has(&text, &["MutU8U8"]);
+    }
+
+    /// A primitive integer's `MAX` reads from its own rule whether the dump
+    /// prints it trimmed (`num::<impl u128>::MAX`) or by core's full path
+    /// (`core::num::<impl u128>::MAX`, as the workspace's dumps do).
+    #[test]
+    fn an_integers_max_reads_by_cores_full_path_too() {
+        let body = |path: &str| {
+            format!(
+                "// MIR for `top` before ElaborateBoxDerefs
+
+fn top() -> u128 {{
+    let mut _0: u128;
+
+    bb0: {{
+        _0 = const {path};
+        return;
+    }}
+}}
+"
+            )
+        };
+        for path in ["num::<impl u128>::MAX", "core::num::<impl u128>::MAX"] {
+            let text = lowers(&body(path));
+            has(&text, &[&u128::MAX.to_string()]);
+        }
+    }
+
+    /// `pins`'s `pub fn rebind<'a>(mut r: &'a mut u32, s: &'a mut u32) {
+    /// r = s; *r += 1; }`, dumped as above (host rustc 1.97.1, commit
+    /// 8bab26f4f).
+    const REBIND: &str = "// MIR for `rebind` before ElaborateBoxDerefs
+
+fn rebind(_1: &mut u32, _2: &mut u32) -> () {
+    debug r => _1;
+    debug s => _2;
+    let mut _0: ();
+    let mut _3: &mut u32;
+    let mut _4: (u32, bool);
+
+    bb0: {
+        StorageLive(_3);
+        _3 = &mut (*_2);
+        _1 = move _3;
+        StorageDead(_3);
+        _4 = AddWithOverflow(copy (*_1), const 1_u32);
+        assert(!move (_4.1: bool), \"attempt to compute `{} + {}`, which would overflow\", copy (*_1), const 1_u32) -> [success: bb1, unwind continue];
+    }
+
+    bb1: {
+        (*_1) = move (_4.0: u32);
+        _0 = const ();
+        return;
+    }
+}
+";
+
+    /// A `&mut` parameter rebound to another borrow stays residue, in the
+    /// workspace's scope and in core's beside the link the macro's impls
+    /// are read through: reading a `mut T` instance name as its type admits
+    /// no body whose borrow no longer reaches the place its caller lent.
+    #[test]
+    fn a_mut_parameter_rebound_to_another_borrow_stays_residue_ue_17() {
+        let rebound = Err(kind(
+            spec::MirStatementKind::Assign.path(),
+            "a `&mut` parameter rebound to another borrow",
+        ));
+        assert_eq!(lowered(REBIND), rebound);
+        let (link, _) = mut_borrow_link();
+        assert_eq!(lowered_in(REBIND, "core", Some(&link)), rebound);
     }
 
     #[test]
@@ -9336,5 +14467,619 @@ fn unchecked_add(_1: u32, _2: u32) -> u32 {
             lowered(PAUSE),
             Err(Residue::Mir("TerminatorKind::InlineAsm".to_string()))
         );
+    }
+
+    /// The committed `split_path`, `wrapper` and `check_aggregate_fields`
+    /// before the lifted rewrite (09d64dd4), kept as the reference the
+    /// rewrite is held to.
+    fn old_split_path(path: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        let (mut depth, mut start) = (0i64, 0usize);
+        let bytes = path.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'<' => depth += 1,
+                b'>' if i == 0 || bytes[i - 1] != b'-' => depth -= 1,
+                b':' if depth == 0 && bytes.get(i + 1) == Some(&b':') => {
+                    // `::<` opens the generic arguments of this segment, except
+                    // `::<impl X>`, a segment of its own.
+                    if bytes.get(i + 2) != Some(&b'<') || path[i + 2..].starts_with("<impl ") {
+                        out.push(&path[start..i]);
+                        start = i + 2;
+                    }
+                    i += 1;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        out.push(&path[start..]);
+        out
+    }
+    fn old_wrapper(text: &str) -> Option<(&str, &str)> {
+        let t = text.trim();
+        let last = old_split_path(t).last().copied()?;
+        let at = last.find('<')?;
+        let name = last[..at].trim_end_matches("::");
+        let arg = last[at + 1..].strip_suffix('>')?;
+        (split_top(arg, ',').len() == 1).then_some((name, arg))
+    }
+    fn old_check_aggregate_fields(
+        f: &Fun<'_, '_>,
+        agg: &IrAggregate,
+        target: &Ty,
+        ops: &[(Option<String>, IrOperand)],
+        actual: &[Ty],
+    ) -> Lift<()> {
+        let k = spec::MirRvalue::Aggregate.path();
+        if let IrAggregate::Adt(path, None) = agg {
+            let name = old_wrapper(path)
+                .map(|(n, _)| n)
+                .or_else(|| old_split_path(path).last().copied());
+            if matches!(
+                name,
+                Some("ManuallyDrop" | "MaybeUninit" | "NonNull" | "Unique")
+            ) {
+                return Ok(());
+            }
+        }
+        let expected: Vec<&Ty> = match (agg, target) {
+            (IrAggregate::Tuple, Ty::Unit) if actual.is_empty() => Vec::new(),
+            // A tuple of one item is the item, as `aggregate` reads it,
+            // even where the item is itself a tuple.
+            (IrAggregate::Tuple, t) if actual.len() == 1 => vec![t],
+            (IrAggregate::Tuple, Ty::Tuple(ts) | Ty::Pair(ts)) => ts.iter().collect(),
+            (IrAggregate::Array, Ty::List(t)) => vec![t.as_ref(); actual.len()],
+            (IrAggregate::Adt(_, Some(v)), Ty::Option(t)) => match v.as_str() {
+                "Some" => vec![t],
+                "None" => Vec::new(),
+                _ => return Ok(()),
+            },
+            (IrAggregate::Adt(_, Some(v)), Ty::Outcome(ok, err)) => match v.as_str() {
+                "Ok" | "Continue" => vec![ok],
+                "Err" | "Break" => vec![err],
+                _ => return Ok(()),
+            },
+            (IrAggregate::Adt(_, Some(v)), Ty::Named(n)) => {
+                if let Some(fields) =
+                    f.cx.types
+                        .datas
+                        .get(n)
+                        .and_then(|vs| vs.iter().find(|(name, _)| name == v))
+                        .map(|(_, fields)| fields)
+                {
+                    // SB-68 deliberately replaces positional checking of
+                    // named variant fields. Keep the old comparison for
+                    // every other shape; independently resolve these slots.
+                    if fields.len() != ops.len() {
+                        return Err(kind(k, "aggregate field representation arity mismatch"));
+                    }
+                    let mut selected = Vec::new();
+                    for (i, (written, _)) in ops.iter().enumerate() {
+                        let index = match written {
+                            None if ops.iter().all(|(name, _)| name.is_none()) => i,
+                            None => {
+                                return Err(kind(k, "mixed named and positional aggregate fields"))
+                            }
+                            Some(written) => fields
+                                .iter()
+                                .enumerate()
+                                .find(|(_, (name, _))| {
+                                    name.as_ref().is_some_and(|name| {
+                                        lift::local_name(name) == lift::local_name(written)
+                                    })
+                                })
+                                .map(|(index, _)| index)
+                                .ok_or_else(|| kind(k, "an unknown aggregate field"))?,
+                        };
+                        if selected.contains(&index) {
+                            return Err(kind(k, "a duplicate aggregate field"));
+                        }
+                        selected.push(index);
+                    }
+                    selected.into_iter().map(|index| &fields[index].1).collect()
+                } else {
+                    return Ok(());
+                }
+            }
+            (IrAggregate::Adt(_, None), Ty::Named(n)) => {
+                let Some(fields) = f.cx.types.structs.get(n) else {
+                    return Ok(());
+                };
+                ops.iter()
+                    .enumerate()
+                    .map(|(i, (name, _))| {
+                        let field = match name {
+                            Some(name) => fields.iter().find(|(f, _)| *f == lift::local_name(name)),
+                            None => fields.get(i),
+                        };
+                        field
+                            .map(|(_, t)| t)
+                            .ok_or_else(|| kind(k, "an unknown aggregate field"))
+                    })
+                    .collect::<Lift<Vec<_>>>()?
+            }
+            _ => return Ok(()),
+        };
+        if expected.len() != actual.len() {
+            return Err(kind(k, "aggregate field representation arity mismatch"));
+        }
+        for (i, (expected, actual)) in expected.iter().zip(actual).enumerate() {
+            if !expected.same(actual) {
+                return Err(kind(
+                    k,
+                    &format!(
+                        "aggregate field representation {i}: {} cannot be stored as {}",
+                        actual.render(),
+                        expected.render()
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+    /// A fixed xorshift sequence: the same draws on every run.
+    fn draws(seed: u64) -> impl FnMut(usize) -> usize {
+        let mut x = seed;
+        move |n| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            usize::try_from(x % 4096).expect("small") % n
+        }
+    }
+
+    /// The lifted `wrapper` reads every type text as the slice reading
+    /// did: written instances (paths, `::<`, blank or several arguments,
+    /// nested generics, `->`, char literals in the argument, surrounding
+    /// whitespace), then 60000 generated texts.
+    #[test]
+    fn wrapper_reads_as_the_slice_reading() {
+        let written = [
+            "MaybeUninit<u8>",
+            " core::mem::MaybeUninit<u8> ",
+            "ManuallyDrop::<T>",
+            "a::b::NonNull<(u8, u16)>",
+            "NonNull<u8, u16>",
+            "NonNull<>",
+            "NonNull< >",
+            "Unique<Vec<u8>>",
+            "Unique<Vec<u8>",
+            "F<fn(u8, u8) -> u8>",
+            "F<fn(u8) -> u8, u8>",
+            "Q<','>",
+            "Q<'\\'', u8>",
+            "x::<impl NonNull<u8>>::y",
+            "NonNull",
+            "",
+            "<u8>",
+            "a::<b>",
+        ];
+        let alphabet = [
+            "MaybeUninit",
+            "NonNull",
+            "::",
+            ":",
+            "<",
+            ">",
+            ",",
+            " ",
+            "u8",
+            "'",
+            "\\",
+            "(",
+            ")",
+            "-",
+            "<impl ",
+            "\u{e9}",
+            "\u{3000}",
+        ];
+        let mut draw = draws(0x5b19);
+        let generated: Vec<String> = (0..60_000)
+            .map(|_| {
+                let n = draw(14);
+                (0..n).map(|_| alphabet[draw(alphabet.len())]).collect()
+            })
+            .collect();
+        for _ in 0..2 {
+            for text in written
+                .iter()
+                .map(|t| (*t).to_string())
+                .chain(generated.iter().cloned())
+            {
+                assert_eq!(wrapper(&text), old_wrapper(&text), "{text:?}");
+            }
+        }
+    }
+
+    /// A translation context over `types`, and a body for its function.
+    fn with_fun<R>(types: &Types, run: impl FnOnce(&Fun<'_, '_>) -> R) -> R {
+        let text = "// MIR for `unit` before ElaborateBoxDerefs
+
+fn unit() -> () {
+    let mut _0: ();
+
+    bb0: {
+        return;
+    }
+}
+";
+        let body = super::super::parse::bodies(text).remove(0);
+        let widths = vec![(64, vec!["x86_64-unknown-linux-gnu".to_string()])];
+        let callees = BTreeMap::new();
+        let none = BTreeSet::new();
+        let consts = BTreeMap::new();
+        let closures = BTreeMap::new();
+        let cx = Cx {
+            types,
+            source_sigs: &BTreeMap::new(),
+            widths: &widths,
+            captured_source_width: None,
+            callees: &callees,
+            constants: &BTreeMap::new(),
+            compiler_scope: "",
+            compiler_bindings: &BTreeMap::new(),
+            consumer_dispatch: None,
+            dictionary_frames: &BTreeMap::new(),
+            closure_scopes: &BTreeMap::new(),
+            compiler_definitions: &BTreeMap::new(),
+            krate: "probe".to_string(),
+            taken: &none,
+            explicit: &none,
+            limit: crate::project::MAX_FILE_BYTES,
+            consts: &consts,
+            closures: &closures,
+            residual_closures: &BTreeMap::new(),
+            active: &[],
+            core: None,
+            library: None,
+            library_module: String::new(),
+            layouts: &[],
+            backward: false,
+        };
+        let f = Fun {
+            library_outcomes: false,
+            cx: &cx,
+            body: &body,
+            name: "unit".to_string(),
+            params: Vec::new(),
+            ret: Ty::Unit,
+            result: Ty::Unit,
+            outcomes: false,
+            diverges: false,
+            loops: BTreeMap::new(),
+            regions: BTreeMap::new(),
+            decls: Vec::new(),
+            calls: BTreeSet::new(),
+            types: BTreeSet::new(),
+            aux: BTreeMap::new(),
+            used: BTreeSet::new(),
+            obligations: 0,
+            size: 0,
+            scope: Vec::new(),
+            evidence: Vec::new(),
+            measure: None,
+            ranged: BTreeMap::new(),
+            admitted: BTreeMap::new(),
+            const_params: BTreeMap::new(),
+            mut_params: BTreeSet::new(),
+            memory: false,
+            strides: BTreeSet::new(),
+            mirrored_shared: false,
+            observes_address: false,
+            backward: None,
+            wants_address: Vec::new(),
+            unthreaded: BTreeSet::new(),
+            boundary: None,
+        };
+        run(&f)
+    }
+
+    // Keep direct comparisons eligible, but do not speculate across a
+    // header which computes another value or reads through a projection.
+    #[test]
+    fn packed_header_refuses_effectful_or_indirect_measure() {
+        let direct = r#"fn packet(_1: u8, _2: u8) -> u8 {
+ let mut _0: u8;
+ let mut _3: bool;
+ bb0: {
+ goto -> bb1;
+ }
+ bb1: {
+ _3 = Lt(copy _1, copy _2);
+ switchInt(move _3) -> [0: bb3, otherwise: bb2];
+ }
+ bb2: {
+ _1 = Add(copy _1, const 1_u8);
+ goto -> bb1;
+ }
+ bb3: {
+ _0 = copy _1;
+ return;
+ }
+}"#;
+        let arithmetic = direct.replace(
+            "_3 = Lt(copy _1, copy _2);",
+            "_1 = Add(copy _1, const 1_u8);\n _3 = Lt(copy _1, copy _2);",
+        );
+        let projected = direct
+            .replace("_1: u8, _2: u8", "_1: (u8,), _2: u8")
+            .replace("copy _1", "copy (_1.0: u8)")
+            .replace("_1 = Add", "(_1.0: u8) = Add");
+        for (source, expected) in [(direct, true), (&arithmetic, false), (&projected, false)] {
+            let body = super::super::parse::bodies(source).remove(0);
+            with_fun(&Types::default(), |prototype| {
+                let mut f = Fun {
+                    body: &body,
+                    ..(*prototype).clone()
+                };
+                f.find_loops().unwrap();
+                assert_eq!(f.packet_header_is_direct(1), expected, "{source}");
+            });
+        }
+    }
+
+    // Exercise the actual decrease emitter, not a parallel arithmetic model.
+    // All malformed packets must be refused before emitting a theorem.
+    #[test]
+    fn packed_decrease_rejects_swapped_fields_and_wrong_measure() {
+        let mir = r#"fn packet(_1: u8, _2: u8) -> u8 {
+ let mut _0: u8;
+ let mut _3: bool;
+ bb0: {
+ goto -> bb1;
+ }
+ bb1: {
+ _3 = Lt(copy _1, copy _2);
+ switchInt(move _3) -> [0: bb3, otherwise: bb2];
+ }
+ bb2: {
+ _1 = Add(copy _1, const 1_u8);
+ goto -> bb1;
+ }
+ bb3: {
+ _0 = copy _1;
+ return;
+ }
+}"#;
+        let body = super::super::parse::bodies(mir).remove(0);
+        with_fun(&Types::default(), |prototype| {
+            let byte = Ty::Nat(Some(8));
+            let carrier = Ty::Tuple(vec![byte.clone(), byte.clone()]);
+            let lp = Loop {
+                name: "packetLoop".into(),
+                live: vec![
+                    (1, "count".into(), byte.clone()),
+                    (2, "ceiling".into(), byte.clone()),
+                ],
+                dictionaries: Vec::new(),
+                carried: Vec::new(),
+                memory: None,
+                invariants: Vec::new(),
+                new: None,
+                boundary: None,
+                packet: Some((
+                    carrier.clone(),
+                    "loopState".into(),
+                    "(prim subtract ceiling count : Nat)".into(),
+                )),
+            };
+            let measure =
+                "(prim subtract (project loopState item1) (project loopState item0) : Nat)";
+            let count = lift::tuple_item(&carrier, "loopState", 0);
+            let ceiling = lift::tuple_item(&carrier, "loopState", 1);
+            let next_count = format!("({count} + 1)");
+            let guard = format!("({count} <? {ceiling})");
+            let state = State {
+                inside: Some(1),
+                env: BTreeMap::from([
+                    (1, Val::V(next_count.clone(), byte.clone())),
+                    (2, Val::V(ceiling.clone(), byte.clone())),
+                ]),
+                path: vec![MirStep::If(guard.clone(), true)],
+                ..State::default()
+            };
+            let good = lift::tuple_value(&carrier, &[next_count.clone(), ceiling.clone()]);
+            let swapped = lift::tuple_value(&carrier, &[ceiling.clone(), next_count.clone()]);
+            let make = || {
+                let mut f = Fun {
+                    body: &body,
+                    ..(*prototype).clone()
+                };
+                f.find_loops().unwrap();
+                f.scope = vec![("loopState".into(), carrier.clone())];
+                f.measure = Some((measure.into(), Vec::new()));
+                f
+            };
+            let mut valid = make();
+            valid.decreases(1, &lp, &state, Some(&good)).unwrap();
+            assert_eq!(valid.evidence.len(), 1);
+            let proof = crate::lex::render_decl(&valid.evidence[0]);
+            assert!(
+                proof.contains(&good) && proof.contains(measure) && proof.contains(&guard),
+                "{proof}"
+            );
+            for argument in [Some(swapped.as_str()), None] {
+                let mut f = make();
+                assert!(f.decreases(1, &lp, &state, argument).is_err());
+                assert!(f.evidence.is_empty());
+            }
+            let mut wrong = make();
+            wrong.measure = Some((
+                "(prim subtract (project loopState item0) (project loopState item1) : Nat)".into(),
+                Vec::new(),
+            ));
+            assert!(wrong.decreases(1, &lp, &state, Some(&good)).is_err());
+            assert!(wrong.evidence.is_empty());
+            let mut fallback = make();
+            fallback.measure = Some((count.clone(), vec![1]));
+            assert!(fallback.decreases(1, &lp, &state, Some(&good)).is_err());
+            assert!(fallback.evidence.is_empty());
+            let mut mistyped = state.clone();
+            mistyped
+                .env
+                .insert(1, Val::V(next_count, Ty::Nat(Some(16))));
+            let mut f = make();
+            assert!(f.decreases(1, &lp, &mistyped, Some(&good)).is_err());
+            assert!(f.evidence.is_empty());
+        });
+    }
+
+    /// The lifted `check_aggregate_fields` decides every construction as
+    /// before: each aggregate kind (tuples of none, one and several items,
+    /// arrays, Option, Result and ControlFlow variants, enum variants,
+    /// structs by field name and position, the transparent wrappers by
+    /// path, closures) against each target type, with operand names that
+    /// are fields, are not, or are raw, and operand types that agree or
+    /// not, over 60000 generated constructions.
+    #[test]
+    fn check_aggregate_fields_decides_as_before() {
+        // The reference retains historical behavior except for the explicit
+        // SB-68 named-variant slot correction and malformed-shape refusals.
+        let nat = Ty::Nat(Some(64));
+        let mut types = Types::default();
+        types.structs.insert(
+            "Point".to_string(),
+            vec![
+                ("x".to_string(), nat.clone()),
+                ("y".to_string(), Ty::Int(64)),
+            ],
+        );
+        types.structs.insert("Unit0".to_string(), Vec::new());
+        types.datas.insert(
+            "Shape".to_string(),
+            vec![
+                ("Circle".to_string(), vec![(None, nat.clone())]),
+                (
+                    "Pair".to_string(),
+                    vec![
+                        (Some("a".to_string()), Ty::Bool),
+                        (Some("b".to_string()), nat.clone()),
+                    ],
+                ),
+            ],
+        );
+        let targets = [
+            Ty::Unit,
+            Ty::Bool,
+            nat.clone(),
+            Ty::Int(64),
+            Ty::Tuple(vec![nat.clone(), Ty::Bool]),
+            Ty::Pair(vec![Ty::Bool, Ty::Bool]),
+            Ty::List(Box::new(nat.clone())),
+            Ty::Option(Box::new(nat.clone())),
+            Ty::Outcome(Box::new(nat.clone()), Box::new(Ty::Bool)),
+            Ty::Named("Point".to_string()),
+            Ty::Named("Unit0".to_string()),
+            Ty::Named("Shape".to_string()),
+            Ty::Named("Missing".to_string()),
+        ];
+        let paths = [
+            "Point",
+            "a::Point",
+            "core::mem::ManuallyDrop<u8>",
+            "std::mem::MaybeUninit<Point>",
+            "NonNull<u8>",
+            "core::ptr::Unique<T>",
+            "Unique",
+            "a::NonNull",
+            "MaybeUninit<u8, u8>",
+            "NonNull<>",
+            " ManuallyDrop<u8> ",
+            "x::<impl NonNull>::y",
+            "ManuallyDrop::<u8>",
+            "Option",
+            "Shape",
+        ];
+        let variants = [
+            "Some", "None", "Ok", "Err", "Continue", "Break", "Circle", "Pair", "Other",
+        ];
+        let names = [
+            None,
+            Some("x"),
+            Some("y"),
+            Some("z"),
+            Some("r#x"),
+            Some("a"),
+        ];
+        let operand_types = [
+            nat.clone(),
+            Ty::Int(64),
+            Ty::Bool,
+            Ty::Unit,
+            Ty::Named("Point".to_string()),
+        ];
+        with_fun(&types, |f| {
+            for _ in 0..2 {
+                let mut draw = draws(0x5b19);
+                for _ in 0..60_000 {
+                    let agg = match draw(6) {
+                        0 => IrAggregate::Tuple,
+                        1 => IrAggregate::Array,
+                        2 | 3 => IrAggregate::Adt(paths[draw(paths.len())].to_string(), None),
+                        4 => IrAggregate::Adt(
+                            paths[draw(paths.len())].to_string(),
+                            Some(variants[draw(variants.len())].to_string()),
+                        ),
+                        _ => IrAggregate::Closure("{closure@a.rs:1:1: 1:2}".to_string()),
+                    };
+                    let target = &targets[draw(targets.len())];
+                    let n = draw(4);
+                    let ops: Vec<(Option<String>, IrOperand)> = (0..n)
+                        .map(|_| {
+                            (
+                                names[draw(names.len())].map(str::to_string),
+                                IrOperand::Check(spec::MirRuntimeChecks::UbChecks),
+                            )
+                        })
+                        .collect();
+                    let m = if draw(3) == 0 { draw(4) } else { n };
+                    let actual: Vec<Ty> = (0..m)
+                        .map(|_| operand_types[draw(operand_types.len())].clone())
+                        .collect();
+                    assert_eq!(
+                        f.check_aggregate_fields(&agg, target, &ops, &actual),
+                        old_check_aggregate_fields(f, &agg, target, &ops, &actual),
+                        "{agg:?} as {target:?} of {ops:?}: {actual:?}"
+                    );
+                }
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod compiler_backward_abi_tests {
+    use super::*;
+    #[test]
+    fn compiler_backward_abi_preserves_exact_carriers_sb_98() {
+        let types = Types::default();
+        let input = [Ty::Nat(Some(8))];
+        let mut abi = NativeAbi {
+            parameters: vec![input[0].clone(), input[0].clone()],
+            result: input[0].clone(),
+            memory: false,
+        };
+        assert!(imported_backward_abi(
+            &abi, &input, &input[0], &input, &types
+        ));
+        abi.memory = true;
+        assert!(!imported_backward_abi(
+            &abi, &input, &input[0], &input, &types
+        ));
+        abi.memory = false;
+        abi.parameters[1] = Ty::Nat(Some(16));
+        assert!(!imported_backward_abi(
+            &abi, &input, &input[0], &input, &types
+        ));
+        abi.parameters[1] = input[0].clone();
+        abi.result = Ty::Signed(Some(8));
+        assert_eq!(abi.result.render(), input[0].render());
+        assert!(!imported_backward_abi(
+            &abi, &input, &input[0], &input, &types
+        ));
+        abi.result = input[0].clone();
+        assert!(!imported_backward_abi(&abi, &input, &input[0], &[], &types));
     }
 }

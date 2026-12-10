@@ -863,21 +863,24 @@ pub enum Adt0 {
     C3(u64),
     C4(Adt1),
     C5(Option<u64>),
-    C6(Option<u64>),
+    C6,
     C7,
-    C8,
+    C8(Option<u64>),
     C9,
     C10,
     C11,
-    C12(Str),
-    C13(std::rc::Rc<Adt0>),
-    C14(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>),
+    C12,
+    C13,
+    C14(Str),
     C15(std::rc::Rc<Adt0>),
-    C16(List<Adt0>),
-    C17(List<Adt0>),
-    C18(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>, bool),
-    C19(std::rc::Rc<Adt0>, bool),
-    C20(List<Adt0>, std::rc::Rc<Adt0>),
+    C16(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>),
+    C17(std::rc::Rc<Adt0>),
+    C18(List<Adt0>),
+    C19(List<Adt0>),
+    C20(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>, bool),
+    C21(std::rc::Rc<Adt0>, bool),
+    C22(List<Adt0>, std::rc::Rc<Adt0>),
+    C23(Str),
 }
 
 #[derive(Clone)]
@@ -886,7 +889,7 @@ pub enum Adt1 {
 }
 
 pub fn f0() -> Adt0 {
-    Adt0::C12(f1())
+    Adt0::C14(f1())
 }
 
 pub fn f1() -> Str {

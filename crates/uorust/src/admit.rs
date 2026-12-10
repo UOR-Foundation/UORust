@@ -16,6 +16,14 @@ pub(crate) enum Refusal {
     },
     /// A path dependency lies outside the workspace.
     ExternalPath { package: String, dependency: String },
+    /// A dependency `Foreign::foreignModel` models is not the package the
+    /// model pins, or its edge is not established: its model is not read
+    /// (UE-28).
+    UnboundForeignModel {
+        package: String,
+        dependency: String,
+        reason: String,
+    },
     /// A feature has no test, doctest or example that exercises it (PP2015).
     Unaccepted { span: Span, feature: String },
     /// Two facts project to the same LexLean name.
@@ -53,6 +61,18 @@ pub(crate) enum Refusal {
         slot: &'static str,
         reason: String,
     },
+    /// A root proposed for a library package's profile that the native
+    /// library build or verification would refuse the whole library for:
+    /// refused alone, so that the library's other roots are built.
+    LibraryRoot {
+        package: String,
+        root: String,
+        cause: String,
+    },
+    /// A Cargo configuration file replaces a registry source or overrides a
+    /// package's path, so the locked checksum does not identify the source
+    /// Cargo builds: no registered crate's reading holds (SB-78).
+    SourceReplaced { config: String },
 }
 
 impl Refusal {
@@ -61,6 +81,7 @@ impl Refusal {
             Self::Unparsable { .. } => "unparsable-source",
             Self::AmbiguousCall { .. } => "ambiguous-call",
             Self::ExternalPath { .. } => "external-path-dependency",
+            Self::UnboundForeignModel { .. } => "unbound-foreign-model",
             Self::Unaccepted { .. } => "feature-without-acceptance",
             Self::Collision { .. } => "name-collision",
             Self::CfgVariant { .. } => "cfg-variant",
@@ -70,6 +91,8 @@ impl Refusal {
             Self::AdvisoriesUnconsulted => "advisories-unconsulted",
             Self::UnansweredAdvisory { .. } => "unanswered-advisory",
             Self::UndefinedSlot { .. } => "undefined-slot",
+            Self::LibraryRoot { .. } => "library-root",
+            Self::SourceReplaced { .. } => "source-replaced",
         }
     }
 
@@ -77,13 +100,15 @@ impl Refusal {
         match self {
             Self::Unparsable { .. } => "UR-R28",
             Self::AmbiguousCall { .. } => "UR-R27",
-            Self::ExternalPath { .. } => "UR-R05",
+            Self::ExternalPath { .. } | Self::UnboundForeignModel { .. } => "UR-R05",
             Self::Unaccepted { .. } => "UR-R10",
             Self::Collision { .. } | Self::CfgVariant { .. } => "UR-R13",
             Self::NoInitialState { .. } | Self::AmbiguousFact { .. } => "UR-R26",
             Self::NoMsrv { .. } => "UR-R24",
-            Self::AdvisoriesUnconsulted | Self::UnansweredAdvisory { .. } => "UR-R21",
-            Self::UndefinedSlot { .. } => "UR-R29",
+            Self::AdvisoriesUnconsulted
+            | Self::UnansweredAdvisory { .. }
+            | Self::SourceReplaced { .. } => "UR-R21",
+            Self::UndefinedSlot { .. } | Self::LibraryRoot { .. } => "UR-R29",
         }
     }
 
@@ -97,13 +122,16 @@ impl Refusal {
             | Self::NoInitialState { span, .. }
             | Self::AmbiguousFact { span, .. } => span.render(),
             Self::ExternalPath { package, .. }
+            | Self::UnboundForeignModel { package, .. }
             | Self::NoMsrv { package }
-            | Self::UndefinedSlot { package, .. } => {
+            | Self::UndefinedSlot { package, .. }
+            | Self::LibraryRoot { package, .. } => {
                 format!("{package}/Cargo.toml")
             }
             Self::AdvisoriesUnconsulted | Self::UnansweredAdvisory { .. } => {
                 "Cargo.lock".to_string()
             }
+            Self::SourceReplaced { config } => config.clone(),
         }
     }
 
@@ -120,6 +148,12 @@ impl Refusal {
             Self::ExternalPath { dependency, .. } => format!(
                 "dependency {dependency} is a path outside the workspace; it is neither a \
                  member nor a locked registry package"
+            ),
+            Self::UnboundForeignModel {
+                dependency, reason, ..
+            } => format!(
+                "dependency {dependency} has a model (Foreign::foreignModel) that is not bound \
+                 to it: {reason}; its types stay foreign"
             ),
             Self::Unaccepted { feature, .. } => format!(
                 "{feature} has interface calls but no test, doctest or example exercises them"
@@ -156,6 +190,13 @@ impl Refusal {
             Self::UndefinedSlot { slot, reason, .. } => {
                 format!("the library profile's {slot} is undefined: {reason}")
             }
+            Self::LibraryRoot { root, cause, .. } => {
+                format!("the library profile does not take the root {root}: {cause}")
+            }
+            Self::SourceReplaced { .. } => "the Cargo configuration replaces a registry source \
+                 or overrides a package's path, so Cargo builds a source the locked checksum \
+                 does not identify; no registered crate's type is read from its archive"
+                .to_string(),
         }
     }
 }

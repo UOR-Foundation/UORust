@@ -1,23 +1,9 @@
 # Rendered from app/src/Engine.lex.tex by scripts/self-model/engine.py; do not edit.
-# Cuts UORust's releases on the cadence the model decides. When the gate
-# (bootstrap) passes on main, or daily, or on demand, this observes main:
-# whether its gate passed, core's translated bodies (crates/uorust/core) and
-# the translator functions the self-register lifts (frontier.toml). The rule
-# is Engine::nextRelease in app/src/Engine.lex.tex: cut only on green, only
-# when a count grew since the last release, a minor while core is
-# incomplete, one release per growth. scripts/self-model/cadence.py applies
-# it and appends the release to model/cadence.toml; then, through the locked
-# SDK, scripts/release/bump.py moves every file that names the version, the
-# lock and every generated file are rewritten (scripts/self-model/write.sh),
-# and `lexlean verify` must decide the new release from the rule
-# (app/src/Cadence.lex.tex) before anything is pushed. Green is observed on
-# the commit the gate passed (the bootstrap run that triggered this one, or
-# on a schedule the newest green main), never on main's head, which under a
-# stream of pushes is almost always still being gated; the counts are read
-# at that commit. The release commit (the version, the lock, cadence.toml) is
-# rebased onto main as it moved and dispatches generate.yml, which rewrites
-# the self model on top and dispatches the gate; when it passes on the new
-# version, release-tag.yml tags it and release.yml builds it.
+# Observes an exact successful Bootstrap attempt and proposes the release
+# the existing cadence model decides. The producer is read-only. The
+# complete base-bound version and regenerated model are verified before a
+# separate signing job. A separately authorized adapter may create a PR;
+# no tag, release publication, or protected-main write is granted here.
 name: release
 
 on:
@@ -31,6 +17,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: release-bump
@@ -38,71 +25,130 @@ concurrency:
 
 jobs:
   cut:
-    name: cut a release when the model decides one
+    name: Prepare release-bump proposal
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
-      contents: write
-      actions: write
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.cadence.outputs.version }}
+      digest: ${{ steps.package.outputs.digest }}
     steps:
       - name: Check out the exact event revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: main
-      - name: Observe main and apply the cadence
+      - name: Observe the exact green Bootstrap attempt and apply cadence
         id: cadence
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
-          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
-          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          TRIGGER_RUN: ${{ github.event.workflow_run.id }}
+          TRIGGER_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          TRIGGER_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         run: |
           set -euo pipefail
-          # Green is the gate's verdict on one exact commit, never a run's exit:
-          # the commit the triggering bootstrap run gated, or the newest main
-          # commit the gate passed.
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           if [[ $EVENT == workflow_run ]]; then
-            sha=$RUN_SHA
-            conclusion=$RUN_CONCLUSION
+            if [[ $TRIGGER_CONCLUSION != success ]]; then
+              echo "DEFERRED: triggering bootstrap is not green" >>"$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            run=$TRIGGER_RUN
           else
-            sha=$(gh run list --repo "$REPOSITORY" --workflow bootstrap.yml --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // ""')
-            conclusion=success
-            if [[ -z $sha ]]; then sha=$(git rev-parse HEAD); conclusion=""; fi
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/bootstrap.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+            if [[ -z $run ]]; then
+              echo "DEFERRED: no successful bootstrap observation" >>"$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
           fi
-          green=0
-          if [[ $conclusion == success ]] && git merge-base --is-ancestor "$sha" HEAD; then green=1; fi
-          # The counts are those of the green commit; the release is appended
-          # to main's cadence.
+          [[ $run =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" >"$RUNNER_TEMP/green-run.json"
+          attempt=$(jq -er .run_attempt "$RUNNER_TEMP/green-run.json")
+          [[ $attempt =~ ^[1-9][0-9]*$ ]]
+          if [[ $EVENT == workflow_run && $attempt != "$TRIGGER_ATTEMPT" ]]; then
+            echo "DEFERRED: triggering bootstrap attempt superseded" >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt" >"$RUNNER_TEMP/green-attempt.json"
+          python3 -I scripts/ci/proposal_release.py "$RUNNER_TEMP/green-run.json" "$RUNNER_TEMP/green-attempt.json" >"$RUNNER_TEMP/release-observation.json"
+          sha=$(jq -er .head "$RUNNER_TEMP/release-observation.json")
+          if ! git merge-base --is-ancestor "$sha" "$GITHUB_SHA"; then
+            echo "DEFERRED: green observation is not an ancestor of event base" >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           observed="$RUNNER_TEMP/observed"
           git worktree add -q --detach "$observed" "$sha"
           cp model/cadence.toml "$observed/model/cadence.toml"
-          version=$(python3 -I scripts/self-model/cadence.py "$observed" --propose "$green")
+          version=$(python3 -I scripts/self-model/cadence.py "$observed" --propose 1)
           cp "$observed/model/cadence.toml" model/cadence.toml
           git worktree remove --force "$observed"
+          if [[ -z $version ]]; then
+            echo "NO_CHANGE: no release growth at $sha" >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "version=$version" >>"$GITHUB_OUTPUT"
-          echo "observed $sha: gate ${conclusion:-pending}; release ${version:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Move the version, rewrite what follows from it, and decide the release
+          echo "release proposal $version from $sha, bootstrap $run attempt $attempt" >>"$GITHUB_STEP_SUMMARY"
+      - name: Generate and verify the complete release candidate in the locked SDK
         if: steps.cadence.outputs.version != ''
         shell: bash
         env:
           VERSION: ${{ steps.cadence.outputs.version }}
-        run: scripts/ci/sdk.sh "python3 -I scripts/release/bump.py . $VERSION && cargo update -q -w --offline && bash scripts/self-model/write.sh && cd app && lexlean verify src/Engine.lex.tex src/Cadence.lex.tex"
-      - name: Push the release and dispatch generate, which dispatches its gate
-        if: steps.cadence.outputs.version != ''
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.cadence.outputs.version }}
-          REBASE: any
         run: |
           set -euo pipefail
-          paths="$(python3 -I scripts/release/bump.py --paths) Cargo.lock model/cadence.toml"
-          # The self model the decision rewrote is generate's to commit on
-          # top of main as it is; set it aside so the release rebases cleanly.
-          git add -- $paths
-          git stash push -q --keep-index --include-untracked || true
-          scripts/ci/push.sh "Release $VERSION" "$paths" generate.yml
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          scripts/ci/sdk.sh "python3 -I scripts/release/bump.py . $VERSION && cargo update -q -w --offline && bash scripts/self-model/write.sh && just self-model-check && cd app && lexlean verify src/Engine.lex.tex src/Cadence.lex.tex"
+      - name: Package and independently check the exact release proposal
+        id: package
+        if: steps.cadence.outputs.version != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I scripts/ci/proposal_producer.py . "$GITHUB_SHA" "$GITHUB_SHA" "$RUNNER_TEMP/release-proposal" --worktree --writer release-bump --observation "$RUNNER_TEMP/release-observation.json"
+          digest=$(sha256sum "$RUNNER_TEMP/release-proposal/manifest.json")
+          digest=${digest%% *}
+          python3 -I scripts/ci/proposal_qualify.py . "$GITHUB_SHA" "$RUNNER_TEMP/release-proposal" "$digest" release-bump
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+      - name: Keep the exact release attempt's proposal
+        if: steps.cadence.outputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-bump-proposal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-proposal
+          if-no-files-found: error
+          retention-days: 7
+
+  attest_proposal:
+    name: Sign the verified release-bump manifest
+    needs: cut
+    if: github.ref == 'refs/heads/main' && needs.cut.outputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the exact release attempt's proposal
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-bump-proposal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-proposal
+      - name: Confirm the verified manifest digest
+        shell: bash
+        env:
+          MANIFEST_DIGEST: ${{ needs.cut.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$MANIFEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$MANIFEST_DIGEST" "$RUNNER_TEMP/release-proposal/manifest.json" | sha256sum --check -
+      - name: Attest the verified release proposal
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: ${{ runner.temp }}/release-proposal/manifest.json

@@ -863,21 +863,24 @@ pub enum Adt0 {
     C3(u64),
     C4(Adt1),
     C5(Option<u64>),
-    C6(Option<u64>),
+    C6,
     C7,
-    C8,
+    C8(Option<u64>),
     C9,
     C10,
     C11,
-    C12(Str),
-    C13(std::rc::Rc<Adt0>),
-    C14(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>),
+    C12,
+    C13,
+    C14(Str),
     C15(std::rc::Rc<Adt0>),
-    C16(List<Adt0>),
-    C17(List<Adt0>),
-    C18(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>, bool),
-    C19(std::rc::Rc<Adt0>, bool),
-    C20(List<Adt0>, std::rc::Rc<Adt0>),
+    C16(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>),
+    C17(std::rc::Rc<Adt0>),
+    C18(List<Adt0>),
+    C19(List<Adt0>),
+    C20(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>, bool),
+    C21(std::rc::Rc<Adt0>, bool),
+    C22(List<Adt0>, std::rc::Rc<Adt0>),
+    C23(Str),
 }
 
 #[derive(Clone)]
@@ -887,7 +890,7 @@ pub enum Adt1 {
 
 #[derive(Clone)]
 pub enum Adt2 {
-    C0(List<Adt3>, List<Adt4>, List<Adt5>, List<Adt6>, List<List<Str>>, List<Adt3>, List<Adt3>, bool, List<Adt7>, List<Adt8>, List<Adt9>, List<Adt11>, List<Adt5>),
+    C0(List<Adt3>, List<Adt4>, List<Adt5>, List<Adt5>, List<Adt6>, List<List<Str>>, List<Adt3>, List<Adt3>, bool, List<Adt7>, List<Adt8>, List<Adt9>, List<Adt11>, List<Str>, List<Adt5>, bool, List<Adt5>, bool, List<Adt12>, List<Adt12>, List<Adt12>, List<Adt13>),
 }
 
 #[derive(Clone)]
@@ -935,6 +938,21 @@ pub enum Adt11 {
     C0(Str, List<i64>),
 }
 
+#[derive(Clone)]
+pub enum Adt12 {
+    C0(Str, Adt0),
+}
+
+#[derive(Clone)]
+pub enum Adt13 {
+    C0(Adt14, Str),
+}
+
+#[derive(Clone)]
+pub enum Adt14 {
+    C0(Str, Str, Str),
+}
+
 pub fn f0(v0: Adt0, v1: Adt2) -> bool {
     let m1 = v0;
     match m1 {
@@ -956,13 +974,13 @@ pub fn f0(v0: Adt0, v1: Adt2) -> bool {
         Adt0::C5(_) => {
             false
         }
-        Adt0::C6(_) => {
+        Adt0::C6 => {
             false
         }
         Adt0::C7 => {
             false
         }
-        Adt0::C8 => {
+        Adt0::C8(_) => {
             false
         }
         Adt0::C9 => {
@@ -974,35 +992,44 @@ pub fn f0(v0: Adt0, v1: Adt2) -> bool {
         Adt0::C11 => {
             false
         }
-        Adt0::C12(v7) => {
+        Adt0::C12 => {
+            false
+        }
+        Adt0::C13 => {
+            false
+        }
+        Adt0::C14(v7) => {
             f1(match v1 {
-                Adt2::C0(_, _, _, h2, _, _, _, _, _, _, _, _, _) => {
+                Adt2::C0(_, _, _, _, h2, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) => {
                     h2
                 }
             }, v7)
         }
-        Adt0::C13(_) => {
-            false
-        }
-        Adt0::C14(_, _) => {
-            false
-        }
         Adt0::C15(_) => {
             false
         }
-        Adt0::C16(_) => {
+        Adt0::C16(_, _) => {
             false
         }
         Adt0::C17(_) => {
             false
         }
-        Adt0::C18(_, _, _) => {
+        Adt0::C18(_) => {
             false
         }
-        Adt0::C19(_, _) => {
+        Adt0::C19(_) => {
             false
         }
-        Adt0::C20(_, _) => {
+        Adt0::C20(_, _, _) => {
+            false
+        }
+        Adt0::C21(_, _) => {
+            false
+        }
+        Adt0::C22(_, _) => {
+            false
+        }
+        Adt0::C23(_) => {
             false
         }
     }

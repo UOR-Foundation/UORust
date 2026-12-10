@@ -645,7 +645,14 @@ class Workflow(unittest.TestCase):
 
     def test_merge_job(self):
         text = (ROOT / ".github/workflows/crates.yml").read_text()
-        merge = text[text.index("\n  merge:\n"):]
+        merge = text[text.index("\n  merge:\n"):text.index("\n  attest_proposal:\n")]
+        attest = text[text.index("\n  attest_proposal:\n"):text.index("\n  admission_verdict:\n")]
+        verdict = text[text.index("\n  admission_verdict:\n"):]
+        for job in (merge, attest, verdict):
+            self.assertNotIn("contents: write", job)
+            self.assertNotIn("actions: write", job)
+            self.assertNotIn("scripts/ci/push.sh", job)
+            self.assertNotIn("git push", job)
         self.assertNotIn("merge-multiple", merge)
         self.assertNotIn("gh run download", merge)
         fetch = merge.index("- name: Fetch every crate's artifact beside the plan's sentinel\n        uses: actions/download-artifact@")
@@ -655,10 +662,29 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("--jq", merge)
         admit = merge.index('scripts/ci/admit_crates.py admit "$RUNNER_TEMP/plan.json" target/artifacts target/registers target/admission.json "$RUNNER_TEMP/jobs.json"')
         replace = merge.index("- name: Replace each lifted crate's register")
-        push = merge.index("scripts/ci/push.sh \"Regenerate the crates' registers\"")
-        keep = merge.index("- name: Keep the admission receipt\n        if: always()\n        continue-on-error: true")
-        verdict = merge.index("- name: Refuse the run when an artifact was refused\n        if: always()\n        shell: bash\n        run: python3 -I scripts/ci/admit_crates.py verdict target/admission.json \"$RUNNER_TEMP/plan.json\"")
-        self.assertEqual(sorted([fetch, jobs, admit, replace, push, keep, verdict]), [fetch, jobs, admit, replace, push, keep, verdict])
+        classify = merge.index('scripts/ci/admit_crates.py classify target/admission.json "$RUNNER_TEMP/plan.json"')
+        keep = merge.index("- name: Keep the admission receipt")
+        package = merge.index('python3 -I scripts/ci/proposal_producer.py . "$GITHUB_SHA" "$GITHUB_SHA" "$RUNNER_TEMP/register-proposal" --worktree --writer crates')
+        upload = merge.index("- name: Keep the exact attempt's crates proposal")
+        order = [fetch, jobs, admit, replace, classify, keep, package, upload]
+        self.assertEqual(sorted(order), order)
+        self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', merge)
+        self.assertIn("admission: ${{ steps.admission.outputs.verdict }}", merge)
+        self.assertIn("if-no-files-found: error", merge)
+        name = "name: crates-proposal-${{ github.run_id }}-${{ github.run_attempt }}"
+        self.assertIn(name, merge)
+        self.assertIn(name, attest)
+        self.assertNotIn("id-token: write", merge)
+        self.assertNotIn("attestations: write", merge)
+        for item in ("needs: merge", "needs.merge.result == 'success'", "id-token: write",
+                     "attestations: write", "actions/attest@", "subject-path: ${{ runner.temp }}/register-proposal/manifest.json"):
+            self.assertIn(item, attest)
+        for item in ("needs: merge", "needs.merge.result == 'success'",
+                     "VERDICT: ${{ needs.merge.outputs.admission }}", "CLEAR) exit 0",
+                     'REFUSED) echo "::error::CI_ARTIFACT_REFUSED:', "exit 1",
+                     '*) echo "::error::unknown admission verdict"; exit 2'):
+            self.assertIn(item, verdict)
+        self.assertNotIn("continue-on-error: true", verdict)
 
     def test_shard_job_name_is_what_admission_reconciles(self):
         text = (ROOT / ".github/workflows/crates.yml").read_text()

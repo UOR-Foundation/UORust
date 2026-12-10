@@ -1194,21 +1194,24 @@ pub enum Adt48 {
     C3(u64),
     C4(Adt49),
     C5(Option<u64>),
-    C6(Option<u64>),
+    C6,
     C7,
-    C8,
+    C8(Option<u64>),
     C9,
     C10,
     C11,
-    C12(Str),
-    C13(std::rc::Rc<Adt48>),
-    C14(std::rc::Rc<Adt48>, std::rc::Rc<Adt48>),
+    C12,
+    C13,
+    C14(Str),
     C15(std::rc::Rc<Adt48>),
-    C16(List<Adt48>),
-    C17(List<Adt48>),
-    C18(std::rc::Rc<Adt48>, std::rc::Rc<Adt48>, bool),
-    C19(std::rc::Rc<Adt48>, bool),
-    C20(List<Adt48>, std::rc::Rc<Adt48>),
+    C16(std::rc::Rc<Adt48>, std::rc::Rc<Adt48>),
+    C17(std::rc::Rc<Adt48>),
+    C18(List<Adt48>),
+    C19(List<Adt48>),
+    C20(std::rc::Rc<Adt48>, std::rc::Rc<Adt48>, bool),
+    C21(std::rc::Rc<Adt48>, bool),
+    C22(List<Adt48>, std::rc::Rc<Adt48>),
+    C23(Str),
 }
 
 #[derive(Clone)]
@@ -1246,11 +1249,11 @@ pub enum Adt54 {
 
 #[derive(Clone)]
 pub enum Adt55 {
-    C0(Str, List<Adt52>),
-    C1(Str, List<Str>),
-    C2(Str, List<Adt56>, Option<Str>),
-    C3(Str, List<Adt52>, Str, Adt53, List<Str>, Option<Str>, Option<Adt56>, Option<Str>),
-    C4(Str, List<Adt52>, Str, Str, List<Str>),
+    C0(Str, List<Str>, List<Adt52>),
+    C1(Str, List<Str>, List<Str>),
+    C2(Str, List<Str>, List<Adt56>, Option<Str>),
+    C3(Str, List<Str>, List<Adt52>, Str, Adt53, List<Str>, Option<Str>, Option<Adt56>, Option<Str>),
+    C4(Str, List<Str>, List<Adt52>, Str, Str, List<Str>),
 }
 
 #[derive(Clone)]
@@ -1315,7 +1318,7 @@ pub fn f0(v0: Adt0, v1: Str, v2: Adt48, v3: Adt48, v4: Adt50) -> Result<(Option<
                 };
                 let a5 = Str::lit("");
                 join(a4, a5)
-            }, Adt48::C7, v6)
+            }, Adt48::C9, v6)
         }
     } else {
         f4(v1, v3, v4)
@@ -1381,49 +1384,58 @@ pub fn f2(v0: Adt48) -> bool {
         Adt48::C5(_) => {
             false
         }
-        Adt48::C6(_) => {
+        Adt48::C6 => {
             false
         }
         Adt48::C7 => {
-            true
+            false
         }
-        Adt48::C8 => {
-            true
+        Adt48::C8(_) => {
+            false
         }
         Adt48::C9 => {
-            false
+            true
         }
         Adt48::C10 => {
-            false
+            true
         }
         Adt48::C11 => {
             false
         }
-        Adt48::C12(_) => {
+        Adt48::C12 => {
             false
         }
-        Adt48::C13(_) => {
+        Adt48::C13 => {
             false
         }
-        Adt48::C14(_, _) => {
+        Adt48::C14(_) => {
             false
         }
         Adt48::C15(_) => {
             false
         }
-        Adt48::C16(_) => {
+        Adt48::C16(_, _) => {
             false
         }
         Adt48::C17(_) => {
             false
         }
-        Adt48::C18(_, _, _) => {
+        Adt48::C18(_) => {
             false
         }
-        Adt48::C19(_, _) => {
+        Adt48::C19(_) => {
             false
         }
-        Adt48::C20(_, _) => {
+        Adt48::C20(_, _, _) => {
+            false
+        }
+        Adt48::C21(_, _) => {
+            false
+        }
+        Adt48::C22(_, _) => {
+            false
+        }
+        Adt48::C23(_) => {
             false
         }
     }

@@ -863,21 +863,24 @@ pub enum Adt0 {
     C3(u64),
     C4(Adt1),
     C5(Option<u64>),
-    C6(Option<u64>),
+    C6,
     C7,
-    C8,
+    C8(Option<u64>),
     C9,
     C10,
     C11,
-    C12(Str),
-    C13(std::rc::Rc<Adt0>),
-    C14(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>),
+    C12,
+    C13,
+    C14(Str),
     C15(std::rc::Rc<Adt0>),
-    C16(List<Adt0>),
-    C17(List<Adt0>),
-    C18(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>, bool),
-    C19(std::rc::Rc<Adt0>, bool),
-    C20(List<Adt0>, std::rc::Rc<Adt0>),
+    C16(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>),
+    C17(std::rc::Rc<Adt0>),
+    C18(List<Adt0>),
+    C19(List<Adt0>),
+    C20(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>, bool),
+    C21(std::rc::Rc<Adt0>, bool),
+    C22(List<Adt0>, std::rc::Rc<Adt0>),
+    C23(Str),
 }
 
 #[derive(Clone)]
@@ -915,11 +918,11 @@ pub enum Adt6 {
 
 #[derive(Clone)]
 pub enum Adt7 {
-    C0(Str, List<Adt4>),
-    C1(Str, List<Str>),
-    C2(Str, List<Adt8>, Option<Str>),
-    C3(Str, List<Adt4>, Str, Adt5, List<Str>, Option<Str>, Option<Adt8>, Option<Str>),
-    C4(Str, List<Adt4>, Str, Str, List<Str>),
+    C0(Str, List<Str>, List<Adt4>),
+    C1(Str, List<Str>, List<Str>),
+    C2(Str, List<Str>, List<Adt8>, Option<Str>),
+    C3(Str, List<Str>, List<Adt4>, Str, Adt5, List<Str>, Option<Str>, Option<Adt8>, Option<Str>),
+    C4(Str, List<Str>, List<Adt4>, Str, Str, List<Str>),
 }
 
 #[derive(Clone)]

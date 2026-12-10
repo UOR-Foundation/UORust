@@ -863,21 +863,24 @@ pub enum Adt0 {
     C3(u64),
     C4(Adt1),
     C5(Option<u64>),
-    C6(Option<u64>),
+    C6,
     C7,
-    C8,
+    C8(Option<u64>),
     C9,
     C10,
     C11,
-    C12(Str),
-    C13(std::rc::Rc<Adt0>),
-    C14(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>),
+    C12,
+    C13,
+    C14(Str),
     C15(std::rc::Rc<Adt0>),
-    C16(List<Adt0>),
-    C17(List<Adt0>),
-    C18(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>, bool),
-    C19(std::rc::Rc<Adt0>, bool),
-    C20(List<Adt0>, std::rc::Rc<Adt0>),
+    C16(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>),
+    C17(std::rc::Rc<Adt0>),
+    C18(List<Adt0>),
+    C19(List<Adt0>),
+    C20(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>, bool),
+    C21(std::rc::Rc<Adt0>, bool),
+    C22(List<Adt0>, std::rc::Rc<Adt0>),
+    C23(Str),
 }
 
 #[derive(Clone)]
@@ -912,16 +915,16 @@ pub fn f0(v0: Adt0) -> Adt0 {
             let v10: Adt0 = Adt0::C5(v9);
             v10
         }
-        Adt0::C6(v11) => {
-            let v12: Adt0 = Adt0::C6(v11);
-            v12
+        Adt0::C6 => {
+            let v11: Adt0 = Adt0::C6;
+            v11
         }
         Adt0::C7 => {
-            let v13: Adt0 = Adt0::C7;
-            v13
+            let v12: Adt0 = Adt0::C7;
+            v12
         }
-        Adt0::C8 => {
-            let v14: Adt0 = Adt0::C8;
+        Adt0::C8(v13) => {
+            let v14: Adt0 = Adt0::C8(v13);
             v14
         }
         Adt0::C9 => {
@@ -936,48 +939,631 @@ pub fn f0(v0: Adt0) -> Adt0 {
             let v17: Adt0 = Adt0::C11;
             v17
         }
-        Adt0::C12(v18) => {
-            let v19: Adt0 = Adt0::C12(v18);
+        Adt0::C12 => {
+            let v18: Adt0 = Adt0::C12;
+            v18
+        }
+        Adt0::C13 => {
+            let v19: Adt0 = Adt0::C13;
             v19
         }
-        Adt0::C13(r2) => {
-            let v20 = (*r2).clone();
-            let v21: Adt0 = Adt0::C13(std::rc::Rc::new(v20));
+        Adt0::C14(v20) => {
+            let v21: Adt0 = Adt0::C14(v20);
             v21
         }
-        Adt0::C14(r3, r4) => {
-            let v22 = (*r3).clone();
-            let v23 = (*r4).clone();
-            let v24: Adt0 = Adt0::C14(std::rc::Rc::new(v22), std::rc::Rc::new(v23));
-            v24
+        Adt0::C15(r10) => {
+            let v22 = (*r10).clone();
+            let v23: Adt0 = Adt0::C15(std::rc::Rc::new(v22));
+            v23
         }
-        Adt0::C15(r5) => {
-            let v25 = (*r5).clone();
-            let v26: Adt0 = Adt0::C15(std::rc::Rc::new(v25));
+        Adt0::C16(r11, r12) => {
+            let v24 = (*r11).clone();
+            let v25 = (*r12).clone();
+            let v26: Adt0 = Adt0::C16(std::rc::Rc::new(v24), std::rc::Rc::new(v25));
             v26
         }
-        Adt0::C16(v27) => {
-            let v28: Adt0 = Adt0::C16(v27);
+        Adt0::C17(r13) => {
+            let v27 = (*r13).clone();
+            let v28: Adt0 = Adt0::C17(std::rc::Rc::new(v27));
             v28
         }
-        Adt0::C17(v29) => {
-            let v30: Adt0 = Adt0::C17(v29);
+        Adt0::C18(v29) => {
+            let v30: Adt0 = Adt0::C18(v29);
             v30
         }
-        Adt0::C18(r6, r7, _) => {
-            let v31 = (*r6).clone();
-            let v32 = (*r7).clone();
-            Adt0::C16(List::cons(v31, List::cons(v32, List::<Adt0>::nil())))
+        Adt0::C19(v31) => {
+            let v32: Adt0 = Adt0::C19(v31);
+            v32
         }
-        Adt0::C19(r8, v35) => {
-            let v34 = (*r8).clone();
-            let v36: Adt0 = Adt0::C19(std::rc::Rc::new(v34), v35);
-            v36
+        Adt0::C20(r14, r15, _) => {
+            let v33 = (*r14).clone();
+            let v34 = (*r15).clone();
+            let v36: List<Adt0> = List::cons(v33.clone(), List::cons(v34.clone(), List::<Adt0>::nil()));
+            let a5 = {
+                let a3 = {
+                    let a2 = f1(v33);
+                    length_list(a2)
+                };
+                let a4 = 0u64;
+                nat_eq(a3, a4)
+            };
+            if if bool_not(a5) {
+                true
+            } else {
+                let a9 = {
+                    let a7 = {
+                        let a6 = f1(v34);
+                        length_list(a6)
+                    };
+                    let a8 = 0u64;
+                    nat_eq(a7, a8)
+                };
+                bool_not(a9)
+            } {
+                Adt0::C19(v36)
+            } else {
+                Adt0::C18(v36)
+            }
         }
-        Adt0::C20(v37, r9) => {
-            let v38 = (*r9).clone();
-            let v39: Adt0 = Adt0::C20(v37, std::rc::Rc::new(v38));
+        Adt0::C21(r16, v38) => {
+            let v37 = (*r16).clone();
+            let v39: Adt0 = Adt0::C21(std::rc::Rc::new(v37), v38);
             v39
+        }
+        Adt0::C22(v40, r17) => {
+            let v41 = (*r17).clone();
+            let v42: Adt0 = Adt0::C22(v40, std::rc::Rc::new(v41));
+            v42
+        }
+        Adt0::C23(v43) => {
+            let v44: Adt0 = Adt0::C23(v43);
+            v44
+        }
+    }
+}
+
+pub fn f1(v0: Adt0) -> List<Str> {
+    let m18 = v0;
+    match m18 {
+        Adt0::C0 => {
+            List::<Str>::nil()
+        }
+        Adt0::C1 => {
+            List::<Str>::nil()
+        }
+        Adt0::C2(_) => {
+            List::<Str>::nil()
+        }
+        Adt0::C3(_) => {
+            List::<Str>::nil()
+        }
+        Adt0::C4(_) => {
+            List::<Str>::nil()
+        }
+        Adt0::C5(_) => {
+            List::<Str>::nil()
+        }
+        Adt0::C6 => {
+            List::<Str>::nil()
+        }
+        Adt0::C7 => {
+            List::<Str>::nil()
+        }
+        Adt0::C8(_) => {
+            List::<Str>::nil()
+        }
+        Adt0::C9 => {
+            List::<Str>::nil()
+        }
+        Adt0::C10 => {
+            List::<Str>::nil()
+        }
+        Adt0::C11 => {
+            List::<Str>::nil()
+        }
+        Adt0::C12 => {
+            List::<Str>::nil()
+        }
+        Adt0::C13 => {
+            List::<Str>::nil()
+        }
+        Adt0::C14(_) => {
+            List::<Str>::nil()
+        }
+        Adt0::C15(r19) => {
+            let v7 = (*r19).clone();
+            f1(v7)
+        }
+        Adt0::C16(r20, r21) => {
+            let v8 = (*r20).clone();
+            let v9 = (*r21).clone();
+            let v10: List<Str> = f1(v8);
+            let v11: List<Str> = f2(f1(v9), v10);
+            v11
+        }
+        Adt0::C17(r22) => {
+            let v12 = (*r22).clone();
+            f1(v12)
+        }
+        Adt0::C18(v13) => {
+            let v14: List<Str> = List::<Str>::nil();
+            let v15: List<Str> = f3(v13, v14);
+            v15
+        }
+        Adt0::C19(v16) => {
+            let v17: List<Str> = List::<Str>::nil();
+            let v18: List<Str> = f4(v16, v17);
+            v18
+        }
+        Adt0::C20(r23, r24, _) => {
+            let v19 = (*r23).clone();
+            let v20 = (*r24).clone();
+            let v22: List<Str> = f1(v19);
+            let v23: List<Str> = f5(f1(v20), v22);
+            v23
+        }
+        Adt0::C21(r25, _) => {
+            let v24 = (*r25).clone();
+            f1(v24)
+        }
+        Adt0::C22(v26, r26) => {
+            let v27 = (*r26).clone();
+            let v28: List<Str> = f1(v27);
+            let v29: List<Str> = f6(v26, v28);
+            v29
+        }
+        Adt0::C23(v30) => {
+            f7(List::cons(v30, List::<Str>::nil()), List::<Str>::nil())
+        }
+    }
+}
+
+pub fn f2(p29: List<Str>, p30: List<Str>) -> List<Str> {
+    let m28 = (p29, p30);
+    {
+        let mut m28 = m28;
+        loop {
+            let step = {
+                let (v0, v1) = m28;
+                let m27 = v0;
+                match m27.uncons() {
+                    None => {
+                        Err::<(List<Str>, List<Str>), List<Str>>(v1)
+                    }
+                    Some((v2, v3)) => {
+                        Ok::<(List<Str>, List<Str>), List<Str>>((v3, f8(v1, v2)))
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m28 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f3(p33: List<Adt0>, p34: List<Str>) -> List<Str> {
+    let m32 = (p33, p34);
+    {
+        let mut m32 = m32;
+        loop {
+            let step = {
+                let (v0, v1) = m32;
+                let m31 = v0;
+                match m31.uncons() {
+                    None => {
+                        Err::<(List<Adt0>, List<Str>), List<Str>>(v1)
+                    }
+                    Some((v2, v3)) => {
+                        let v4: List<Str> = f9(f1(v2), v1);
+                        Ok::<(List<Adt0>, List<Str>), List<Str>>((v3, v4))
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m32 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f4(p37: List<Adt0>, p38: List<Str>) -> List<Str> {
+    let m36 = (p37, p38);
+    {
+        let mut m36 = m36;
+        loop {
+            let step = {
+                let (v0, v1) = m36;
+                let m35 = v0;
+                match m35.uncons() {
+                    None => {
+                        Err::<(List<Adt0>, List<Str>), List<Str>>(v1)
+                    }
+                    Some((v2, v3)) => {
+                        let v4: List<Str> = f10(f1(v2), v1);
+                        Ok::<(List<Adt0>, List<Str>), List<Str>>((v3, v4))
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m36 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f5(p41: List<Str>, p42: List<Str>) -> List<Str> {
+    let m40 = (p41, p42);
+    {
+        let mut m40 = m40;
+        loop {
+            let step = {
+                let (v0, v1) = m40;
+                let m39 = v0;
+                match m39.uncons() {
+                    None => {
+                        Err::<(List<Str>, List<Str>), List<Str>>(v1)
+                    }
+                    Some((v2, v3)) => {
+                        Ok::<(List<Str>, List<Str>), List<Str>>((v3, f11(v1, v2)))
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m40 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f6(p45: List<Adt0>, p46: List<Str>) -> List<Str> {
+    let m44 = (p45, p46);
+    {
+        let mut m44 = m44;
+        loop {
+            let step = {
+                let (v0, v1) = m44;
+                let m43 = v0;
+                match m43.uncons() {
+                    None => {
+                        Err::<(List<Adt0>, List<Str>), List<Str>>(v1)
+                    }
+                    Some((v2, v3)) => {
+                        let v4: List<Str> = f12(f1(v2), v1);
+                        Ok::<(List<Adt0>, List<Str>), List<Str>>((v3, v4))
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m44 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f7(p49: List<Str>, p50: List<Str>) -> List<Str> {
+    let m48 = (p49, p50);
+    {
+        let mut m48 = m48;
+        loop {
+            let step = {
+                let (v0, v1) = m48;
+                let m47 = v0;
+                match m47.uncons() {
+                    None => {
+                        Err::<(List<Str>, List<Str>), List<Str>>(v1)
+                    }
+                    Some((v2, v3)) => {
+                        Ok::<(List<Str>, List<Str>), List<Str>>((v3, f13(v1, v2)))
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m48 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f8(v0: List<Str>, v1: Str) -> List<Str> {
+    let m51 = v0;
+    match m51.uncons() {
+        None => {
+            List::cons(v1, List::<Str>::nil())
+        }
+        Some((v2, v3)) => {
+            let a52 = v1.clone();
+            let a53 = v2.clone();
+            if equal(a52, a53) {
+                List::cons(v2, v3)
+            } else {
+                let m56 = {
+                    let a54 = v1.clone();
+                    let a55 = v2.clone();
+                    compare(a54, a55)
+                };
+                if match m56 {
+                    Ordering::Less => {
+                        true
+                    }
+                    Ordering::Equal => {
+                        false
+                    }
+                    Ordering::Greater => {
+                        false
+                    }
+                } {
+                    List::cons(v1, List::cons(v2, v3))
+                } else {
+                    List::cons(v2, f8(v3, v1))
+                }
+            }
+        }
+    }
+}
+
+pub fn f9(p59: List<Str>, p60: List<Str>) -> List<Str> {
+    let m58 = (p59, p60);
+    {
+        let mut m58 = m58;
+        loop {
+            let step = {
+                let (v0, v1) = m58;
+                let m57 = v0;
+                match m57.uncons() {
+                    None => {
+                        Err::<(List<Str>, List<Str>), List<Str>>(v1)
+                    }
+                    Some((v2, v3)) => {
+                        Ok::<(List<Str>, List<Str>), List<Str>>((v3, f14(v1, v2)))
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m58 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f10(p63: List<Str>, p64: List<Str>) -> List<Str> {
+    let m62 = (p63, p64);
+    {
+        let mut m62 = m62;
+        loop {
+            let step = {
+                let (v0, v1) = m62;
+                let m61 = v0;
+                match m61.uncons() {
+                    None => {
+                        Err::<(List<Str>, List<Str>), List<Str>>(v1)
+                    }
+                    Some((v2, v3)) => {
+                        Ok::<(List<Str>, List<Str>), List<Str>>((v3, f15(v1, v2)))
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m62 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f11(v0: List<Str>, v1: Str) -> List<Str> {
+    let m65 = v0;
+    match m65.uncons() {
+        None => {
+            List::cons(v1, List::<Str>::nil())
+        }
+        Some((v2, v3)) => {
+            let a66 = v1.clone();
+            let a67 = v2.clone();
+            if equal(a66, a67) {
+                List::cons(v2, v3)
+            } else {
+                let m70 = {
+                    let a68 = v1.clone();
+                    let a69 = v2.clone();
+                    compare(a68, a69)
+                };
+                if match m70 {
+                    Ordering::Less => {
+                        true
+                    }
+                    Ordering::Equal => {
+                        false
+                    }
+                    Ordering::Greater => {
+                        false
+                    }
+                } {
+                    List::cons(v1, List::cons(v2, v3))
+                } else {
+                    List::cons(v2, f11(v3, v1))
+                }
+            }
+        }
+    }
+}
+
+pub fn f12(p73: List<Str>, p74: List<Str>) -> List<Str> {
+    let m72 = (p73, p74);
+    {
+        let mut m72 = m72;
+        loop {
+            let step = {
+                let (v0, v1) = m72;
+                let m71 = v0;
+                match m71.uncons() {
+                    None => {
+                        Err::<(List<Str>, List<Str>), List<Str>>(v1)
+                    }
+                    Some((v2, v3)) => {
+                        Ok::<(List<Str>, List<Str>), List<Str>>((v3, f16(v1, v2)))
+                    }
+                }
+            };
+            match step {
+                Ok(next) => { m72 = next; }
+                Err(done) => break done,
+            }
+        }
+    }
+}
+
+pub fn f13(v0: List<Str>, v1: Str) -> List<Str> {
+    let m75 = v0;
+    match m75.uncons() {
+        None => {
+            List::cons(v1, List::<Str>::nil())
+        }
+        Some((v2, v3)) => {
+            let a76 = v1.clone();
+            let a77 = v2.clone();
+            if equal(a76, a77) {
+                List::cons(v2, v3)
+            } else {
+                let m80 = {
+                    let a78 = v1.clone();
+                    let a79 = v2.clone();
+                    compare(a78, a79)
+                };
+                if match m80 {
+                    Ordering::Less => {
+                        true
+                    }
+                    Ordering::Equal => {
+                        false
+                    }
+                    Ordering::Greater => {
+                        false
+                    }
+                } {
+                    List::cons(v1, List::cons(v2, v3))
+                } else {
+                    List::cons(v2, f13(v3, v1))
+                }
+            }
+        }
+    }
+}
+
+pub fn f14(v0: List<Str>, v1: Str) -> List<Str> {
+    let m81 = v0;
+    match m81.uncons() {
+        None => {
+            List::cons(v1, List::<Str>::nil())
+        }
+        Some((v2, v3)) => {
+            let a82 = v1.clone();
+            let a83 = v2.clone();
+            if equal(a82, a83) {
+                List::cons(v2, v3)
+            } else {
+                let m86 = {
+                    let a84 = v1.clone();
+                    let a85 = v2.clone();
+                    compare(a84, a85)
+                };
+                if match m86 {
+                    Ordering::Less => {
+                        true
+                    }
+                    Ordering::Equal => {
+                        false
+                    }
+                    Ordering::Greater => {
+                        false
+                    }
+                } {
+                    List::cons(v1, List::cons(v2, v3))
+                } else {
+                    List::cons(v2, f14(v3, v1))
+                }
+            }
+        }
+    }
+}
+
+pub fn f15(v0: List<Str>, v1: Str) -> List<Str> {
+    let m87 = v0;
+    match m87.uncons() {
+        None => {
+            List::cons(v1, List::<Str>::nil())
+        }
+        Some((v2, v3)) => {
+            let a88 = v1.clone();
+            let a89 = v2.clone();
+            if equal(a88, a89) {
+                List::cons(v2, v3)
+            } else {
+                let m92 = {
+                    let a90 = v1.clone();
+                    let a91 = v2.clone();
+                    compare(a90, a91)
+                };
+                if match m92 {
+                    Ordering::Less => {
+                        true
+                    }
+                    Ordering::Equal => {
+                        false
+                    }
+                    Ordering::Greater => {
+                        false
+                    }
+                } {
+                    List::cons(v1, List::cons(v2, v3))
+                } else {
+                    List::cons(v2, f15(v3, v1))
+                }
+            }
+        }
+    }
+}
+
+pub fn f16(v0: List<Str>, v1: Str) -> List<Str> {
+    let m93 = v0;
+    match m93.uncons() {
+        None => {
+            List::cons(v1, List::<Str>::nil())
+        }
+        Some((v2, v3)) => {
+            let a94 = v1.clone();
+            let a95 = v2.clone();
+            if equal(a94, a95) {
+                List::cons(v2, v3)
+            } else {
+                let m98 = {
+                    let a96 = v1.clone();
+                    let a97 = v2.clone();
+                    compare(a96, a97)
+                };
+                if match m98 {
+                    Ordering::Less => {
+                        true
+                    }
+                    Ordering::Equal => {
+                        false
+                    }
+                    Ordering::Greater => {
+                        false
+                    }
+                } {
+                    List::cons(v1, List::cons(v2, v3))
+                } else {
+                    List::cons(v2, f16(v3, v1))
+                }
+            }
         }
     }
 }

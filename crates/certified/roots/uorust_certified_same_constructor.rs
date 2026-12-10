@@ -863,21 +863,24 @@ pub enum Adt0 {
     C3(u64),
     C4(Adt1),
     C5(Option<u64>),
-    C6(Option<u64>),
+    C6,
     C7,
-    C8,
+    C8(Option<u64>),
     C9,
     C10,
     C11,
-    C12(Str),
-    C13(std::rc::Rc<Adt0>),
-    C14(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>),
+    C12,
+    C13,
+    C14(Str),
     C15(std::rc::Rc<Adt0>),
-    C16(List<Adt0>),
-    C17(List<Adt0>),
-    C18(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>, bool),
-    C19(std::rc::Rc<Adt0>, bool),
-    C20(List<Adt0>, std::rc::Rc<Adt0>),
+    C16(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>),
+    C17(std::rc::Rc<Adt0>),
+    C18(List<Adt0>),
+    C19(List<Adt0>),
+    C20(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>, bool),
+    C21(std::rc::Rc<Adt0>, bool),
+    C22(List<Adt0>, std::rc::Rc<Adt0>),
+    C23(Str),
 }
 
 #[derive(Clone)]
@@ -966,7 +969,7 @@ pub fn f0(v0: Adt0, v1: Str, v2: Str) -> Str {
             let a37 = Str::lit("");
             join(a36, a37)
         }
-        Adt0::C6(_) => {
+        Adt0::C6 => {
             let a42 = {
                 let a40 = List::cons(Str::lit("(if "), List::cons(v1, List::cons(Str::lit(" then "), List::<Str>::nil())));
                 let a41 = {
@@ -992,7 +995,7 @@ pub fn f0(v0: Adt0, v1: Str, v2: Str) -> Str {
             let a49 = Str::lit("");
             join(a48, a49)
         }
-        Adt0::C8 => {
+        Adt0::C8(_) => {
             let a54 = {
                 let a52 = List::cons(Str::lit("(if "), List::cons(v1, List::cons(Str::lit(" then "), List::<Str>::nil())));
                 let a53 = {
@@ -1044,12 +1047,12 @@ pub fn f0(v0: Adt0, v1: Str, v2: Str) -> Str {
             let a73 = Str::lit("");
             join(a72, a73)
         }
-        Adt0::C12(v8) => {
+        Adt0::C12 => {
             let a78 = {
-                let a76 = List::cons(Str::lit("("), List::cons(f1(v8), List::cons(Str::lit(" "), List::<Str>::nil())));
+                let a76 = List::cons(Str::lit("(if "), List::cons(v1, List::cons(Str::lit(" then "), List::<Str>::nil())));
                 let a77 = {
-                    let a74 = List::cons(v1, List::cons(Str::lit(" "), List::<Str>::nil()));
-                    let a75 = List::cons(v2, List::cons(Str::lit(")"), List::<Str>::nil()));
+                    let a74 = List::cons(v2.clone(), List::cons(Str::lit(" else (not "), List::<Str>::nil()));
+                    let a75 = List::cons(v2, List::cons(Str::lit("))"), List::<Str>::nil()));
                     append_list(a74, a75)
                 };
                 append_list(a76, a77)
@@ -1057,7 +1060,7 @@ pub fn f0(v0: Adt0, v1: Str, v2: Str) -> Str {
             let a79 = Str::lit("");
             join(a78, a79)
         }
-        Adt0::C13(_) => {
+        Adt0::C13 => {
             let a84 = {
                 let a82 = List::cons(Str::lit("(if "), List::cons(v1, List::cons(Str::lit(" then "), List::<Str>::nil())));
                 let a83 = {
@@ -1070,12 +1073,12 @@ pub fn f0(v0: Adt0, v1: Str, v2: Str) -> Str {
             let a85 = Str::lit("");
             join(a84, a85)
         }
-        Adt0::C14(_, _) => {
+        Adt0::C14(v8) => {
             let a90 = {
-                let a88 = List::cons(Str::lit("(if "), List::cons(v1, List::cons(Str::lit(" then "), List::<Str>::nil())));
+                let a88 = List::cons(Str::lit("("), List::cons(f1(v8), List::cons(Str::lit(" "), List::<Str>::nil())));
                 let a89 = {
-                    let a86 = List::cons(v2.clone(), List::cons(Str::lit(" else (not "), List::<Str>::nil()));
-                    let a87 = List::cons(v2, List::cons(Str::lit("))"), List::<Str>::nil()));
+                    let a86 = List::cons(v1, List::cons(Str::lit(" "), List::<Str>::nil()));
+                    let a87 = List::cons(v2, List::cons(Str::lit(")"), List::<Str>::nil()));
                     append_list(a86, a87)
                 };
                 append_list(a88, a89)
@@ -1096,7 +1099,7 @@ pub fn f0(v0: Adt0, v1: Str, v2: Str) -> Str {
             let a97 = Str::lit("");
             join(a96, a97)
         }
-        Adt0::C16(_) => {
+        Adt0::C16(_, _) => {
             let a102 = {
                 let a100 = List::cons(Str::lit("(if "), List::cons(v1, List::cons(Str::lit(" then "), List::<Str>::nil())));
                 let a101 = {
@@ -1122,7 +1125,7 @@ pub fn f0(v0: Adt0, v1: Str, v2: Str) -> Str {
             let a109 = Str::lit("");
             join(a108, a109)
         }
-        Adt0::C18(_, _, _) => {
+        Adt0::C18(_) => {
             let a114 = {
                 let a112 = List::cons(Str::lit("(if "), List::cons(v1, List::cons(Str::lit(" then "), List::<Str>::nil())));
                 let a113 = {
@@ -1135,7 +1138,7 @@ pub fn f0(v0: Adt0, v1: Str, v2: Str) -> Str {
             let a115 = Str::lit("");
             join(a114, a115)
         }
-        Adt0::C19(_, _) => {
+        Adt0::C19(_) => {
             let a120 = {
                 let a118 = List::cons(Str::lit("(if "), List::cons(v1, List::cons(Str::lit(" then "), List::<Str>::nil())));
                 let a119 = {
@@ -1148,7 +1151,7 @@ pub fn f0(v0: Adt0, v1: Str, v2: Str) -> Str {
             let a121 = Str::lit("");
             join(a120, a121)
         }
-        Adt0::C20(_, _) => {
+        Adt0::C20(_, _, _) => {
             let a126 = {
                 let a124 = List::cons(Str::lit("(if "), List::cons(v1, List::cons(Str::lit(" then "), List::<Str>::nil())));
                 let a125 = {
@@ -1161,13 +1164,52 @@ pub fn f0(v0: Adt0, v1: Str, v2: Str) -> Str {
             let a127 = Str::lit("");
             join(a126, a127)
         }
+        Adt0::C21(_, _) => {
+            let a132 = {
+                let a130 = List::cons(Str::lit("(if "), List::cons(v1, List::cons(Str::lit(" then "), List::<Str>::nil())));
+                let a131 = {
+                    let a128 = List::cons(v2.clone(), List::cons(Str::lit(" else (not "), List::<Str>::nil()));
+                    let a129 = List::cons(v2, List::cons(Str::lit("))"), List::<Str>::nil()));
+                    append_list(a128, a129)
+                };
+                append_list(a130, a131)
+            };
+            let a133 = Str::lit("");
+            join(a132, a133)
+        }
+        Adt0::C22(_, _) => {
+            let a138 = {
+                let a136 = List::cons(Str::lit("(if "), List::cons(v1, List::cons(Str::lit(" then "), List::<Str>::nil())));
+                let a137 = {
+                    let a134 = List::cons(v2.clone(), List::cons(Str::lit(" else (not "), List::<Str>::nil()));
+                    let a135 = List::cons(v2, List::cons(Str::lit("))"), List::<Str>::nil()));
+                    append_list(a134, a135)
+                };
+                append_list(a136, a137)
+            };
+            let a139 = Str::lit("");
+            join(a138, a139)
+        }
+        Adt0::C23(_) => {
+            let a144 = {
+                let a142 = List::cons(Str::lit("(if "), List::cons(v1, List::cons(Str::lit(" then "), List::<Str>::nil())));
+                let a143 = {
+                    let a140 = List::cons(v2.clone(), List::cons(Str::lit(" else (not "), List::<Str>::nil()));
+                    let a141 = List::cons(v2, List::cons(Str::lit("))"), List::<Str>::nil()));
+                    append_list(a140, a141)
+                };
+                append_list(a142, a143)
+            };
+            let a145 = Str::lit("");
+            join(a144, a145)
+        }
     }
 }
 
 pub fn f1(v0: Str) -> Str {
-    let a128 = List::cons(Str::lit("equal"), List::cons(v0, List::<Str>::nil()));
-    let a129 = Str::lit("");
-    join(a128, a129)
+    let a146 = List::cons(Str::lit("equal"), List::cons(v0, List::<Str>::nil()));
+    let a147 = Str::lit("");
+    join(a146, a147)
 }
 
 pub fn run(p0: Adt0, p1: Str, p2: Str) -> Str {

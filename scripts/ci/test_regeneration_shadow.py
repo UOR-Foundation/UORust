@@ -390,19 +390,39 @@ class Adapter(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
-    """generate.yml runs the shadow around the unchanged writer step, never
+    """generate.yml runs the shadow around the writer step, never
     letting it affect the writers or the job."""
 
     def test_generate_steps(self):
         text = (ROOT / ".github/workflows/generate.yml").read_text()
+        # Main changes and authorized manual generation must remain possible,
+        # without recreating the unchanged-source hourly failure loop (#101).
+        triggers = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertNotRegex(triggers, r"(?m)^  schedule:\s*$")
+        self.assertIn("  push:\n    branches: [main]\n", triggers)
+        self.assertIn("  workflow_dispatch:\n", triggers)
         observe = text.index("      - name: Observe the regeneration inputs (shadow; every writer still runs)\n        if: github.ref == 'refs/heads/main'\n        continue-on-error: true\n")
-        writers = text.index("      - name: Run every writer on main as it is, and push what changed\n        id: writers\n        if: github.ref == 'refs/heads/main'\n")
+        writers = text.index("      - name: Run every writer at the exact event revision and package the proposal\n        id: writers\n        if: github.ref == 'refs/heads/main'\n")
         record = text.index("      - name: Record the regeneration shadow receipt\n        if: always() && github.ref == 'refs/heads/main'\n        continue-on-error: true\n")
         keep = text.index("      - name: Keep the regeneration shadow receipt\n        if: always() && github.ref == 'refs/heads/main'\n        continue-on-error: true\n")
         self.assertLess(observe, writers)
         self.assertLess(writers, record)
         self.assertLess(record, keep)
-        self.assertIn('scripts/ci/generate-loop.sh "Regenerate the generated files"', text[writers:record])
+        self.assertIn("scripts/ci/sdk.sh 'just generate'", text[writers:record])
+        self.assertIn('proposal_producer.py', text[writers:record])
+        self.assertIn('--worktree', text[writers:record])
+        ordinary, tail = text.split('  attest_proposal:', 1)
+        signer, branch = tail.split('  branch:', 1)
+        self.assertNotIn('contents: write', ordinary + signer)
+        self.assertNotIn('actions: write', ordinary + signer)
+        self.assertNotIn('id-token: write', ordinary)
+        self.assertNotIn('generate-loop.sh', text)
+        self.assertIn('id-token: write', signer)
+        self.assertIn('attestations: write', signer)
+        self.assertIn('needs: generate', signer)
+        self.assertIn('ordinary-proposal-${{ github.run_id }}-${{ github.run_attempt }}', ordinary)
+        self.assertIn('ordinary-proposal-${{ github.run_id }}-${{ github.run_attempt }}', signer)
+        self.assertIn("github.ref != 'refs/heads/main'", branch)
         self.assertIn("name: regeneration-shadow\n", text[keep:])
         # Nothing reads the prediction: no step's condition depends on it.
         self.assertFalse(re.search(r"if:.*(shadow|prediction|ELIGIBLE)", text), "a step is conditioned on the shadow")

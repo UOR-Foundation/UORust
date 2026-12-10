@@ -7,12 +7,12 @@ of release targets from the workflows that build and install the product.
   each target triple, the runner that builds it, whether the release waits for
   it, and the archive the package step names for it.
 - The release artifacts are the archives, each archive's .sha256 and the
-  SHA256SUMS the publish job assembles.
+  platform availability manifest and SHA256SUMS the publish job assembles.
 - The distribution channels are the jobs of .github/workflows/install.yml that
   carry a CHANNEL environment: each installs uorust through one channel and runs
   it, so a channel is modeled exactly when CI proves it. CHANNEL_SOURCE names
-  the release.yml job whose output the channel installs ("none" when it builds
-  from source).
+  the release.yml job whose output the channel installs (or the separate
+  release-formula.yml producer; "none" when it builds from source).
 - The release version is the workspace version of Cargo.toml, and a theorem
   binds it to the system model's product version.
 
@@ -58,25 +58,37 @@ def jobs(lines):
     return out
 
 
+def required_targets(rel, release_jobs):
+    """Read the all-required matrix; refuse unknown or softened policy."""
+    first, last = release_jobs["build"]
+    build = rel[first - 1:last]
+    pfirst, plast = release_jobs["publish"]
+    publish = rel[pfirst - 1:plast]
+    assert "    needs: [qualify, build]" in publish
+    assert "    if: ${{ success() }}" in publish
+    assert not any(re.match(r"\s+continue-on-error:", line) for line in build + publish)
+    targets = []
+    for i in range(first - 1, last):
+        m = re.fullmatch(r"          - target: (\S+)", rel[i])
+        if not m:
+            continue
+        runner = re.fullmatch(r"            runner: (\S+)", rel[i + 1])
+        assert runner, f"{RELEASE}:{i + 1}: a target without runner"
+        assert i + 2 == last or not rel[i + 2].startswith("            "), (
+            f"{RELEASE}:{i + 1}: unknown target policy")
+        targets.append((m.group(1), runner.group(1), True, i + 1, i + 2))
+    assert targets and len({t[0] for t in targets}) == len(targets), (
+        f"{RELEASE}: missing or duplicate build targets")
+    assert sum(line.lstrip().startswith("- target:") for line in build) == len(targets)
+    return targets
+
+
 # ---------------------------------------------------------------- release.yml
 rel = lines_of(RELEASE)
 release_jobs = jobs(rel)
-first, last = release_jobs["build"]
-targets = []  # (triple, runner, required, first line, last line)
-for i in range(first - 1, last):
-    m = re.fullmatch(r"\s+- target: (\S+)", rel[i])
-    if not m:
-        continue
-    fields = {}
-    j = i + 1
-    while j < last and re.fullmatch(r"\s+(runner|optional): \S+", rel[j]):
-        k, v = rel[j].strip().split(": ")
-        fields[k] = v
-        j += 1
-    assert set(fields) == {"runner", "optional"}, f"{RELEASE}:{i + 1}: a target without runner and optional"
-    assert fields["optional"] in ("true", "false")
-    targets.append((m.group(1), fields["runner"], fields["optional"] == "false", i + 1, j))
-assert targets, f"{RELEASE}: no build matrix"
+targets = required_targets(rel, release_jobs)
+pfirst, plast = release_jobs["publish"]
+cite("Release::requiredTargetPolicy", RELEASE, pfirst, plast)
 
 # The archive the package step names: the one under the Windows condition for
 # a Windows target, the other otherwise.
@@ -90,6 +102,13 @@ other_ext = re.search(r'\$TARGET(\.[\w.]+)"', other).group(1)
 cite("Release::archiveNames", RELEASE, cond[0], other_line)
 sums_line = next(i + 1 for i, l in enumerate(rel) if ">SHA256SUMS" in l)
 cite("Release::releaseArtifacts", RELEASE, sums_line, sums_line)
+manifest_lines = [i + 1 for i, line in enumerate(rel)
+                  if '--manifest >dist/platforms.json' in line]
+assert len(manifest_lines) == 1
+manifest_line = manifest_lines[0]
+assert 'sha256sum platforms.json >>SHA256SUMS' in rel[manifest_line]
+assert pfirst <= manifest_line < plast
+cite("Release::platformManifest", RELEASE, manifest_line, manifest_line + 1)
 
 
 def archive(triple):
@@ -116,7 +135,15 @@ for job, (a, b) in jobs(ins).items():
     assert set(found) == set(FIELDS), f"{INSTALL}: job {job} misses {set(FIELDS) - set(found)}"
     assert span == list(range(span[0], span[-1] + 1)), f"{INSTALL}: job {job}'s CHANNEL lines are not together"
     source = found["CHANNEL_SOURCE"]
-    assert source == "none" or source in release_jobs, f"{INSTALL}: job {job} names no release.yml job {source!r}"
+    if source == "formula":
+        formula_path = ".github/workflows/release-formula.yml"
+        formula = jobs(lines_of(formula_path))
+        assert "formula" in formula, f"{formula_path}: missing formula producer"
+        cite(f"Release::distributionChannels/{found['CHANNEL']}/source",
+             formula_path, *formula["formula"])
+    else:
+        assert source == "none" or source in release_jobs, (
+            f"{INSTALL}: job {job} names no release producer {source!r}")
     channels.append(tuple(found[f] for f in FIELDS))
     cite(f"Release::distributionChannels/{found['CHANNEL']}", INSTALL, span[0], span[-1])
 assert channels, f"{INSTALL}: no job carries a CHANNEL"
@@ -151,7 +178,7 @@ def struct(name, fields):
 artifacts = []
 for triple, *_ in targets:
     artifacts += [archive(triple), archive(triple) + ".sha256"]
-artifacts.append("SHA256SUMS")
+artifacts += ["platforms.json", "SHA256SUMS"]
 
 out = ("\\begin{lexlean}{Release}\n\\useglossary{lexlean.std.bool@1.2.0}\n\\useglossary{lexlean.std.nat@1.2.0}\n"
        "\\useglossary{prism.arch@1.0.0}\n\\importmodule{Architecture}\n\\importmodule{Production.Core}\n"

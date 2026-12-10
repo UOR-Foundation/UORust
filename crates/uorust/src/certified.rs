@@ -44,6 +44,17 @@ macro_rules! certified {
 }
 pub(crate) use certified;
 
+/// `uorust::lex::hygiene::ident`, certified as `Behavior::ident`.
+#[allow(clippy::all, non_snake_case, unused_parens)]
+pub(crate) fn lex_hygiene_ident(p0: &&str) -> Option<bool> {
+    Some(
+        match uorust_certified::ident::run(uorust_certified::ident::Str::lit((*p0))) {
+            Ok(v) => v,
+            Err(_) => panic!("uorust::lex::hygiene::ident: the certified root overflowed"),
+        },
+    )
+}
+
 /// `uorust::lex::members`, certified as `Behavior::members`.
 #[allow(clippy::all, non_snake_case, unused_parens)]
 pub(crate) fn lex_members(
@@ -229,6 +240,25 @@ pub(crate) fn lift_pointer_width(p0: &&str) -> Option<std::option::Option<u32>> 
     Some(match uorust_certified::pointer_width::run(uorust_certified::pointer_width::Str::lit((*p0))) { Ok(v) => v, Err(_) => panic!("uorust::lift::pointer_width: the certified root overflowed") }.map(|x| u32::try_from(x).expect("a natural the hand-written type holds")))
 }
 
+/// `uorust::lift::product_types`, certified as `Behavior::productTypes`.
+#[allow(clippy::all, non_snake_case, unused_parens)]
+pub(crate) fn lift_product_types(p0: &&[std::string::String]) -> Option<std::string::String> {
+    Some(
+        uorust_certified::product_types::run({
+            let mut l = uorust_certified::product_types::List::nil();
+            for x in (*p0).iter().rev() {
+                l = uorust_certified::product_types::List::cons(
+                    uorust_certified::product_types::Str::lit(x),
+                    l,
+                );
+            }
+            l
+        })
+        .text()
+        .to_string(),
+    )
+}
+
 /// `uorust::lift::unicode_property`, certified as `Behavior::unicodeProperty`.
 #[allow(clippy::all, non_snake_case, unused_parens)]
 pub(crate) fn lift_unicode_property(p0: &&str) -> Option<std::option::Option<std::string::String>> {
@@ -237,6 +267,91 @@ pub(crate) fn lift_unicode_property(p0: &&str) -> Option<std::option::Option<std
             (*p0),
         ))
         .map(|x| x.text().to_string()),
+    )
+}
+
+/// `uorust::lift::unsigned_bits`, certified as `Behavior::liftUnsignedBits`.
+#[allow(clippy::all, non_snake_case, unused_parens)]
+pub(crate) fn lift_unsigned_bits(p0: &&str) -> Option<std::option::Option<u32>> {
+    Some(
+        uorust_certified::lift_unsigned_bits::run(uorust_certified::lift_unsigned_bits::Str::lit(
+            (*p0),
+        ))
+        .map(|x| u32::try_from(x).expect("a natural the hand-written type holds")),
+    )
+}
+
+/// `uorust::mir::codec::nonnegative`, certified as `Behavior::nonnegative`.
+#[allow(clippy::all, non_snake_case, unused_parens)]
+pub(crate) fn mir_codec_nonnegative(p0: &&str) -> Option<std::string::String> {
+    Some(
+        uorust_certified::nonnegative::run(uorust_certified::nonnegative::Str::lit((*p0)))
+            .text()
+            .to_string(),
+    )
+}
+
+/// `uorust::mir::codec::range`, certified as `Behavior::mirCodecRange`.
+#[allow(clippy::all, non_snake_case, unused_parens)]
+pub(crate) fn mir_codec_range(p0: &&str, p1: &&str) -> Option<std::string::String> {
+    Some(
+        uorust_certified::mir_codec_range::run(
+            uorust_certified::mir_codec_range::Str::lit((*p0)),
+            uorust_certified::mir_codec_range::Str::lit((*p1)),
+        )
+        .text()
+        .to_string(),
+    )
+}
+
+/// `uorust::mir::codec::under`, certified as `Behavior::under`.
+#[allow(clippy::all, non_snake_case, unused_parens)]
+pub(crate) fn mir_codec_under(
+    p0: &&[std::string::String],
+    p1: &std::string::String,
+) -> Option<std::string::String> {
+    Some(
+        uorust_certified::under::run(
+            {
+                let mut l = uorust_certified::under::List::nil();
+                for x in (*p0).iter().rev() {
+                    l = uorust_certified::under::List::cons(
+                        uorust_certified::under::Str::lit(x),
+                        l,
+                    );
+                }
+                l
+            },
+            uorust_certified::under::Str::lit(p1),
+        )
+        .text()
+        .to_string(),
+    )
+}
+
+/// `uorust::mir::coverage::report`, certified as `Behavior::report`.
+#[allow(clippy::all, non_snake_case, unused_parens)]
+pub(crate) fn mir_coverage_report() -> Option<std::string::String> {
+    Some(
+        match uorust_certified::report::run() {
+            Ok(v) => v,
+            Err(_) => panic!("uorust::mir::coverage::report: the certified root overflowed"),
+        }
+        .text()
+        .to_string(),
+    )
+}
+
+/// `uorust::mir::identity::qualified`, certified as `Behavior::mirIdentityQualified`.
+#[allow(clippy::all, non_snake_case, unused_parens)]
+pub(crate) fn mir_identity_qualified(p0: &&str) -> Option<bool> {
+    Some(
+        match uorust_certified::mir_identity_qualified::run(
+            uorust_certified::mir_identity_qualified::Str::lit((*p0)),
+        ) {
+            Ok(v) => v,
+            Err(_) => panic!("uorust::mir::identity::qualified: the certified root overflowed"),
+        },
     )
 }
 
@@ -372,6 +487,56 @@ pub(crate) fn mir_memory_of(p0: &&str) -> Option<std::string::String> {
         uorust_certified::of::run(uorust_certified::of::Str::lit((*p0)))
             .text()
             .to_string(),
+    )
+}
+
+/// `uorust::mir::trips::unsigned_bits`, certified as `Behavior::mirTripsUnsignedBits`.
+#[allow(clippy::all, non_snake_case, unused_parens)]
+pub(crate) fn mir_trips_unsigned_bits(p0: &&str, p1: &u32) -> Option<std::option::Option<u32>> {
+    Some(
+        match uorust_certified::mir_trips_unsigned_bits::run(
+            uorust_certified::mir_trips_unsigned_bits::Str::lit((*p0)),
+            u64::try_from(*p1).expect("a natural of 64 bits"),
+        ) {
+            Ok(v) => v,
+            Err(_) => panic!("uorust::mir::trips::unsigned_bits: the certified root overflowed"),
+        }
+        .map(|x| u32::try_from(x).expect("a natural the hand-written type holds")),
+    )
+}
+
+/// `uorust::mir::verdict::current_digest`, certified as `Behavior::currentDigest`.
+#[allow(clippy::all, non_snake_case, unused_parens)]
+pub(crate) fn mir_verdict_current_digest(p0: &&str) -> Option<bool> {
+    Some(
+        match uorust_certified::current_digest::run(uorust_certified::current_digest::Str::lit(
+            (*p0),
+        )) {
+            Ok(v) => v,
+            Err(_) => panic!("uorust::mir::verdict::current_digest: the certified root overflowed"),
+        },
+    )
+}
+
+/// `uorust::mir::verdict::digest_version`, certified as `Behavior::digestVersion`.
+#[allow(clippy::all, non_snake_case, unused_parens)]
+pub(crate) fn mir_verdict_digest_version(p0: &&str) -> Option<u32> {
+    Some(
+        u32::try_from(uorust_certified::digest_version::run(
+            uorust_certified::digest_version::Str::lit((*p0)),
+        ))
+        .expect("a natural the hand-written type holds"),
+    )
+}
+
+/// `uorust::mir::verdict::valid_sha256`, certified as `Behavior::validSha256`.
+#[allow(clippy::all, non_snake_case, unused_parens)]
+pub(crate) fn mir_verdict_valid_sha256(p0: &&str) -> Option<bool> {
+    Some(
+        match uorust_certified::valid_sha256::run(uorust_certified::valid_sha256::Str::lit((*p0))) {
+            Ok(v) => v,
+            Err(_) => panic!("uorust::mir::verdict::valid_sha256: the certified root overflowed"),
+        },
     )
 }
 

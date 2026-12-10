@@ -20,7 +20,7 @@ class PlatformReportTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.dist = Path(self.tmp.name)
         self.filenames = [f"uorust-{target}{suffix}" for target, suffix, _ in mod.ARCHIVES]
-        self._write_archives(self.filenames[:4])
+        self._write_archives(self.filenames)
 
     def _write_archives(self, names):
         for p in self.dist.iterdir():
@@ -32,17 +32,17 @@ class PlatformReportTest(unittest.TestCase):
             rows.append(f"{hashlib.sha256(data).hexdigest()}  {name}")
         (self.dist / "SHA256SUMS").write_text("\n".join(rows) + "\n")
 
-    def test_four_required_archives_are_included_and_windows_is_not(self):
-        manifest = mod.describe_release(self.dist, "v0.4.0")
-        self.assertEqual([x["status"] for x in manifest["platforms"]],
-                         ["included"] * 4 + ["not-included"])
-        self.assertIn("no Windows archive", mod.windows_note(manifest))
+    def test_missing_windows_archive_refused(self):
+        self._write_archives(self.filenames[:4])
+        with self.assertRaisesRegex(ValueError, "required release archive is absent: uorust-x86_64-pc-windows-msvc.zip"):
+            mod.describe_release(self.dist, "v0.4.1")
 
     def test_windows_present_is_listed_as_included(self):
         self._write_archives(self.filenames)
         manifest = mod.describe_release(self.dist, "v0.4.1")
         self.assertEqual(manifest["platforms"][-1]["status"], "included")
-        self.assertIn("this release includes", mod.windows_note(manifest))
+        self.assertTrue(all(x["required"] for x in manifest["platforms"]))
+        self.assertIn("not Authenticode-signed", mod.windows_note(manifest))
 
     def test_negative_missing_required_archive_refused(self):
         self._write_archives(self.filenames[:3])
@@ -55,7 +55,8 @@ class PlatformReportTest(unittest.TestCase):
             mod.describe_release(self.dist, "v0.4.0")
 
     def test_negative_unlisted_windows_zip_refused(self):
-        (self.dist / self.filenames[-1]).write_bytes(b"unlisted optional windows archive")
+        self._write_archives(self.filenames[:4])
+        (self.dist / self.filenames[-1]).write_bytes(b"unlisted windows archive")
         with self.assertRaisesRegex(ValueError, "unlisted release archives"):
             mod.describe_release(self.dist, "v0.4.0")
 
@@ -69,7 +70,7 @@ class PlatformReportTest(unittest.TestCase):
         (self.dist / "SHA256SUMS").write_text(rows + rows.splitlines()[0] + "\n")
         with self.assertRaisesRegex(ValueError, "duplicate"):
             mod.describe_release(self.dist, "v0.4.0")
-        self._write_archives(self.filenames[:4])
+        self._write_archives(self.filenames)
         (self.dist / "SHA256SUMS").write_text(
             (self.dist / "SHA256SUMS").read_text() + "0" * 64 + "  uorust-extra.zip\n")
         with self.assertRaisesRegex(ValueError, "unknown archive"):
@@ -82,8 +83,8 @@ class PlatformReportTest(unittest.TestCase):
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         with (self.dist / "SHA256SUMS").open("a") as f:
             f.write(f"{digest}  platforms.json\n")
-        self.assertIn("no Windows archive", mod.windows_note(mod.describe_release(self.dist, "v0.4.0")))
-        path.write_text(path.read_text().replace("not-included", "included"))
+        self.assertIn("not Authenticode-signed", mod.windows_note(mod.describe_release(self.dist, "v0.4.0")))
+        path.write_text(path.read_text().replace("included", "not-included"))
         with self.assertRaisesRegex(ValueError, "manifest checksum mismatch"):
             mod.describe_release(self.dist, "v0.4.0")
 
@@ -94,6 +95,9 @@ class PlatformReportTest(unittest.TestCase):
         self.assertIn("--windows-note", release)
         self.assertIn("$windows_note", release)
         self.assertNotIn("(Windows: install.ps1), cargo binstall", release)
+        self.assertNotIn("continue-on-error:", release)
+        self.assertNotIn("optional: true", release)
+        self.assertIn("dist/uorust-x86_64-pc-windows-msvc.zip.sha256", release)
 
     def test_invalid_version_refused(self):
         for tag in ("main", "v0.4.0/../", "0.4.0", "v0.4.0 new"):
@@ -107,7 +111,7 @@ class PlatformReportTest(unittest.TestCase):
         self.assertEqual(manifest["schema"], "uorust/release-platforms/1")
         note = subprocess.run([sys.executable, "-I", str(SCRIPT), str(self.dist), "v0.4.0", "--windows-note"],
                               capture_output=True, text=True, check=True).stdout
-        self.assertIn("no Windows archive", note)
+        self.assertIn("not Authenticode-signed", note)
 
 
 if __name__ == "__main__":

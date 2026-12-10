@@ -5,12 +5,17 @@
 //!
 //! Their digests are part of `lexlean.lock`, so they are embedded, not written
 //! by hand: the facet language packages, the Foundation facet modules, the
-//! threat-model module and the Lean toolchain pin.
+//! threat-model module and the Lean toolchain pin. One normalization: every
+//! language entry ends in a single newline, as `lexlean fmt` writes it, where
+//! eleven of the reference entries end in a blank line that a generated
+//! projection must not carry; the package digests in `lock-packages.toml`
+//! are those of the normalized bytes.
 //!
 //! `language/uorust.titles` is the engine's own glossary: the label words that
-//! title the Behavior, Prelude and SupplyChain modules, which no facet glossary
-//! names. `src/Prelude.lex.tex` is the engine's own text prelude: the
-//! byte-level string definitions that lifted `str` methods call.
+//! title the Behavior, Prelude and SupplyChain modules and the Figures module
+//! `uorust figures write` generates, which no facet glossary names.
+//! `src/Prelude.lex.tex` is the engine's own text prelude: the byte-level
+//! string definitions that lifted `str` methods call.
 
 /// `(path inside the projection, bytes)`, sorted by path.
 pub(crate) const FIXED: &[(&str, &str)] = &[
@@ -229,6 +234,10 @@ pub(crate) const FIXED: &[(&str, &str)] = &[
     (
         "language/uorust.titles/entries/behavior.toml",
         include_str!("../assets/project/language/uorust.titles/entries/behavior.toml"),
+    ),
+    (
+        "language/uorust.titles/entries/figures.toml",
+        include_str!("../assets/project/language/uorust.titles/entries/figures.toml"),
     ),
     (
         "language/uorust.titles/entries/supply-chain.toml",

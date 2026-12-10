@@ -862,11 +862,11 @@ pub enum Adt0 {
 
 #[derive(Clone)]
 pub enum Adt1 {
-    C0(Str, List<Adt0>),
-    C1(Str, List<Str>),
-    C2(Str, List<Adt2>, Option<Str>),
-    C3(Str, List<Adt0>, Str, Adt3, List<Str>, Option<Str>, Option<Adt2>, Option<Str>),
-    C4(Str, List<Adt0>, Str, Str, List<Str>),
+    C0(Str, List<Str>, List<Adt0>),
+    C1(Str, List<Str>, List<Str>),
+    C2(Str, List<Str>, List<Adt2>, Option<Str>),
+    C3(Str, List<Str>, List<Adt0>, Str, Adt3, List<Str>, Option<Str>, Option<Adt2>, Option<Str>),
+    C4(Str, List<Str>, List<Adt0>, Str, Str, List<Str>),
 }
 
 #[derive(Clone)]
@@ -888,7 +888,7 @@ pub enum Adt4 {
 }
 
 pub fn f0(v0: Str, v1: List<Adt0>, v2: Str, v3: Str) -> Adt1 {
-    Adt1::C3(v0, f1(v1), v2, Adt3::C0(v3), List::<Str>::nil(), None::<Str>, None::<Adt2>, None::<Str>)
+    Adt1::C3(v0, List::<Str>::nil(), f1(v1), v2, Adt3::C0(v3), List::<Str>::nil(), None::<Str>, None::<Adt2>, None::<Str>)
 }
 
 pub fn f1(v0: List<Adt0>) -> List<Adt0> {

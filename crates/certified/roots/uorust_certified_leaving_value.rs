@@ -1188,7 +1188,7 @@ pub enum Adt47 {
 
 #[derive(Clone)]
 pub enum Adt48 {
-    C0(Str, List<Str>, Adt49, Str, List<Adt51>, List<Adt52>, bool, Option<List<Str>>, List<Str>, List<Adt52>, List<Adt53>, Option<Str>, List<Adt52>, List<Adt55>, List<Adt55>, Option<Adt49>, Option<Str>),
+    C0(Str, List<Str>, Adt49, List<Str>, List<Adt51>, List<Adt57>, Str, List<Adt59>, List<Adt60>, bool, Option<List<Str>>, List<Str>, List<Adt60>, List<Adt61>, List<Adt62>, Option<Str>, List<Adt60>, List<Adt61>, List<Adt61>, Option<Adt49>, Option<Str>, List<Adt56>),
 }
 
 #[derive(Clone)]
@@ -1199,21 +1199,24 @@ pub enum Adt49 {
     C3(u64),
     C4(Adt50),
     C5(Option<u64>),
-    C6(Option<u64>),
+    C6,
     C7,
-    C8,
+    C8(Option<u64>),
     C9,
     C10,
     C11,
-    C12(Str),
-    C13(std::rc::Rc<Adt49>),
-    C14(std::rc::Rc<Adt49>, std::rc::Rc<Adt49>),
+    C12,
+    C13,
+    C14(Str),
     C15(std::rc::Rc<Adt49>),
-    C16(List<Adt49>),
-    C17(List<Adt49>),
-    C18(std::rc::Rc<Adt49>, std::rc::Rc<Adt49>, bool),
-    C19(std::rc::Rc<Adt49>, bool),
-    C20(List<Adt49>, std::rc::Rc<Adt49>),
+    C16(std::rc::Rc<Adt49>, std::rc::Rc<Adt49>),
+    C17(std::rc::Rc<Adt49>),
+    C18(List<Adt49>),
+    C19(List<Adt49>),
+    C20(std::rc::Rc<Adt49>, std::rc::Rc<Adt49>, bool),
+    C21(std::rc::Rc<Adt49>, bool),
+    C22(List<Adt49>, std::rc::Rc<Adt49>),
+    C23(Str),
 }
 
 #[derive(Clone)]
@@ -1223,32 +1226,67 @@ pub enum Adt50 {
 
 #[derive(Clone)]
 pub enum Adt51 {
-    C0(Str, (Str, Adt49)),
+    C0(Str, Adt52),
 }
 
 #[derive(Clone)]
 pub enum Adt52 {
-    C0(Str, Str),
+    C0(Adt53, List<u64>),
 }
 
 #[derive(Clone)]
 pub enum Adt53 {
-    C0(Str, Adt54),
+    C0(Str, List<Adt49>, Adt49, Option<Adt54>),
 }
 
 #[derive(Clone)]
 pub enum Adt54 {
-    C0(List<Adt8>, Adt0, List<Adt51>),
+    C0(List<Str>, List<Adt55>, List<Adt56>),
 }
 
 #[derive(Clone)]
 pub enum Adt55 {
+    C0(Str, Adt49),
+}
+
+#[derive(Clone)]
+pub enum Adt56 {
+    C0(Str, Str, Str, Str, Adt49),
+}
+
+#[derive(Clone)]
+pub enum Adt57 {
+    C0(Str, Adt58),
+}
+
+#[derive(Clone)]
+pub enum Adt58 {
+    C0(List<Str>, Adt11),
+}
+
+#[derive(Clone)]
+pub enum Adt59 {
+    C0(Str, (Str, Adt49)),
+}
+
+#[derive(Clone)]
+pub enum Adt60 {
+    C0(Str, Str),
+}
+
+#[derive(Clone)]
+pub enum Adt61 {
     C0(Str, u64),
+}
+
+#[derive(Clone)]
+pub enum Adt62 {
+    C0(List<Adt8>, Adt0, List<Adt59>, List<Adt61>),
 }
 
 pub fn f0(v0: Adt0, v1: Adt48) -> Adt0 {
     let m2 = match v1 {
-        Adt48::C0(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h1, _) => {
+        Adt48::C0(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h1, _, _) => {
             h1
         }
     };

@@ -857,11 +857,11 @@ pub fn format_int(p0: i64) -> Str {
 
 #[derive(Clone)]
 pub enum Adt0 {
-    C0(Str, List<Adt1>),
-    C1(Str, List<Str>),
-    C2(Str, List<Adt2>, Option<Str>),
-    C3(Str, List<Adt1>, Str, Adt3, List<Str>, Option<Str>, Option<Adt2>, Option<Str>),
-    C4(Str, List<Adt1>, Str, Str, List<Str>),
+    C0(Str, List<Str>, List<Adt1>),
+    C1(Str, List<Str>, List<Str>),
+    C2(Str, List<Str>, List<Adt2>, Option<Str>),
+    C3(Str, List<Str>, List<Adt1>, Str, Adt3, List<Str>, Option<Str>, Option<Adt2>, Option<Str>),
+    C4(Str, List<Str>, List<Adt1>, Str, Str, List<Str>),
 }
 
 #[derive(Clone)]
@@ -890,20 +890,20 @@ pub enum Adt4 {
 pub fn f0(v0: Adt0) -> Str {
     let m1 = v0;
     match m1 {
-        Adt0::C0(v1, _) => {
+        Adt0::C0(v1, _, _) => {
             v1
         }
-        Adt0::C1(v3, _) => {
-            v3
+        Adt0::C1(v4, _, _) => {
+            v4
         }
-        Adt0::C2(v5, _, _) => {
-            v5
+        Adt0::C2(v7, _, _, _) => {
+            v7
         }
-        Adt0::C3(v8, _, _, _, _, _, _, _) => {
-            v8
+        Adt0::C3(v11, _, _, _, _, _, _, _, _) => {
+            v11
         }
-        Adt0::C4(v16, _, _, _, _) => {
-            v16
+        Adt0::C4(v20, _, _, _, _, _) => {
+            v20
         }
     }
 }

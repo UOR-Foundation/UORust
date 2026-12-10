@@ -863,21 +863,24 @@ pub enum Adt0 {
     C3(u64),
     C4(Adt1),
     C5(Option<u64>),
-    C6(Option<u64>),
+    C6,
     C7,
-    C8,
+    C8(Option<u64>),
     C9,
     C10,
     C11,
-    C12(Str),
-    C13(std::rc::Rc<Adt0>),
-    C14(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>),
+    C12,
+    C13,
+    C14(Str),
     C15(std::rc::Rc<Adt0>),
-    C16(List<Adt0>),
-    C17(List<Adt0>),
-    C18(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>, bool),
-    C19(std::rc::Rc<Adt0>, bool),
-    C20(List<Adt0>, std::rc::Rc<Adt0>),
+    C16(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>),
+    C17(std::rc::Rc<Adt0>),
+    C18(List<Adt0>),
+    C19(List<Adt0>),
+    C20(std::rc::Rc<Adt0>, std::rc::Rc<Adt0>, bool),
+    C21(std::rc::Rc<Adt0>, bool),
+    C22(List<Adt0>, std::rc::Rc<Adt0>),
+    C23(Str),
 }
 
 #[derive(Clone)]
@@ -922,10 +925,16 @@ pub fn f0(v0: Adt0, v1: Str, v2: Str) -> Option<Str> {
         Adt0::C5(_) => {
             None::<Str>
         }
-        Adt0::C6(_) => {
+        Adt0::C6 => {
             None::<Str>
         }
         Adt0::C7 => {
+            None::<Str>
+        }
+        Adt0::C8(_) => {
+            None::<Str>
+        }
+        Adt0::C9 => {
             Some({
                 let a12 = {
                     let a10 = List::cons(Str::lit("(prim equal "), List::cons(v1, List::<Str>::nil()));
@@ -936,7 +945,7 @@ pub fn f0(v0: Adt0, v1: Str, v2: Str) -> Option<Str> {
                 join(a12, a13)
             })
         }
-        Adt0::C8 => {
+        Adt0::C10 => {
             Some({
                 let a16 = {
                     let a14 = List::cons(Str::lit("(prim equal "), List::cons(v1, List::<Str>::nil()));
@@ -947,40 +956,43 @@ pub fn f0(v0: Adt0, v1: Str, v2: Str) -> Option<Str> {
                 join(a16, a17)
             })
         }
-        Adt0::C9 => {
-            None::<Str>
-        }
-        Adt0::C10 => {
-            None::<Str>
-        }
         Adt0::C11 => {
             None::<Str>
         }
-        Adt0::C12(_) => {
+        Adt0::C12 => {
             None::<Str>
         }
-        Adt0::C13(_) => {
+        Adt0::C13 => {
             None::<Str>
         }
-        Adt0::C14(_, _) => {
+        Adt0::C14(_) => {
             None::<Str>
         }
         Adt0::C15(_) => {
             None::<Str>
         }
-        Adt0::C16(_) => {
+        Adt0::C16(_, _) => {
             None::<Str>
         }
         Adt0::C17(_) => {
             None::<Str>
         }
-        Adt0::C18(_, _, _) => {
+        Adt0::C18(_) => {
             None::<Str>
         }
-        Adt0::C19(_, _) => {
+        Adt0::C19(_) => {
             None::<Str>
         }
-        Adt0::C20(_, _) => {
+        Adt0::C20(_, _, _) => {
+            None::<Str>
+        }
+        Adt0::C21(_, _) => {
+            None::<Str>
+        }
+        Adt0::C22(_, _) => {
+            None::<Str>
+        }
+        Adt0::C23(_) => {
             None::<Str>
         }
     }

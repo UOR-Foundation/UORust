@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install the uorust CLI from a GitHub release of afflom/UORust.
+# Install the uorust CLI from a GitHub release of UOR-Foundation/UORust.
 #
 #   curl -fsSL https://afflom.github.io/UORust/install.sh | sh
 #
@@ -8,15 +8,16 @@
 #
 #   UORUST_VERSION      the release to install, e.g. 0.4.0 (default: the latest)
 #   UORUST_INSTALL_DIR  where the binary goes (default: $HOME/.local/bin)
-#   UORUST_REPOSITORY   the GitHub repository (default: afflom/UORust)
+#   UORUST_REPOSITORY   the GitHub repository (default: UOR-Foundation/UORust)
 #   UORUST_ATTESTATION  1 to also verify the archive's build provenance with
-#                       `gh attestation verify` (requires the GitHub CLI)
+#                       `gh attestation verify` (requires the GitHub CLI).
+#                       Default: checksum verification only, not provenance.
 #
 # The archives are the ones release.yml builds: uorust-<target>.tar.gz holding
 # uorust-<target>/uorust. A target the release has no archive for is refused.
 set -eu
 
-repository=${UORUST_REPOSITORY:-afflom/UORust}
+repository=${UORUST_REPOSITORY:-UOR-Foundation/UORust}
 install_dir=${UORUST_INSTALL_DIR:-${HOME:?}/.local/bin}
 version=${UORUST_VERSION:-}
 version=${version#v}
@@ -82,8 +83,11 @@ say "SHA-256 $actual matches SHA256SUMS"
 
 if [ "${UORUST_ATTESTATION:-0}" = 1 ]; then
   command -v gh >/dev/null 2>&1 || die "UORUST_ATTESTATION=1 needs the GitHub CLI (gh)"
-  gh attestation verify "$work/$archive" --repo "$repository" >/dev/null || die "build provenance of $archive does not verify"
+  gh attestation verify "$work/$archive" --repo "$repository" \
+    --signer-workflow "$repository/.github/workflows/release.yml" >/dev/null || die "build provenance of $archive does not verify"
   say "build provenance verified: signed by $repository's release workflow"
+else
+  say "checksum verified only; build provenance was not checked (set UORUST_ATTESTATION=1 to require it)"
 fi
 
 tar -xzf "$work/$archive" -C "$work"
