@@ -21,6 +21,24 @@ if [[ $(jq -er '.route' <<<"$result") != native ]]; then
   echo "bootstrap: no positive native necessity; not dispatched" >&2
   exit 2
 fi
+# Ordinary main writes do not justify repeating the full dual-native gate.
+# Only an actual workspace version transition can request release evidence.
+if [[ $ref == main ]]; then
+  version() {
+    git show "$1:Cargo.toml" | python3 -I -c 'import sys,tomllib; print(tomllib.load(sys.stdin.buffer)["workspace"]["package"]["version"])'
+  }
+  before=$(version "$base") || exit 2
+  after=$(version "$head") || exit 2
+  if [[ $before == "$after" || ! $after =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.+-]+)?$ ]]; then
+    echo "bootstrap: no new release version; not dispatched" >&2
+    exit 2
+  fi
+  tags=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/v$after") || exit 2
+  if [[ -n $tags ]]; then
+    echo "bootstrap: release tag already exists; not dispatched" >&2
+    exit 2
+  fi
+fi
 # An exact revision already being verified must not be dispatched again.
 if ! runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/bootstrap.yml/runs?head_sha=$head&per_page=100"); then
   echo "bootstrap: existing-run evidence unavailable; not dispatched" >&2
