@@ -52,6 +52,7 @@ REQUIRED_NAMES = (
     "test_bootstrap_component_selection_uses_trusted_graph_ci_02",
     "test_bootstrap_docs_artwork_and_unknown_never_select_native_ci_02",
     "test_bootstrap_native_requires_positive_graph_evidence_ci_02",
+    "test_bootstrap_positive_policy_input_does_not_force_full_ci_02",
     "test_bootstrap_selection_refuses_unverified_diff_ci_02",
     "test_browser_only_requires_existing_browser_acceptance_ci_02",
     "test_cli_evidence_refusal_is_typed_and_modeled_ci_02",
@@ -131,6 +132,20 @@ class ObligationPlanCi02Tests(unittest.TestCase):
                 self.assertFalse(result["merge_qualified"])
         for paths, graph in ((["Cargo.toml"], deps), (["crates/x.rs"], {})):
             self.assertEqual(impact.bootstrap_selection(paths, graph)["route"], "hold")
+
+    def test_bootstrap_positive_policy_input_does_not_force_full_ci_02(self):
+        nodes = [dict(node) for node in GRAPH["obligation"]]
+        for node in nodes:
+            if node["name"] in ("test", "deny"):
+                node["inputs"] = ["deny.toml"]
+        graph = dict(GRAPH, obligation=nodes)
+        # The old advisory contract remains conservative; bootstrap requires
+        # positive component dependencies rather than speculative full work.
+        self.assertEqual(self.plan(["deny.toml"], graph)["mode"], "full")
+        plan = impact.obligation_plan(["deny.toml"], graph, JUST, positive_only=True)
+        self.assertEqual(plan["required_obligations"], ["test", "deny"])
+        with self.assertRaises(impact.UnverifiedDiff):
+            impact.obligation_plan(["unknown.bin"], graph, JUST, positive_only=True)
 
     def test_bootstrap_selection_refuses_unverified_diff_ci_02(self):
         with mock.patch.object(impact, "compare", side_effect=impact.UnverifiedDiff("planted")):
