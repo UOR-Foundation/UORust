@@ -393,16 +393,79 @@ def modeled_execution_diagnostic(code: str, **details) -> dict:
         raise ValueError("CI-02 refusal model has incomplete fields")
     return {"code": code, "kind": row["kind"], "message": row["message"], **details}
 
+# Bootstrap is an expensive native proof gate, not the default for unknown input.
+# Positive native proof invalidation must come from the trusted base graph.
+BOOTSTRAP_NATIVE_PREFIXES = ("crates/", "xtask/", "app/", ".cargo/")
+BOOTSTRAP_NATIVE_FILES = {
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "prismpm.lock",
+    "frontier.toml", "lift-verdicts.toml", "Justfile", "prism-factory/sdk.sh",
+}
+BOOTSTRAP_ARTWORK = {".png", ".webp", ".svg", ".jpg", ".jpeg"}
+
+
+def bootstrap_selection(paths: list[str], deps: dict[str, list[str]]) -> dict:
+    """Select native execution only on positive evidence, never grant admission."""
+    native = []
+    unresolved = []
+    documentary = []
+    def result(route, reason):
+        return {
+            "route": route, "reason": reason,
+            "native_inputs": sorted(native), "unresolved": sorted(unresolved),
+            "documentary": sorted(documentary),
+            "merge_qualified": False,
+        }
+    if not paths or len(paths) > MAX_CHANGED or not {"app", "uorust", "vv"} <= deps.keys():
+        return result("hold", "unverified-diff-or-native-graph")
+    for path in sorted(set(paths)):
+        if not safe_path(path) or path.startswith("__"):
+            unresolved.append(path)
+            continue
+        suffix = PurePosixPath(path).suffix.lower()
+        if suffix in DOC_EXT or (path.startswith("assets/") and suffix in BOOTSTRAP_ARTWORK):
+            documentary.append(path)
+            continue
+        # Broad .github/ or other umbrella dependencies do not establish
+        # that an unrelated workflow requires a complete native proof.
+        if (path in BOOTSTRAP_NATIVE_FILES or path.startswith(BOOTSTRAP_NATIVE_PREFIXES)):
+            if {"app", "uorust"} & set(consumers(path, deps)):
+                native.append(path)
+                continue
+        unresolved.append(path)
+    if unresolved:
+        return result("hold", "no-speculative-native-execution")
+    if native:
+        return result("native", "positive-native-proof-input-invalidation")
+    return result("no-bootstrap", "documentation-or-artwork-only")
+
+
+def report_bootstrap_selection(repo: Path, base: str, head: str) -> dict:
+    """Exact trusted-base policy and exact compared commits; errors never launch."""
+    try:
+        selected = bootstrap_selection(compare(repo, base, head),
+                                       dependency_inputs(repo, base))
+    except (UnverifiedDiff, OSError, UnicodeError, ValueError, KeyError, TypeError):
+        selected = bootstrap_selection([], {})
+    selected.update({"base_sha": base, "head_sha": head})
+    return selected
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path("."))
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", required=True)
     parser.add_argument("--summary", type=Path)
+    parser.add_argument("--bootstrap-selection", action="store_true",
+                        help="report positive native necessity, never grant admission")
     parser.add_argument("--execute", action="store_true",
                         help="execute verified selected checks; not merge qualification")
     parser.add_argument("--receipt", type=Path)
     args = parser.parse_args()
+    if args.bootstrap_selection:
+        print(json.dumps(report_bootstrap_selection(args.repo.resolve(), args.base, args.head),
+                         sort_keys=True))
+        return 0
     result = report(args.repo.resolve(), args.base, args.head)
     result["obligation_plan"] = report_obligation_plan(
         args.repo.resolve(), args.base, args.head
