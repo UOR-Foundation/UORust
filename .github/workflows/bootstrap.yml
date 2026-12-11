@@ -14,6 +14,14 @@ on:
         description: Exact invalidated native acceptance obligation and reason (never documentation-only).
         required: true
         type: string
+      base_sha:
+        description: Exact first parent of the selected revision.
+        required: true
+        type: string
+      expected_sha:
+        description: Exact selected revision; a moved ref refuses native execution.
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -27,14 +35,43 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  dispatch-necessity:
+    name: verify explicit native necessity
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Refuse an unrelated or moved explicit dispatch
+        shell: bash
+        env:
+          BASE: ${{ inputs.base_sha }}
+          EXPECTED: ${{ inputs.expected_sha }}
+          NECESSITY: ${{ inputs.necessity }}
+        run: |
+          set -euo pipefail
+          [[ $BASE =~ ^[0-9a-f]{40}$ && $EXPECTED =~ ^[0-9a-f]{40}$ && -n $NECESSITY ]]
+          [[ $(git rev-parse HEAD) == "$EXPECTED" && $GITHUB_SHA == "$EXPECTED" ]]
+          [[ $(git rev-parse HEAD^1) == "$BASE" ]]
+          git show "$BASE:scripts/ci/change_impact.py" > "$RUNNER_TEMP/bootstrap-selection.py"
+          result=$(python3 -I "$RUNNER_TEMP/bootstrap-selection.py" --repo "$PWD" --base "$BASE" --head "$EXPECTED" --bootstrap-selection)
+          printf '%s\n' "$result"
+          [[ $(jq -er '.route' <<<"$result") == native ]]
+
   template-gate:
+    needs: dispatch-necessity
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && needs.dispatch-necessity.result == 'success') || (github.event_name != 'workflow_dispatch' && needs.dispatch-necessity.result == 'skipped')) }}
     name: acceptance / ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         # An explicitly selected PR or merge-queue gate uses amd64.
         # An explicitly dispatched native release gate uses both architectures.
-        runner: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["ubuntu-24.04", "ubuntu-24.04-arm"]') }}
+        runner: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref_name != 'main')) && '["ubuntu-24.04"]' || '["ubuntu-24.04", "ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 75
     steps:
