@@ -48,6 +48,9 @@ def clean_checkout_git(_repo, *args):
 REQUIRED_NAMES = (
     "test_actual_git_comparison_binds_exact_commits_ci_02",
     "test_actual_passive_documentation_avoids_sdk_ci_02",
+    "test_bootstrap_docs_artwork_and_unknown_never_select_native_ci_02",
+    "test_bootstrap_native_requires_positive_graph_evidence_ci_02",
+    "test_bootstrap_selection_refuses_unverified_diff_ci_02",
     "test_browser_only_requires_existing_browser_acceptance_ci_02",
     "test_cli_evidence_refusal_is_typed_and_modeled_ci_02",
     "test_cli_failed_component_is_typed_and_modeled_ci_02",
@@ -69,6 +72,44 @@ REQUIRED_NAMES = (
 class ObligationPlanCi02Tests(unittest.TestCase):
     def plan(self, paths, graph=GRAPH, just=JUST):
         return impact.obligation_plan(paths, graph, just)
+
+    def test_bootstrap_docs_artwork_and_unknown_never_select_native_ci_02(self):
+        deps = {"app": ["crates/", "README.md", ".github/"],
+                "uorust": ["crates/", ".github/"], "vv": ["Justfile"]}
+        for paths in (["README.md"], ["README.md", "assets/uorust-banner.png",
+                                      "assets/uorust-banner.webp"],
+                      ["docs/guides/start.md"], ["CONFORMANCE.md"]):
+            with self.subTest(paths=paths):
+                result = impact.bootstrap_selection(paths, deps)
+                self.assertEqual(result["route"], "no-bootstrap")
+                self.assertFalse(result["merge_qualified"])
+        for paths in ([], ["unknown.bin"], [".github/workflows/pages.yml"],
+                      ["__NONREGULAR_FILE_OR_MODE__"], ["../README.md"],
+                      ["crates/uorust/src/lib.rs", "unknown.bin"]):
+            with self.subTest(paths=paths):
+                result = impact.bootstrap_selection(paths, deps)
+                self.assertEqual(result["route"], "hold")
+                self.assertFalse(result["merge_qualified"])
+
+    def test_bootstrap_native_requires_positive_graph_evidence_ci_02(self):
+        deps = {"app": ["app/", "crates/", "prismpm.lock"],
+                "uorust": ["crates/", "prismpm.lock"], "vv": ["Justfile"]}
+        for path in ("app/src/Engine.lex.tex", "crates/uorust/src/lib.rs", "prismpm.lock"):
+            with self.subTest(path=path):
+                result = impact.bootstrap_selection([path, "README.md"], deps)
+                self.assertEqual(result["route"], "native")
+                self.assertEqual(result["native_inputs"], [path])
+                self.assertFalse(result["merge_qualified"])
+        for paths, graph in ((["Cargo.toml"], deps), (["crates/x.rs"], {})):
+            self.assertEqual(impact.bootstrap_selection(paths, graph)["route"], "hold")
+
+    def test_bootstrap_selection_refuses_unverified_diff_ci_02(self):
+        with mock.patch.object(impact, "compare", side_effect=impact.UnverifiedDiff("planted")):
+            result = impact.report_bootstrap_selection(Path("."), "a" * 40, "b" * 40)
+        self.assertEqual(result["route"], "hold")
+        self.assertFalse(result["merge_qualified"])
+        self.assertEqual(result["base_sha"], "a" * 40)
+        self.assertEqual(result["head_sha"], "b" * 40)
 
     def test_readme_is_not_passive_documentation_ci_02(self):
         p = self.plan(["README.md"])
