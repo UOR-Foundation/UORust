@@ -409,6 +409,8 @@ BOOTSTRAP_NATIVE_FILES = {
     "rustfmt.toml", "clippy.toml", "deny.toml",
 }
 BOOTSTRAP_ARTWORK = {".png", ".webp", ".svg", ".jpg", ".jpeg"}
+BOOTSTRAP_GENERATED_DOCS = {"CONFORMANCE.md", "prism-factory/README.md"}
+BOOTSTRAP_MIXED_INPUTS = {"install.sh", "install.ps1"}
 
 
 def bootstrap_selection(paths: list[str], deps: dict[str, list[str]]) -> dict:
@@ -416,6 +418,7 @@ def bootstrap_selection(paths: list[str], deps: dict[str, list[str]]) -> dict:
     native = []
     unresolved = []
     documentary = []
+    mixed_inputs = []
     def result(route, reason):
         return {
             "route": route, "reason": reason,
@@ -433,6 +436,9 @@ def bootstrap_selection(paths: list[str], deps: dict[str, list[str]]) -> dict:
         if suffix in DOC_EXT or (path.startswith("assets/") and suffix in BOOTSTRAP_ARTWORK):
             documentary.append(path)
             continue
+        if path in BOOTSTRAP_MIXED_INPUTS:
+            mixed_inputs.append(path)
+            continue
         # Broad .github/ or other umbrella dependencies do not establish
         # that an unrelated workflow requires a complete native proof.
         if (path in BOOTSTRAP_NATIVE_FILES or path.startswith(BOOTSTRAP_NATIVE_PREFIXES)):
@@ -440,6 +446,11 @@ def bootstrap_selection(paths: list[str], deps: dict[str, list[str]]) -> dict:
                 native.append(path)
                 continue
         unresolved.append(path)
+    if mixed_inputs:
+        if native and all(set(VV_PARTS) & set(consumers(path, deps)) for path in mixed_inputs):
+            native.extend(mixed_inputs)
+        else:
+            unresolved.extend(mixed_inputs)
     if unresolved:
         return result("hold", "no-speculative-native-execution")
     if native:
@@ -455,8 +466,12 @@ def report_bootstrap_selection(repo: Path, base: str, head: str) -> dict:
         if selected["route"] == "native":
             graph = tomllib.loads(git(repo, "show", base + ":prism-factory/graph.toml").decode())
             justfile = git(repo, "show", base + ":Justfile").decode()
-            plan = obligation_plan(selected["native_inputs"], graph, justfile,
-                                   positive_only=True)
+            # When an actual native input changes, retain dependencies of any
+            # changed generated evidence. Prose/artwork alone never launch SDK.
+            generated = [path for path in selected["documentary"]
+                         if path in BOOTSTRAP_GENERATED_DOCS]
+            plan = obligation_plan(selected["native_inputs"] + generated,
+                                   graph, justfile, positive_only=True)
             components = plan["required_obligations"]
             if not components:
                 raise UnverifiedDiff("native selection has no applicable components")
