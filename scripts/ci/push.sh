@@ -194,16 +194,21 @@ else
   done
 fi
 outcome LANDED "$(git rev-parse HEAD)"
+dispatched=()
 for workflow in "$@"; do
-  gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref main
-  # A gate dispatched with the workflow token starts no workflow_run, so
-  # gated.yml follows it and starts the release workflows on green.
   if [[ $workflow == bootstrap.yml ]]; then
+    status=0
+    bash scripts/ci/bootstrap-dispatch.sh "$base" "$(git rev-parse HEAD)" main || status=$?
+    if [[ $status == 2 ]]; then continue; fi
+    if [[ $status != 0 ]]; then exit "$status"; fi
     gh workflow run gated.yml --repo "$GITHUB_REPOSITORY" --ref main -f sha="$(git rev-parse HEAD)"
+  else
+    gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref main
   fi
+  dispatched+=("$workflow")
 done
 {
   echo "## $subject"
   echo
-  echo "Pushed \`$(git rev-parse HEAD)\` to main and dispatched: $*"
+  echo "Pushed \`$(git rev-parse HEAD)\` to main and dispatched: ${dispatched[*]}"
 } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
