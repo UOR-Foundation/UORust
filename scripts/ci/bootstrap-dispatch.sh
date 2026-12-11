@@ -36,4 +36,4 @@ if jq -e --arg sha "$head" --arg ref "$ref" 'any(.workflow_runs[]; .head_sha == 
 fi
 remote=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$ref" | awk -v r="refs/heads/$ref" '$2 == r {print $1}')
 [[ $remote == "$head" ]] || { echo "bootstrap: ref moved; not dispatched" >&2; exit 2; }
-gh workflow run bootstrap.yml --repo "$GITHUB_REPOSITORY" --ref "$ref" -f "base_sha=$base" -f "expected_sha=$head" -f "necessity=$(jq -cr '{reason,native_inputs,base_sha,head_sha}' <<<"$result")"
+gh workflow run bootstrap.yml --repo "$GITHUB_REPOSITORY" --ref "$ref" -f "base_sha=$base" -f "expected_sha=$head" -f "necessity=$(jq -cr '{reason,native_inputs,components,base_sha,head_sha}' <<<"$result")"
