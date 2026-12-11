@@ -48,6 +48,8 @@ def clean_checkout_git(_repo, *args):
 REQUIRED_NAMES = (
     "test_actual_git_comparison_binds_exact_commits_ci_02",
     "test_actual_passive_documentation_avoids_sdk_ci_02",
+    "test_bootstrap_component_selection_holds_on_invalid_graph_ci_02",
+    "test_bootstrap_component_selection_uses_trusted_graph_ci_02",
     "test_bootstrap_docs_artwork_and_unknown_never_select_native_ci_02",
     "test_bootstrap_native_requires_positive_graph_evidence_ci_02",
     "test_bootstrap_selection_refuses_unverified_diff_ci_02",
@@ -72,6 +74,33 @@ REQUIRED_NAMES = (
 class ObligationPlanCi02Tests(unittest.TestCase):
     def plan(self, paths, graph=GRAPH, just=JUST):
         return impact.obligation_plan(paths, graph, just)
+
+    def test_bootstrap_component_selection_uses_trusted_graph_ci_02(self):
+        graph = dict(GRAPH, sets=dict(GRAPH["sets"]))
+        graph["sets"]["model"] = ["app/", "README.md"]
+        base, head = "a" * 40, "b" * 40
+        deps = {"app": ["app/", "README.md"], "uorust": ["crates/"],
+                "vv": ["Justfile"]}
+        with mock.patch.object(impact, "compare", return_value=["app/src/Engine.lex.tex"]), \
+             mock.patch.object(impact, "dependency_inputs", return_value=deps), \
+             mock.patch.object(impact, "git", side_effect=[b"graph", JUST.encode()]), \
+             mock.patch.object(impact.tomllib, "loads", return_value=graph):
+            result = impact.report_bootstrap_selection(Path("."), base, head)
+        self.assertEqual(result["route"], "native")
+        self.assertEqual(result["components"], ["model", "self-model-check", "app"])
+        self.assertFalse(result["merge_qualified"])
+
+    def test_bootstrap_component_selection_holds_on_invalid_graph_ci_02(self):
+        base, head = "a" * 40, "b" * 40
+        deps = {"app": ["app/"], "uorust": ["crates/"], "vv": ["Justfile"]}
+        with mock.patch.object(impact, "compare", return_value=["app/src/Engine.lex.tex"]), \
+             mock.patch.object(impact, "dependency_inputs", return_value=deps), \
+             mock.patch.object(impact, "git", side_effect=[b"graph", JUST.encode()]), \
+             mock.patch.object(impact.tomllib, "loads", return_value={}):
+            result = impact.report_bootstrap_selection(Path("."), base, head)
+        self.assertEqual(result["route"], "hold")
+        self.assertEqual(result["components"], [])
+        self.assertFalse(result["merge_qualified"])
 
     def test_bootstrap_docs_artwork_and_unknown_never_select_native_ci_02(self):
         deps = {"app": ["crates/", "README.md", ".github/"],
