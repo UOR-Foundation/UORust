@@ -71,9 +71,8 @@ elif [[ $status != 0 ]]; then
   exit "$status"
 fi
 if grep -q '^push: nothing changed' <<<"$out" && [[ $event == workflow_dispatch ]]; then
-  # The head is a commit the workflow token pushed (certified's land), so
-  # nothing has gated it yet.
-  gh workflow run bootstrap.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
+  # No new generated revision means no new bootstrap allocation.
+  echo "bootstrap: unchanged branch; not dispatched"
 fi
 if ((grown)); then
   gh workflow run certified.yml --repo "$GITHUB_REPOSITORY" --ref "$branch" -f land_branch=true
