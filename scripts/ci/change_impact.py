@@ -482,18 +482,75 @@ def report_bootstrap_selection(repo: Path, base: str, head: str) -> dict:
     return selected
 
 
+def report_main_bootstrap_purpose(repo: Path, base: str, head: str) -> dict:
+    """Preserve the current full-native cadence/release receipt interface.
+
+    Read immutable Git objects only. The trusted base owns the existing
+    release_row decision; no head policy is executed. No change to release
+    cadence semantics or publication authority is made here.
+    """
+    def result(purpose, version=None):
+        return {"purpose": purpose, "version": version,
+                "base_sha": base, "head_sha": head}
+    try:
+        paths = compare(repo, base, head)
+        if not paths or any(not safe_path(p) or p.startswith("__") for p in paths):
+            return result("hold")
+        def read(rev, path):
+            return tomllib.loads(git(repo, "show", rev + ":" + path).decode("utf-8"))
+        old = read(base, "Cargo.toml")["workspace"]["package"]["version"]
+        new = read(head, "Cargo.toml")["workspace"]["package"]["version"]
+        if not all(isinstance(v, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v)
+                   for v in (old, new)):
+            return result("hold")
+        if old != new:
+            if "Cargo.toml" not in paths:
+                return result("hold")
+            return result("release", new)
+        registers = {"frontier.toml", "crates/uorust/core/frontier.toml"}
+        if not registers.intersection(paths):
+            return result("none", new)
+        # The existing cadence logic is already authoritative. Import it from
+        # the exact trusted commit rather than maintaining another formula.
+        namespace = {"__name__": "trusted_release_policy"}
+        source = git(repo, "show", base + ":scripts/ci/proposal_release.py")
+        exec(compile(source, "trusted-proposal-release.py", "exec"), namespace)
+        last = read(base, "model/cadence.toml")["release"][-1]
+        if last["version"] != old:
+            return result("hold")
+        def proposal(rev):
+            return namespace["release_row"](
+                last, read(rev, "crates/uorust/core/frontier.toml"),
+                read(rev, "frontier.toml"))
+        previous, current = proposal(base), proposal(head)
+        if current is None or (previous is not None and
+                current["translated"] <= previous["translated"] and
+                current["certified"] <= previous["certified"]):
+            return result("none", new)
+        return result("cadence", new)
+    except (UnverifiedDiff, OSError, UnicodeError, ValueError, KeyError, TypeError,
+            IndexError, SyntaxError, AttributeError):
+        return result("hold")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path("."))
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", required=True)
     parser.add_argument("--summary", type=Path)
+    parser.add_argument("--bootstrap-main-purpose", action="store_true",
+                        help="report a changed release version or new cadence growth")
     parser.add_argument("--bootstrap-selection", action="store_true",
                         help="report positive native necessity, never grant admission")
     parser.add_argument("--execute", action="store_true",
                         help="execute verified selected checks; not merge qualification")
     parser.add_argument("--receipt", type=Path)
     args = parser.parse_args()
+    if args.bootstrap_main_purpose:
+        print(json.dumps(report_main_bootstrap_purpose(args.repo.resolve(), args.base, args.head),
+                         sort_keys=True))
+        return 0
     if args.bootstrap_selection:
         print(json.dumps(report_bootstrap_selection(args.repo.resolve(), args.base, args.head),
                          sort_keys=True))
