@@ -2,12 +2,18 @@
 name: bootstrap
 
 on:
-  push:
-    branches: [main]
-    tags: ['**']
-  pull_request:
-  merge_group:
+  workflow_call:
+    inputs:
+      necessity:
+        description: Exact invalidated native acceptance obligation and reason.
+        required: true
+        type: string
   workflow_dispatch:
+    inputs:
+      necessity:
+        description: Exact invalidated native acceptance obligation and reason (never documentation-only).
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -26,9 +32,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A pull request, and a merge queue's run of it, run the complete gate
-        # once, natively on amd64. Main and tags run it on both native
-        # architectures before anything is published.
+        # An explicitly selected PR or merge-queue gate uses amd64.
+        # An explicitly dispatched native release gate uses both architectures.
         runner: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["ubuntu-24.04", "ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 75
