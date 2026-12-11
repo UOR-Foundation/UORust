@@ -49,6 +49,7 @@ jobs:
     timeout-minutes: 3
     outputs:
       components: ${{ steps.select.outputs.components }}
+      matrix: ${{ steps.select.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -102,19 +103,39 @@ jobs:
             fi
             components='["fmt-check","model","template-check","self-model-check","lint","test","deny","app","uorust"]'
           fi
+          # Isolate the long obligations. Keep the smaller checks together
+          # provisionally to share SDK startup and compilation, but select only
+          # the actual required recipes within that lane.
+          runners='["ubuntu-24.04"]'
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch && $GITHUB_REF == refs/heads/main ]]; then
+            runners='["ubuntu-24.04","ubuntu-24.04-arm"]'
+          fi
+          matrix=$(jq -cne --argjson selected "$components" --argjson runners "$runners" '
+            ["fmt-check","model","template-check","self-model-check","lint","test","deny","app","uorust"] as $allowed |
+            if ($selected | type) != "array" or ($selected | length) == 0
+              or ($selected | length) != ($selected | unique | length)
+              or ($selected - $allowed | length) != 0
+            then error("invalid selected components") else . end |
+            [{lane:"foundation", recipes:["fmt-check","model","template-check","self-model-check","lint","deny"]},
+             {lane:"test",recipes:["test"]},
+             {lane:"app",recipes:["app"]},
+             {lane:"uorust",recipes:["uorust"]}] as $lanes |
+            {include: [ $runners[] as $runner | $lanes[] |
+              . as $lane | ($lane.recipes | map(select(. as $recipe | $selected | index($recipe)))) as $recipes |
+              select($recipes | length > 0) |
+              {runner:$runner,lane:$lane.lane,components:($recipes | tojson)} ]}
+          ')
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "components=$components" >> "$GITHUB_OUTPUT"
           printf 'Selected native components: %s\n' "$components" >> "$GITHUB_STEP_SUMMARY"
 
-  template-gate:
+  component-gate:
     needs: dispatch-necessity
     if: needs.dispatch-necessity.result == 'success'
-    name: acceptance / ${{ matrix.runner }}
+    name: component / ${{ matrix.runner }} / ${{ matrix.lane }}
     strategy:
       fail-fast: false
-      matrix:
-        # An explicitly selected PR or merge-queue gate uses amd64.
-        # An explicitly dispatched native release gate uses both architectures.
-        runner: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref_name != 'main')) && '["ubuntu-24.04"]' || '["ubuntu-24.04", "ubuntu-24.04-arm"]') }}
+      matrix: ${{ fromJSON(needs.dispatch-necessity.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 75
     steps:
@@ -130,7 +151,7 @@ jobs:
       # queue run or a main push only after `xtask proof-reuse` has checked that
       # its attestation resolves and binds these exact inputs. Tags prove in full.
       - name: Name the SDK image digest and the Lean toolchain the proof runs on
-        if: contains(fromJSON(needs.dispatch-necessity.outputs.components), 'app')
+        if: contains(fromJSON(matrix.components), 'app')
         id: proof-inputs
         shell: bash
         run: |
@@ -141,7 +162,7 @@ jobs:
           test -n "$lean"
           printf 'sdk=%s\nlean=%s\n' "$sdk" "$lean" >>"$GITHUB_OUTPUT"
       - name: The proof of these exact proof inputs, kept by an earlier run
-        if: contains(fromJSON(needs.dispatch-necessity.outputs.components), 'app')
+        if: contains(fromJSON(matrix.components), 'app')
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: .prism-proof
@@ -160,7 +181,7 @@ jobs:
         # A ref is passed through the environment, never spliced into the script.
         env:
           PRISM_PROOF_EVENT: ${{ github.event_name }}:${{ github.ref }}
-          SELECTED_COMPONENTS: ${{ needs.dispatch-necessity.outputs.components }}
+          SELECTED_COMPONENTS: ${{ matrix.components }}
         run: |
           set -euo pipefail
           BOOTSTRAP_COMPONENTS=$(jq -er 'join(" ")' <<<"$SELECTED_COMPONENTS")
@@ -208,9 +229,6 @@ jobs:
               grep -q "linux/arm64" <<< "$manifest"
               devcontainer --version
               read -r -a selected <<< "$BOOTSTRAP_COMPONENTS"
-              if [[ $BOOTSTRAP_COMPONENTS == "fmt-check model template-check self-model-check lint test deny app uorust" ]]; then
-                exec just vv
-              fi
               test "${#selected[@]}" -gt 0
               for component in "${selected[@]}"; do
                 case "$component" in
@@ -223,3 +241,38 @@ jobs:
                 just "$component"
               done
             '
+
+  # Compatibility receipt: the release consumer expects these two names.
+  # They certify the complete successful native matrix, never partial PR
+  # selection. A failure or skip in either platform refuses both receipts.
+  full-native-receipt:
+    needs: [dispatch-necessity, component-gate]
+    if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    name: acceptance / ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 2
+    steps:
+      - name: Require the complete selected native matrix
+        shell: bash
+        env:
+          PREFLIGHT: ${{ needs.dispatch-necessity.result }}
+          COMPONENT_RESULT: ${{ needs.component-gate.result }}
+          COMPONENTS: ${{ needs.dispatch-necessity.outputs.components }}
+          MATRIX: ${{ needs.dispatch-necessity.outputs.matrix }}
+        run: |
+          set -euo pipefail
+          [[ $PREFLIGHT == success && $COMPONENT_RESULT == success ]]
+          [[ $COMPONENTS == '["fmt-check","model","template-check","self-model-check","lint","test","deny","app","uorust"]' ]]
+          jq -e --argjson selected "$COMPONENTS" '
+            .include as $jobs |
+            ($jobs | length) == 8 and
+            ([$jobs[].runner] | unique | sort) == ["ubuntu-24.04","ubuntu-24.04-arm"] and
+            (["ubuntu-24.04","ubuntu-24.04-arm"] | all(. as $runner |
+              ([$jobs[] | select(.runner == $runner) | .components | fromjson | .[]] | sort)
+                == ($selected | sort)))
+          ' <<< "$MATRIX" >/dev/null
+          printf 'Complete native component matrix passed for exact revision %s\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
