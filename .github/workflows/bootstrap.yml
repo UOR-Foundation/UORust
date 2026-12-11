@@ -8,6 +8,14 @@ on:
         description: Exact invalidated native acceptance obligation and reason.
         required: true
         type: string
+      base_sha:
+        description: Exact trusted base used by admission.
+        required: true
+        type: string
+      expected_sha:
+        description: Exact revision selected by admission.
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       necessity:
@@ -61,6 +69,10 @@ jobs:
           # Only main dispatch may produce the existing dual-native release receipt.
           if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
             [[ $GITHUB_REF_TYPE == branch ]]
+            if [[ $GITHUB_REF_NAME != main ]]; then
+              current_main=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)
+              [[ $current_main == "$BASE" ]]
+            fi
           fi
           if [[ $GITHUB_EVENT_NAME == merge_group ]]; then
             git merge-base --is-ancestor "$BASE" "$EXPECTED"
