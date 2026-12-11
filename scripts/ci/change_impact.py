@@ -202,7 +202,7 @@ VV_PARTS = ("fmt-check", "model", "template-check", "self-model-check",
             "lint", "test", "deny", "app", "uorust")
 
 
-def obligation_plan(paths: list[str], graph: dict, justfile: str) -> dict:
+def obligation_plan(paths: list[str], graph: dict, justfile: str, *, positive_only: bool = False) -> dict:
     """Derive a conservative per-check execution plan from trusted base inputs.
 
     This is an executable selection contract for later template adoption.
@@ -261,12 +261,16 @@ def obligation_plan(paths: list[str], graph: dict, justfile: str) -> dict:
         }
 
     if not paths or len(paths) > MAX_CHANGED:
+        if positive_only:
+            raise UnverifiedDiff("positive component evidence requires a complete nonempty diff")
         return result(full, "empty-or-unverified-diff")
     touched = set()
     for path in set(paths):
         if not safe_path(path):
+            if positive_only:
+                raise UnverifiedDiff("unsafe component input")
             return result(full, "unsafe-path-or-mode")
-        if path in FULL_REASON_FILES or path.startswith(FULL_REASON_PREFIXES):
+        if not positive_only and (path in FULL_REASON_FILES or path.startswith(FULL_REASON_PREFIXES)):
             return result(full, "trust-or-execution-policy-input")
         affected = set(consumers(path, inputs))
         if not affected:
@@ -277,6 +281,8 @@ def obligation_plan(paths: list[str], graph: dict, justfile: str) -> dict:
             # tree. Its removal/change is in the full-sensitive .github/ path.
             if path.startswith(BROWSER_ONLY_PREFIXES):
                 continue
+            if positive_only:
+                raise UnverifiedDiff("unmapped positive component input")
             return result(full, "unmapped-input")
         touched.update(affected)
 
@@ -399,7 +405,7 @@ BOOTSTRAP_NATIVE_PREFIXES = ("crates/", "xtask/", "app/", ".cargo/", "model/",
                              "features/", "scripts/self-model/", "scripts/mir/")
 BOOTSTRAP_NATIVE_FILES = {
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "prismpm.lock",
-    "frontier.toml", "lift-verdicts.toml", "Justfile", "prism-factory/sdk.sh",
+    "frontier.toml", "lift-verdicts.toml", "prism-factory/sdk.sh",
     "rustfmt.toml", "clippy.toml", "deny.toml",
 }
 BOOTSTRAP_ARTWORK = {".png", ".webp", ".svg", ".jpg", ".jpeg"}
@@ -449,7 +455,8 @@ def report_bootstrap_selection(repo: Path, base: str, head: str) -> dict:
         if selected["route"] == "native":
             graph = tomllib.loads(git(repo, "show", base + ":prism-factory/graph.toml").decode())
             justfile = git(repo, "show", base + ":Justfile").decode()
-            plan = obligation_plan(selected["native_inputs"], graph, justfile)
+            plan = obligation_plan(selected["native_inputs"], graph, justfile,
+                                   positive_only=True)
             components = plan["required_obligations"]
             if not components:
                 raise UnverifiedDiff("native selection has no applicable components")
