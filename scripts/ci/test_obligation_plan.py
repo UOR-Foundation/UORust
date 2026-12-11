@@ -52,6 +52,7 @@ REQUIRED_NAMES = (
     "test_bootstrap_component_selection_uses_trusted_graph_ci_02",
     "test_bootstrap_docs_artwork_and_unknown_never_select_native_ci_02",
     "test_bootstrap_native_requires_positive_graph_evidence_ci_02",
+    "test_bootstrap_main_purpose_uses_existing_cadence_ci_02",
     "test_bootstrap_positive_policy_input_does_not_force_full_ci_02",
     "test_bootstrap_selection_refuses_unverified_diff_ci_02",
     "test_browser_only_requires_existing_browser_acceptance_ci_02",
@@ -132,6 +133,42 @@ class ObligationPlanCi02Tests(unittest.TestCase):
                 self.assertFalse(result["merge_qualified"])
         for paths, graph in ((["Cargo.toml"], deps), (["crates/x.rs"], {})):
             self.assertEqual(impact.bootstrap_selection(paths, graph)["route"], "hold")
+
+    def test_bootstrap_main_purpose_uses_existing_cadence_ci_02(self):
+        base, head = "a" * 40, "b" * 40
+        policy = (SOURCE.parent / "proposal_release.py").read_bytes()
+        core = "crates/uorust/core/frontier.toml"
+        initial = {
+            "Cargo.toml": b'[workspace.package]\nversion="0.4.0"\n',
+            "model/cadence.toml": b'[[release]]\nversion="0.4.0"\ntranslated=10\ncertified=1\n',
+            core: b'bodies=20\ntranslated=10\n',
+            "frontier.toml": b'[[lifted]]\nfunction="uorust::mir::a"\n',
+            "scripts/ci/proposal_release.py": policy,
+        }
+        cases = [
+            (["README.md"], {}, "none"),
+            (["Cargo.toml"], {"Cargo.toml": b'[workspace.package]\nversion="0.5.0"\n'}, "release"),
+            (["Cargo.toml"], {"Cargo.toml": b'[workspace.package]\nversion="bad"\n'}, "hold"),
+            ([core], {core: b'bodies=20\ntranslated=11\n'}, "cadence"),
+            ([core], {core: b'bodies=20\ntranslated=9\n'}, "none"),
+            (["frontier.toml"], {"frontier.toml": b'[[lifted]]\nfunction="uorust::mir::a"\n[[lifted]]\nfunction="uorust::lex::b"\n'}, "cadence"),
+            ([core], {core: b'invalid TOML'}, "hold"),
+            ([core, "scripts/ci/proposal_release.py"],
+             {core: b'bodies=20\ntranslated=11\n',
+              "scripts/ci/proposal_release.py": b'raise RuntimeError("candidate policy must never execute")'},
+             "cadence"),
+        ]
+        for paths, changed, expected in cases:
+            def read(_repo, verb, key):
+                self.assertEqual(verb, "show")
+                rev, path = key.split(":", 1)
+                self.assertIn(rev, (base, head))
+                return (initial if rev == base else {**initial, **changed})[path]
+            with self.subTest(paths=paths, expected=expected), \
+                 mock.patch.object(impact, "compare", return_value=paths), \
+                 mock.patch.object(impact, "git", side_effect=read):
+                result = impact.report_main_bootstrap_purpose(Path("."), base, head)
+                self.assertEqual(result["purpose"], expected)
 
     def test_bootstrap_positive_policy_input_does_not_force_full_ci_02(self):
         nodes = [dict(node) for node in GRAPH["obligation"]]
