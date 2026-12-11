@@ -1,14 +1,14 @@
 <p align="center">
-  <img src="assets/readme-banner-PLACEHOLDER.png" alt="UORust provisional banner: Rust implementation, open development. Placeholder, not approved." width="100%">
+  <img src="assets/uorust-banner.webp" alt="UORust — Rust to Prism, approved Foundation Prism of Refraction artwork" width="100%">
 </p>
-
-<p align="center"><em>Illustrative placeholder artwork, pending UOR Foundation brand approval.</em></p>
 
 <h1 align="center">UORust</h1>
 
 <p align="center"><strong>Understand what your Rust code does, and what has actually been checked.</strong></p>
 
-<p align="center">When Rust code changes, diagrams, documentation and proof evidence can fall out of date. UORust turns a Cargo workspace into a source-linked Prism model, records what it cannot translate, and checks whether the model still matches the source. Start with the local example below; use the pinned SDK for formal verification.</p>
+<p align="center">When Rust code changes, diagrams, documentation and proof evidence can fall out of date. UORust turns a Cargo workspace into a source-linked Prism model, records what it cannot translate, and checks whether the model still matches the source.</p>
+
+**Choose a first step:** [try a routing decision](#try-routing-locally) to see how a Rust fact is classified, [generate and check the thermostat model](#quick-start) for a real source projection, or [inspect the proof boundary](#self-model-and-formal-verification) before evaluating formal claims. The pinned SDK is needed for formal verification; a projection check alone is not a proof.
 
 <p align="center">
   <a href="https://github.com/UOR-Foundation/UORust/actions/workflows/bootstrap.yml"><img alt="Bootstrap acceptance" src="https://github.com/UOR-Foundation/UORust/actions/workflows/bootstrap.yml/badge.svg?branch=main"></a>
@@ -20,6 +20,7 @@
 </p>
 
 <p align="center">
+  <a href="https://uor-foundation.github.io/UORust/"><strong>Website / browser demo</strong></a> ·
   <a href="#try-routing-locally"><strong>Try routing locally</strong></a> ·
   <a href="#quick-start"><strong>Quick start</strong></a> ·
   <a href="https://github.com/UOR-Foundation/UORust/releases/latest"><strong>Releases</strong></a> ·
@@ -101,9 +102,11 @@ UR-R12    error-enum    LexLean.inductive    behavior
 
 The [route table](model/routes.toml) is shared by the [Rust router](crates/uorust/src/route.rs) and the [LexLean model](app/src/Routes.lex.tex). Both are checked against common acceptance examples.
 
-**Important:** This demonstrates categorization, not full translation or verification of an arbitrary Rust project. The prior browser demo URL no longer works, so it is not linked until the replacement deployment is verified.
+**Important:** This demonstrates categorization, not full translation or verification of an arbitrary Rust project. The [UORust website and browser demo](https://uor-foundation.github.io/UORust/) provide the browser-facing routing experience. Consult the [Pages deployment workflow](https://github.com/UOR-Foundation/UORust/actions/workflows/pages.yml) for deployment status.
 
 ## Quick start
+
+The walkthrough separates three tasks: obtain the CLI, generate a model and check it against source, then verify eligible model claims using the pinned SDK. The source-checkout thermostat example does not require installing the released CLI first.
 
 ### 1. Get the CLI
 
@@ -176,7 +179,7 @@ The workspace declares **Rust 1.89** as its minimum version and pins **Rust 1.97
 | [Nix flake](flake.nix) | Build from the pinned Nix configuration | `nix run github:UOR-Foundation/UORust -- --version` |
 | Registry installation (`cargo install uorust` or `cargo binstall uorust`) | Not an established distribution channel | Do not install an unverified package by name. [#50](https://github.com/UOR-Foundation/UORust/issues/50) tracks publication and package ownership. Use tagged Git source instead. |
 
-**Windows note:** Windows is included in the release build matrix, but it is a *non-blocking* target. The published [v0.4.0 assets](https://github.com/UOR-Foundation/UORust/releases/tag/v0.4.0) include Linux and macOS archives, **not** a Windows archive. Do not assume a Windows binary is attached to every release.
+**Windows note:** The published [v0.4.0 assets](https://github.com/UOR-Foundation/UORust/releases/tag/v0.4.0) include Linux and macOS archives, **not** a Windows archive. The current [release workflow](.github/workflows/release.yml) requires all five platform builds, including Windows, before publication. This is a current source requirement, not evidence of a newly published Windows binary. Check the actual asset list for each version.
 
 For implemented and conditional distribution checks (a green skipped publication step is not evidence of publication), see [`install.yml`](.github/workflows/install.yml) and [`release.yml`](.github/workflows/release.yml). Environment overrides for the install scripts include `UORUST_VERSION` and `UORUST_INSTALL_DIR`.
 
@@ -246,7 +249,7 @@ The complete and up-to-date catalog belongs in the [route source](model/routes.t
 
 ## Self-model and formal verification
 
-UORust models its own architecture, feature journeys, behavior, security controls, quality requirements, design views, and release process in [`app/src/`](app/src). The browser-facing application uses the route table from that model. Deployment availability is separate from source verification; consult the Pages workflow rather than assuming the site is live.
+UORust models its own architecture, feature journeys, behavior, security controls, quality requirements, design views, and release process in [`app/src/`](app/src). The browser-facing application uses the route table from that model. Visit the [UORust website](https://uor-foundation.github.io/UORust/) for the browser-facing application. Deployment availability is separate from source verification; consult the Pages workflow for deployment status.
 
 The product documentation page is generated from the [application model](app/src) and the [experience configuration](model/experience.toml) by [the site generator](scripts/experience/site.py). The [Pages workflow](.github/workflows/pages.yml) checks repository identity, builds the pinned application, checks content and responsive rendering, and publishes only through its separate deployment job. Source inclusion is not a deployment receipt.
 
@@ -311,7 +314,7 @@ The following is **generated by [`scripts/self-model/release.py`](scripts/self-m
 | `x86_64-pc-windows-msvc` | `uorust-x86_64-pc-windows-msvc.zip` | `windows-2025` | yes |
 <!-- release-targets:end -->
 
-A target marked *no* is non-blocking: a release may be published without its artifact. Always consult the release's actual asset list.
+This generated table describes the current workflow, not historical release availability. A target marked *no* would be non-blocking; all five rows currently say *yes*. Always consult the release's actual asset list.
 
 ### Verify an archive
 
