@@ -78,10 +78,16 @@ jobs:
           # A standalone main dispatch supplies the existing exact native
           # release receipt; do not label a selective run as a full receipt.
           if [[ $GITHUB_EVENT_NAME == workflow_dispatch && $GITHUB_REF == refs/heads/main ]]; then
-            version=$(git show "$EXPECTED:Cargo.toml" | python3 -I -c 'import sys,tomllib; print(tomllib.load(sys.stdin.buffer)["workspace"]["package"]["version"])')
-            [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.+-]+)?$ ]]
+            purpose=$(python3 -I "$RUNNER_TEMP/bootstrap-selection.py" --repo "$PWD" --base "$BASE" --head "$EXPECTED" --bootstrap-main-purpose)
+            reason=$(jq -er '.purpose' <<<"$purpose")
+            [[ $reason == release || $reason == cadence ]]
+            version=$(jq -er '.version' <<<"$purpose")
+            [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
             tags=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/v$version")
-            [[ -z $tags ]] || { echo "::error::Release tag already exists; native allocation refused"; exit 1; }
+            if [[ $reason == release && -n $tags || $reason == cadence && -z $tags ]]; then
+              echo "::error::Release/cadence tag state does not justify native allocation"
+              exit 1
+            fi
             components='["fmt-check","model","template-check","self-model-check","lint","test","deny","app","uorust"]'
           fi
           echo "components=$components" >> "$GITHUB_OUTPUT"
