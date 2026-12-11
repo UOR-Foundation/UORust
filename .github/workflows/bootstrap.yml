@@ -58,6 +58,10 @@ jobs:
           set -euo pipefail
           [[ $BASE =~ ^[0-9a-f]{40}$ && $EXPECTED =~ ^[0-9a-f]{40}$ ]]
           [[ $(git rev-parse HEAD) == "$EXPECTED" && $GITHUB_SHA == "$EXPECTED" ]]
+          # Only main dispatch may produce the existing dual-native release receipt.
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            [[ $GITHUB_REF_TYPE == branch ]]
+          fi
           if [[ $GITHUB_EVENT_NAME == merge_group ]]; then
             git merge-base --is-ancestor "$BASE" "$EXPECTED"
           else
