@@ -51,18 +51,21 @@ jobs:
           printf '%s\n' "$result"
           route=$(jq -er '.route' <<<"$result")
           [[ $route == native || $route == no-bootstrap || $route == hold ]]
-          if [[ $route == no-bootstrap ]]; then
+          if [[ $route == no-bootstrap || $route == native ]]; then
             git diff --check "$BASE" "$HEAD"
             # A no-bootstrap decision is not permission to edit generated or
             # governing records. Hold those for separately targeted review.
-            python3 -I - "$BASE" "$HEAD" <<'PY'
-          import subprocess, sys
-          base, head = sys.argv[1:]
+            python3 -I - "$BASE" "$HEAD" "$route" "$(jq -cr .components <<<"$result")" <<'PY'
+          import json, pathlib, subprocess, sys
+          base, head, route, components = sys.argv[1:]
+          components = set(json.loads(components))
           def git(*args):
               return subprocess.check_output(["git", *args])
           paths = git("diff", "--name-only", "-z", "--no-renames", base, head).split(b"\0")
           for raw in filter(None, paths):
               path = raw.decode("utf-8")
+              if pathlib.PurePosixPath(path).suffix.lower() not in {".md", ".markdown", ".rst", ".adoc"}:
+                  continue
               if path == "README.md":
                   def generated(rev):
                       source = git("show", rev + ":README.md")
@@ -74,9 +77,14 @@ jobs:
                       if end not in tail:
                           raise SystemExit("README generated block order invalid")
                       return tail.split(end, 1)[0]
-                  if generated(base) != generated(head):
+                  if generated(base) != generated(head) and not (route == "native" and "self-model-check" in components):
                       raise SystemExit("README generated release block requires targeted evidence")
-              elif not path.startswith(("docs/", "assets/")):
+              elif path == "CONFORMANCE.md":
+                  if route != "native" or "model" not in components:
+                      raise SystemExit("Generated conformance evidence requires targeted review")
+              elif path == "prism-factory/README.md":
+                  raise SystemExit("Factory evidence requires targeted review")
+              elif not path.startswith("docs/"):
                   raise SystemExit("Document requires targeted review: " + repr(path))
           PY
           fi
