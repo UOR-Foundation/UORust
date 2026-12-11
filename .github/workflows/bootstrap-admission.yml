@@ -5,6 +5,9 @@ on:
   pull_request:
     branches: [main]
   merge_group:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
 
 permissions:
   contents: read
@@ -15,6 +18,7 @@ concurrency:
 
 jobs:
   route:
+    if: github.event_name != 'push'
     name: establish native necessity
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -100,7 +104,7 @@ jobs:
 
   admission:
     name: bootstrap admission
-    if: always()
+    if: always() && github.event_name != 'push'
     needs: [route, native]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -117,4 +121,37 @@ jobs:
           case "$ROUTE:$NATIVE_RESULT" in
             no-bootstrap:skipped|native:success) ;;
             *) echo "::error::No verified bootstrap admission outcome"; exit 1 ;;
+          esac
+
+  release-necessity:
+    # The existing publication contract requires an exact two-native receipt.
+    # A main version change may need one; ordinary main merges never do.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: consider native release qualification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Request bootstrap only on proven new-version necessity
+        shell: bash
+        env:
+          BASE: ${{ github.event.before }}
+          HEAD: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$HEAD" ]]
+          status=0
+          bash scripts/ci/bootstrap-dispatch.sh "$BASE" "$HEAD" main || status=$?
+          case "$status" in
+            0) gh workflow run gated.yml --repo "$GITHUB_REPOSITORY" --ref main -f "sha=$HEAD" ;;
+            2) echo "No new justified native allocation" >> "$GITHUB_STEP_SUMMARY" ;;
+            *) exit "$status" ;;
           esac
