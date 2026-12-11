@@ -141,13 +141,20 @@ fn policy_boundary_is_canonical(universal: &[&str], project: &[&str], required: 
 /// blanket event. Keep the approved event, gate, architecture and dispatch
 /// boundaries explicit; this is a structural audit, not a hosted receipt.
 fn workflow_values<'a>(source: &'a str, key: &str) -> Vec<&'a str> {
-    source.lines().filter_map(|line| line.trim().strip_prefix(key))
-        .map(str::trim).collect()
+    source
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix(key))
+        .map(str::trim)
+        .collect()
 }
 
 fn native_coverage_is_complete(bootstrap: &str) -> bool {
-    let Some((_, events)) = bootstrap.split_once("\non:\n") else { return false; };
-    let Some((events, _)) = events.split_once("\npermissions:") else { return false; };
+    let Some((_, events)) = bootstrap.split_once("\non:\n") else {
+        return false;
+    };
+    let Some((events, _)) = events.split_once("\npermissions:") else {
+        return false;
+    };
     events == r###"  workflow_call:
     inputs:
       necessity:
@@ -179,12 +186,16 @@ fn native_coverage_is_complete(bootstrap: &str) -> bool {
             ["continue-on-error:", "include:", "exclude:", "paths:", "paths-ignore:"]
                 .iter().any(|key| line.starts_with(key))
         })
-        && [r###"git show "$BASE:scripts/ci/change_impact.py""###, r###"[[ $actual == "$supplied" ]]"###, r###"[[ $(jq -er '.route' <<<"$result") == native ]]"###, r###"--bootstrap-main-purpose"###, r###"Release/cadence tag state does not justify native allocation"###, r###"components='["fmt-check","model","template-check","self-model-check","lint","test","deny","app","uorust"]'"###, r###"exec just vv"###, r###"just "$component""###, r###"set -euo pipefail"###].iter().all(|required| bootstrap.contains(required))
+        && [r###"git show "$BASE:scripts/ci/change_impact.py""###, r###"[[ $actual == "$supplied" ]]"###, r###"[[ $(jq -er '.route' <<<"$result") == native ]]"###, r###"--bootstrap-main-purpose"###, r###"Release/cadence tag state does not justify native allocation"###, r###"components='["fmt-check","model","template-check","self-model-check","lint","test","deny","app","uorust"]'"###, r###"exec just vv"###, r###"just "$component""###, r###"set -euo pipefail"###].iter().all(|required| bootstrap.contains(*required))
 }
 
 fn bootstrap_admission_is_complete(source: &str) -> bool {
-    let Some((_, events)) = source.split_once("\non:\n") else { return false; };
-    let Some((events, _)) = events.split_once("\npermissions:") else { return false; };
+    let Some((_, events)) = source.split_once("\non:\n") else {
+        return false;
+    };
+    let Some((events, _)) = events.split_once("\npermissions:") else {
+        return false;
+    };
     events == r###"  pull_request:
     branches: [main]
   merge_group:
@@ -201,7 +212,7 @@ fn bootstrap_admission_is_complete(source: &str) -> bool {
         && source.matches("actions: write").count() == 1
         && !source.contains("pull_request_target")
         && !source.lines().map(str::trim).any(|line| line.starts_with("continue-on-error:"))
-        && [r###"git show "$BASE:scripts/ci/change_impact.py""###, r###"[[ $(git rev-parse HEAD^1) == "$BASE" && $(git rev-parse HEAD^2) == "$PR_HEAD" ]]"###, r###"git diff --check "$BASE" "$HEAD""###, r###"no-bootstrap:skipped|native:success) ;;"###, r###"[[ $ROUTE_RESULT == success ]]"###, r###"bash scripts/ci/bootstrap-dispatch.sh "$BASE" "$HEAD" main"###].iter().all(|required| source.contains(required))
+        && [r###"git show "$BASE:scripts/ci/change_impact.py""###, r###"[[ $(git rev-parse HEAD^1) == "$BASE" && $(git rev-parse HEAD^2) == "$PR_HEAD" ]]"###, r###"git diff --check "$BASE" "$HEAD""###, r###"no-bootstrap:skipped|native:success) ;;"###, r###"[[ $ROUTE_RESULT == success ]]"###, r###"bash scripts/ci/bootstrap-dispatch.sh "$BASE" "$HEAD" main"###].iter().all(|required| source.contains(*required))
 }
 
 fn workflow_history_is_complete(source: &str) -> bool {
@@ -632,7 +643,9 @@ fn audit_with(
 
     let admission = read(root, ".github/workflows/bootstrap-admission.yml")?;
     if !bootstrap_admission_is_complete(&admission) {
-        return Err("bootstrap admission must preserve trusted selection and refuse missing evidence".into());
+        return Err(
+            "bootstrap admission must preserve trusted selection and refuse missing evidence".into(),
+        );
     }
     for path in workflow_files(root)? {
         let source = std::fs::read_to_string(&path)?;
@@ -645,7 +658,9 @@ fn audit_with(
         }
         // Only the audited local bootstrap call is allowed, bound to the
         // same checked event revision. All external actions stay pinned.
-        let external = if path.file_name().and_then(|name| name.to_str()) == Some("bootstrap-admission.yml") {
+        let external = if path.file_name().and_then(|name| name.to_str())
+            == Some("bootstrap-admission.yml")
+        {
             source.replacen("    uses: ./.github/workflows/bootstrap.yml\n", "", 1)
         } else {
             source.clone()
