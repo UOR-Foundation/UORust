@@ -137,47 +137,71 @@ fn policy_boundary_is_canonical(universal: &[&str], project: &[&str], required: 
             .all(|pair| pair[0].as_bytes() < pair[1].as_bytes())
 }
 
-/// A pull request may run the complete gate once, on amd64, because its merge
-/// commit is verified again on main. That saving is only sound while every main
-/// push and tag still runs the complete gate on both native architectures, and
-/// while nothing except a newer push to the same pull request can cancel or
-/// replace a run: GitHub keeps one pending run per concurrency group, so a
-/// shared main group would silently drop the verdict of a queued commit.
+/// Native execution is selected by trusted-base input necessity, not by a
+/// blanket event. Keep the approved event, gate, architecture and dispatch
+/// boundaries explicit; this is a structural audit, not a hosted receipt.
+fn workflow_values<'a>(source: &'a str, key: &str) -> Vec<&'a str> {
+    source.lines().filter_map(|line| line.trim().strip_prefix(key))
+        .map(str::trim).collect()
+}
+
 fn native_coverage_is_complete(bootstrap: &str) -> bool {
-    const TRIGGERS: &str = "on:\n  push:\n    branches: [main]\n    tags: ['**']\n  pull_request:\n  merge_group:\n  workflow_dispatch:\n\n";
-    const BOTH: &str = "[ubuntu-24.04, ubuntu-24.04-arm]";
-    const PULL_REQUEST_AMD64: &str = r#"${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["ubuntu-24.04", "ubuntu-24.04-arm"]') }}"#;
-    const GROUP: &str = "${{ github.event_name == 'pull_request' && format('bootstrap-pr-{0}', github.event.pull_request.number) || format('bootstrap-run-{0}', github.run_id) }}";
-    const CANCEL: &str = "${{ github.event_name == 'pull_request' }}";
-    let values = |key: &str| {
-        bootstrap
-            .lines()
-            .filter_map(|line| line.trim().strip_prefix(key))
-            .map(str::trim)
-            .collect::<Vec<_>>()
-    };
-    let runners = values("runner:");
-    let groups = values("group:");
-    let cancels = values("cancel-in-progress:");
-    let skips_runs = bootstrap.lines().map(str::trim).any(|line| {
-        [
-            "if:",
-            "continue-on-error:",
-            "include:",
-            "exclude:",
-            "paths:",
-            "paths-ignore:",
-            "branches-ignore:",
-            "tags-ignore:",
-        ]
-        .iter()
-        .any(|key| line.starts_with(key))
-    });
-    bootstrap.contains(TRIGGERS)
-        && (runners == [BOTH] || runners == [PULL_REQUEST_AMD64])
-        && values("runs-on:") == ["${{ matrix.runner }}"]
-        && ((groups.is_empty() && cancels.is_empty()) || (groups == [GROUP] && cancels == [CANCEL]))
-        && !skips_runs
+    let Some((_, events)) = bootstrap.split_once("\non:\n") else { return false; };
+    let Some((events, _)) = events.split_once("\npermissions:") else { return false; };
+    events == r###"  workflow_call:
+    inputs:
+      necessity:
+        description: Exact invalidated native acceptance obligation and reason.
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      necessity:
+        description: Exact invalidated native acceptance obligation and reason (never documentation-only).
+        required: true
+        type: string
+      base_sha:
+        description: Exact first parent of the selected revision.
+        required: true
+        type: string
+      expected_sha:
+        description: Exact selected revision; a moved ref refuses native execution.
+        required: true
+        type: string
+"###
+        && workflow_values(bootstrap, r###"runner:"###) == [r###"${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref_name != 'main')) && '["ubuntu-24.04"]' || '["ubuntu-24.04", "ubuntu-24.04-arm"]') }}"###]
+        && workflow_values(bootstrap, r###"runs-on:"###) == [r###"ubuntu-24.04"###, r###"${{ matrix.runner }}"###]
+        && workflow_values(bootstrap, r###"group:"###) == [r###"${{ github.event_name == 'pull_request' && format('bootstrap-pr-{0}', github.event.pull_request.number) || format('bootstrap-run-{0}', github.run_id) }}"###]
+        && workflow_values(bootstrap, r###"cancel-in-progress:"###) == [r###"${{ github.event_name == 'pull_request' }}"###]
+        && workflow_values(bootstrap, r###"if:"###) == [r###"needs.dispatch-necessity.result == 'success'"###, r###"contains(fromJSON(needs.dispatch-necessity.outputs.components), 'app')"###, r###"contains(fromJSON(needs.dispatch-necessity.outputs.components), 'app')"###]
+        && workflow_values(bootstrap, r###"needs:"###) == [r###"dispatch-necessity"###]
+        && !bootstrap.lines().map(str::trim).any(|line| {
+            ["continue-on-error:", "include:", "exclude:", "paths:", "paths-ignore:"]
+                .iter().any(|key| line.starts_with(key))
+        })
+        && [r###"git show "$BASE:scripts/ci/change_impact.py""###, r###"[[ $actual == "$supplied" ]]"###, r###"[[ $(jq -er '.route' <<<"$result") == native ]]"###, r###"--bootstrap-main-purpose"###, r###"Release/cadence tag state does not justify native allocation"###, r###"components='["fmt-check","model","template-check","self-model-check","lint","test","deny","app","uorust"]'"###, r###"exec just vv"###, r###"just "$component""###, r###"set -euo pipefail"###].iter().all(|required| bootstrap.contains(required))
+}
+
+fn bootstrap_admission_is_complete(source: &str) -> bool {
+    let Some((_, events)) = source.split_once("\non:\n") else { return false; };
+    let Some((events, _)) = events.split_once("\npermissions:") else { return false; };
+    events == r###"  pull_request:
+    branches: [main]
+  merge_group:
+  push:
+    branches: [main]
+    paths: [Cargo.toml, frontier.toml, crates/uorust/core/frontier.toml]
+"###
+        && workflow_values(source, r###"runs-on:"###) == [r###"ubuntu-24.04"###, r###"ubuntu-24.04"###, r###"ubuntu-24.04"###]
+        && workflow_values(source, r###"group:"###) == [r###"bootstrap-admission-${{ github.event.pull_request.number || github.run_id }}"###]
+        && workflow_values(source, r###"cancel-in-progress:"###) == [r###"${{ github.event_name == 'pull_request' }}"###]
+        && workflow_values(source, r###"if:"###) == [r###"github.event_name != 'push'"###, r###"needs.route.outputs.route == 'native'"###, r###"always() && github.event_name != 'push'"###, r###"github.event_name == 'push' && github.ref == 'refs/heads/main'"###]
+        && workflow_values(source, r###"needs:"###) == [r###"route"###, r###"[route, native]"###]
+        && source.matches("    uses: ./.github/workflows/bootstrap.yml").count() == 1
+        && source.matches("actions: write").count() == 1
+        && !source.contains("pull_request_target")
+        && !source.lines().map(str::trim).any(|line| line.starts_with("continue-on-error:"))
+        && [r###"git show "$BASE:scripts/ci/change_impact.py""###, r###"[[ $(git rev-parse HEAD^1) == "$BASE" && $(git rev-parse HEAD^2) == "$PR_HEAD" ]]"###, r###"git diff --check "$BASE" "$HEAD""###, r###"no-bootstrap:skipped|native:success) ;;"###, r###"[[ $ROUTE_RESULT == success ]]"###, r###"bash scripts/ci/bootstrap-dispatch.sh "$BASE" "$HEAD" main"###].iter().all(|required| source.contains(required))
 }
 
 fn workflow_history_is_complete(source: &str) -> bool {
@@ -601,11 +625,15 @@ fn audit_with(
     }
     if !native_coverage_is_complete(&bootstrap) {
         return Err(
-            "bootstrap.yml must run the complete gate on both native architectures for every main push and tag, and never cancel or replace those runs"
+            "bootstrap.yml must preserve explicit native necessity, selected components and full dual-native release qualification"
                 .into(),
         );
     }
 
+    let admission = read(root, ".github/workflows/bootstrap-admission.yml")?;
+    if !bootstrap_admission_is_complete(&admission) {
+        return Err("bootstrap admission must preserve trusted selection and refuse missing evidence".into());
+    }
     for path in workflow_files(root)? {
         let source = std::fs::read_to_string(&path)?;
         if !workflow_history_is_complete(&source) {
@@ -615,7 +643,14 @@ fn audit_with(
             )
             .into());
         }
-        if floats(&source) {
+        // Only the audited local bootstrap call is allowed, bound to the
+        // same checked event revision. All external actions stay pinned.
+        let external = if path.file_name().and_then(|name| name.to_str()) == Some("bootstrap-admission.yml") {
+            source.replacen("    uses: ./.github/workflows/bootstrap.yml\n", "", 1)
+        } else {
+            source.clone()
+        };
+        if floats(&external) {
             return Err(format!("{} contains a floating workflow input", path.display()).into());
         }
     }
@@ -717,53 +752,36 @@ mod tests {
         assert!(native_coverage_is_complete(bootstrap));
         let matrix = r#"'["ubuntu-24.04"]' || '["ubuntu-24.04", "ubuntu-24.04-arm"]'"#;
         let plants = [
-            // Main and tags lose the arm64 leg.
             bootstrap.replace(matrix, r#"'["ubuntu-24.04"]' || '["ubuntu-24.04"]'"#),
-            // The legs are swapped: pull requests get both, main gets one.
-            bootstrap.replace(matrix, r#"'["ubuntu-24.04", "ubuntu-24.04-arm"]' || '["ubuntu-24.04"]'"#),
-            // Tags stop running the gate.
-            bootstrap.replace("    tags: ['**']\n", ""),
-            // A main run becomes cancellable by its successor.
-            bootstrap.replace(
-                "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
-                "cancel-in-progress: true",
-            ),
-            // Main runs share one group, so a queued commit is replaced unverified.
-            bootstrap.replace("format('bootstrap-run-{0}', github.run_id)", "github.ref"),
-            // A path filter skips main for some commits.
-            bootstrap.replace(
-                "    branches: [main]\n",
-                "    branches: [main]\n    paths-ignore: ['**.md']\n",
-            ),
-            // A job condition skips the arm64 leg.
-            bootstrap.replace(
-                "    runs-on: ${{ matrix.runner }}\n",
-                "    runs-on: ${{ matrix.runner }}\n    if: matrix.runner == 'ubuntu-24.04'\n",
-            ),
-            // A matrix exclusion removes the arm64 leg.
-            bootstrap.replace(
-                "    runs-on: ${{ matrix.runner }}\n",
-                "        exclude:\n          - runner: ubuntu-24.04-arm\n    runs-on: ${{ matrix.runner }}\n",
-            ),
+            bootstrap.replace("on:\n", "on:\n  pull_request:\n"),
+            bootstrap.replace("on:\n", "on:\n  push:\n    branches: [main]\n"),
+            bootstrap.replace("on:\n", "on:\n  schedule:\n    - cron: '0 * * * *'\n"),
+            bootstrap.replace("if: needs.dispatch-necessity.result == 'success'", "if: always()"),
+            bootstrap.replace("[[ $actual == \"$supplied\" ]]", "true"),
+            bootstrap.replace("exec just vv", "true"),
+            bootstrap.replace("just \"$component\"", "true"),
+            bootstrap.replace("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "cancel-in-progress: true"),
         ];
         for plant in &plants {
-            assert_ne!(plant, bootstrap, "every plant must change the workflow");
+            assert_ne!(plant, bootstrap);
             assert!(!native_coverage_is_complete(plant));
         }
-        // Running both architectures on every event, without concurrency, is
-        // stronger than the policy and stays admissible.
-        let mut unconditional = bootstrap.replace(
-            r#"${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["ubuntu-24.04", "ubuntu-24.04-arm"]') }}"#,
-            "[ubuntu-24.04, ubuntu-24.04-arm]",
-        );
-        let concurrency = unconditional
-            .find("concurrency:\n")
-            .expect("the workflow declares concurrency");
-        let jobs = unconditional
-            .find("jobs:\n")
-            .expect("the workflow has jobs");
-        unconditional.replace_range(concurrency..jobs, "");
-        assert!(native_coverage_is_complete(&unconditional));
+    }
+
+    #[test]
+    fn bootstrap_admission_plants_are_rejected() {
+        let source = include_str!("../../.github/workflows/bootstrap-admission.yml");
+        assert!(super::bootstrap_admission_is_complete(source));
+        for plant in [
+            source.replace("if: needs.route.outputs.route == 'native'", "if: always()"),
+            source.replace("no-bootstrap:skipped|native:success", "no-bootstrap:skipped|native:skipped"),
+            source.replace("git diff --check", "echo git diff"),
+            source.replace("[[ $ROUTE_RESULT == success ]]", "true"),
+            source.replace("uses: ./.github/workflows/bootstrap.yml", "uses: ./.github/workflows/build.yml"),
+        ] {
+            assert_ne!(plant, source);
+            assert!(!super::bootstrap_admission_is_complete(&plant));
+        }
     }
 
     #[test]
