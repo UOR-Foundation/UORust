@@ -184,17 +184,19 @@ fn native_coverage_is_complete(bootstrap: &str) -> bool {
         required: true
         type: string
 "###
-        && workflow_values(bootstrap, r###"runner:"###) == [r###"${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref_name != 'main')) && '["ubuntu-24.04"]' || '["ubuntu-24.04", "ubuntu-24.04-arm"]') }}"###]
-        && workflow_values(bootstrap, r###"runs-on:"###) == [r###"ubuntu-24.04"###, r###"${{ matrix.runner }}"###]
+        && workflow_values(bootstrap, r###"runner:"###) == [r###"[ubuntu-24.04, ubuntu-24.04-arm]"###]
+        && workflow_values(bootstrap, r###"runs-on:"###) == [r###"ubuntu-24.04"###, r###"${{ matrix.runner }}"###, r###"${{ matrix.runner }}"###]
         && workflow_values(bootstrap, r###"group:"###) == [r###"${{ github.event_name == 'pull_request' && format('bootstrap-pr-{0}', github.event.pull_request.number) || format('bootstrap-run-{0}', github.run_id) }}"###]
         && workflow_values(bootstrap, r###"cancel-in-progress:"###) == [r###"${{ github.event_name == 'pull_request' }}"###]
-        && workflow_values(bootstrap, r###"if:"###) == [r###"needs.dispatch-necessity.result == 'success'"###, r###"contains(fromJSON(needs.dispatch-necessity.outputs.components), 'app')"###, r###"contains(fromJSON(needs.dispatch-necessity.outputs.components), 'app')"###]
-        && workflow_values(bootstrap, r###"needs:"###) == [r###"dispatch-necessity"###]
+        && workflow_values(bootstrap, r###"if:"###) == [r###"needs.dispatch-necessity.result == 'success'"###, r###"contains(fromJSON(matrix.components), 'app')"###, r###"contains(fromJSON(matrix.components), 'app')"###, r###"always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"###]
+        && workflow_values(bootstrap, r###"needs:"###) == [r###"dispatch-necessity"###, r###"[dispatch-necessity, component-gate]"###]
+        && workflow_values(bootstrap, r###"matrix:"###) == [r###"${{ steps.select.outputs.matrix }}"###, r###"${{ fromJSON(needs.dispatch-necessity.outputs.matrix) }}"###, r###""###]
+        && !bootstrap.contains("exec just vv")
         && !bootstrap.lines().map(str::trim).any(|line| {
             ["continue-on-error:", "include:", "exclude:", "paths:", "paths-ignore:"]
                 .iter().any(|key| line.starts_with(key))
         })
-        && [r###"git show "$BASE:scripts/ci/change_impact.py""###, r###"[[ $actual == "$supplied" ]]"###, r###"[[ $current_main == "$BASE" ]]"###, r###"[[ $(jq -er '.route' <<<"$result") == native ]]"###, r###"--bootstrap-main-purpose"###, r###"Release/cadence tag state does not justify native allocation"###, r###"components='["fmt-check","model","template-check","self-model-check","lint","test","deny","app","uorust"]'"###, r###"exec just vv"###, r###"just "$component""###, r###"set -euo pipefail"###].iter().all(|required| bootstrap.contains(*required))
+        && [r###"git show "$BASE:scripts/ci/change_impact.py""###, r###"[[ $actual == "$supplied" ]]"###, r###"[[ $current_main == "$BASE" ]]"###, r###"[[ $(jq -er '.route' <<<"$result") == native ]]"###, r###"--bootstrap-main-purpose"###, r###"Release/cadence tag state does not justify native allocation"###, r###"components='["fmt-check","model","template-check","self-model-check","lint","test","deny","app","uorust"]'"###, r###"just "$component""###, r###"[[ $PREFLIGHT == success && $COMPONENT_RESULT == success ]]"###, r###"($jobs | length) == 8"###, r###"runners='["ubuntu-24.04","ubuntu-24.04-arm"]'"###, r###"select($recipes | length > 0)"###, r###"($selected - $allowed | length) != 0"###, r###"set -euo pipefail"###].iter().all(|required| bootstrap.contains(*required))
 }
 
 fn bootstrap_admission_is_complete(source: &str) -> bool {
@@ -783,15 +785,17 @@ mod tests {
     fn dropped_native_coverage_plant_is_rejected() {
         let bootstrap = include_str!("../../.github/workflows/bootstrap.yml");
         assert!(native_coverage_is_complete(bootstrap));
-        let matrix = r#"'["ubuntu-24.04"]' || '["ubuntu-24.04", "ubuntu-24.04-arm"]'"#;
+        let matrix = r#"runners='["ubuntu-24.04","ubuntu-24.04-arm"]'"#;
         let plants = [
-            bootstrap.replace(matrix, r#"'["ubuntu-24.04"]' || '["ubuntu-24.04"]'"#),
+            bootstrap.replace(matrix, r#"runners='["ubuntu-24.04"]'"#),
             bootstrap.replace("on:\n", "on:\n  pull_request:\n"),
             bootstrap.replace("on:\n", "on:\n  push:\n    branches: [main]\n"),
             bootstrap.replace("on:\n", "on:\n  schedule:\n    - cron: '0 * * * *'\n"),
             bootstrap.replace("if: needs.dispatch-necessity.result == 'success'", "if: always()"),
             bootstrap.replace("[[ $actual == \"$supplied\" ]]", "true"),
-            bootstrap.replace("exec just vv", "true"),
+            bootstrap.replace("[[ $PREFLIGHT == success && $COMPONENT_RESULT == success ]]", "true"),
+            bootstrap.replace("($jobs | length) == 8", "($jobs | length) == 1"),
+            bootstrap.replace("select($recipes | length > 0)", "select(true)"),
             bootstrap.replace("just \"$component\"", "true"),
             bootstrap.replace("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "cancel-in-progress: true"),
         ];
