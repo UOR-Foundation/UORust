@@ -73,12 +73,21 @@ if ! git -c "http.extraheader=AUTHORIZATION: basic $auth" push --force-with-leas
   exit 1
 fi
 rm -f "$state"
+dispatched=()
 for workflow in "$@"; do
-  gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref "$branch"
+  if [[ $workflow == bootstrap.yml ]]; then
+    status=0
+    bash scripts/ci/bootstrap-dispatch.sh "$main" "$(git rev-parse HEAD)" "$branch" || status=$?
+    if [[ $status == 2 ]]; then continue; fi
+    if [[ $status != 0 ]]; then exit "$status"; fi
+  else
+    gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref "$branch"
+  fi
+  dispatched+=("$workflow")
 done
 echo "push: pushed $(git rev-parse HEAD)"
 {
   echo "## $subject"
   echo
-  echo "Pushed \`$(git rev-parse HEAD)\` to $branch (main at \`$main\` merged with \`$head\`) and dispatched on it: $*"
+  echo "Pushed \`$(git rev-parse HEAD)\` to $branch (main at \`$main\` merged with \`$head\`) and dispatched on it: ${dispatched[*]}"
 } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
