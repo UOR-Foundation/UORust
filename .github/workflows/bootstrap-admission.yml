@@ -7,7 +7,7 @@ on:
   merge_group:
   push:
     branches: [main]
-    paths: [Cargo.toml]
+    paths: [Cargo.toml, frontier.toml, crates/uorust/core/frontier.toml]
 
 permissions:
   contents: read
@@ -125,7 +125,7 @@ jobs:
 
   release-necessity:
     # The existing publication contract requires an exact two-native receipt.
-    # A main version change may need one; ordinary main merges never do.
+    # Only a new version or cadence growth may need it.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     name: consider native release qualification
     runs-on: ubuntu-24.04
@@ -139,7 +139,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Request bootstrap only on proven new-version necessity
+      - name: Request bootstrap only on proven release or cadence necessity
         shell: bash
         env:
           BASE: ${{ github.event.before }}
