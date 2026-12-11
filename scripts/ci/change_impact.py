@@ -395,10 +395,12 @@ def modeled_execution_diagnostic(code: str, **details) -> dict:
 
 # Bootstrap is an expensive native proof gate, not the default for unknown input.
 # Positive native proof invalidation must come from the trusted base graph.
-BOOTSTRAP_NATIVE_PREFIXES = ("crates/", "xtask/", "app/", ".cargo/")
+BOOTSTRAP_NATIVE_PREFIXES = ("crates/", "xtask/", "app/", ".cargo/", "model/",
+                             "features/", "scripts/self-model/", "scripts/mir/")
 BOOTSTRAP_NATIVE_FILES = {
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "prismpm.lock",
     "frontier.toml", "lift-verdicts.toml", "Justfile", "prism-factory/sdk.sh",
+    "rustfmt.toml", "clippy.toml", "deny.toml",
 }
 BOOTSTRAP_ARTWORK = {".png", ".webp", ".svg", ".jpg", ".jpeg"}
 
@@ -412,7 +414,7 @@ def bootstrap_selection(paths: list[str], deps: dict[str, list[str]]) -> dict:
         return {
             "route": route, "reason": reason,
             "native_inputs": sorted(native), "unresolved": sorted(unresolved),
-            "documentary": sorted(documentary),
+            "documentary": sorted(documentary), "components": [],
             "merge_qualified": False,
         }
     if not paths or len(paths) > MAX_CHANGED or not {"app", "uorust", "vv"} <= deps.keys():
@@ -428,7 +430,7 @@ def bootstrap_selection(paths: list[str], deps: dict[str, list[str]]) -> dict:
         # Broad .github/ or other umbrella dependencies do not establish
         # that an unrelated workflow requires a complete native proof.
         if (path in BOOTSTRAP_NATIVE_FILES or path.startswith(BOOTSTRAP_NATIVE_PREFIXES)):
-            if {"app", "uorust"} & set(consumers(path, deps)):
+            if set(VV_PARTS) & set(consumers(path, deps)):
                 native.append(path)
                 continue
         unresolved.append(path)
@@ -444,6 +446,14 @@ def report_bootstrap_selection(repo: Path, base: str, head: str) -> dict:
     try:
         selected = bootstrap_selection(compare(repo, base, head),
                                        dependency_inputs(repo, base))
+        if selected["route"] == "native":
+            graph = tomllib.loads(git(repo, "show", base + ":prism-factory/graph.toml").decode())
+            justfile = git(repo, "show", base + ":Justfile").decode()
+            plan = obligation_plan(selected["native_inputs"], graph, justfile)
+            components = plan["required_obligations"]
+            if not components:
+                raise UnverifiedDiff("native selection has no applicable components")
+            selected["components"] = components
     except (UnverifiedDiff, OSError, UnicodeError, ValueError, KeyError, TypeError):
         selected = bootstrap_selection([], {})
     selected.update({"base_sha": base, "head_sha": head})
