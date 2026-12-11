@@ -81,7 +81,7 @@ jobs:
           PY
           fi
           echo "route=$route" >> "$GITHUB_OUTPUT"
-          echo "necessity=$(jq -cr '{reason,native_inputs,base_sha,head_sha}' <<<"$result")" >> "$GITHUB_OUTPUT"
+          echo "necessity=$(jq -cr '{reason,native_inputs,components,base_sha,head_sha}' <<<"$result")" >> "$GITHUB_OUTPUT"
 
   native:
     needs: route
