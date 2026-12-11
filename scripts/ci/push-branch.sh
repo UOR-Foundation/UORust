@@ -76,10 +76,14 @@ rm -f "$state"
 dispatched=()
 for workflow in "$@"; do
   if [[ $workflow == bootstrap.yml ]]; then
-    status=0
-    bash scripts/ci/bootstrap-dispatch.sh "$main" "$(git rev-parse HEAD)" "$branch" || status=$?
-    if [[ $status == 2 ]]; then continue; fi
-    if [[ $status != 0 ]]; then exit "$status"; fi
+    # Token-authored pushes do not emit pull_request events. Obtain the
+    # stable admission status, not a standalone native gate receipt.
+    qualified_head=$(git rev-parse HEAD)
+    [[ $(tip) == "$qualified_head" ]] || exit 3
+    gh workflow run bootstrap-admission.yml --repo "$GITHUB_REPOSITORY" --ref "$branch" \
+      -f "base_sha=$main" -f "expected_sha=$qualified_head"
+    dispatched+=("bootstrap-admission.yml")
+    continue
   else
     gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref "$branch"
   fi
