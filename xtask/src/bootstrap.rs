@@ -161,6 +161,14 @@ fn native_coverage_is_complete(bootstrap: &str) -> bool {
         description: Exact invalidated native acceptance obligation and reason.
         required: true
         type: string
+      base_sha:
+        description: Exact trusted base used by admission.
+        required: true
+        type: string
+      expected_sha:
+        description: Exact revision selected by admission.
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       necessity:
@@ -186,7 +194,7 @@ fn native_coverage_is_complete(bootstrap: &str) -> bool {
             ["continue-on-error:", "include:", "exclude:", "paths:", "paths-ignore:"]
                 .iter().any(|key| line.starts_with(key))
         })
-        && [r###"git show "$BASE:scripts/ci/change_impact.py""###, r###"[[ $actual == "$supplied" ]]"###, r###"[[ $(jq -er '.route' <<<"$result") == native ]]"###, r###"--bootstrap-main-purpose"###, r###"Release/cadence tag state does not justify native allocation"###, r###"components='["fmt-check","model","template-check","self-model-check","lint","test","deny","app","uorust"]'"###, r###"exec just vv"###, r###"just "$component""###, r###"set -euo pipefail"###].iter().all(|required| bootstrap.contains(*required))
+        && [r###"git show "$BASE:scripts/ci/change_impact.py""###, r###"[[ $actual == "$supplied" ]]"###, r###"[[ $current_main == "$BASE" ]]"###, r###"[[ $(jq -er '.route' <<<"$result") == native ]]"###, r###"--bootstrap-main-purpose"###, r###"Release/cadence tag state does not justify native allocation"###, r###"components='["fmt-check","model","template-check","self-model-check","lint","test","deny","app","uorust"]'"###, r###"exec just vv"###, r###"just "$component""###, r###"set -euo pipefail"###].iter().all(|required| bootstrap.contains(*required))
 }
 
 fn bootstrap_admission_is_complete(source: &str) -> bool {
@@ -199,6 +207,16 @@ fn bootstrap_admission_is_complete(source: &str) -> bool {
     events == r###"  pull_request:
     branches: [main]
   merge_group:
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: Exact current main parent of an automated branch update.
+        required: true
+        type: string
+      expected_sha:
+        description: Exact branch update to qualify.
+        required: true
+        type: string
   push:
     branches: [main]
     paths: [Cargo.toml, frontier.toml, crates/uorust/core/frontier.toml]
@@ -212,7 +230,7 @@ fn bootstrap_admission_is_complete(source: &str) -> bool {
         && source.matches("actions: write").count() == 1
         && !source.contains("pull_request_target")
         && !source.lines().map(str::trim).any(|line| line.starts_with("continue-on-error:"))
-        && [r###"git show "$BASE:scripts/ci/change_impact.py""###, r###"[[ $(git rev-parse HEAD^1) == "$BASE" && $(git rev-parse HEAD^2) == "$PR_HEAD" ]]"###, r###"git diff --check "$BASE" "$HEAD""###, r###"no-bootstrap:skipped|native:success) ;;"###, r###"[[ $ROUTE_RESULT == success ]]"###, r###"bash scripts/ci/bootstrap-dispatch.sh "$BASE" "$HEAD" main"###].iter().all(|required| source.contains(*required))
+        && [r###"git show "$BASE:scripts/ci/change_impact.py""###, r###"[[ $(git rev-parse HEAD^1) == "$BASE" && $(git rev-parse HEAD^2) == "$PR_HEAD" ]]"###, r###"git diff --check "$BASE" "$HEAD""###, r###"[[ $current_main == "$BASE" ]]"###, r###"[[ $(git rev-parse HEAD) == "$HEAD" && $EXPECTED == "$HEAD" ]]"###, r###"no-bootstrap:skipped|native:success) ;;"###, r###"[[ $ROUTE_RESULT == success ]]"###, r###"bash scripts/ci/bootstrap-dispatch.sh "$BASE" "$HEAD" main"###].iter().all(|required| source.contains(*required))
 }
 
 fn workflow_history_is_complete(source: &str) -> bool {
