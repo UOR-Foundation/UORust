@@ -69,8 +69,9 @@ def main():
     runs = gh_json("run", "list", "--workflow", "bootstrap.yml", "--branch", BRANCH,
                    "--commit", head, "--json", "status,conclusion,url", "--limit", "1")
     if not runs:
-        run("gh", "workflow", "run", "bootstrap.yml", "--ref", BRANCH)
-        print(f"repin: dispatched bootstrap on {head[:12]} for {pr['url']}")
+        # Re-pin changes alter execution policy as well as SDK inputs. A monitor
+        # cannot authorize a native gate or bypass the normal admission route.
+        print(f"repin: no bootstrap evidence on {head[:12]}; review admission for {pr['url']}")
         return
     verdict = runs[0]
     if verdict["status"] != "completed":
