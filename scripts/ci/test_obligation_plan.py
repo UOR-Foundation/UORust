@@ -48,6 +48,13 @@ def clean_checkout_git(_repo, *args):
 REQUIRED_NAMES = (
     "test_actual_git_comparison_binds_exact_commits_ci_02",
     "test_actual_passive_documentation_avoids_sdk_ci_02",
+    "test_bootstrap_component_selection_holds_on_invalid_graph_ci_02",
+    "test_bootstrap_component_selection_uses_trusted_graph_ci_02",
+    "test_bootstrap_docs_artwork_and_unknown_never_select_native_ci_02",
+    "test_bootstrap_main_purpose_uses_existing_cadence_ci_02",
+    "test_bootstrap_native_requires_positive_graph_evidence_ci_02",
+    "test_bootstrap_positive_policy_input_does_not_force_full_ci_02",
+    "test_bootstrap_selection_refuses_unverified_diff_ci_02",
     "test_browser_only_requires_existing_browser_acceptance_ci_02",
     "test_cli_evidence_refusal_is_typed_and_modeled_ci_02",
     "test_cli_failed_component_is_typed_and_modeled_ci_02",
@@ -69,6 +76,121 @@ REQUIRED_NAMES = (
 class ObligationPlanCi02Tests(unittest.TestCase):
     def plan(self, paths, graph=GRAPH, just=JUST):
         return impact.obligation_plan(paths, graph, just)
+
+    def test_bootstrap_component_selection_uses_trusted_graph_ci_02(self):
+        graph = dict(GRAPH, sets=dict(GRAPH["sets"]))
+        graph["sets"]["model"] = ["app/", "README.md"]
+        base, head = "a" * 40, "b" * 40
+        deps = {"app": ["app/", "README.md"], "uorust": ["crates/"],
+                "vv": ["Justfile"]}
+        with mock.patch.object(impact, "compare", return_value=["app/src/Engine.lex.tex"]), \
+             mock.patch.object(impact, "dependency_inputs", return_value=deps), \
+             mock.patch.object(impact, "git", side_effect=[b"graph", JUST.encode()]), \
+             mock.patch.object(impact.tomllib, "loads", return_value=graph):
+            result = impact.report_bootstrap_selection(Path("."), base, head)
+        self.assertEqual(result["route"], "native")
+        self.assertEqual(result["components"], ["model", "self-model-check", "app"])
+        self.assertFalse(result["merge_qualified"])
+
+    def test_bootstrap_component_selection_holds_on_invalid_graph_ci_02(self):
+        base, head = "a" * 40, "b" * 40
+        deps = {"app": ["app/"], "uorust": ["crates/"], "vv": ["Justfile"]}
+        with mock.patch.object(impact, "compare", return_value=["app/src/Engine.lex.tex"]), \
+             mock.patch.object(impact, "dependency_inputs", return_value=deps), \
+             mock.patch.object(impact, "git", side_effect=[b"graph", JUST.encode()]), \
+             mock.patch.object(impact.tomllib, "loads", return_value={}):
+            result = impact.report_bootstrap_selection(Path("."), base, head)
+        self.assertEqual(result["route"], "hold")
+        self.assertEqual(result["components"], [])
+        self.assertFalse(result["merge_qualified"])
+
+    def test_bootstrap_docs_artwork_and_unknown_never_select_native_ci_02(self):
+        deps = {"app": ["crates/", "README.md", ".github/"],
+                "uorust": ["crates/", ".github/"], "vv": ["Justfile"]}
+        for paths in (["README.md"], ["README.md", "assets/uorust-banner.png",
+                                      "assets/uorust-banner.webp"],
+                      ["docs/guides/start.md"], ["CONFORMANCE.md"]):
+            with self.subTest(paths=paths):
+                result = impact.bootstrap_selection(paths, deps)
+                self.assertEqual(result["route"], "no-bootstrap")
+                self.assertFalse(result["merge_qualified"])
+        for paths in ([], ["unknown.bin"], [".github/workflows/pages.yml"],
+                      ["__NONREGULAR_FILE_OR_MODE__"], ["../README.md"],
+                      ["crates/uorust/src/lib.rs", "unknown.bin"]):
+            with self.subTest(paths=paths):
+                result = impact.bootstrap_selection(paths, deps)
+                self.assertEqual(result["route"], "hold")
+                self.assertFalse(result["merge_qualified"])
+
+    def test_bootstrap_native_requires_positive_graph_evidence_ci_02(self):
+        deps = {"app": ["app/", "crates/", "prismpm.lock"],
+                "uorust": ["crates/", "prismpm.lock"], "vv": ["Justfile"]}
+        for path in ("app/src/Engine.lex.tex", "crates/uorust/src/lib.rs", "prismpm.lock"):
+            with self.subTest(path=path):
+                result = impact.bootstrap_selection([path, "README.md"], deps)
+                self.assertEqual(result["route"], "native")
+                self.assertEqual(result["native_inputs"], [path])
+                self.assertFalse(result["merge_qualified"])
+        for paths, graph in ((["Cargo.toml"], deps), (["crates/x.rs"], {})):
+            self.assertEqual(impact.bootstrap_selection(paths, graph)["route"], "hold")
+
+    def test_bootstrap_main_purpose_uses_existing_cadence_ci_02(self):
+        base, head = "a" * 40, "b" * 40
+        policy = (SOURCE.parent / "proposal_release.py").read_bytes()
+        core = "crates/uorust/core/frontier.toml"
+        initial = {
+            "Cargo.toml": b'[workspace.package]\nversion="0.4.0"\n',
+            "model/cadence.toml": b'[[release]]\nversion="0.4.0"\ntranslated=10\ncertified=1\n',
+            core: b'bodies=20\ntranslated=10\n',
+            "frontier.toml": b'[[lifted]]\nfunction="uorust::mir::a"\n',
+            "scripts/ci/proposal_release.py": policy,
+        }
+        cases = [
+            (["README.md"], {}, "none"),
+            (["Cargo.toml"], {"Cargo.toml": b'[workspace.package]\nversion="0.5.0"\n'}, "release"),
+            (["Cargo.toml"], {"Cargo.toml": b'[workspace.package]\nversion="bad"\n'}, "hold"),
+            ([core], {core: b'bodies=20\ntranslated=11\n'}, "cadence"),
+            ([core], {core: b'bodies=20\ntranslated=9\n'}, "none"),
+            (["frontier.toml"], {"frontier.toml": b'[[lifted]]\nfunction="uorust::mir::a"\n[[lifted]]\nfunction="uorust::lex::b"\n'}, "cadence"),
+            ([core], {core: b'invalid TOML'}, "hold"),
+            ([core, "scripts/ci/proposal_release.py"],
+             {core: b'bodies=20\ntranslated=11\n',
+              "scripts/ci/proposal_release.py": b'raise RuntimeError("candidate policy must never execute")'},
+             "cadence"),
+        ]
+        for paths, changed, expected in cases:
+            def read(_repo, verb, key):
+                self.assertEqual(verb, "show")
+                rev, path = key.split(":", 1)
+                self.assertIn(rev, (base, head))
+                return (initial if rev == base else {**initial, **changed})[path]
+            with self.subTest(paths=paths, expected=expected), \
+                 mock.patch.object(impact, "compare", return_value=paths), \
+                 mock.patch.object(impact, "git", side_effect=read):
+                result = impact.report_main_bootstrap_purpose(Path("."), base, head)
+                self.assertEqual(result["purpose"], expected)
+
+    def test_bootstrap_positive_policy_input_does_not_force_full_ci_02(self):
+        nodes = [dict(node) for node in GRAPH["obligation"]]
+        for node in nodes:
+            if node["name"] in ("test", "deny"):
+                node["inputs"] = ["deny.toml"]
+        graph = dict(GRAPH, obligation=nodes)
+        # The old advisory contract remains conservative; bootstrap requires
+        # positive component dependencies rather than speculative full work.
+        self.assertEqual(self.plan(["deny.toml"], graph)["mode"], "full")
+        plan = impact.obligation_plan(["deny.toml"], graph, JUST, positive_only=True)
+        self.assertEqual(plan["required_obligations"], ["test", "deny"])
+        with self.assertRaises(impact.UnverifiedDiff):
+            impact.obligation_plan(["unknown.bin"], graph, JUST, positive_only=True)
+
+    def test_bootstrap_selection_refuses_unverified_diff_ci_02(self):
+        with mock.patch.object(impact, "compare", side_effect=impact.UnverifiedDiff("planted")):
+            result = impact.report_bootstrap_selection(Path("."), "a" * 40, "b" * 40)
+        self.assertEqual(result["route"], "hold")
+        self.assertFalse(result["merge_qualified"])
+        self.assertEqual(result["base_sha"], "a" * 40)
+        self.assertEqual(result["head_sha"], "b" * 40)
 
     def test_readme_is_not_passive_documentation_ci_02(self):
         p = self.plan(["README.md"])
