@@ -49,6 +49,19 @@ fn project(root: &Path, name: &str) -> BTreeMap<String, Vec<u8>> {
     uorust::project_workspace(root, &options).expect("projects")
 }
 
+/// Share the committed self-projection only among assertion-only consumers.
+/// The determinism test still performs two independent calls to `project`.
+/// Planted and mutable fixtures always project afresh.
+fn assertion_project(root: &Path, name: &str) -> BTreeMap<String, Vec<u8>> {
+    static SELF_PROJECTION: std::sync::OnceLock<BTreeMap<String, Vec<u8>>> =
+        std::sync::OnceLock::new();
+    if root == self::root() && name == "uorust" {
+        SELF_PROJECTION.get_or_init(|| project(root, name)).clone()
+    } else {
+        project(root, name)
+    }
+}
+
 /// The MIR of the workspace at `root`, dumped once per test run.
 fn dumped(root: &Path, name: &str) -> PathBuf {
     static DUMPS: std::sync::Mutex<BTreeMap<String, PathBuf>> =
@@ -786,7 +799,7 @@ fn advisories_are_risks_on_the_supply_chain_ue_12() {
 
 #[test]
 fn every_feature_of_this_workspace_is_accepted_ue_13() {
-    let files = project(&root(), "uorust");
+    let files = assertion_project(&root(), "uorust");
     let frontier = text(&files, "frontier.toml");
     assert!(
         !frontier.contains("feature-without-acceptance"),
@@ -852,7 +865,7 @@ fn the_self_projection_reproduces_the_hand_model_ue_14() {
         .map(|path| std::fs::read_to_string(path).expect("hand module"))
         .collect();
     let hand = records(hand_files);
-    let files = project(&root(), "uorust");
+    let files = assertion_project(&root(), "uorust");
     let derived = records(
         files
             .iter()
@@ -1028,7 +1041,7 @@ fn no_lifted_kappa_turns_unlifted_ue_16() {
         (root(), "uorust", root().join("frontier.toml")),
         (fixture(), "thermostat", golden().join("frontier.toml")),
     ] {
-        let files = project(&root, name);
+        let files = assertion_project(&root, name);
         // Typed, keyed by κ, every function once.
         let candidate = uorust::lift_register(&files).expect("the frontier is a register");
         let committed = std::fs::read_to_string(&incumbent).expect("the committed register");
@@ -1380,7 +1393,7 @@ fn every_function_of_product_code_has_exactly_one_row_ue_16() {
     let _ = std::fs::remove_dir_all(planted);
 
     for (root, name) in [(root(), "uorust"), (fixture(), "thermostat")] {
-        let files = project(&root, name);
+        let files = assertion_project(&root, name);
         let frontier: toml::Value =
             toml::from_str(&text(&files, "frontier.toml")).expect("frontier parses");
         let mut rows: BTreeMap<String, Vec<&str>> = BTreeMap::new();
