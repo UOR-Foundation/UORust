@@ -212,6 +212,22 @@ class Agree(unittest.TestCase):
         self.assertEqual({c["before"][i] for c in calls if c["function"] == "member" for i in (4, 7, 16)}, {0, 1})   # both are tried
         self.assertGreater(max(c["before"][0] for c in calls if c["function"] == "member"), 1)   # and no other byte is narrowed
 
+    def test_a_bool_behind_a_pointer_with_no_type_is_no_claim_when_it_is_not_0_or_1(self):
+        # the sampler cannot keep a byte to 0 or 1 where the pointer's type does not say it is a _Bool
+        rows = self.judged("struct opaque { long h; _Bool on; int n; };\n\n"
+                           "int behind(void *p)\n{\n\tstruct opaque *o = p;\n\n\treturn o->on ? o->n : 7;\n}\n")
+        self.assertEqual((rows["behind"]["verdict"], rows["behind"]["differ"]), ("emitted", 0))
+        self.assertGreater(rows["behind"]["no_claim"], 0)
+
+    def test_a_function_declared_through_a_typedef_of_its_type_keeps_its_result_width(self):
+        rows = self.judged("typedef int count_fn(const unsigned int *);\nextern count_fn count_of;\n\n"
+                           "int count_of(const unsigned int *p)\n{\n\treturn *p;\n}\n")
+        self.assertEqual((rows["count_of"]["verdict"], rows["count_of"]["differ"], rows["count_of"]["agree"]), ("emitted", 0, 24))
+
+    def test_an_increment_in_a_locals_initializer_is_kept(self):
+        rows = self.judged("int second(const int *p)\n{\n\tint a = *p++;\n\n\treturn a - *p;\n}\n")
+        self.assertEqual((rows["second"]["verdict"], rows["second"]["differ"], rows["second"]["agree"]), ("emitted", 0, 24))
+
     def test_a_callee_that_writes_over_the_harness_is_not_believed(self):
         # among the samples of n are 2^64 - 1 and 2^64 - 2: memcpy may return from them, having written far past the arena
         rows = self.judged("void *memcpy(void *to, const void *from, unsigned long n);\n"
@@ -339,6 +355,48 @@ class Agree(unittest.TestCase):
         self.assertTrue(all(len(next(w for w in ln.split() if w.startswith("pre:")).split(":")[2]) == 2 * agree.AHEAD for ln in lines))
         rows = self.judged(self.BACK, change=lambda t: t.replace("(kSub r0 (8 : UInt64))", "(kSub r0 (16 : UInt64))"))
         self.assertEqual(rows["argv_free"]["differ"], 24)
+
+    HANDED = ("struct frame { unsigned long ip; };\n"
+              "int walk(int (*visit)(void *, unsigned long), void *cookie, struct frame *regs)\n{\n\tif (!visit(cookie, regs->ip))\n\t\treturn 7;\n\treturn 3;\n}\n")
+
+    def test_a_function_handed_as_an_argument_is_a_stand_in_whose_first_call_is_recorded(self):
+        """arch_stack_walk is handed the function it reports to: with sample memory for it, every call crashed. The stand-in
+        answers 0 or 1 by the call's number, and the record is the one the other lane's driver answers its model from."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = self.judged(self.HANDED, calls=tmp)
+            lines = (pathlib.Path(tmp) / "walk.calls").read_text().splitlines()
+        self.assertEqual((len(lines), rows["walk"]["crashed"]), (24, 0))
+        self.assertEqual(rows["walk"]["no_claim"], 24)   # this checker gives its model no stand-in; the compiled driver does
+        for seed, line in enumerate(lines):
+            words = line.split()
+            regs = [int(r, 16) for r in words[6].split(",")]
+            self.assertEqual(regs[0], agree.THROUGH + 2 * agree.THROUGH_STEP)   # the stand-in that takes two
+            there = agree.through_window(regs[0]).hex()
+            self.assertEqual(words[7], there + ">" + there)
+            self.assertIn(regs[0].to_bytes(8, "little").hex(), there)   # the driver finds the address in the window
+            ip = int.from_bytes(bytes.fromhex(words[9][:16]), "little")
+            self.assertIn(f"call:{regs[1]:x},{ip:x},0>{seed & 1:x}", words)
+            self.assertEqual(words[4], "3" if seed & 1 else "7")
+
+    PASSED_ON = ("int each(int (*visit)(void *, unsigned long), void *cookie);\n"
+                 "int all(int (*visit)(void *, unsigned long), void *cookie)\n{\n\treturn each(visit, cookie) + 1;\n}\n")
+
+    def test_a_stand_in_passed_on_to_a_callee_is_recorded_by_its_value(self):
+        """lib/bsearch.c hands the function it is given to a callee. Recorded by the bytes behind it, the record had no
+        window for them and every call was no claim; the model has the same address, so the value is the record."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = self.judged(self.PASSED_ON, calls=tmp)
+            lines = (pathlib.Path(tmp) / "all.calls").read_text().splitlines()
+        self.assertEqual((rows["all"]["agree"], rows["all"]["no_claim"]), (24, 0))
+        at = agree.THROUGH + 2 * agree.THROUGH_STEP
+        self.assertTrue(all(any(w.startswith(f"imp:each:stub:{at:x},") for w in line.split()) for line in lines))
+
+    def test_a_function_of_narrow_parameters_is_handed_no_stand_in(self):
+        unit, nodes = modelled.load("clang", list(lift.DIALECT), "tests/c/pointers.c", str(ROOT))
+        parms = {n["name"]: [p for p in n["inner"] if p.get("kind") == "ParmVarDecl"] for n in nodes}
+        self.assertEqual([agree.handed(unit, parms["apply"][0]), agree.handed(unit, parms["apply_star"][0])], [None, None])   # an int leaves half its register unset
 
     LISTS = ("struct range { struct range *next; };\nstruct range *lists[2];\nvoid drop(struct range *);\n"
              "void drop_all(void)\n{\n\tfor (int i = 0; i < 2; i++) {\n\t\tstruct range *next = lists[i];\n\n\t\twhile (next) {\n\t\t\tstruct range *r = next;\n\n"
